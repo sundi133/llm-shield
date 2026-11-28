@@ -60,6 +60,20 @@ chance of working.
 5. Open claude.ai, type a prompt, hit Enter, and watch for the banner. Try a
    jailbreak-style prompt in `enforce` mode to see a block.
 
+Edge: the same steps at `edge://extensions`.
+
+### Firefox (153 or later)
+Firefox needs its own build of the same sources:
+```bash
+python3 scripts/pack_extension.py --target firefox --out dist/extension-firefox
+```
+Then `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** →
+`dist/extension-firefox/votalai-guardrails-<version>/manifest.json`, and
+continue from step 3. A temporary add-on stays until Firefox restarts. For a
+permanent, force-installed and policy-configured install (signing, hosting,
+`policies.json`, registry, macOS profile) see
+[`docs/firefox-extension-install.md`](../../docs/firefox-extension-install.md).
+
 ## Verify it reached Shield
 The screened prompts appear in your Shield **Telemetry**, endpoint
 `/guardrails/input`, the same pipe as the Claude Code hook. With attribution
@@ -142,4 +156,7 @@ inject the device identifier. Cross-platform: same code on Chrome/Edge for
 | `verdict_text.js` | turns a verdict into the policy name and reason the banner shows |
 | `exception_client.js` | exception requests: ask, poll, and attach an approval's grant to the resend |
 | `options.html/js` | config (URL, keys, mode) |
-| `popup.html/js` | mode toggle + Test connection |
+| `popup.html/js` | mode toggle + Test connection; names AI sites the extension has lost access to |
+| `fail_policy.js` | what happens when Shield gives no verdict (held in enforce mode) |
+| `site_access.js` | which AI sites and Shield host the extension can still reach |
+| `policy/` | admin scripts, not shipped in the package: set `userId`/`deviceId` by browser policy (Windows registry, macOS profile) for Chrome, Edge and Firefox |

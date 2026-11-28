@@ -340,6 +340,28 @@ locations:
     it (not exercised by a test).
   - The e2e is unchanged.
 
+## 12. Task 3 findings (2026-11-28)
+
+- **The guide is its own page,** `docs/firefox-extension-install.md`, not a
+  section of `docs/enterprise-install.md`. The author's local DLP hook
+  withholds that file (it contains example email addresses), so it could not
+  be edited safely. The extension README links the new page.
+- **Policy scripts** moved into the repo at `examples/browser-extension/policy/`
+  (from the NDML kit) and gained Firefox branches. `pack_extension.py`
+  excludes `policy/` from the CRX and the `.xpi`.
+  - Windows: `-Browser Chrome|Edge|Firefox|All`; Firefox needs no ID.
+  - macOS: `-c <id>` adds Chrome and Edge; Firefox is always included.
+- **Checked on macOS Firefox 161:** the macOS profile's Firefox payload, put
+  into the `org.mozilla.firefox` preference domain (backed up and restored
+  afterwards), made enterprise policies active. The extension's Test
+  connection showed the policy `userId` and `deviceId` instead of the install
+  ID.
+- **Not checked:**
+  - The Windows script and the Windows registry policy (no Windows machine).
+  - A signed, force-installed `.xpi` (needs Votal's AMO credentials and a
+    hosted URL).
+  - Both are in section 8's manual release check.
+
 ## 13. Task 4 findings (2026-11-28)
 
 - **`tests/test_firefox_extension_e2e.py`** runs only when

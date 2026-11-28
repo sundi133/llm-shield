@@ -1,0 +1,188 @@
+---
+title: Firefox extension install
+layout: default
+nav_order: 79
+permalink: /firefox-extension-install/
+description: Install the VotalAI Guardrails extension in Firefox on managed laptops. Build, sign, host, force-install and configure it by Firefox policy on Windows and macOS.
+---
+
+# Install the extension in Firefox
+{: .no_toc }
+
+The VotalAI Guardrails extension checks prompts and file uploads on claude.ai,
+ChatGPT, Gemini and Microsoft Copilot in Firefox the same way it does in
+Chrome and Edge. This page covers what is different for Firefox: the build,
+signing, hosting, force-install and policy.
+{: .fs-6 .fw-300 }
+
+<details open markdown="block">
+<summary>Contents</summary>
+{: .text-delta }
+1. TOC
+{:toc}
+</details>
+
+---
+
+## What you need
+
+- Firefox 153 or later: release, or ESR 153.
+- The add-on ID, the same on every install: `{6080efd5-81dd-480f-af95-2d1b30ea020b}`.
+- A tenant API key with the runtime scope: it can send content for checking
+  and cannot change policy. Use one key per channel (browser, gateway,
+  laptops) so each can be revoked alone.
+
+## 1. Build the Firefox package
+
+```bash
+python3 scripts/pack_extension.py --target firefox \
+    --base-url https://downloads.example.com/ext --out dist/extension-firefox
+```
+
+This writes three things:
+
+- **`dist/extension-firefox/votalai-guardrails-<version>/`**: the unpacked
+  extension.
+- **`votalai-guardrails-<version>.xpi`**: the unsigned package.
+- **`updates.json`**: Firefox checks it for new versions, because
+  `--base-url` adds an `update_url` pointing at it.
+
+The Chrome and Edge build is unchanged.
+
+## 2. Sign it
+
+Release Firefox installs only packages that Mozilla has signed. Votal signs
+each release once, unlisted, so it is not published on addons.mozilla.org:
+
+```bash
+npx --yes web-ext@10.8.0 sign --channel=unlisted \
+    --source-dir dist/extension-firefox/votalai-guardrails-<version> \
+    --artifacts-dir dist/extension-firefox/signed \
+    --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
+```
+
+- **Credentials:** the AMO API key and secret belong to the Votal publisher
+  account. Keep them in the release operator's vault, never in the
+  repository or in CI.
+- **Version:** each signed version must be new. Raise `version` in
+  `examples/browser-extension/manifest.json` before you sign.
+- **File name:** rename the signed file to `votalai-guardrails-<version>.xpi`,
+  which is the name `updates.json` points at.
+
+## 3. Host it
+
+Upload the signed `.xpi` and `updates.json` to the `--base-url` location,
+next to the Chrome `.crx` and `update.xml`. Firefox fetches both over HTTPS.
+
+## 4. Force-install and configure it
+
+Firefox reads all of its enterprise policy from one place per platform. Two
+policies are needed:
+
+- **`ExtensionSettings`** installs the extension and stops users from
+  removing it.
+- **`3rdparty`** passes the extension its settings. The keys are the same as
+  for Chrome's managed storage: `shieldUrl`, `tenantKey`, `mode`, `userId`,
+  `deviceId`, `timeoutMs` and `failOpen`.
+
+### policies.json (any platform)
+
+| Platform | File |
+|---|---|
+| Windows | `C:\Program Files\Mozilla Firefox\distribution\policies.json` |
+| macOS | `/Applications/Firefox.app/Contents/Resources/distribution/policies.json` |
+| Linux | `/etc/firefox/policies/policies.json` |
+
+```json
+{
+  "policies": {
+    "ExtensionSettings": {
+      "{6080efd5-81dd-480f-af95-2d1b30ea020b}": {
+        "installation_mode": "force_installed",
+        "install_url": "https://downloads.example.com/ext/votalai-guardrails-1.4.2.xpi"
+      }
+    },
+    "3rdparty": {
+      "Extensions": {
+        "{6080efd5-81dd-480f-af95-2d1b30ea020b}": {
+          "shieldUrl": "https://api.guardrails.votal.ai",
+          "tenantKey": "<runtime-scope tenant key>",
+          "mode": "enforce"
+        }
+      }
+    }
+  }
+}
+```
+
+Every local user can read this file, so use a runtime-scope key, which can
+only send content for checking.
+
+### Windows registry (Group Policy or Intune)
+
+Firefox also reads policy from `HKLM\SOFTWARE\Policies\Mozilla\Firefox`:
+
+- `ExtensionSettings`: the JSON object above, as a string value.
+- `3rdparty\Extensions\{6080efd5-81dd-480f-af95-2d1b30ea020b}`: one string
+  value per setting (`shieldUrl`, `tenantKey`, `mode`, `userId`, `deviceId`).
+
+Mozilla's ADMX templates cover the same settings for Group Policy.
+
+### macOS configuration profile (Jamf, Kandji, Intune)
+
+Push a profile for the `org.mozilla.firefox` preference domain with:
+
+- `EnterprisePoliciesEnabled` set to `true`;
+- `ExtensionSettings` as a dictionary;
+- `3rdparty` > `Extensions` > `{6080efd5-81dd-480f-af95-2d1b30ea020b}` as a
+  dictionary of the settings.
+
+## 5. Show the user and device
+
+Without `userId`, Votal shows each browser as an anonymous install ID
+(`inst-...`). To set it for one laptop without MDM, use the scripts in
+`examples/browser-extension/policy/`. They write only the user and device
+names, never the key.
+
+- **Windows**, in PowerShell run as administrator:
+  `powershell -ExecutionPolicy Bypass -File windows\set-extension-policy.ps1 -Browser Firefox`.
+  Undo with `-Remove`.
+- **macOS:** `sh macos/make-extension-profile.sh` writes a profile. Double-click
+  it and approve it in System Settings. Add `-c <id>` to cover Chrome and Edge
+  too.
+
+Restart Firefox afterwards; it reads policy at start.
+
+## 6. Check it
+
+1. **Policy:** `about:policies` lists the policies as **Active**.
+2. **Extension:** `about:addons` shows VotalAI Guardrails as installed by your
+   organization. Under its **Permissions**, the four AI sites and the Shield
+   host are on.
+3. **Connection:** click the extension's toolbar icon, then **Test connection**.
+   It shows the mode, the user and the device in effect.
+4. **A real prompt:** type a test card number such as `4111 1111 1111 1111`
+   into chatgpt.com. In enforce mode it is not sent, and the banner names the
+   policy. It also appears in the Votal portal under **Telemetry**.
+
+If the toolbar icon shows **!**, the extension's access to an AI site or to
+Shield has been turned off. The popup names it, and **Allow access** turns it
+back on. No policy can lock this setting, so the extension reports it instead.
+
+## Pilots without signing
+
+For a short pilot on a few laptops:
+
+- **Temporary:** `about:debugging#/runtime/this-firefox`, then **Load
+  Temporary Add-on**, and choose `manifest.json` in the unpacked folder. It
+  stays until Firefox restarts.
+- **Unsigned install:** Firefox Developer Edition and ESR can install an
+  unsigned `.xpi` once `xpinstall.signatures.required` is set to `false` in
+  `about:config`. Release Firefox ignores that setting.
+
+## Limits
+
+- **Desktop only:** Firefox for Android is not supported.
+- **Device agent:** the Votal device agent does not connect to Firefox yet.
+  On laptops with the agent, the Firefox extension checks prompts through
+  Shield, as on a laptop without it.
