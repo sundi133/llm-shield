@@ -49,7 +49,7 @@ except ImportError:  # pragma: no cover - exercised by the CI lint step
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SRC = ROOT / "examples" / "browser-extension"
 #: Not part of the shipped extension.
-EXCLUDE_DIRS = {"test", "node_modules", ".git"}
+EXCLUDE_DIRS = {"test", "node_modules", ".git", "policy"}  # policy/: admin scripts
 EXCLUDE_FILES = {"README.md", ".DS_Store"}
 NAME = "votalai-guardrails"
 #: The Firefox add-on id. Customers force-install by it: never change it.
