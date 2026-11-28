@@ -362,6 +362,35 @@ locations:
     hosted URL).
   - Both are in section 8's manual release check.
 
+## 13. Task 4 findings (2026-11-28)
+
+- **`tests/test_firefox_extension_e2e.py`** runs only when
+  `VOTAL_FIREFOX_E2E=1`.
+  - Headless Firefox under Selenium, with the build installed as a temporary
+    add-on.
+  - Configured by `distribution/policies.json` (`3rdparty`), which the test
+    backs up and restores.
+  - One local server: the chat page on localhost (a test-only manifest
+    variant) and a fake Shield on 127.0.0.1 that blocks the test card number.
+    No tenant, no key, nothing leaves the machine.
+- **Five tests:**
+  - enforce blocks (send button and Enter) and passes;
+  - the file picker and drag-and-drop block a card file and deliver a clean
+    one;
+  - monitor flags and sends;
+  - no verdict holds in enforce and sends in monitor;
+  - withdrawn site access leaves the page unscreened, badges `!`, names
+    chatgpt.com in the popup, and **Allow access** restores it.
+- **Passed locally** on Firefox 161.0 and 153.8.0esr.
+- **Negative control:** with `content.js` from before the task 1 fix, the
+  drag-and-drop test fails (`[''] != ['agenda.txt']`), so it guards that
+  regression.
+- **CI:** job `firefox extension (latest | latest-esr)` on ubuntu-latest
+  (`browser-actions/setup-firefox@v1`, pytest and Selenium; Selenium Manager
+  fetches geckodriver). `selenium` was added to `requirements-test.txt`, where
+  only this test imports it.
+- **Paste** stays a manual release check (section 10).
+
 ## Open questions (defaults in brackets)
 
 1. Add-on ID: [`{6080efd5-81dd-480f-af95-2d1b30ea020b}`], a GUID: the name@domain form tripped DLP tools as an email address (task 1). It can never change once customers force-install it.
