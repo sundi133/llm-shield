@@ -37,7 +37,7 @@ at `81ac68e`):
    similar per-site setting, but it is less exposed; we handle both.
 5. Policy for Firefox lives elsewhere: `HKLM\SOFTWARE\Policies\Mozilla\Firefox`
    on Windows, the `org.mozilla.firefox` preference domain on macOS, or
-   `policies.json`. The NDML kit's policy scripts and `docs/enterprise-install.md`
+   `policies.json`. The POC kit's policy scripts and `docs/enterprise-install.md`
    cover Chrome and Edge only.
 
 The rest of the code already uses APIs Firefox supports under the `chrome.*`
@@ -136,7 +136,7 @@ same modules arrive first through `background.scripts`. No other change.
 - Missing access to the Shield host means no verdict, which in enforce mode
   now holds the prompt (#569); the popup says so.
 
-**Policy (docs and NDML kit scripts).** Same keys as Chrome, Firefox's
+**Policy (docs and POC kit scripts).** Same keys as Chrome, Firefox's
 locations:
 
 - Windows: `HKLM\SOFTWARE\Policies\Mozilla\Firefox\3rdparty\Extensions\{6080efd5-81dd-480f-af95-2d1b30ea020b}`
@@ -193,7 +193,7 @@ locations:
   - For a POC without signing, Firefox Developer Edition or ESR can load it
     with `xpinstall.signatures.required=false`, or anyone can use
     `about:debugging` (temporary, until restart).
-- **NDML-style kits:** add a `votal-shield-extension-firefox/` folder (the
+- **POC kits:** add a `votal-shield-extension-firefox/` folder (the
   unpacked Firefox build) and Firefox branches in
   `policy/windows/set-extension-policy.ps1` and
   `policy/macos/make-extension-profile.sh`. Neither needs an ID argument for
@@ -284,7 +284,7 @@ locations:
   supported ESR; 140 is no longer offered), on macOS, with geckodriver 0.37.1.
   - The build was loaded as a temporary add-on and configured through
     `distribution/policies.json` (`3rdparty`), so `storage.managed` works.
-  - Screening went to the real ndml-poc tenant, on a stand-in chat page on
+  - Screening went to a real POC tenant, on a stand-in chat page on
     localhost (a test-only manifest variant). Both versions gave identical
     results.
 - **Passed:**
@@ -347,7 +347,7 @@ locations:
   withholds that file (it contains example email addresses), so it could not
   be edited safely. The extension README links the new page.
 - **Policy scripts** moved into the repo at `examples/browser-extension/policy/`
-  (from the NDML kit) and gained Firefox branches. `pack_extension.py`
+  (from the POC kit) and gained Firefox branches. `pack_extension.py`
   excludes `policy/` from the CRX and the `.xpi`.
   - Windows: `-Browser Chrome|Edge|Firefox|All`; Firefox needs no ID.
   - macOS: `-c <id>` adds Chrome and Edge; Firefox is always included.

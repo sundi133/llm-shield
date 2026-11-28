@@ -4,7 +4,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File set-extension-policy.ps1 -ExtensionId <id>
 #   ... -Browser Firefox                (Firefox only: its add-on id is fixed)
-#   ... -UserId asha.rao -DeviceId NDML-LT-042
+#   ... -UserId asha.rao -DeviceId LT-042
 #   ... -Remove                         (takes the values away again)
 #
 # ExtensionId (Chrome and Edge only): chrome://extensions (edge://extensions),
