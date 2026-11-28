@@ -235,6 +235,35 @@ jobs:
           npx --yes web-ext@10.8.0 lint --self-hosted \
             --source-dir "$(ls -d dist/extension-firefox/votalai-guardrails-*/)"
 
+  firefox-extension:
+    # The Firefox build in real, headless Firefox under Selenium, configured
+    # by Firefox policy, against a local fake Shield
+    # (tests/test_firefox_extension_e2e.py, docs/specs/firefox-extension.md
+    # task 4): enforce/monitor, file picker and drag-and-drop, no verdict,
+    # withdrawn site access. Selenium Manager fetches geckodriver.
+    name: firefox extension (${{ matrix.firefox }})
+    strategy:
+      fail-fast: false
+      matrix:
+        firefox: [latest, latest-esr]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: browser-actions/setup-firefox@v1
+        with:
+          firefox-version: ${{ matrix.firefox }}
+      - name: Install pytest and Selenium
+        run: python -m pip install pytest selenium
+      - name: Run the extension in Firefox
+        env:
+          VOTAL_FIREFOX_E2E: "1"
+        run: |
+          firefox --version
+          python -m pytest --noconftest tests/test_firefox_extension_e2e.py -q -rs
+
   mcp-scan-npm:
     name: mcp-scan npm wrapper (node)
     runs-on: ubuntu-latest

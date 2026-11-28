@@ -20,3 +20,5 @@ certifi                # tests/test_oidc_tls_trust.py needs a real, parseable CA
                        # bundle on disk. It arrives transitively via httpx, and a
                        # transitive dep that a test imports directly is exactly
                        # what a polluted venv hides until CI changes underneath us.
+selenium               # tests/test_firefox_extension_e2e.py drives real Firefox. Opt-in
+                       # (VOTAL_FIREFOX_E2E=1, CI job "firefox extension"); skipped otherwise.
