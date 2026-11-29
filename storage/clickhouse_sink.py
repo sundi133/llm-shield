@@ -281,9 +281,12 @@ def _coerce(kind: str, v):
     return "" if v is None else (v if isinstance(v, str) else str(v))
 
 
-def _row_json(table: str, row, stats: "_Stats") -> str:
+def _row_json(table: str, row, stats: "_Stats") -> Optional[str]:
+    """One JSONEachRow line, or None when a deferred builder decided there is no row."""
     if callable(row):            # deferred builder: runs here, on the writer thread
         row = row()
+    if row is None:
+        return None
     out = {}
     for name, kind, _ in TABLES[table]:
         v = row.get(name)
@@ -601,9 +604,10 @@ class _Sink:
                         continue
                     table, row = item
                     line = _row_json(table, row, self.stats)
-                    with self.plock:
-                        self.pending.setdefault(table, []).append(line)
-                    count += 1
+                    if line is not None:
+                        with self.plock:
+                            self.pending.setdefault(table, []).append(line)
+                        count += 1
                 except queue.Empty:
                     if stopping:
                         self._flush(client)
@@ -642,7 +646,9 @@ class _Sink:
                 continue
             table, row = item
             try:
-                pending.setdefault(table, []).append(_row_json(table, row, self.stats))
+                line = _row_json(table, row, self.stats)
+                if line is not None:
+                    pending.setdefault(table, []).append(line)
             except Exception:      # noqa: BLE001
                 self.stats.dropped_total += 1
         for table, lines in pending.items():

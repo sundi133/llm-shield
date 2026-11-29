@@ -251,6 +251,14 @@ Where spans come from (all existing code paths; each gains one `enqueue`):
 In ClickHouse mode, `emit_span` writes to ClickHouse whether or not an OTLP
 endpoint is set; OTLP export keeps working as today when it is set.
 
+*Built (task 6):* the tool-run span is not written. Each hook check span keeps
+its `tool_use_id` in `attributes`, and the trace detail endpoint (task 7) pairs
+PreToolUse with PostToolUse when the trace is read, so the write path keeps no
+state between two hook calls. A PreToolUse span's `input_hash` is a hash of the
+tool and its command, path or URL (never the text), which is what
+`repeat_calls` counts. The LLM gateway row's `cost_usd` is the value
+`core/llm_gateway/usage.py` just added to `gw_spend`.
+
 #### `shield.llm_usage`: envelope + call fields
 
 One row per LLM gateway call: `route, target, model, input_tokens,

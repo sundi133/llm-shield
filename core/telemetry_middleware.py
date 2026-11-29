@@ -218,6 +218,7 @@ class TelemetryMiddleware(BaseHTTPMiddleware):
         bd = body_dict or {}
         agent_key = request.headers.get("x-agent-key", "") or bd.get("agent_key", "")
         session_id = bd.get("session_id", "")
+        telemetry_context.annotate(agent_id=agent_key, session_id=session_id)
 
         # Get role and tenant_id from request state (set by ShieldMiddleware)
         role_name = getattr(request.state, "role_name", "") or ""
