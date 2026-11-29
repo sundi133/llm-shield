@@ -279,7 +279,9 @@ def _coerce(kind: str, v):
     return "" if v is None else (v if isinstance(v, str) else str(v))
 
 
-def _row_json(table: str, row: dict, stats: "_Stats") -> str:
+def _row_json(table: str, row, stats: "_Stats") -> str:
+    if callable(row):            # deferred builder: runs here, on the writer thread
+        row = row()
     out = {}
     for name, kind, _ in TABLES[table]:
         v = row.get(name)
@@ -517,9 +519,9 @@ class _Sink:
                     break
         if code == 400:
             # Kept for the operator in rejected/, never replayed.
+            self.spool.put(table, token, body, rejected=True)
             self.stats.failed_rows_total += n
             self.stats.rejected_total += 1
-            self.spool.put(table, token, body, rejected=True)
             return
         self._spool(table, token, body, n)
 
@@ -546,8 +548,8 @@ class _Sink:
                 self.stats.replayed_rows_total += n
                 self.spool.done(path)
             elif code == 400:
-                self.stats.rejected_total += 1
                 self.spool.reject(path)
+                self.stats.rejected_total += 1
             else:
                 self.spool.release(path)
                 return
@@ -642,9 +644,10 @@ def _get_sink() -> Optional[_Sink]:
         return _sink
 
 
-def enqueue(table: str, row: dict) -> bool:
-    """Queue one telemetry row. Never blocks, never raises. False when not queued
-    (ClickHouse not configured, unknown table, or queue full: counted)."""
+def enqueue(table: str, row) -> bool:
+    """Queue one telemetry row (a dict, or a zero-argument callable returning one,
+    which the writer thread calls). Never blocks, never raises. False when not
+    queued (ClickHouse not configured, unknown table, or queue full: counted)."""
     try:
         if table not in TABLES:
             return False

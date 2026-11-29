@@ -121,7 +121,8 @@ def parse_traceparent(tp: str):
 
 def emit_span(*, run_id: str, name: str, start_ns: int, end_ns: int,
               kind: str = "SERVER", status: str = "OK",
-              attributes: Optional[dict] = None, traceparent: Optional[str] = None):
+              attributes: Optional[dict] = None, traceparent: Optional[str] = None,
+              span_id: Optional[str] = None):
     """Emit one span for a guarded request. No-op unless span tracing is enabled.
 
     All spans of one run share a trace id derived from run_id and hang under a
@@ -139,7 +140,7 @@ def emit_span(*, run_id: str, name: str, start_ns: int, end_ns: int,
     record_event({
         "type": "span",
         "trace.id": trace_id,
-        "span.id": _uuid.uuid4().hex[:16],
+        "span.id": span_id or _uuid.uuid4().hex[:16],
         "parent.span.id": parent_span_id,
         "run.id": run_id,
         "name": name,

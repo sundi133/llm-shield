@@ -6,13 +6,20 @@ both the admin app and the Shield server share the same telemetry data.
 Redis keys:
     audit:{tenant_id}  → ZSET of JSON entries, scored by unix timestamp
     audit:global        → ZSET for entries without a tenant_id
+
+With SHIELD_CLICKHOUSE_URL set, every entry is also queued for ClickHouse, and
+in "clickhouse" mode (the default once configured) the sets above are no longer
+written. docs/specs/clickhouse-telemetry.md
 """
 
+import functools
 import json
 import os
 import time
 from datetime import datetime
 from typing import Optional
+
+from storage import clickhouse_sink, telemetry_context, telemetry_rows
 
 
 # Max entries to keep per tenant (rolling window)
@@ -67,27 +74,33 @@ class AuditLogger:
         import asyncio
         try:
             loop = asyncio.get_running_loop()
-            loop.run_in_executor(None, self._write_sync, entry)
+            # The executor does not carry contextvars, so take the request's
+            # telemetry context here, on the request's own task.
+            loop.run_in_executor(None, self._write_sync, entry, telemetry_context.current())
         except Exception:
             pass
 
-    def _write_sync(self, entry: dict):
+    def _write_sync(self, entry: dict, ctx: Optional[dict] = None):
         """Synchronous Redis write — runs in a thread pool."""
         try:
-            r = _get_redis()
-            if not r:
-                return
-
             tenant_id = None
             metadata = entry.get("metadata", {})
             if isinstance(metadata, dict):
                 tenant_id = metadata.get("tenant_id")
 
+            ts = time.time()
+            ch_mode = clickhouse_sink.mode()
+            if ch_mode != "off":
+                # Full input, before the 500-character cut below: the row stores
+                # its length (and an HMAC if keyed), never the text by default.
+                clickhouse_sink.enqueue("request_audit", functools.partial(
+                    telemetry_rows.audit_row, dict(entry, metadata=dict(metadata) if isinstance(metadata, dict) else {}),
+                    tenant_id or "", ctx or {}, ts))
+
             input_text = entry.get("input_text", "")
             if input_text and len(input_text) > 500:
                 input_text = input_text[:500]
 
-            ts = time.time()
             record = {
                 "timestamp": datetime.utcnow().isoformat(),
                 "ts": ts,
@@ -99,7 +112,13 @@ class AuditLogger:
                 "latency_ms": entry.get("latency_ms", 0.0),
                 "metadata": metadata,
             }
+            if ch_mode == "clickhouse":
+                _chain_append(f"audit:{tenant_id}" if tenant_id else "audit:global", record)
+                return
 
+            r = _get_redis()
+            if not r:
+                return
             key = self._redis_key(tenant_id)
             r.zadd(key, {json.dumps(record): ts})
             # Retention by AGE, per entry. Drop only entries older than the TTL

@@ -180,9 +180,9 @@ user and device, and an exporter can emit one event format.
 | `shield_node` | LowCardinality(String) | sink, hostname | the sensor id |
 | `tenant_id` | LowCardinality(String) | writer, from auth | |
 | `team` | LowCardinality(String) | writer | the policy-scope rule; Shield's equivalent of a project |
-| `environment` | LowCardinality(String) | writer | from the caller's `X-Shield-Environment` header or the key's label; empty when unknown |
+| `environment` | LowCardinality(String) | writer | from the caller's `X-Shield-Environment` header (a short token, lower-cased); empty when unknown |
 | `agent_id` | String | writer | today's `agent_key` |
-| `agent_instance_id` | String | writer | from the agent token (`core/agent_tokens.py`) or the extension's install id |
+| `agent_instance_id` | String | writer | from the event or decision metadata (agent token instance, runtime event), else the `X-Agent-Instance-Id` header |
 | `agent_version` | LowCardinality(String) | writer | from the agent token `build_hash` when present |
 | `session_id` | String | writer | Claude Code session, chat session, MCP session |
 | `trace_id`, `span_id`, `parent_span_id` | String | writer | from `run_id` or W3C `traceparent` (existing logic in `core/telemetry.py`). **Decisions and audit rows carry these too**, so a block links to its place in the waterfall |
@@ -190,7 +190,13 @@ user and device, and an exporter can emit one event format.
 | `device_id` | String | writer | hook and extension `deviceId`, enrolled device serial |
 
 Writers fill what they know; an unknown value is the empty string, never a
-guess. Which writer fills which column is part of task 3 and task 6, with a
+guess. Request-level fields reach the writers through
+`storage/telemetry_context.py`: the data-plane telemetry middleware binds the
+trace context, a pre-generated request span id (also used by `emit_span`, so a
+decision's `span_id` is its request's span), `X-Shield-User`, `X-Device-Id`,
+`X-Shield-Environment` and `X-Agent-Instance-Id`, once per request and only when
+ClickHouse is configured. Rows are built by `storage/telemetry_rows.py` on the
+sink's writer thread, not the request thread. Which writer fills which column is part of task 3 and task 6, with a
 test per source.
 
 #### `shield.decisions`: envelope + security + existing fields
