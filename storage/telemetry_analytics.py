@@ -50,20 +50,25 @@ def traces(tenant_id, *, agent_key=None, source=None, verdict=None, team=None,
         having = " HAVING countIf(verdict = {verdict:String}) > 0"
         params["verdict"] = str(verdict)
     grouped = (
-        "SELECT trace_id, anyHeavy(agent_id) AS agent_key, anyHeavy(source) AS source, "
-        "anyHeavy(session_id) AS session_id, toString(min(ts)) AS started, "
-        "max(toUnixTimestamp64Milli(ts) + toInt64(duration_ms)) - min(toUnixTimestamp64Milli(ts)) AS duration_ms, "
-        "count() AS spans, countIf(verdict = 'block') AS blocks, countIf(verdict = 'redact') AS redactions, "
-        "countIf(JSONExtractString(attributes, 'hook') = 'PreToolUse' OR kind = 'mcp') AS tools, "
-        "countIf(input_hash != '') - uniqExactIf((tool_name, input_hash), input_hash != '') AS repeat_calls, "
-        "sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens, sum(cost_usd) AS cost_usd "
+        # Aliases never reuse a column name: ClickHouse resolves a later use of
+        # the name (WHERE, other expressions) to the alias, not the column.
+        "SELECT trace_id, anyHeavy(agent_id) AS t_agent, anyHeavy(source) AS t_source, "
+        "anyHeavy(session_id) AS t_session, toString(min(ts)) AS t_started, "
+        "max(toUnixTimestamp64Milli(ts) + toInt64(duration_ms)) - min(toUnixTimestamp64Milli(ts)) AS t_duration, "
+        "count() AS t_spans, countIf(verdict = 'block') AS t_blocks, countIf(verdict = 'redact') AS t_redactions, "
+        "countIf(JSONExtractString(attributes, 'hook') = 'PreToolUse' OR kind = 'mcp') AS t_tools, "
+        "countIf(input_hash != '') - uniqExactIf((tool_name, input_hash), input_hash != '') AS t_repeat, "
+        "sum(input_tokens) AS t_in, sum(output_tokens) AS t_out, sum(cost_usd) AS t_cost "
         f"FROM spans WHERE {' AND '.join(where)} GROUP BY trace_id{having}")
     rows = clickhouse_sink.query(
-        grouped + " ORDER BY started DESC LIMIT {limit:UInt32} OFFSET {offset:UInt32}", params, tenant_id=tenant_id)
+        grouped + " ORDER BY t_started DESC LIMIT {limit:UInt32} OFFSET {offset:UInt32}", params, tenant_id=tenant_id)
     total = clickhouse_sink.query(f"SELECT count() AS n FROM ({grouped})", params, tenant_id=tenant_id)
-    ints = ("duration_ms", "spans", "blocks", "redactions", "tools", "repeat_calls", "input_tokens", "output_tokens")
-    out = [{**r, **{k: int(r.get(k) or 0) for k in ints}, "cost_usd": float(r.get("cost_usd") or 0.0),
-            "started": _iso(r["started"], tz=True)} for r in rows]
+    names = {"t_duration": "duration_ms", "t_spans": "spans", "t_blocks": "blocks", "t_redactions": "redactions",
+             "t_tools": "tools", "t_repeat": "repeat_calls", "t_in": "input_tokens", "t_out": "output_tokens"}
+    out = [{"trace_id": r["trace_id"], "agent_key": r["t_agent"], "source": r["t_source"],
+            "session_id": r["t_session"], "started": _iso(r["t_started"], tz=True),
+            **{v: int(r.get(k) or 0) for k, v in names.items()}, "cost_usd": float(r.get("t_cost") or 0.0)}
+           for r in rows]
     return {"traces": out, "total": int((total[0] if total else {}).get("n") or 0), "since": _iso(since_s, tz=True)}
 
 
@@ -77,14 +82,14 @@ def trace_detail(tenant_id, trace_id: str) -> Optional[dict]:
     if not isinstance(trace_id, str) or not _TRACE_ID.match(trace_id):
         raise TelemetryQueryError("trace_id must be 32 lowercase hex characters")
     spans = clickhouse_sink.query(
-        "SELECT toString(ts) AS ts, toUnixTimestamp64Milli(ts) AS ts_ms, span_id, parent_span_id, name, kind, "
+        "SELECT toString(ts) AS ts_text, toUnixTimestamp64Milli(ts) AS ts_ms, span_id, parent_span_id, name, kind, "
         "source, duration_ms, status, verdict, tool_name, input_hash, input_tokens, output_tokens, cost_usd, "
         "attributes, agent_id, session_id, user_id, device_id FROM spans "
         "WHERE tenant_id = {tenant_id:String} AND trace_id = {trace_id:String} "
         "ORDER BY ts, span_id LIMIT {cap:UInt32}",
         {"trace_id": trace_id, "cap": TRACE_SPAN_CAP + 1}, tenant_id=tenant_id)
     decisions = clickhouse_sink.query(
-        "SELECT toString(ts) AS ts, toUnixTimestamp64Milli(ts) AS ts_ms, span_id, policy_id, rule_id, category, "
+        "SELECT toString(ts) AS ts_text, toUnixTimestamp64Milli(ts) AS ts_ms, span_id, policy_id, rule_id, category, "
         "severity, decision, enforcement_status, action_outcome, guardrail, tool_name, reason FROM decisions "
         "WHERE tenant_id = {tenant_id:String} AND trace_id = {trace_id:String} ORDER BY ts LIMIT 1000",
         {"trace_id": trace_id}, tenant_id=tenant_id)
@@ -94,7 +99,7 @@ def trace_detail(tenant_id, trace_id: str) -> Optional[dict]:
     spans = spans[:TRACE_SPAN_CAP]
     t0 = min([int(s["ts_ms"]) for s in spans] + [int(d["ts_ms"]) for d in decisions])
     out = [{"span_id": s["span_id"], "parent_span_id": s["parent_span_id"], "name": s["name"],
-            "kind": s["kind"], "source": s["source"], "start": _iso(s["ts"], tz=True),
+            "kind": s["kind"], "source": s["source"], "start": _iso(s["ts_text"], tz=True),
             "offset_ms": int(s["ts_ms"]) - t0, "duration_ms": float(s["duration_ms"]), "status": s["status"],
             "verdict": s["verdict"], "tool_name": s["tool_name"], "input_hash": s["input_hash"],
             "input_tokens": int(s["input_tokens"] or 0), "output_tokens": int(s["output_tokens"] or 0),
@@ -104,7 +109,7 @@ def trace_detail(tenant_id, trace_id: str) -> Optional[dict]:
     out.sort(key=lambda x: (x["offset_ms"], x["kind"] == "tool_run"))
     keys = ("span_id", "policy_id", "rule_id", "category", "severity", "decision", "enforcement_status",
             "action_outcome", "guardrail", "tool_name", "reason")
-    decs = [{"start": _iso(d["ts"], tz=True), "offset_ms": int(d["ts_ms"]) - t0, **{k: d[k] for k in keys}}
+    decs = [{"start": _iso(d["ts_text"], tz=True), "offset_ms": int(d["ts_ms"]) - t0, **{k: d[k] for k in keys}}
             for d in decisions]
     first = spans[0] if spans else {}
     return {"trace_id": trace_id, "agent_key": first.get("agent_id", ""), "session_id": first.get("session_id", ""),
@@ -164,13 +169,13 @@ GROUPS: dict[str, dict[str, str]] = {
 }
 # interval -> (bucket expression, default days, max days)
 INTERVALS = {"hour": ("toStartOfHour(ts)", 2, 14), "day": ("toStartOfDay(ts)", 30, 90)}
-TOP_GROUPS = 10
+TOP_GROUPS = 7      # + 'other' = 8 series, the categorical palette's limit
 
 
 def timeseries(tenant_id, *, metric: str, interval: str = "day", group_by: Optional[str] = None,
                since=None, until=None) -> dict:
     """Points per bucket, optionally per group. Without `since`: 30 days (day) or
-    2 days (hour). Top 10 groups; additive metrics fold the rest into 'other'
+    2 days (hour). Top 7 groups; additive metrics fold the rest into 'other'
     and fill empty buckets with 0."""
     tenant_id = _tenant(tenant_id)
     if metric not in METRICS:

@@ -64,11 +64,11 @@ def ch(monkeypatch, tmp_path):
 # ------------------------------------------------------------------ trace list
 
 def test_traces_list_filters_and_shape(ch):
-    ch.answers = [("ORDER BY started DESC", None, [{
-        "trace_id": T1, "agent_key": "claude-code", "source": "coding_agent_hook", "session_id": "s1",
-        "started": "2026-11-29 10:02:11.000", "duration_ms": "48210", "spans": "13", "blocks": "1",
-        "redactions": "0", "tools": "6", "repeat_calls": "2", "input_tokens": "0", "output_tokens": "0",
-        "cost_usd": 0.0}]), ("SELECT count() AS n FROM", None, [{"n": "412"}])]
+    ch.answers = [("ORDER BY t_started DESC", None, [{
+        "trace_id": T1, "t_agent": "claude-code", "t_source": "coding_agent_hook", "t_session": "s1",
+        "t_started": "2026-11-29 10:02:11.000", "t_duration": "48210", "t_spans": "13", "t_blocks": "1",
+        "t_redactions": "0", "t_tools": "6", "t_repeat": "2", "t_in": "0", "t_out": "0",
+        "t_cost": 0.0}]), ("SELECT count() AS n FROM", None, [{"n": "412"}])]
     out = ta.traces("t1", agent_key="claude-code", verdict="block", team="payments", limit=500)
     assert out["total"] == 412
     t = out["traces"][0]
@@ -92,7 +92,7 @@ def test_repeat_calls_counts_identical_tool_inputs_in_sql(ch):
 # ------------------------------------------------------------------ trace detail
 
 def _span(ts_ms, name, **kw):
-    s = {"ts": datetime.fromtimestamp(ts_ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:23],
+    s = {"ts_text": datetime.fromtimestamp(ts_ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:23],
          "ts_ms": str(ts_ms), "span_id": kw.pop("span_id", name[:16].ljust(16, "0")), "parent_span_id": "p" * 16,
          "name": name, "kind": "hook", "source": "coding_agent_hook", "duration_ms": 10.0, "status": "OK",
          "verdict": "allow", "tool_name": "Bash", "input_hash": "", "input_tokens": 0, "output_tokens": 0,
@@ -112,7 +112,7 @@ def test_trace_detail_offsets_tool_runs_and_decisions(ch):
             _span(t + 4020, "tool result check: Bash", verdict="block",
                   attributes=json.dumps({"hook": "PostToolUse", "tool_use_id": "tu1"}))]),
         ("FROM decisions", "t1", [{
-            "ts": "2025-11-29 10:00:04.030", "ts_ms": str(t + 4030), "span_id": "", "policy_id": "secrets",
+            "ts_text": "2025-11-29 10:00:04.030", "ts_ms": str(t + 4030), "span_id": "", "policy_id": "secrets",
             "rule_id": "aws", "category": "secrets", "severity": "high", "decision": "deny",
             "enforcement_status": "enforced", "action_outcome": "prevented", "guardrail": "tool_policy",
             "tool_name": "Bash", "reason": "AWS key in output"}]),
