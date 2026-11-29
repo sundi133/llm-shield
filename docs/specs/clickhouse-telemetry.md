@@ -75,6 +75,15 @@ Observable success conditions:
    no connection, no new log line, no new portal tab.
 7. No prompt text in ClickHouse unless the operator opts in.
 
+### The rule
+
+**Redis is for fast lookups; ClickHouse is only for telemetry.** Anything
+Shield reads to make or enforce a decision (keys, policies, tenants, budgets,
+rate limits, nonces) stays in Redis in every mode. Only records written
+*about* what happened (audit, decisions, spans, usage, runtime events) go to
+ClickHouse, and only when it is configured. No guard-path code ever reads
+ClickHouse.
+
 ### Non-goals
 
 - **Moving any policy or state out of Redis.** Stays in Redis: tenants,
