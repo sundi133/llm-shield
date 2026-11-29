@@ -138,6 +138,9 @@ def create_app() -> FastAPI:
     # plane (this app) must serve it too, else portal/CLI metrics calls against
     # the data-plane host 404 (QA tel-004). Read-only, off the guard path.
     app.include_router(guardrail_metrics_router)
+    # ClickHouse telemetry status (operator, /v1/admin/*), on both planes.
+    from api.routes_telemetry_admin import router as telemetry_admin_router
+    app.include_router(telemetry_admin_router)
     app.include_router(mcp_router)
     app.include_router(action_router)
     app.include_router(tool_router)

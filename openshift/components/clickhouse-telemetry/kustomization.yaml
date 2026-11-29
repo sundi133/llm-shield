@@ -1,0 +1,81 @@
+# Optional: send telemetry (audit, decisions, traces, usage) to your ClickHouse
+# instead of Redis. Keys, policies and every other lookup stay in Redis.
+# docs/clickhouse-telemetry-guide.md
+#
+# 1. Your database team applies deploy/clickhouse/schema.sql and creates a
+#    user with INSERT and SELECT on shield.* only.
+# 2. Create the secret (same values for both planes):
+#      oc create secret generic shield-clickhouse \
+#        --from-literal=SHIELD_CLICKHOUSE_URL=https://clickhouse.example.internal:8443 \
+#        --from-literal=SHIELD_CLICKHOUSE_USER=shield \
+#        --from-literal=SHIELD_CLICKHOUSE_PASSWORD='<password>'
+#    A private CA: add its bundle to the image or a mounted file and set
+#    SHIELD_CLICKHOUSE_CA_CERT to its path.
+# 3. Add `../../components/clickhouse-telemetry` to your overlay's components.
+#    Start with SHIELD_TELEMETRY_BACKEND=dual (below), check
+#    GET /v1/admin/telemetry/clickhouse, then change it to clickhouse.
+#
+# Each pod gets its own spool volume (a generic ephemeral volume): batches wait
+# there while ClickHouse is down and are sent when it is back. It survives a
+# container restart but not the pod being deleted; size it for your longest
+# expected ClickHouse outage.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+patches:
+  - target: { kind: Deployment, name: shield-guardrail }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: shield-guardrail }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: shield
+                env:
+                  - { name: SHIELD_TELEMETRY_BACKEND, value: dual }
+                  - { name: SHIELD_CLICKHOUSE_SPOOL_DIR, value: /var/lib/shield/spool }
+                  - name: SHIELD_CLICKHOUSE_URL
+                    valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_CLICKHOUSE_URL } }
+                  - name: SHIELD_CLICKHOUSE_USER
+                    valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_CLICKHOUSE_USER } }
+                  - name: SHIELD_CLICKHOUSE_PASSWORD
+                    valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_CLICKHOUSE_PASSWORD } }
+                volumeMounts:
+                  - { name: telemetry-spool, mountPath: /var/lib/shield/spool }
+            volumes:
+              - name: telemetry-spool
+                ephemeral:
+                  volumeClaimTemplate:
+                    spec:
+                      accessModes: [ReadWriteOnce]
+                      resources: { requests: { storage: 2Gi } }
+  - target: { kind: Deployment, name: shield-admin }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: shield-admin }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: shield-admin
+                env:
+                  - { name: SHIELD_TELEMETRY_BACKEND, value: dual }
+                  - { name: SHIELD_CLICKHOUSE_SPOOL_DIR, value: /var/lib/shield/spool }
+                  - name: SHIELD_CLICKHOUSE_URL
+                    valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_CLICKHOUSE_URL } }
+                  - name: SHIELD_CLICKHOUSE_USER
+                    valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_CLICKHOUSE_USER } }
+                  - name: SHIELD_CLICKHOUSE_PASSWORD
+                    valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_CLICKHOUSE_PASSWORD } }
+                volumeMounts:
+                  - { name: telemetry-spool, mountPath: /var/lib/shield/spool }
+            volumes:
+              - name: telemetry-spool
+                ephemeral:
+                  volumeClaimTemplate:
+                    spec:
+                      accessModes: [ReadWriteOnce]
+                      resources: { requests: { storage: 1Gi } }

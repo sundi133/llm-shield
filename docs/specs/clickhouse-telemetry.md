@@ -414,7 +414,7 @@ set `SHIELD_CLICKHOUSE_URL`, which today is all of them.
 
 **Behavior change when an operator opts in:** Redis telemetry writes stop and
 portal history starts from the day ClickHouse was configured. Migration note,
-shipped in `docs/clickhouse-telemetry.md`:
+shipped in `docs/clickhouse-telemetry-guide.md`:
 
 1. Run `deploy/clickhouse/schema.sql`; create a user with `INSERT, SELECT` on `shield.*`.
 2. Set `SHIELD_CLICKHOUSE_URL`, credentials and **`SHIELD_TELEMETRY_BACKEND=dual`**
@@ -453,10 +453,12 @@ firewall rules must allow it.
   `tests/test_admin_dockerfile_imports.py`.
 - **No new pip dependency** (`httpx` already present). A test asserts the sink
   imports only stdlib and `httpx`.
-- New files: `deploy/clickhouse/schema.sql`, `docs/clickhouse-telemetry.md`
+- New files: `deploy/clickhouse/schema.sql`, `docs/clickhouse-telemetry-guide.md`
   (linked from the on-prem guide), `docker-compose.clickhouse.yml`, and a
-  Kustomize component in the on-prem bundle that adds the env vars and a spool
-  PVC (no `USER` in Dockerfiles; the directory is created writable for the
+  Kustomize component (`openshift/components/clickhouse-telemetry`) that
+  adds the env vars from a `shield-clickhouse` secret and a per-pod spool
+  volume (a generic ephemeral volume: the Deployments scale, so one shared
+  ReadWriteOnce PVC would not work) (no `USER` in Dockerfiles; the directory is created writable for the
   OpenShift random UID).
 - Images to rebuild: data plane (`Dockerfile`, `Dockerfile.cloud`) and admin
   (`Dockerfile.admin`).
@@ -572,7 +574,7 @@ store; PR B (tasks 6 to 9) adds traces, analytics and the portal views on top.
    loop for up to `SHIELD_CLICKHOUSE_QUERY_TIMEOUT_S`. Both need edits in
    those route files.
 5. Visibility and operator path: heartbeat, status endpoint, operator guide,
-   compose file, Kustomize component with spool PVC.
+   compose file, Kustomize component with a per-pod spool volume.
 
 **PR B: traces, analytics, portal**
 6. Spans: `emit_span`, hook spans with tool-run pairing, MCP and gateway spans;

@@ -128,6 +128,8 @@ _PARAM_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _BACKOFF_BASE_S = 0.5          # patched to 0 by tests
 _BACKOFF_CAP_S = 8.0
 _REPLAY_PER_TICK = 10
+HEARTBEAT_S = 60.0             # one sink_heartbeat row per process per minute
+FIRST_HEARTBEAT_S = 5.0        # the first one soon after start, so a new node shows up
 _WAKE = object()               # queued by shutdown() so the writer wakes at once
 _NODE = os.environ.get("HOSTNAME") or os.environ.get("POD_NAME") or socket.gethostname()
 
@@ -572,9 +574,23 @@ class _Sink:
             finally:
                 self.inflight = None
 
+    def _heartbeat(self) -> None:
+        """Queue this process's counters as a sink_heartbeat row. Per-process
+        counters mean nothing behind many workers, so the status endpoint reads
+        the latest row of every process from ClickHouse instead."""
+        spool_bytes, spool_batches = self.spool.usage()
+        row = {"ts": time.time(), "shield_node": _NODE, "pid": self.pid,
+               "sent_rows_total": self.stats.sent_rows_total, "dropped_total": self.stats.dropped_total,
+               "failed_rows_total": self.stats.failed_rows_total, "queue_depth": self.q.qsize(),
+               "spool_bytes": spool_bytes, "spool_batches": spool_batches}
+        line = _row_json("sink_heartbeat", row, self.stats)
+        with self.plock:
+            self.pending.setdefault("sink_heartbeat", []).append(line)
+
     def _run(self) -> None:
         count = 0
         deadline = time.monotonic() + self.cfg.flush_s
+        next_heartbeat = time.monotonic() + FIRST_HEARTBEAT_S
         with self.cfg.client(timeout=10.0) as client:
             while True:
                 stopping = self.stop.is_set()
@@ -596,6 +612,10 @@ class _Sink:
                     self.stats.dropped_total += 1
                     logger.warning("ClickHouse row skipped: %s", type(e).__name__)
                 if count >= self.cfg.batch_max or time.monotonic() >= deadline:
+                    if not self.stop.is_set() and time.monotonic() >= next_heartbeat:
+                        self._heartbeat()
+                        count += 1
+                        next_heartbeat = time.monotonic() + HEARTBEAT_S
                     if count:
                         self._flush(client)
                     count = 0
@@ -749,17 +769,39 @@ def query(sql: str, params: Optional[dict] = None, *, tenant_id: str,
         raise ValueError("query() needs a tenant_id")
     if "{tenant_id:String}" not in sql:
         raise ValueError("query SQL must filter on {tenant_id:String}")
-    cfg = _config()
-    if not cfg.enabled:
-        raise TelemetryStoreUnavailable("ClickHouse is not configured")
-    qp = {"database": cfg.database, "default_format": "JSONEachRow",
-          "param_tenant_id": tenant_id}
+    qp = {"param_tenant_id": tenant_id}
     for k, v in (params or {}).items():
         if k == "tenant_id" or not _PARAM_RE.match(k):
             raise ValueError(f"bad query parameter name {k!r}")
         if isinstance(v, bool) or not isinstance(v, (str, int, float)):
             raise TypeError(f"query parameter {k!r} must be str, int or float")
         qp[f"param_{k}"] = str(v)
+    return _select(sql, qp, timeout_s)
+
+
+_FLEET_SQL = (
+    "SELECT shield_node, pid, toString(max(ts)) AS last_heartbeat, "
+    "argMax(sent_rows_total, ts) AS sent_rows_total, argMax(dropped_total, ts) AS dropped_total, "
+    "argMax(failed_rows_total, ts) AS failed_rows_total, argMax(queue_depth, ts) AS queue_depth, "
+    "argMax(spool_bytes, ts) AS spool_bytes, argMax(spool_batches, ts) AS spool_batches "
+    "FROM sink_heartbeat WHERE ts >= now64(3) - toIntervalMinute(15) "
+    "GROUP BY shield_node, pid ORDER BY shield_node, pid")
+
+
+def fleet_status(timeout_s: float = 5.0) -> list[dict]:
+    """Latest heartbeat of every writer process seen in the last 15 minutes.
+    Fixed SQL with no input, so no tenant binding is needed; admin-only caller."""
+    rows = _select(_FLEET_SQL, {}, timeout_s)
+    ints = ("pid", "sent_rows_total", "dropped_total", "failed_rows_total", "queue_depth",
+            "spool_bytes", "spool_batches")
+    return [{**r, **{k: int(r.get(k) or 0) for k in ints}} for r in rows]
+
+
+def _select(sql: str, qp: dict, timeout_s: Optional[float]) -> list[dict]:
+    cfg = _config()
+    if not cfg.enabled:
+        raise TelemetryStoreUnavailable("ClickHouse is not configured")
+    qp = {"database": cfg.database, "default_format": "JSONEachRow", **qp}
     t = cfg.query_timeout_s if timeout_s is None else timeout_s
     try:
         with cfg.client(timeout=t) as c:

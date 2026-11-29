@@ -67,6 +67,7 @@ def ch(monkeypatch, tmp_path):
     monkeypatch.setenv("SHIELD_CLICKHOUSE_FLUSH_MS", "50")
     monkeypatch.setenv("SHIELD_CLICKHOUSE_RETRY_MAX", "2")
     monkeypatch.setattr(sink, "_BACKOFF_BASE_S", 0)
+    monkeypatch.setattr(sink, "FIRST_HEARTBEAT_S", float("inf"))   # tested in test_clickhouse_ops.py
     sink.reset_for_tests(httpx.MockTransport(fake))
     yield fake
     fake.block.set()
