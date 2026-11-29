@@ -101,6 +101,9 @@ def create_app() -> FastAPI:
     load_config()
 
     app = FastAPI(title="LLM Shield")
+    # ClickHouse telemetry reads: store down -> 503, bad query -> 400 (no silent fallback).
+    from storage.telemetry_queries import register_error_handlers
+    register_error_handlers(app)
 
     # Middleware order: Starlette runs them bottom-to-top,
     # so Auth is added last but runs first.

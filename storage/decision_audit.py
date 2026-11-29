@@ -154,6 +154,13 @@ def query_decisions(
     Returns:
         List of matching decision entries (newest first).
     """
+    if clickhouse_sink.read_enabled():
+        # Filters in SQL over the whole retention window (docs/specs/clickhouse-telemetry.md).
+        from storage import telemetry_queries
+        return telemetry_queries.decisions(
+            tenant_id, action=action, guardrail=guardrail, agent_key=agent_key,
+            tool_name=tool_name, since=since, until=until, limit=limit, offset=offset)
+
     key = f"decisions:{tenant_id}" if tenant_id else "decisions:global"
 
     r = _get_redis()

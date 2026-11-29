@@ -592,15 +592,32 @@ def get_blocked_dashboard(
         days = 30
     days = max(1, min(days, 90))
     out = _empty_dashboard(tenant_id, days)
+    from storage import clickhouse_sink
+    from_ch = clickhouse_sink.read_enabled()
     r = _get_redis()
-    if not r or not tenant_id:
+    if not tenant_id or (not r and not from_ch):
         return out
 
     out["daily"] = _daily_totals(tenant_id, days)
 
-    raw_entries = _fetch_audit_window(r, tenant_id, days, max_scan)
-    out["scanned"] = len(raw_entries)
-    out["truncated"] = len(raw_entries) >= max_scan
+    recent_from_ch = None
+    if from_ch:
+        # The audit records live in ClickHouse (docs/specs/clickhouse-telemetry.md):
+        # issue rows are grouped there over the whole window, so nothing is cut off.
+        from storage import telemetry_queries
+        items, recent_from_ch, out["truncated"] = telemetry_queries.dashboard_items(tenant_id, days)
+        out["scanned"] = sum(n for _, n in items)
+    else:
+        raw_entries = _fetch_audit_window(r, tenant_id, days, max_scan)
+        out["scanned"] = len(raw_entries)
+        out["truncated"] = len(raw_entries) >= max_scan
+        items = []
+        for raw in raw_entries:
+            try:
+                entry = json.loads(raw)
+            except (json.JSONDecodeError, TypeError):
+                continue
+            items.append((entry, 1))
 
     by_severity = out["summary"]["by_severity"]
     issue_counts: dict = {}       # guardrail -> {blocked, warned}
@@ -609,11 +626,7 @@ def get_blocked_dashboard(
     destination_counts: dict = {} # AI site (Claude/ChatGPT/...) -> {blocked, warned}
     recent_blocked: list = []
 
-    for raw in raw_entries:
-        try:
-            entry = json.loads(raw)
-        except (json.JSONDecodeError, TypeError):
-            continue
+    for entry, n in items:
         if not isinstance(entry, dict):
             continue
 
@@ -630,25 +643,25 @@ def get_blocked_dashboard(
         destination = _destination_label(metadata.get("destination"))
 
         sev = _event_severity(action, triggered)
-        by_severity[sev] += 1
-        out["summary"]["total"] += 1
+        by_severity[sev] += n
+        out["summary"]["total"] += n
         if action == "block":
-            out["summary"]["blocked"] += 1
+            out["summary"]["blocked"] += n
         elif action == "warn":
-            out["summary"]["warned"] += 1
+            out["summary"]["warned"] += n
 
         bucket = "blocked" if action == "block" else "warned"
         for name in triggered:
             c = issue_counts.setdefault(str(name), {"blocked": 0, "warned": 0})
-            c[bucket] += 1
+            c[bucket] += n
         u = user_counts.setdefault(agent, {"blocked": 0, "warned": 0})
-        u[bucket] += 1
+        u[bucket] += n
         d = device_counts.setdefault(device, {"blocked": 0, "warned": 0})
-        d[bucket] += 1
+        d[bucket] += n
         dest = destination_counts.setdefault(destination, {"blocked": 0, "warned": 0})
-        dest[bucket] += 1
+        dest[bucket] += n
 
-        if action == "block" and len(recent_blocked) < 10:
+        if recent_from_ch is None and action == "block" and len(recent_blocked) < 10:
             recent_blocked.append({
                 "ts": entry.get("ts", 0),
                 "timestamp": entry.get("timestamp", ""),
@@ -674,6 +687,9 @@ def get_blocked_dashboard(
     out["top_users"] = _top10(user_counts, "agent_key")
     out["top_devices"] = _top10(device_counts, "device_id")
     out["top_destinations"] = _top10(destination_counts, "destination")
+    if recent_from_ch is not None:
+        recent_blocked = [{**b, "destination": _destination_label(b["destination"])}
+                          for b in recent_from_ch]
     out["recent_blocked"] = recent_blocked
     return out
 

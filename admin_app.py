@@ -1060,6 +1060,9 @@ def create_admin_app() -> FastAPI:
         title="Votal Shield — Admin Portal",
         description="Lightweight tenant management UI and admin APIs.",
     )
+    # ClickHouse telemetry reads: store down -> 503, bad query -> 400 (no silent fallback).
+    from storage.telemetry_queries import register_error_handlers
+    register_error_handlers(app)
 
     # Middleware: auth first (last added = first executed in Starlette).
     # Order: AuthMiddleware → mTLS → SPIFFE → AgentIdentity → Shield → SecurityHeaders

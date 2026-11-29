@@ -156,7 +156,14 @@ class AuditLogger:
 
         When `since`/`until` are in filters, uses ZREVRANGEBYSCORE for
         efficient time-range queries instead of fetching everything.
+        With ClickHouse as the telemetry store, the same query runs there,
+        off the event loop.
         """
+        if clickhouse_sink.read_enabled():
+            import asyncio
+            from storage import telemetry_queries
+            return await asyncio.to_thread(telemetry_queries.audit, tenant_id, filters, limit, offset,
+                                           _MAX_ENTRIES)
         r = _get_redis()
         if not r:
             return []
@@ -219,6 +226,10 @@ class AuditLogger:
 
     async def get_stats(self, since: Optional[datetime] = None, tenant_id: str | None = None) -> dict:
         """Get aggregated statistics from the audit log."""
+        if clickhouse_sink.read_enabled():
+            import asyncio
+            from storage import telemetry_queries
+            return await asyncio.to_thread(telemetry_queries.audit_stats, tenant_id, since)
         r = _get_redis()
         if not r:
             return {

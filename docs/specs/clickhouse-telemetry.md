@@ -559,6 +559,18 @@ store; PR B (tasks 6 to 9) adds traces, analytics and the portal views on top.
    `SHIELD_TELEMETRY_BACKEND`; Redis telemetry writes skipped in `clickhouse` mode.
 4. Readers: `storage/telemetry_queries.py`; Telemetry tab, decisions, audit,
    stats, dashboard, board report; `to_thread`; 400/503.
+   *Status (task 4 commit):* done at the storage layer, so every caller of
+   `query_decisions`, `AuditLogger.query`, `AuditLogger.get_stats` and
+   `get_blocked_dashboard` reads ClickHouse: decisions, audit, stats,
+   dashboard, board report, evidence pack. Errors map to 503/400 through
+   `register_error_handlers` on both apps. **Still open, route-level:**
+   (a) the Telemetry tab (`api/routes_tenant_self.py` `get_my_telemetry`)
+   still applies its status, tool, source, team and text filters in Python
+   to the rows the audit query returns, so its own filters are not yet SQL;
+   (b) `api/routes_decisions.py` calls the synchronous `query_decisions`
+   from an async route, so a slow ClickHouse can hold that worker's event
+   loop for up to `SHIELD_CLICKHOUSE_QUERY_TIMEOUT_S`. Both need edits in
+   those route files.
 5. Visibility and operator path: heartbeat, status endpoint, operator guide,
    compose file, Kustomize component with spool PVC.
 
