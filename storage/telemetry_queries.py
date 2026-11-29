@@ -94,12 +94,12 @@ def decisions(tenant_id, *, action=None, guardrail=None, agent_key=None, tool_na
             where.append(f"ts {op} {{{key}:DateTime64(3)}}")
             params[key] = t
     params.update(limit=limit, offset=offset)
-    sql = ("SELECT toString(ts) AS ts, tenant_id, action, guardrail, agent_id, tool_name, user_role, "
+    sql = ("SELECT toString(ts) AS ts_text, tenant_id, action, guardrail, agent_id, tool_name, user_role, "
            "session_id, reason, source_ip, metadata FROM decisions WHERE " + " AND ".join(where) +
            " ORDER BY ts DESC LIMIT {limit:UInt32} OFFSET {offset:UInt32}")
     out = []
     for r in clickhouse_sink.query(sql, params, tenant_id=tenant_id):
-        out.append({"timestamp": _iso(r["ts"], tz=True), "tenant_id": r["tenant_id"],
+        out.append({"timestamp": _iso(r["ts_text"], tz=True), "tenant_id": r["tenant_id"],
                     "action": r["action"], "guardrail": r["guardrail"], "agent_key": r["agent_id"],
                     "tool_name": r["tool_name"] or None, "user_role": r["user_role"] or None,
                     "session_id": r["session_id"] or None, "reason": r["reason"],
@@ -109,13 +109,13 @@ def decisions(tenant_id, *, action=None, guardrail=None, agent_key=None, tool_na
 
 # ------------------------------------------------------------------ request audit
 
-_AUDIT_COLS = ("SELECT toString(ts) AS ts, toUnixTimestamp64Milli(ts) AS ts_ms, agent_id, endpoint, "
+_AUDIT_COLS = ("SELECT toString(ts) AS ts_text, toUnixTimestamp64Milli(ts) AS ts_ms, agent_id, endpoint, "
                "input_text, action_taken, guardrails_triggered, latency_ms, metadata "
                "FROM request_audit WHERE ")
 
 
 def _audit_record(r: dict) -> dict:
-    return {"timestamp": _iso(r["ts"], tz=False), "ts": int(r["ts_ms"]) / 1000.0,
+    return {"timestamp": _iso(r["ts_text"], tz=False), "ts": int(r["ts_ms"]) / 1000.0,
             "agent_key": r["agent_id"], "endpoint": r["endpoint"], "input_text": r["input_text"],
             "action_taken": r["action_taken"], "guardrails_triggered": list(r["guardrails_triggered"]),
             "latency_ms": float(r["latency_ms"]), "metadata": _meta(r["metadata"])}
@@ -208,12 +208,12 @@ def dashboard_items(tenant_id, days: int) -> tuple[list[tuple[dict, int]], list[
                        "metadata": {"device_id": g["device"], "destination": g["destination"]}},
                       int(g["n"])))
     recent = clickhouse_sink.query(
-        "SELECT toString(ts) AS ts, toUnixTimestamp64Milli(ts) AS ts_ms, agent_id, "
+        "SELECT toString(ts) AS ts_text, toUnixTimestamp64Milli(ts) AS ts_ms, agent_id, "
         "if(device_id != '', device_id, JSONExtractString(metadata, 'device_id')) AS device, "
         "JSONExtractString(metadata, 'destination') AS destination, guardrails_triggered, input_text "
         f"FROM request_audit WHERE {w} AND action_taken = 'block' ORDER BY ts DESC LIMIT 10",
         params, tenant_id=tenant_id)
-    blocks = [{"ts": int(r["ts_ms"]) / 1000.0, "timestamp": _iso(r["ts"], tz=False),
+    blocks = [{"ts": int(r["ts_ms"]) / 1000.0, "timestamp": _iso(r["ts_text"], tz=False),
                "agent_key": r["agent_id"] or "(unknown)", "device_id": r["device"] or "(unknown)",
                "destination": r["destination"], "guardrails": [str(t) for t in r["guardrails_triggered"]],
                "message": str(r["input_text"] or "")[:120]} for r in recent]

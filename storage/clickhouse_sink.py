@@ -808,11 +808,21 @@ def _select(sql: str, qp: dict, timeout_s: Optional[float]) -> list[dict]:
             r = c.post(f"{cfg.url}/", params=qp, content=sql.encode())
     except httpx.HTTPError as e:
         raise TelemetryStoreUnavailable(type(e).__name__) from None
-    if r.status_code in (401, 403, 516) or r.status_code >= 500:
+    if r.status_code in (401, 403, 516):
         raise TelemetryStoreUnavailable(f"HTTP {r.status_code}")
+    if r.status_code >= 500:
+        raise TelemetryStoreUnavailable(f"HTTP {r.status_code}: {_ch_error(r.text)}")
     if r.status_code >= 300:
-        raise RuntimeError(f"ClickHouse rejected the query: HTTP {r.status_code}")
+        raise RuntimeError(f"ClickHouse rejected the query: HTTP {r.status_code}: {_ch_error(r.text)}")
     return [json.loads(line) for line in r.text.splitlines() if line.strip()]
+
+
+def _ch_error(text: str) -> str:
+    """ClickHouse's own error line ("Code: 47. DB::Exception: ..."), short and
+    single-line, so an operator sees why a query failed. Never contains secrets:
+    credentials travel in headers, not in the query text ClickHouse echoes."""
+    line = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
+    return line[:240]
 
 
 def reset_for_tests(transport: Optional[httpx.BaseTransport] = None) -> None:

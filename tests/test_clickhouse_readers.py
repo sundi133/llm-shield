@@ -53,7 +53,7 @@ def ch(monkeypatch, tmp_path):
 
 
 def _decision_row(**kw):
-    r = {"ts": "2026-09-01 08:00:00.250", "tenant_id": "t1", "action": "block",
+    r = {"ts_text": "2026-09-01 08:00:00.250", "tenant_id": "t1", "action": "block",
          "guardrail": "pii_detection", "agent_id": "claude-code", "tool_name": "Bash",
          "user_role": "dev", "session_id": "s1", "reason": "card", "source_ip": "10.0.0.1",
          "metadata": json.dumps({"path": "x"})}
@@ -125,7 +125,7 @@ def test_store_down_raises_unavailable(ch):
 # ------------------------------------------------------------------ request audit
 
 def _audit_row(**kw):
-    r = {"ts": "2026-11-29 10:00:00.500", "ts_ms": "1764410400500", "agent_id": "a1",
+    r = {"ts_text": "2026-11-29 10:00:00.500", "ts_ms": "1764410400500", "agent_id": "a1",
          "endpoint": "/guardrails/input", "input_text": "", "action_taken": "block",
          "guardrails_triggered": ["pii_detection"], "latency_ms": 12.5,
          "metadata": json.dumps({"tenant_id": "t1", "kind": "agent_chat_telemetry"})}
@@ -209,7 +209,7 @@ def test_dashboard_counts_the_whole_window_from_groups(ch, monkeypatch):
             {"action_taken": "warn", "guardrails_triggered": ["toxicity"], "agent_id": "a2",
              "device": "", "destination": "", "n": "5"}]),
         ("ORDER BY ts DESC LIMIT 10", [
-            {"ts": "2026-11-29 10:00:00.000", "ts_ms": "1764410400000", "agent_id": "a1",
+            {"ts_text": "2026-11-29 10:00:00.000", "ts_ms": "1764410400000", "agent_id": "a1",
              "device": "mac-1", "destination": "claude.ai", "guardrails_triggered": ["pii_detection"],
              "input_text": ""}]),
     ]
