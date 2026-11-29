@@ -377,8 +377,12 @@ async def ingest(tenant_id: str, events: list[dict], *, source_ip: str = "",
         except Exception:
             pass
         if ch_on:   # optional ClickHouse telemetry; built on the sink's writer thread
+            snap = dict(ev, detail=dict(ev["detail"]))
             clickhouse_sink.enqueue("runtime_events", functools.partial(
-                telemetry_rows.runtime_event_row, tenant_id, dict(ev, detail=dict(ev["detail"]))))
+                telemetry_rows.runtime_event_row, tenant_id, snap))
+            if snap["detail"].get("hook"):    # a coding-agent hook check: one span in its session trace
+                clickhouse_sink.enqueue("spans", functools.partial(
+                    telemetry_rows.hook_span_row, tenant_id, snap))
         text = summary(ev)
         action = _audit_action(ev)
         meta = {"path": "runtime_event", "source": ev["source"], "kind": ev["kind"],

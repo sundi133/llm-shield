@@ -367,6 +367,7 @@ async def enforce_tool_call(
           reason: str,           # first blocking message, for the MCP error
         }
     """
+    _span_t0, _span_wall = time.monotonic(), time.time()
     arguments = arguments or {}
     risk = score_tool(tool_name, arguments=arguments)["risk"]
     # The gateway does not thread tenant_config, so without this the tenant's
@@ -562,6 +563,21 @@ async def enforce_tool_call(
                 "connector_version": connector_version or "",
             },
         )
+    except Exception:
+        pass
+    try:
+        # Optional ClickHouse trace store: one span per tools/call decision
+        # (docs/specs/clickhouse-telemetry.md task 6). One put_nowait.
+        from storage import clickhouse_sink
+        if clickhouse_sink.write_enabled():
+            import functools
+            from storage import telemetry_context, telemetry_rows
+            clickhouse_sink.enqueue("spans", functools.partial(
+                telemetry_rows.mcp_span_row, tenant_id=tenant_id or "", agent_key=agent_key or "",
+                session_id=session_id or "", tool_name=tool_name,
+                action=str(decision.get("action", action)), arg_hash=_arg_hash, started=_span_wall,
+                duration_ms=(time.monotonic() - _span_t0) * 1000, policy_version=_policy_version,
+                ctx=telemetry_context.current()))
     except Exception:
         pass
 

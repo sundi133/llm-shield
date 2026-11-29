@@ -185,6 +185,7 @@ COPY api/routes_vault.py api/
 COPY api/routes_evidence.py api/
 COPY api/routes_board_report.py api/
 COPY api/routes_shadow_report.py api/
+COPY api/routes_telemetry_analytics.py api/
 COPY api/routes_aibom.py api/
 COPY api/routes_mcp_admin.py api/
 COPY api/routes_tool.py api/
@@ -236,6 +237,7 @@ COPY storage/clickhouse_sink.py storage/
 COPY storage/telemetry_context.py storage/
 COPY storage/telemetry_rows.py storage/
 COPY storage/telemetry_queries.py storage/
+COPY storage/telemetry_analytics.py storage/
 COPY storage/tool_killswitch.py storage/
 COPY storage/webhook_store.py storage/
 COPY storage/revocation.py storage/

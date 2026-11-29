@@ -251,6 +251,14 @@ Where spans come from (all existing code paths; each gains one `enqueue`):
 In ClickHouse mode, `emit_span` writes to ClickHouse whether or not an OTLP
 endpoint is set; OTLP export keeps working as today when it is set.
 
+*Built (task 6):* the tool-run span is not written. Each hook check span keeps
+its `tool_use_id` in `attributes`, and the trace detail endpoint (task 7) pairs
+PreToolUse with PostToolUse when the trace is read, so the write path keeps no
+state between two hook calls. A PreToolUse span's `input_hash` is a hash of the
+tool and its command, path or URL (never the text), which is what
+`repeat_calls` counts. The LLM gateway row's `cost_usd` is the value
+`core/llm_gateway/usage.py` just added to `gw_spend`.
+
 #### `shield.llm_usage`: envelope + call fields
 
 One row per LLM gateway call: `route, target, model, input_tokens,
@@ -364,7 +372,7 @@ belongs to another tenant (indistinguishable from not found).
 - `metric`: `requests | blocks | block_rate | latency_p50 | latency_p95 | input_tokens | output_tokens | cost_usd | repeat_calls`
 - `interval`: `hour | day` (hour limited to windows of 14 days or less)
 - `group_by`: `agent | guardrail | tool | model | team | source` or omitted
-- Top 10 groups returned, the rest folded into `other`.
+- Top 7 groups returned, the rest folded into `other` (for counts and costs), so a chart never needs more than the palette's 8 colors.
 
 ```json
 {"metric": "cost_usd", "interval": "day", "group_by": "agent",
@@ -583,6 +591,18 @@ store; PR B (tasks 6 to 9) adds traces, analytics and the portal views on top.
    (`api/routes_telemetry_analytics.py`, admin plane).
 8. Portal: Traces waterfall and Analytics charts in `static/tenant.html`, hidden without ClickHouse.
 9. Live integration test with one recorded run, browser check.
+   *Recorded run (2026-11-29):* `tests/integration/test_clickhouse_live.py`
+   against `clickhouse/clickhouse-server:24.8` from
+   `docker-compose.clickhouse.yml`: 4 passed (every writer and reader, trace
+   with a paired tool run, cost by model equal to `gw_spend`, every analytics
+   metric's SQL, dedup by token, outage spooled then replayed with no loss,
+   heartbeat visible to the status query). The run found two bugs the fake
+   server could not: `toString(ts) AS ts` and the trace summary's aggregate
+   aliases reused column names, which ClickHouse resolves to the alias (in
+   WHERE and other expressions). Fixed by never aliasing to a column name.
+   CI now runs this file against a ClickHouse service (`clickhouse (live)`
+   job). Not done: a browser check of the portal views (the session's network
+   policy blocked opening the local preview).
 
 ## 10. Decisions needed before implementation
 

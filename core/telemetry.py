@@ -129,7 +129,11 @@ def emit_span(*, run_id: str, name: str, start_ns: int, end_ns: int,
     synthetic run-root, so a backend renders the run as a tree. If the caller
     propagates a W3C `traceparent`, that context is honored for real nesting.
     """
-    if not run_id or not span_tracing_enabled():
+    if not run_id:
+        return
+    to_otlp = span_tracing_enabled()
+    to_clickhouse = _clickhouse_spans()
+    if not (to_otlp or to_clickhouse):
         return
     trace_id = _trace_id_from_run(run_id)
     parent_span_id = _root_span_id(run_id)
@@ -137,7 +141,7 @@ def emit_span(*, run_id: str, name: str, start_ns: int, end_ns: int,
         parsed = parse_traceparent(traceparent)
         if parsed:
             trace_id, parent_span_id = parsed
-    record_event({
+    span = {
         "type": "span",
         "trace.id": trace_id,
         "span.id": span_id or _uuid.uuid4().hex[:16],
@@ -149,7 +153,24 @@ def emit_span(*, run_id: str, name: str, start_ns: int, end_ns: int,
         "end_unix_nano": end_ns,
         "status": status,
         "attributes": attributes or {},
-    })
+    }
+    if to_otlp:
+        record_event(span)
+    if to_clickhouse:
+        # Optional ClickHouse trace store (docs/specs/clickhouse-telemetry.md):
+        # one put_nowait; the row is built on the sink's writer thread.
+        import functools
+        from storage import clickhouse_sink, telemetry_context, telemetry_rows
+        clickhouse_sink.enqueue("spans", functools.partial(
+            telemetry_rows.request_span_row, dict(span), telemetry_context.current()))
+
+
+def _clickhouse_spans() -> bool:
+    try:
+        from storage import clickhouse_sink
+        return clickhouse_sink.write_enabled()
+    except Exception:
+        return False
 
 
 # ---------------------------------------------------------------------------

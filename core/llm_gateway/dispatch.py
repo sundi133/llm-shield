@@ -192,9 +192,37 @@ def _record(tenant_id: str, plan: Plan, attempts: list, final: Optional[str] = N
     if not attempts:
         return 0.0
     targets = {t["id"]: t for t in plan.targets}
-    return round(gw_usage.record(tenant_id, plan.route["name"], attempts, targets, final=final,
-                                 usage=usage if isinstance(usage, dict) and usage else None,
-                                 estimate=estimate), 6)
+    usage = usage if isinstance(usage, dict) and usage else None
+    cost = round(gw_usage.record(tenant_id, plan.route["name"], attempts, targets, final=final,
+                                 usage=usage, estimate=estimate), 6)
+    _clickhouse_usage(tenant_id, plan.route["name"], attempts, targets, final, usage, estimate, cost)
+    return cost
+
+
+def _clickhouse_usage(tenant_id, route, attempts, targets, final, usage, estimate, cost) -> None:
+    """Optional ClickHouse store: one llm_usage row and one span per routed call
+    (docs/specs/clickhouse-telemetry.md task 6), with the cost gw_spend just got.
+    Budgets keep reading the Redis counters; this is the per-call detail."""
+    try:
+        from storage import clickhouse_sink
+        if not clickhouse_sink.write_enabled():
+            return
+        from storage import telemetry_context, telemetry_rows
+        pt = ct = 0
+        if final:
+            pt = int((usage or {}).get("prompt_tokens") or 0)
+            ct = int((usage or {}).get("completion_tokens") or 0)
+            if not usage and estimate:
+                pt, ct = int(estimate[0]), int(estimate[1])
+        started = time.time() - sum(float(a.get("ms") or 0) for a in attempts) / 1000.0
+        usage_row, span_row = telemetry_rows.llm_rows(
+            tenant_id=tenant_id, route=route, attempts=[dict(a) for a in attempts], targets=targets,
+            final=final, input_tokens=pt, output_tokens=ct, cost=cost, started=started,
+            ctx=telemetry_context.current())
+        clickhouse_sink.enqueue("llm_usage", usage_row)
+        clickhouse_sink.enqueue("spans", span_row)
+    except Exception:
+        pass
 
 
 async def _attempt(tenant_id: str, target: dict, body: dict, messages: list, request_headers,
