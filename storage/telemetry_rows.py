@@ -282,3 +282,135 @@ def runtime_event_row(tenant_id: str, ev: dict) -> dict:
         "enforcement_status": "monitor" if monitor else "enforced",
         "fleet": _first(detail.get("fleet")), "detail": detail,
     }
+
+
+# ------------------------------------------------------------------ spans (task 6)
+
+def session_root_span_id(trace_id: str) -> str:
+    """Parent of every hook span of one session trace."""
+    return hashlib.sha256(("root:" + trace_id).encode()).hexdigest()[:16] if trace_id else ""
+
+
+def request_span_row(span: dict, ctx: Optional[dict] = None) -> dict:
+    """shield.spans row from core/telemetry.py emit_span's event (one per guarded
+    HTTP request). Same trace and span ids that OTLP export uses."""
+    ctx = ctx or {}
+    attrs = _d(span.get("attributes"))
+    start, end = int(span.get("start_unix_nano") or 0), int(span.get("end_unix_nano") or 0)
+    env = _envelope_from_ctx(ctx)
+    return {
+        "event_type": "trace.span", "ts": start / 1e9 if start else None,
+        "source": _first(ctx.get("source")) or "guardrail_api",
+        "tenant_id": _first(attrs.get("tenant.id")), "environment": env["environment"],
+        "agent_id": _first(attrs.get("agent.key")), "agent_instance_id": env["agent_instance_id"],
+        "session_id": _first(attrs.get("session.id")),
+        "trace_id": _first(span.get("trace.id")), "span_id": _first(span.get("span.id")),
+        "parent_span_id": _first(span.get("parent.span.id")), "run_id": _first(span.get("run.id")),
+        "user_id": env["user_id"], "device_id": env["device_id"],
+        "name": _first(span.get("name")), "kind": _first(span.get("kind")) or "SERVER",
+        "duration_ms": max(0.0, (end - start) / 1e6) if start and end else 0.0,
+        "status": _first(span.get("status")) or "OK", "attributes": attrs,
+    }
+
+
+_HOOK_NAMES = {"UserPromptSubmit": "prompt check", "PreToolUse": "tool call check",
+               "PostToolUse": "tool result check"}
+
+
+def hook_span_row(tenant_id: str, ev: dict) -> Optional[dict]:
+    """shield.spans row for one coding-agent hook check (prompt, tool call, tool
+    result), in the session's trace. None for a runtime event that is not a hook.
+    The tool's own run time (PreToolUse to PostToolUse with the same tool_use_id)
+    is computed when the trace is read, so the write path keeps no state."""
+    detail = _d(ev.get("detail"))
+    hook = _first(detail.get("hook"))
+    if hook not in _HOOK_NAMES:
+        return None
+    session_id = _first(ev.get("session_id"))
+    trace_id = session_trace_id(tenant_id or "", session_id)
+    tool = _first(detail.get("tool"))
+    target = _first(detail.get("command"), detail.get("path"), detail.get("url"))
+    input_hash = _first(detail.get("prompt_sha256"))
+    if not input_hash and hook == "PreToolUse" and (tool or target):
+        input_hash = hashlib.sha256(f"{tool}\x00{target}".encode()).hexdigest()[:32]
+    verdict = _first(detail.get("verdict"))
+    if not verdict:
+        verdict = {"deny": "block", "audit": "warn", "allow": "allow"}.get(_first(ev.get("decision")), "")
+    if detail.get("monitor") is True and verdict not in ("", "allow"):
+        verdict = "monitor"
+    ms = detail.get("tool_policy_ms", detail.get("prompt_check_ms"))
+    span_seed = f"{trace_id}\x00{hook}\x00{_first(detail.get('tool_use_id'))}\x00{ev.get('at')}"
+    return {
+        "event_type": f"hook.{hook}", "ts": ev.get("at"), "source": "coding_agent_hook",
+        "tenant_id": tenant_id or "", "team": _first(detail.get("team")),
+        "agent_id": _first(ev.get("agent_id")), "agent_instance_id": _first(ev.get("agent_instance_id")),
+        "session_id": session_id, "trace_id": trace_id,
+        "span_id": hashlib.sha256(span_seed.encode()).hexdigest()[:16],
+        "parent_span_id": session_root_span_id(trace_id),
+        "user_id": _first(detail.get("user")), "device_id": _first(detail.get("device_id")),
+        "name": f"{_HOOK_NAMES[hook]}: {tool}" if tool else _HOOK_NAMES[hook],
+        "kind": "hook", "duration_ms": float(ms) if isinstance(ms, (int, float)) and not isinstance(ms, bool) else 0.0,
+        "status": "OK", "verdict": verdict, "tool_name": tool, "input_hash": input_hash,
+        "attributes": {"hook": hook, "tool_use_id": _first(detail.get("tool_use_id")),
+                       "decision": _first(ev.get("decision"))},
+    }
+
+
+def mcp_span_row(*, tenant_id: str, agent_key: str, session_id: str, tool_name: str,
+                 action: str, arg_hash: str, started: float, duration_ms: float,
+                 policy_version: int, ctx: Optional[dict] = None) -> dict:
+    """shield.spans row for one MCP tools/call decision (core/mcp/enforcement.py)."""
+    ctx = ctx or {}
+    tr = _trace(ctx)
+    env = _envelope_from_ctx(ctx)
+    decision = _DECISION.get((action or "").lower(), "")
+    return {
+        "event_type": "mcp.tool_call", "ts": started, "source": "mcp_gateway",
+        "tenant_id": tenant_id or "", "environment": env["environment"], "agent_id": agent_key or "",
+        "agent_instance_id": env["agent_instance_id"], "session_id": session_id or "",
+        "trace_id": tr["trace_id"],
+        "span_id": hashlib.sha256(f"mcp\x00{tr['span_id']}\x00{tool_name}\x00{started}".encode()).hexdigest()[:16],
+        "parent_span_id": tr["span_id"] or tr["parent_span_id"], "run_id": tr["_run_id"],
+        "user_id": env["user_id"], "device_id": env["device_id"],
+        "name": f"tools/call: {tool_name}", "kind": "mcp", "duration_ms": max(0.0, float(duration_ms)),
+        "status": "OK", "verdict": {"deny": "block"}.get(decision, decision),
+        "tool_name": tool_name or "", "input_hash": (arg_hash or "")[:32],
+        "attributes": {"policy_version": int(policy_version or 0), "action": action or ""},
+    }
+
+
+def llm_rows(*, tenant_id: str, route: str, attempts: list, targets: dict, final: Optional[str],
+             input_tokens: int, output_tokens: int, cost: float, started: float,
+             ctx: Optional[dict] = None) -> tuple[dict, dict]:
+    """(shield.llm_usage row, shield.spans row) for one routed LLM gateway call.
+    `cost` is the value core/llm_gateway/usage.py already computed and added to
+    gw_spend, so the two can never disagree."""
+    ctx = ctx or {}
+    tr = _trace(ctx)
+    env = _envelope_from_ctx(ctx)
+    attempts = [a for a in attempts if isinstance(a, dict)]
+    latency = float(sum(float(a.get("ms") or 0) for a in attempts))
+    target = final or (attempts[-1]["target"] if attempts else "")
+    model = _first(_d(targets.get(target)).get("model"))
+    status = "ok" if final else ("rejected" if attempts and attempts[-1].get("outcome") == "4xx" else "error")
+    common = {
+        "ts": started, "source": "llm_gateway", "tenant_id": tenant_id or "",
+        "team": _first(ctx.get("team")), "environment": env["environment"],
+        "agent_id": _first(ctx.get("agent_id")), "agent_instance_id": env["agent_instance_id"],
+        "session_id": _first(ctx.get("session_id")), "trace_id": tr["trace_id"],
+        "user_id": env["user_id"], "device_id": env["device_id"],
+        "input_tokens": int(input_tokens or 0), "output_tokens": int(output_tokens or 0),
+        "cost_usd": float(cost or 0.0),
+    }
+    usage = {**common, "event_type": "llm.call", "span_id": tr["span_id"],
+             "parent_span_id": tr["parent_span_id"], "route": route or "", "target": target,
+             "model": model, "latency_ms": latency, "status": status, "attempts": len(attempts)}
+    span = {**common, "event_type": "trace.span",
+            "span_id": hashlib.sha256(f"llm\x00{tr['span_id']}\x00{route}\x00{started}".encode()).hexdigest()[:16],
+            "parent_span_id": tr["span_id"] or tr["parent_span_id"], "run_id": tr["_run_id"],
+            "name": f"llm: {model or target}", "kind": "llm", "duration_ms": latency,
+            "status": "OK" if final else "ERROR", "verdict": "",
+            "attributes": {"route": route or "", "target": target, "model": model,
+                           "attempts": [{"target": a.get("target"), "outcome": a.get("outcome"),
+                                         "ms": a.get("ms")} for a in attempts][:10]}}
+    return usage, span

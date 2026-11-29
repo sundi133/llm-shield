@@ -55,6 +55,14 @@ def reset(token: Token) -> None:
         pass
 
 
+def annotate(**fields: Any) -> None:
+    """Add request facts learned after bind (agent, session from the body) to
+    the bound context, before the route runs. No-op outside a bound request."""
+    ctx = _ctx.get()
+    if ctx is not _EMPTY:
+        ctx.update({k: clean(v) for k, v in fields.items() if isinstance(v, str) and v})
+
+
 def current() -> dict:
     """The bound context (do not mutate). Empty outside a bound request."""
     return _ctx.get()
