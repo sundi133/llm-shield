@@ -123,6 +123,42 @@ jobs:
           SHIELD_TEST_REDIS_URL: redis://localhost:6379/15
         run: python -m pytest tests/test_redis_client_compat.py -q -rs
 
+  clickhouse-live:
+    # The ClickHouse telemetry store (docs/specs/clickhouse-telemetry.md) is unit
+    # tested against a fake HTTP server, which cannot catch SQL a real server
+    # rejects (the first live run found two such bugs). Run the writers and
+    # readers against a real ClickHouse (tests/integration/test_clickhouse_live.py).
+    name: clickhouse (live)
+    runs-on: ubuntu-latest
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:24.8
+        ports: ["8123:8123"]
+        env:
+          CLICKHOUSE_USER: shield
+          CLICKHOUSE_PASSWORD: ci-only-password
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        options: >-
+          --health-cmd "wget -qO- http://127.0.0.1:8123/ping" --health-interval 3s
+          --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-test.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-test.txt
+      - name: Run the live ClickHouse tests
+        env:
+          SHIELD_CLICKHOUSE_TEST_URL: http://localhost:8123
+          SHIELD_CLICKHOUSE_TEST_USER: shield
+          SHIELD_CLICKHOUSE_TEST_PASSWORD: ci-only-password
+        run: python -m pytest tests/integration/test_clickhouse_live.py -v -rs
+
   openshift-manifests:
     # The openshift/ Kustomize tree customers install with `oc apply -k`
     # (docs/specs/onprem-release-bundle.md). Build every overlay with the
