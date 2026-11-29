@@ -2911,6 +2911,14 @@
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3v18h18"/><path stroke-linecap="round" stroke-linejoin="round" d="M7 14l3-3 3 2 4-5"/></svg>
         Telemetry
       </div>
+      <div class="nav-item hidden" data-tab="traces" id="nav-traces">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h10M7 12h10M10 18h10"/></svg>
+        Traces
+      </div>
+      <div class="nav-item hidden" data-tab="analytics" id="nav-analytics">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3v18h18"/><path stroke-linecap="round" stroke-linejoin="round" d="M7 15l4-4 3 3 5-6"/></svg>
+        Analytics
+      </div>
       <div class="nav-item" data-tab="guardrail-metrics">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
         Guardrail Metrics
@@ -6034,6 +6042,128 @@ if __name__ == "__main__":
       </div>
     </div>
 
+    <!-- ── Traces (ClickHouse only; docs/specs/clickhouse-telemetry.md task 8) ── -->
+    <div id="tab-traces" class="tab-pane hidden">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Traces</div>
+          <div class="page-desc">Every step an agent took, in order: prompt and tool checks, tool runs, MCP and model calls, and what Shield decided. Prompts and commands are never shown.</div>
+        </div>
+        <div style="display:flex;gap:0.5rem;">
+          <button class="small" onclick="trLoad()">Refresh</button>
+        </div>
+      </div>
+      <div class="card" style="margin-bottom:1rem;">
+        <div class="telemetry-filter-grid">
+          <div class="field" style="margin-bottom:0;">
+            <label for="tr-agent">Agent</label>
+            <input id="tr-agent" type="text" placeholder="e.g. claude-code">
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="tr-source">Source</label>
+            <select id="tr-source">
+              <option value="">All</option>
+              <option value="coding_agent_hook">Coding agents (hooks)</option>
+              <option value="mcp_gateway">MCP gateway</option>
+              <option value="llm_gateway">LLM gateway</option>
+              <option value="guardrail_api">Guardrail API</option>
+              <option value="chat_proxy">Chat proxy</option>
+            </select>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="tr-verdict">Contains</label>
+            <select id="tr-verdict">
+              <option value="">Any step</option>
+              <option value="block">A blocked step</option>
+              <option value="redact">A redacted step</option>
+              <option value="monitor">A would-block step (monitor)</option>
+            </select>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="tr-since">Since</label>
+            <select id="tr-since">
+              <option value="1">Last 24 hours</option>
+              <option value="7" selected>Last 7 days</option>
+              <option value="30">Last 30 days</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="card" style="margin-bottom:1rem;">
+        <div id="tr-list"><div class="muted">Loading…</div></div>
+        <div id="tr-pager" style="display:flex;gap:0.5rem;justify-content:flex-end;margin-top:0.75rem;"></div>
+      </div>
+      <div class="card hidden" id="tr-detail-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
+          <div style="font-weight:600;" id="tr-detail-title">Trace</div>
+          <button class="small" onclick="document.getElementById('tr-detail-card').classList.add('hidden')">Close</button>
+        </div>
+        <div id="tr-detail"></div>
+      </div>
+    </div>
+
+    <!-- ── Analytics (ClickHouse only) ── -->
+    <div id="tab-analytics" class="tab-pane hidden">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Analytics</div>
+          <div class="page-desc">Requests, blocks, latency, tokens and cost over time, by agent, team, guardrail, tool or model.</div>
+        </div>
+        <div style="display:flex;gap:0.5rem;">
+          <button class="small" onclick="anLoad()">Refresh</button>
+        </div>
+      </div>
+      <div class="card" style="margin-bottom:1rem;">
+        <div class="telemetry-filter-grid">
+          <div class="field" style="margin-bottom:0;">
+            <label for="an-metric">Metric</label>
+            <select id="an-metric">
+              <option value="requests">Requests</option>
+              <option value="blocks">Blocks (enforced)</option>
+              <option value="would_block">Would have blocked (monitor)</option>
+              <option value="block_rate">Block rate</option>
+              <option value="latency_p50">Latency p50 (ms)</option>
+              <option value="latency_p95">Latency p95 (ms)</option>
+              <option value="cost_usd">LLM cost (USD)</option>
+              <option value="input_tokens">Input tokens</option>
+              <option value="output_tokens">Output tokens</option>
+              <option value="repeat_calls">Repeated tool calls</option>
+            </select>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="an-group">Group by</label>
+            <select id="an-group">
+              <option value="">Nothing</option>
+              <option value="agent">Agent</option>
+              <option value="team">Team</option>
+              <option value="source">Source</option>
+              <option value="guardrail">Guardrail</option>
+              <option value="tool">Tool</option>
+              <option value="model">Model</option>
+            </select>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="an-range">Range</label>
+            <select id="an-range">
+              <option value="hour:2">Last 48 hours, by hour</option>
+              <option value="day:7">Last 7 days, by day</option>
+              <option value="day:30" selected>Last 30 days, by day</option>
+              <option value="day:90">Last 90 days, by day</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="card" style="margin-bottom:1rem;">
+        <div id="an-title" style="font-weight:600;margin-bottom:0.5rem;"></div>
+        <div id="an-chart" style="position:relative;"></div>
+        <div id="an-legend" style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:0.5rem;font-size:12px;color:var(--text-dim);"></div>
+      </div>
+      <div class="card">
+        <div style="font-weight:600;margin-bottom:0.5rem;">Data</div>
+        <div id="an-table" style="overflow-x:auto;"></div>
+      </div>
+    </div>
+
     <!-- ── Guardrail Metrics ────────────────────── -->
     <div id="tab-guardrail-metrics" class="tab-pane hidden">
       <div class="page-header">
@@ -7901,6 +8031,7 @@ function showApp() {
   renderOverview();
   loadUsage();
   loadPolicies();
+  chLoadCapabilities();
   firstRun();
 
   // Initialize Votal AI platform features
@@ -18438,6 +18569,8 @@ document.addEventListener('click', (e) => {
     if (tab === 'usage') loadUsage();
     if (tab === 'activity') loadActivity();
     if (tab === 'telemetry') loadTelemetry(true);
+    if (tab === 'traces') trLoad();
+    if (tab === 'analytics') anLoad();
     if (tab === 'policies') loadPolicies();
     if (tab === 'apis') { renderAllApiTabs(); loadApiKeys(); }
     if (tab === 'playground') initPlayground();
@@ -22719,6 +22852,201 @@ async function exDecide(id, approve) {
     if (/already/i.test(e.message || '')) setTimeout(exList, 1500);
   }
 }
+
+// ── Traces and Analytics (ClickHouse only) ──────────────────────────────
+// docs/specs/clickhouse-telemetry.md task 8. Both views stay hidden unless the
+// tenant's Shield has ClickHouse configured (GET /v1/tenant/me/telemetry/capabilities).
+const CH_VERDICT = {   // status colors, always shown with a text label too
+  block: ['#d03b3b', 'Blocked'], redact: ['#ec835a', 'Redacted'], monitor: ['#fab219', 'Would block'],
+  warn: ['#fab219', 'Warned'], allow: ['#2a78d6', 'Allowed'], '': ['#2a78d6', ''],
+};
+const CH_KIND_COLOR = { tool_run: '#b8bcc6', llm: '#6250d6', mcp: '#1baf7a' };
+let TR_OFFSET = 0;
+
+async function chLoadCapabilities() {
+  let caps = null;
+  try { caps = await apiCall('/v1/tenant/me/telemetry/capabilities'); } catch (e) { caps = null; }
+  document.getElementById('nav-traces').classList.toggle('hidden', !(caps && caps.traces));
+  document.getElementById('nav-analytics').classList.toggle('hidden', !(caps && caps.analytics));
+}
+
+function chSince(days) {
+  return new Date(Date.now() - Number(days) * 86400000).toISOString();
+}
+
+function chMs(ms) {
+  ms = Number(ms) || 0;
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)} s`;
+  return `${Math.floor(ms / 60000)} m ${Math.round((ms % 60000) / 1000)} s`;
+}
+
+async function trLoad(offset = 0) {
+  TR_OFFSET = offset;
+  const list = document.getElementById('tr-list');
+  const q = new URLSearchParams({ limit: '50', offset: String(offset),
+    since: chSince(document.getElementById('tr-since').value) });
+  for (const [id, key] of [['tr-agent', 'agent_key'], ['tr-source', 'source'], ['tr-verdict', 'verdict']]) {
+    const v = document.getElementById(id).value.trim();
+    if (v) q.set(key, v);
+  }
+  list.innerHTML = '<div class="muted">Loading…</div>';
+  let data;
+  try { data = await apiCall(`/v1/tenant/me/traces?${q}`); }
+  catch (e) { list.innerHTML = `<div class="muted">Could not load traces: ${psEsc(e.message)}</div>`; return; }
+  if (!data.traces.length) { list.innerHTML = '<div class="muted">No traces in this range.</div>'; }
+  else {
+    list.innerHTML = `<table class="gov-table"><thead><tr><th>Started</th><th>Agent</th><th>Source</th>
+      <th>Duration</th><th>Steps</th><th>Tools</th><th>Blocked</th><th>Repeated calls</th><th>Cost</th></tr></thead><tbody>
+      ${data.traces.map(t => `<tr style="cursor:pointer;" data-trace="${psEsc(t.trace_id)}" onclick="trOpen(this.dataset.trace)">
+        <td>${psEsc(new Date(t.started).toLocaleString())}</td><td>${psEsc(t.agent_key || '(unknown)')}</td>
+        <td>${psEsc(t.source)}</td><td>${chMs(t.duration_ms)}</td><td>${t.spans}</td><td>${t.tools}</td>
+        <td>${t.blocks ? `<span class="badge badge-danger">${t.blocks} blocked</span>` : '0'}</td>
+        <td>${t.repeat_calls ? `<span class="badge badge-warn">${t.repeat_calls} repeated</span>` : '0'}</td>
+        <td>${t.cost_usd ? '$' + t.cost_usd.toFixed(4) : '-'}</td></tr>`).join('')}
+      </tbody></table>`;
+  }
+  const pager = document.getElementById('tr-pager');
+  pager.innerHTML = `<span class="muted" style="font-size:12px;align-self:center;">${data.total} traces</span>`
+    + (offset > 0 ? `<button class="small" onclick="trLoad(${Math.max(0, offset - 50)})">Newer</button>` : '')
+    + (offset + 50 < data.total ? `<button class="small" onclick="trLoad(${offset + 50})">Older</button>` : '');
+}
+
+async function trOpen(traceId) {
+  const card = document.getElementById('tr-detail-card');
+  const box = document.getElementById('tr-detail');
+  card.classList.remove('hidden');
+  box.innerHTML = '<div class="muted">Loading…</div>';
+  let t;
+  try { t = await apiCall(`/v1/tenant/me/traces/${encodeURIComponent(traceId)}`); }
+  catch (e) { box.innerHTML = `<div class="muted">Could not load this trace: ${psEsc(e.message)}</div>`; return; }
+  document.getElementById('tr-detail-title').textContent =
+    `Trace ${traceId.slice(0, 12)}… · ${t.agent_key || 'unknown agent'}${t.session_id ? ' · session ' + t.session_id.slice(0, 12) : ''}`;
+  box.innerHTML = trWaterfall(t);
+  card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function trWaterfall(t) {
+  const spans = t.spans || [];
+  const total = Math.max(1, ...spans.map(s => s.offset_ms + s.duration_ms), ...(t.decisions || []).map(d => d.offset_ms));
+  const rows = spans.map(s => {
+    const [vColor, vLabel] = CH_VERDICT[s.verdict] || CH_VERDICT[''];
+    const color = s.verdict && s.verdict !== 'allow' ? vColor : (CH_KIND_COLOR[s.kind] || vColor);
+    const left = (s.offset_ms / total) * 100;
+    const width = Math.max(0.6, (s.duration_ms / total) * 100);
+    const indent = s.kind === 'tool_run' ? 'padding-left:1rem;' : '';
+    const tip = `${s.name} · starts +${chMs(s.offset_ms)} · ${chMs(s.duration_ms)}${vLabel ? ' · ' + vLabel : ''}`;
+    return `<div style="display:grid;grid-template-columns:minmax(160px,32%) 1fr auto;gap:0.5rem;align-items:center;padding:3px 0;border-bottom:1px solid var(--border);" title="${psEsc(tip)}">
+      <div style="font-size:12px;${indent}white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${psEsc(s.name)}</div>
+      <div style="position:relative;height:14px;"><div style="position:absolute;left:${left}%;width:${width}%;top:2px;height:10px;border-radius:4px;background:${color};"></div></div>
+      <div style="font-size:11px;color:var(--text-dim);min-width:110px;text-align:right;">${chMs(s.duration_ms)}${vLabel && s.verdict !== 'allow' ? ' · ' + psEsc(vLabel) : ''}</div>
+    </div>`;
+  }).join('');
+  const decs = (t.decisions || []).filter(d => d.decision && d.decision !== 'allow');
+  const decTable = decs.length ? `<div style="font-weight:600;margin:1rem 0 0.5rem;">Decisions in this trace</div>
+    <table class="gov-table"><thead><tr><th>At</th><th>Decision</th><th>Policy</th><th>Rule</th><th>Severity</th><th>Reason</th></tr></thead><tbody>
+    ${decs.map(d => `<tr><td>+${chMs(d.offset_ms)}</td>
+      <td><span class="badge ${d.decision === 'deny' ? 'badge-danger' : 'badge-warn'}">${psEsc(d.enforcement_status === 'monitor' ? 'would ' + d.decision : d.decision)}</span></td>
+      <td>${psEsc(d.policy_id)}</td><td>${psEsc(d.rule_id || '-')}</td><td>${psEsc(d.severity || '-')}</td><td>${psEsc(d.reason)}</td></tr>`).join('')}
+    </tbody></table>` : '';
+  const note = t.truncated ? '<div class="muted" style="margin-top:0.5rem;">Showing the first 5,000 steps.</div>' : '';
+  return `<div class="muted" style="font-size:12px;margin-bottom:0.5rem;">${spans.length} steps over ${chMs(total)}. Hover a step for its timing.</div>${rows}${note}${decTable}`;
+}
+
+// Categorical slots in fixed order (validated on the white surface); 'other' is gray.
+const AN_SLOTS = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948'];
+let AN_COLOR = {}, AN_COLOR_GROUP = null, AN_DATA = null;
+
+function anColor(group) {
+  if (group === 'other') return '#868c98';
+  if (!(group in AN_COLOR)) AN_COLOR[group] = AN_SLOTS[Object.keys(AN_COLOR).length % AN_SLOTS.length];
+  return AN_COLOR[group];
+}
+
+function anFmt(metric, v) {
+  if (v == null) return '-';
+  if (metric === 'cost_usd') return '$' + Number(v).toFixed(v < 1 ? 4 : 2);
+  if (metric === 'block_rate') return (Number(v) * 100).toFixed(1) + '%';
+  if (metric.startsWith('latency')) return Math.round(v) + ' ms';
+  return Number(v).toLocaleString();
+}
+
+async function anLoad() {
+  const metric = document.getElementById('an-metric').value;
+  const group = document.getElementById('an-group').value;
+  const [interval, days] = document.getElementById('an-range').value.split(':');
+  if (group !== AN_COLOR_GROUP) { AN_COLOR = {}; AN_COLOR_GROUP = group; }   // color follows the entity
+  const q = new URLSearchParams({ metric, interval, since: chSince(days) });
+  if (group) q.set('group_by', group);
+  const chart = document.getElementById('an-chart');
+  chart.innerHTML = '<div class="muted">Loading…</div>';
+  document.getElementById('an-legend').innerHTML = '';
+  document.getElementById('an-table').innerHTML = '';
+  try { AN_DATA = await apiCall(`/v1/tenant/me/analytics/timeseries?${q}`); }
+  catch (e) { chart.innerHTML = `<div class="muted">${psEsc(e.message)}</div>`; return; }
+  const label = document.getElementById('an-metric').selectedOptions[0].textContent;
+  const gl = group ? ' by ' + document.getElementById('an-group').selectedOptions[0].textContent.toLowerCase() : '';
+  document.getElementById('an-title').textContent = label + gl;
+  anRender();
+}
+
+function anRender() {
+  const d = AN_DATA, chart = document.getElementById('an-chart');
+  const series = (d && d.series) || [];
+  if (!series.length || !series.some(s => s.points.length)) {
+    chart.innerHTML = '<div class="muted">No data in this range.</div>'; return;
+  }
+  const labels = [...new Set(series.flatMap(s => s.points.map(p => p[0])))].sort();
+  const W = Math.max(320, chart.clientWidth || 720), H = 260, L = 56, R = series.length <= 4 && series.length > 1 ? 110 : 16, T = 10, B = 28;
+  const max = Math.max(1e-9, ...series.flatMap(s => s.points.map(p => p[1])));
+  const x = i => L + (labels.length < 2 ? (W - L - R) / 2 : i * (W - L - R) / (labels.length - 1));
+  const y = v => T + (H - T - B) * (1 - v / max);
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => max * f);
+  const grid = ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--border)" stroke-width="1"/>
+    <text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--text-muted)">${psEsc(anFmt(d.metric, v))}</text>`).join('');
+  const step = Math.max(1, Math.ceil(labels.length / 8));
+  const xl = labels.map((b, i) => i % step ? '' : `<text x="${x(i)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--text-muted)">${psEsc(d.interval === 'day' ? b.slice(5) : b.slice(11, 16))}</text>`).join('');
+  const lines = series.map(s => {
+    const idx = Object.fromEntries(s.points.map(p => [p[0], p[1]]));
+    const pts = labels.map((b, i) => b in idx ? `${x(i)},${y(idx[b])}` : null).filter(Boolean);
+    const c = anColor(s.group);
+    const dots = pts.length === 1 ? `<circle cx="${pts[0].split(',')[0]}" cy="${pts[0].split(',')[1]}" r="4" fill="${c}"/>` : '';
+    const last = s.points.length ? s.points[s.points.length - 1] : null;
+    const end = R > 16 && last ? `<text x="${W - R + 6}" y="${y(last[1]) + 4}" font-size="11" fill="var(--text-dim)">${psEsc(s.group || '')}</text>` : '';
+    return `<polyline points="${pts.join(' ')}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/>${dots}${end}`;
+  }).join('');
+  chart.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="${psEsc(document.getElementById('an-title').textContent)}" style="display:block;">
+    ${grid}${xl}${lines}<line id="an-cross" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--text-muted)" stroke-dasharray="3 3" visibility="hidden"/>
+    <rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" id="an-hit"/></svg>
+    <div id="an-tip" class="hidden" style="position:absolute;pointer-events:none;background:var(--bg-2);border:1px solid var(--border-strong);border-radius:6px;padding:6px 8px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.08);"></div>`;
+  const hit = document.getElementById('an-hit'), tip = document.getElementById('an-tip'), cross = document.getElementById('an-cross');
+  hit.addEventListener('mousemove', ev => {
+    const rx = ev.clientX - hit.ownerSVGElement.getBoundingClientRect().left, i = Math.max(0, Math.min(labels.length - 1, Math.round((rx - L) / ((W - L - R) / Math.max(1, labels.length - 1)))));
+    cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('visibility', 'visible');
+    const rowsTip = series.map(s => {
+      const p = s.points.find(q => q[0] === labels[i]);
+      return `<div><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${anColor(s.group)};margin-right:6px;"></span>${psEsc(s.group || d.metric)}: <b>${psEsc(anFmt(d.metric, p ? p[1] : null))}</b></div>`;
+    }).join('');
+    tip.innerHTML = `<div style="color:var(--text-dim);margin-bottom:2px;">${psEsc(labels[i])}</div>${rowsTip}`;
+    tip.classList.remove('hidden');
+    tip.style.left = Math.min(x(i) + 12, W - 180) + 'px'; tip.style.top = '12px';
+  });
+  hit.addEventListener('mouseleave', () => { tip.classList.add('hidden'); cross.setAttribute('visibility', 'hidden'); });
+  document.getElementById('an-legend').innerHTML = series.length < 2 ? '' : series.map(s =>
+    `<span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${anColor(s.group)};margin-right:4px;vertical-align:-1px;"></span>${psEsc(s.group || '(none)')}</span>`).join('');
+  const head = `<tr><th>${d.interval === 'day' ? 'Day' : 'Hour'}</th>${series.map(s => `<th>${psEsc(s.group || d.metric)}</th>`).join('')}</tr>`;
+  const body = labels.map(b => `<tr><td>${psEsc(b)}</td>${series.map(s => {
+    const p = s.points.find(q => q[0] === b); return `<td>${psEsc(anFmt(d.metric, p ? p[1] : null))}</td>`;
+  }).join('')}</tr>`).join('');
+  document.getElementById('an-table').innerHTML = `<table class="gov-table"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+}
+for (const id of ['an-metric', 'an-group', 'an-range']) {
+  document.getElementById(id).addEventListener('change', anLoad);
+}
+for (const id of ['tr-source', 'tr-verdict', 'tr-since']) {
+  document.getElementById(id).addEventListener('change', () => trLoad(0));
+}
+document.getElementById('tr-agent').addEventListener('change', () => trLoad(0));
 </script>
 <script src="/static/inbox-ui.js"></script>
 <script src="/static/agent-detection-ui.js"></script>
