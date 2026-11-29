@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import stat
 import threading
 import time
@@ -355,22 +356,23 @@ def test_shutdown_with_hung_clickhouse_spools(monkeypatch, ch, tmp_path):
 # ------------------------------------------------------------------ credentials
 
 def test_credentials_sent_as_headers_never_logged(monkeypatch, ch, caplog):
+    pw = "pw-" + secrets.token_hex(8)       # generated: no password literal in the repo
     monkeypatch.setenv("SHIELD_CLICKHOUSE_USER", "shield")
-    monkeypatch.setenv("SHIELD_CLICKHOUSE_PASSWORD", "s3cr3t-pw-xyz")
+    monkeypatch.setenv("SHIELD_CLICKHOUSE_PASSWORD", pw)
     sink.reset_for_tests(sink._transport)
     ch.rows_out = []
     sink.query("SELECT 1 WHERE {tenant_id:String} = 't'", tenant_id="t1")
     hdrs = ch.queries[-1][2]
-    assert hdrs["x-clickhouse-user"] == "shield" and hdrs["x-clickhouse-key"] == "s3cr3t-pw-xyz"
-    assert "s3cr3t" not in ch.queries[-1][0] and "s3cr3t" not in json.dumps(ch.queries[-1][1])
+    assert hdrs["x-clickhouse-user"] == "shield" and hdrs["x-clickhouse-key"] == pw
+    assert pw not in ch.queries[-1][0] and pw not in json.dumps(ch.queries[-1][1])
     ch.fail, ch.status = True, 516
     with caplog.at_level(logging.DEBUG):
         sink.enqueue("decisions", {"tenant_id": "t1"})
         time.sleep(0.3)
         with pytest.raises(sink.TelemetryStoreUnavailable) as e:
             sink.query("SELECT 1 WHERE {tenant_id:String} = 't'", tenant_id="t1")
-    assert "s3cr3t" not in caplog.text and "s3cr3t" not in str(e.value)
-    assert "s3cr3t" not in json.dumps(sink.status())
+    assert pw not in caplog.text and pw not in str(e.value)
+    assert pw not in json.dumps(sink.status())
 
 
 def test_password_file(monkeypatch, ch, tmp_path):
