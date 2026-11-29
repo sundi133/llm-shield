@@ -1418,6 +1418,14 @@ Redis serves as the backbone for multi-tenant state management, rate limiting, a
 └─────────────────────────────────────────────────────────────┘
 ```
 
+#### Optional: ClickHouse for telemetry
+
+Redis keeps keys, policies and every other lookup. If you want audit,
+decisions and agent traces kept by time (90 days by default) and searchable
+over that whole time, add ClickHouse as the telemetry store. See
+[ClickHouse telemetry](/clickhouse-telemetry/). Run it on CPU nodes, never
+the GPU nodes.
+
 ---
 
 ## 🚀 Deployment Procedures

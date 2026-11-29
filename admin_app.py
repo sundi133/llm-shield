@@ -166,6 +166,7 @@ except Exception:
 from api.routes_signup import router as _signup_router
 from api.routes_email_link import router as _email_link_router
 from api.routes_signup_admin import router as _signup_admin_router
+from api.routes_telemetry_admin import router as _telemetry_admin_router
 # Webhook inbox (docs/specs/webhook-inbox.md): the same hard import, for the
 # same reason; a partner's deliveries would otherwise 404 with no clue why.
 from api.routes_inbound_webhooks import router as _inbound_webhooks_router
@@ -1060,6 +1061,9 @@ def create_admin_app() -> FastAPI:
         title="Votal Shield — Admin Portal",
         description="Lightweight tenant management UI and admin APIs.",
     )
+    # ClickHouse telemetry reads: store down -> 503, bad query -> 400 (no silent fallback).
+    from storage.telemetry_queries import register_error_handlers
+    register_error_handlers(app)
 
     # Middleware: auth first (last added = first executed in Starlette).
     # Order: AuthMiddleware → mTLS → SPIFFE → AgentIdentity → Shield → SecurityHeaders
@@ -1170,6 +1174,7 @@ def create_admin_app() -> FastAPI:
     app.include_router(_signup_router)                 # /v1/signup/* (off unless SHIELD_SELF_SIGNUP=open)
     app.include_router(_email_link_router)             # /v1/tenant/auth/email-link/*
     app.include_router(_signup_admin_router)           # /v1/admin/signups/* (operator)
+    app.include_router(_telemetry_admin_router)        # /v1/admin/telemetry/clickhouse (operator)
     app.include_router(_password_auth_router)          # /v1/tenant/auth/password*, /v1/tenant/me/password
     app.include_router(_people_router)                 # /v1/tenant/me/people*, /v1/tenant/me/sign-in-methods
     app.include_router(_inbound_webhooks_router)       # /v1/inbound/{token}, /v1/tenant/me/inboxes*, /v1/admin/inboxes*

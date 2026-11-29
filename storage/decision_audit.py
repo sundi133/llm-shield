@@ -8,13 +8,19 @@ Critical for SOC2 compliance and incident investigation.
 Redis keys:
     decisions:{tenant_id}  → LIST of decision entries (capped at 50k)
     decisions:global       → LIST of all decisions (capped at 200k)
+
+With SHIELD_CLICKHOUSE_URL set, every decision is also queued for ClickHouse,
+and in "clickhouse" mode (the default once configured) the Redis lists above
+are no longer written. docs/specs/clickhouse-telemetry.md
 """
 
+import functools
 import json
 import logging
 from datetime import datetime, timezone
 from typing import Optional
 
+from storage import clickhouse_sink, telemetry_context, telemetry_rows
 from storage.tenant_store import _get_redis, _fallback_store
 
 logger = logging.getLogger("votal.decision_audit")
@@ -65,6 +71,19 @@ def log_decision(
         "source_ip": source_ip,
         "metadata": metadata or {},
     }
+    # Optional ClickHouse telemetry (docs/specs/clickhouse-telemetry.md). The
+    # row is built later on the sink's writer thread; here it is one put_nowait.
+    # In "clickhouse" mode the Redis telemetry writes below are skipped, which
+    # also removes their four synchronous round trips from the guard path.
+    ch_mode = clickhouse_sink.mode()
+    if ch_mode != "off":
+        clickhouse_sink.enqueue("decisions", functools.partial(
+            telemetry_rows.decision_row, dict(entry, metadata=dict(entry["metadata"]) if isinstance(entry["metadata"], dict) else {}),
+            telemetry_context.current()))
+    if ch_mode == "clickhouse":
+        _chain(tenant_id, entry)
+        return entry
+
     entry_json = json.dumps(entry)
 
     r = _get_redis()
@@ -94,14 +113,18 @@ def log_decision(
         global_entries = global_entries[:_MAX_GLOBAL_ENTRIES]
         _fallback_store["decisions:global"] = json.dumps(global_entries)
 
-    # Tamper-evident chain (opt-in, off-thread so the guard path is unaffected).
+    _chain(tenant_id, entry)
+    return entry
+
+
+def _chain(tenant_id: str, entry: dict) -> None:
+    """Tamper-evident chain (opt-in, off-thread so the guard path is unaffected).
+    Runs in every telemetry mode."""
     try:
         from storage import audit_chain
         audit_chain.enqueue(f"decisions:{tenant_id}", entry)
     except Exception:
         pass
-
-    return entry
 
 
 def query_decisions(
@@ -131,6 +154,13 @@ def query_decisions(
     Returns:
         List of matching decision entries (newest first).
     """
+    if clickhouse_sink.read_enabled():
+        # Filters in SQL over the whole retention window (docs/specs/clickhouse-telemetry.md).
+        from storage import telemetry_queries
+        return telemetry_queries.decisions(
+            tenant_id, action=action, guardrail=guardrail, agent_key=agent_key,
+            tool_name=tool_name, since=since, until=until, limit=limit, offset=offset)
+
     key = f"decisions:{tenant_id}" if tenant_id else "decisions:global"
 
     r = _get_redis()

@@ -1,0 +1,36 @@
+# Local ClickHouse for trying Shield's optional telemetry store.
+# docs/clickhouse-telemetry-guide.md
+#
+#   docker compose -f docker-compose.clickhouse.yml up -d
+#
+# The schema in deploy/clickhouse/schema.sql is applied on first start. Then
+# run Shield with:
+#   SHIELD_CLICKHOUSE_URL=http://localhost:8123
+#   SHIELD_CLICKHOUSE_USER=shield
+#   SHIELD_CLICKHOUSE_PASSWORD=shield-local-only
+#   SHIELD_TELEMETRY_BACKEND=dual        # keep Redis too while you compare
+#
+# For local testing only: the password is fixed and the port is bound to
+# 127.0.0.1. Never expose this to a network.
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    environment:
+      CLICKHOUSE_DB: shield
+      CLICKHOUSE_USER: shield
+      CLICKHOUSE_PASSWORD: shield-local-only
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "127.0.0.1:8123:8123"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./deploy/clickhouse/schema.sql:/docker-entrypoint-initdb.d/01-shield-schema.sql:ro
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"]
+      interval: 5s
+      retries: 20
+
+volumes:
+  clickhouse-data:

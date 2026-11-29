@@ -8,6 +8,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 
+from storage import clickhouse_sink, telemetry_context
 from core.telemetry import (
     record_event,
     build_request_event,
@@ -126,6 +127,32 @@ async def _process_response_telemetry_async(
         pass
 
 
+# Request path prefix -> envelope `source` for ClickHouse rows.
+_SOURCES = (("/v1/shield/hooks", "coding_agent_hook"), ("/v1/shield/mcp", "mcp_gateway"),
+            ("/mcp", "mcp_gateway"), ("/a2a", "a2a"), ("/v1/shield/chat/agent", "chat_proxy"),
+            ("/v1/shield/chat/completions", "llm_gateway"), ("/v1/chat/completions", "llm_gateway"),
+            ("/v1/shield/runtime", "runtime"), ("/v1/agent", "agent_auth"))
+
+
+def _bind_telemetry_context(request: Request):
+    """Only with ClickHouse configured: one ContextVar set so rows written during
+    this request (decisions, audit) carry its trace, span, user and device.
+    Returns a token to reset, or None. docs/specs/clickhouse-telemetry.md"""
+    if not clickhouse_sink.write_enabled():
+        return None
+    path = request.url.path
+    source = next((s for prefix, s in _SOURCES if path.startswith(prefix)), "guardrail_api")
+    tp = telemetry_context.parse_traceparent(request.headers.get("traceparent"))
+    return telemetry_context.bind(
+        state=request.state, span_id=uuid.uuid4().hex[:16],
+        traceparent=tp if tp[0] else None, source=source,
+        environment=telemetry_context.environment(request.headers.get("x-shield-environment")),
+        user_id=telemetry_context.clean(request.headers.get("x-shield-user")),
+        device_id=telemetry_context.clean(request.headers.get("x-device-id")),
+        agent_instance_id=telemetry_context.clean(request.headers.get("x-agent-instance-id")),
+    )
+
+
 class TelemetryMiddleware(BaseHTTPMiddleware):
     """Capture every request and response as telemetry events."""
 
@@ -134,6 +161,14 @@ class TelemetryMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         if request.url.path in self._SKIP_PATHS:
             return await call_next(request)
+        token = _bind_telemetry_context(request)
+        try:
+            return await self._dispatch(request, call_next)
+        finally:
+            if token is not None:
+                telemetry_context.reset(token)
+
+    async def _dispatch(self, request: Request, call_next):
 
         trace_id = request.headers.get("x-trace-id", uuid.uuid4().hex[:16])
         start = time.perf_counter()
@@ -230,6 +265,7 @@ class TelemetryMiddleware(BaseHTTPMiddleware):
                                 "session.id": session_id, "latency_ms": round(latency_ms, 2),
                                 "streaming": True},
                     traceparent=request.headers.get("traceparent"),
+                    span_id=telemetry_context.current().get("span_id"),
                 )
             return response
 
@@ -268,6 +304,7 @@ class TelemetryMiddleware(BaseHTTPMiddleware):
                             "agent.key": agent_key, "tenant.id": tenant_id,
                             "session.id": session_id, "latency_ms": round(latency_ms, 2)},
                 traceparent=request.headers.get("traceparent"),
+                span_id=telemetry_context.current().get("span_id"),
             )
 
         # Return response with updated body

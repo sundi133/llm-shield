@@ -17,6 +17,7 @@ forwarding adapter stays a dumb pipe (examples/runtime/openshell_events.py).
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import time
@@ -366,12 +367,18 @@ async def ingest(tenant_id: str, events: list[dict], *, source_ip: str = "",
                 ev["detail"]["ShieldProfileVerdict"] = "no_profile"
                 ev["decision"], ev["severity"] = "allow", "info"
 
+    from storage import clickhouse_sink, telemetry_rows
+    ch_on = clickhouse_sink.write_enabled()
+
     audited = flowed = applied = 0
     for ev in events:
         try:
             applied += _record_sidecar_report(tenant_id, ev, trusted)
         except Exception:
             pass
+        if ch_on:   # optional ClickHouse telemetry; built on the sink's writer thread
+            clickhouse_sink.enqueue("runtime_events", functools.partial(
+                telemetry_rows.runtime_event_row, tenant_id, dict(ev, detail=dict(ev["detail"]))))
         text = summary(ev)
         action = _audit_action(ev)
         meta = {"path": "runtime_event", "source": ev["source"], "kind": ev["kind"],
