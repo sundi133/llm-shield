@@ -229,6 +229,9 @@ COPY storage/audit_log.py storage/
 COPY storage/audit_chain.py storage/
 COPY storage/state_store.py storage/
 COPY storage/decision_audit.py storage/
+# Optional ClickHouse telemetry store (docs/specs/clickhouse-telemetry.md);
+# imported by the audit writers and readers, a no-op unless configured.
+COPY storage/clickhouse_sink.py storage/
 COPY storage/tool_killswitch.py storage/
 COPY storage/webhook_store.py storage/
 COPY storage/revocation.py storage/
