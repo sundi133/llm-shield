@@ -4,6 +4,8 @@ Spec: docs/specs/ai-discovery.md, sections 4.1 and 4.3. Stored only when set,
 like agent_hooks, so tenants that never use it keep their policy hash:
 
   "discovery": {"enabled": false,      # the device agent's AI inventory collector (opt-in)
+                "running": false,      # also report which catalog tools ran today (opt-in;
+                                       # stored only when true; docs/specs/discovery-running-mcp-graph-posture.md)
                 "blocked_hosts": []}   # AI destinations the agent and proxy deny
 """
 
@@ -20,7 +22,7 @@ def validate(raw: Any, errors: list) -> dict:
     if not isinstance(raw, dict):
         errors.append("discovery: an object")
         return {"enabled": False, "blocked_hosts": []}
-    unknown = set(raw) - {"enabled", "blocked_hosts"}
+    unknown = set(raw) - {"enabled", "running", "blocked_hosts"}
     if unknown:
         errors.append(f"discovery: unknown field(s) {', '.join(sorted(unknown))}")
     enabled = raw.get("enabled", False)
@@ -38,4 +40,13 @@ def validate(raw: Any, errors: list) -> dict:
             errors.append(f"discovery.blocked_hosts[{i}]: a hostname")
             continue
         clean.add(h)
-    return {"enabled": enabled, "blocked_hosts": sorted(clean)}
+    out = {"enabled": enabled, "blocked_hosts": sorted(clean)}
+    running = raw.get("running", False)
+    if not isinstance(running, bool):
+        errors.append("discovery.running: true or false")
+    elif running and not enabled:
+        errors.append("discovery.running: needs discovery.enabled")
+    elif running:
+        # Stored only when on, so existing policies keep their hash.
+        out["running"] = True
+    return out

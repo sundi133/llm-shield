@@ -533,21 +533,32 @@ class Agent:
         else None. Collects at most hourly."""
         policy = self.engine.policy or {}
         catalog = policy.get("discovery_catalog")
-        if not (policy.get("discovery") or {}).get("enabled") or not catalog \
+        section = policy.get("discovery") or {}
+        if not section.get("enabled") or not catalog \
                 or self.engine.trust.status not in ("verified", "grace"):
             return None
         now = time.time()
+        from votal_device_agent import discovery, platform as plat
         if now - getattr(self, "_disc_at", 0) >= self.DISCOVERY_EVERY_S or not hasattr(self, "_disc_obs"):
-            from votal_device_agent import discovery, platform as plat
             self._disc_obs = discovery.collect(catalog, os_name=plat.system())
             self._disc_at = now
-        from votal_device_agent.discovery import digest
-        d = digest(self._disc_obs)
+        obs = self._disc_obs
+        if section.get("running"):
+            # Which catalog tools ran today (docs/specs/discovery-running-mcp-graph-posture.md).
+            # Sampled every few minutes so short sessions count; reported as a
+            # daily set, so the digest changes rarely.
+            rs = getattr(self, "_running", None)
+            if rs is None:
+                rs = self._running = discovery.RunningSet()
+            if rs.due(now):
+                rs.add(discovery.running(catalog, os_name=plat.system()), now)
+            obs = (list(obs) + rs.observations())[:discovery.OBS_MAX]
+        d = discovery.digest(obs)
         sent, sent_at = getattr(self, "_disc_sent", ("", 0))
         if d == sent and now - sent_at < self.DISCOVERY_RESEND_S:
             return None
         self._disc_pending = d
-        return self._disc_obs
+        return obs
 
     def status(self) -> dict:
         t = self.engine.trust

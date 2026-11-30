@@ -307,3 +307,28 @@ never a blocked prompt or heartbeat.
    `seen.posture`, device list, portal icons, policy switch. Tests 6 to 8.
 4. **Release.** Agent version bump, kit, docs (`ai-discovery.md` cross-link,
    device agent README). Full suite in a clean venv.
+
+## As built (task 1)
+
+- **Sampling.** The process list is sampled every 5 minutes (when the
+  heartbeat asks for the inventory), not hourly, so a tool used for ten minutes
+  still counts. What is reported is still the daily set, so the digest and the
+  heartbeat payload change only when a new tool or user appears that day.
+- **CLI agents under node.** On macOS, a `node`, `bun` or `deno` process is
+  matched by the script it runs: its name (`/opt/homebrew/bin/gemini`) or the
+  npm package it sits in (`node_modules/@qwen-code/qwen-code/...`), matched
+  against the bundle's `processes[].npm` (agent entries only; `npm:ollama` is a
+  client SDK). The arguments are read on the laptop only to match. On Windows,
+  `tasklist` gives image names only, so CLI agents that run as `node.exe` are
+  not seen as running in v1 (their native binaries, such as `claude.exe`, are).
+- **Generic names.** `catalog.GENERIC_PROCESS_NAMES` (`q`, `chat`, `node`,
+  `python`, ...) never count as running, though they still match as installed
+  binaries or apps.
+- **Policy.** `discovery.running: true` without `discovery.enabled` is refused.
+- **Catalog version** 2026.11.1; `packages/shield-mcp/.../ai_signals.py`
+  regenerated (version only).
+- **Portal.** A "Ran in the last day" filter and summary card, a `running`
+  badge on entries, and the devices and users that ran it in the details.
+- **Suite.** 63 failures in this environment, 62 of them identical on `main`
+  (MCP OAuth, hook-script and plugin tests that need network or shell tools
+  here); the 63rd was the signals version, fixed.

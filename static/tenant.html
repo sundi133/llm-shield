@@ -6343,6 +6343,9 @@ if __name__ == "__main__":
           <option value="sanctioned">Sanctioned</option><option value="unsanctioned">Unsanctioned</option>
           <option value="ignored">Ignored</option>
         </select>
+        <select id="ai-inv-running" onchange="aiInvLoad()">
+          <option value="">Installed or running</option><option value="true">Ran in the last day</option>
+        </select>
       </div>
       <div class="card" style="padding:0;overflow-x:auto;"><table class="gov-table" style="width:100%;font-size:13px;">
         <thead><tr><th>Name</th><th>Kind</th><th>Governed</th><th>Review</th><th>Seen by</th><th>Where</th><th>Last seen</th><th></th></tr></thead>
@@ -11931,6 +11934,14 @@ function aiInvGoverned(g) {
   return '<span class="badge badge-danger">not governed</span>';
 }
 function aiInvWhen(t) { return t ? new Date(t * 1000).toLocaleDateString() : ''; }
+function aiInvRunning(e) {
+  // A catalog tool the device agent saw running in the last day (discovery.running).
+  if (!e.last_running || e.last_running * 1000 < Date.now() - 86400000) return '';
+  const r = e.running || {};
+  const where = [r.device ? `${r.device} device${r.device === 1 ? '' : 's'}` : '',
+                 r.user ? `${r.user} user${r.user === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ');
+  return ` <span class="badge badge-warn" title="${pfpEsc(where ? 'Ran on ' + where : 'Ran in the last day')}">running</span>`;
+}
 function aiInvWhere(s) {
   const parts = [];
   if (s.device) parts.push(`${s.device} device${s.device === 1 ? '' : 's'}`);
@@ -11943,19 +11954,21 @@ async function aiInvLoad(more) {
   if (!more) AI_INV_CURSOR = 0;
   const qs = new URLSearchParams({ q: document.getElementById('ai-inv-q').value || '',
     kind: document.getElementById('ai-inv-kind').value, governed: document.getElementById('ai-inv-governed').value,
-    status: document.getElementById('ai-inv-status').value, cursor: AI_INV_CURSOR, limit: 50 });
+    status: document.getElementById('ai-inv-status').value,
+    running: (document.getElementById('ai-inv-running') || {}).value || '', cursor: AI_INV_CURSOR, limit: 50 });
   const tbody = document.getElementById('ai-inv-rows');
   try {
     const d = await apiCall(`/v1/tenant/me/discovery/inventory?${qs}`);
     const s = d.summary;
     document.getElementById('ai-inv-summary').innerHTML = [
       ['In use', s.entries], ['Not governed', s.ungoverned], ['Partly governed', s.partial],
-      ['Unreviewed', s.by_status.unreviewed], ['New this week', s.new_this_week]]
+      ['Unreviewed', s.by_status.unreviewed], ['New this week', s.new_this_week],
+      ['Ran in the last day', s.running_today || 0]]
       .map(([k, v]) => `<div class="card" style="padding:0.6rem 0.9rem;min-width:120px;"><div class="muted" style="font-size:11px;">${pfpEsc(k)}</div><div style="font-size:20px;font-weight:700;">${pfpEsc(v)}</div></div>`).join('');
     const badge = document.getElementById('nav-badge-ai-inventory');
     if (badge) badge.textContent = s.ungoverned ? String(s.ungoverned) : '';
     const rows = d.entries.map(e => `<tr>
-        <td><div style="font-weight:600;">${pfpEsc(e.name)}</div><div class="muted" style="font-size:11px;">${pfpEsc(e.vendor || '')}</div></td>
+        <td><div style="font-weight:600;">${pfpEsc(e.name)}${aiInvRunning(e)}</div><div class="muted" style="font-size:11px;">${pfpEsc(e.vendor || '')}</div></td>
         <td>${pfpEsc(AI_INV_KIND[e.kind] || e.kind)}</td>
         <td>${aiInvGoverned(e.governed)}</td>
         <td><select data-entry="${pfpEsc(e.id)}" onchange="aiInvReview(this.dataset.entry, this.value)">${
@@ -11991,12 +12004,14 @@ async function aiInvDetail(entryId, btn) {
     const sig = e.signals || {};
     const mcp = sig.mcp ? `MCP: ${['server_name', 'command', 'package', 'host', 'client'].filter(k => sig.mcp[k]).map(k => `${k} ${sig.mcp[k]}`).join(' · ')}` : '';
     const subs = (e.subject_list || []).slice(0, 25).map(x => `<code>${pfpEsc(x.subject)}</code> ${pfpEsc(aiInvWhen(x.last_seen))}`).join(', ');
+    const ran = (e.running_list || []).slice(0, 25).map(x => `<code>${pfpEsc(x.subject)}</code> ${pfpEsc(aiInvWhen(x.last_running))}`).join(', ');
     const actions = (typeof aiInvActions === 'function') ? aiInvActions(e) : '';
     tr.insertAdjacentHTML('afterend', `<tr class="ai-inv-detail"><td colspan="8" style="background:var(--bg-3);font-size:12px;">
       <div>First seen ${pfpEsc(aiInvWhen(e.first_seen))}. ${e.governed_by && e.governed_by.length ? 'Governed by ' + pfpEsc(e.governed_by.join(', ')) + '.' : 'No Shield evidence for its traffic yet.'}</div>
       ${sig.domains ? `<div>Domains: ${pfpEsc(sig.domains.join(', '))}</div>` : ''}
       ${mcp ? `<div>${pfpEsc(mcp)}</div>` : ''}
       <div>Seen on ${pfpEsc(e.subject_total)} subject(s)${subs ? ': ' + subs : ''}</div>
+      ${e.running_total ? `<div>Ran on ${pfpEsc(e.running_total)} device(s) or user(s): ${ran}</div>` : ''}
       ${actions}
     </td></tr>`);
   } catch (err) { showToast(err.message, 'error'); }

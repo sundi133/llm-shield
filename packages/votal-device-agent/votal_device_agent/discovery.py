@@ -263,3 +263,156 @@ def collect(catalog: dict, *, os_name: str, homes: Optional[list] = None,
 
 def digest(obs: list) -> str:
     return hashlib.sha256(json.dumps(obs, sort_keys=True).encode()).hexdigest()
+
+
+# ── running AI tools (docs/specs/discovery-running-mcp-graph-posture.md, task 1) ──
+#
+# Which catalog tools ran on this laptop today, and as which OS users. The
+# process list is read locally and matched against the bundle's `processes`;
+# only matched catalog names and user names are reported, never a path, PID,
+# command line or any other process.
+
+RUNNING_SAMPLE_S = 300
+RUNNING_USERS_MAX = 10
+#: A CLI agent installed with npm (Gemini CLI, Qwen Code...) runs as `node`; the
+#: script it runs names it. Read locally to match, never reported.
+INTERPRETERS = frozenset({"node", "bun", "deno"})
+_SCRIPT_EXT = re.compile(r"\.(c|m)?js$")
+_NOT_A_USER = {"", "n/a"}
+
+
+def _proc_base(path: str) -> str:
+    b = str(path or "").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    return b[:-4] if b.lower().endswith(".exe") else b
+
+
+def _script_of(args: str) -> list:
+    """What an interpreter runs, as (how, value) candidates: the npm package the
+    script sits in, and the script's name without extension. Flags are skipped."""
+    for a in args.split()[1:]:
+        if a.startswith("-"):
+            continue
+        p = a.replace("\\", "/")
+        out = []
+        if "/node_modules/" in p:
+            parts = p.rsplit("/node_modules/", 1)[1].split("/")
+            out.append(("npm", "/".join(parts[:2]) if parts[0].startswith("@") else parts[0]))
+        out.append(("name", _SCRIPT_EXT.sub("", p.rsplit("/", 1)[-1])))
+        return out
+    return []
+
+
+def _ps_macos(run: Callable) -> Optional[list]:
+    """[(user, candidates)] from ps, or None when ps fails."""
+    rc, out, _ = run(["ps", "-axww", "-o", "pid=,user=,comm="], timeout=20)
+    if rc != 0:
+        return None
+    procs, interp = [], {}
+    for line in out.decode("utf-8", "replace").splitlines():
+        f = line.split(None, 2)
+        if len(f) < 3:
+            continue
+        base = _proc_base(f[2].strip())
+        procs.append((f[0], f[1], base))
+        if base in INTERPRETERS:
+            interp[f[0]] = None
+    if interp:
+        rc, out, _ = run(["ps", "-axww", "-o", "pid=,args="], timeout=20)
+        if rc == 0:
+            for line in out.decode("utf-8", "replace").splitlines():
+                f = line.strip().split(None, 1)
+                if len(f) == 2 and f[0] in interp:
+                    interp[f[0]] = f[1]
+    res = []
+    for pid, user, base in procs:
+        cands = [("name", base)]
+        if interp.get(pid):
+            cands += _script_of(interp[pid])
+        res.append((user, cands))
+    return res
+
+
+def _tasklist_windows(run: Callable) -> Optional[list]:
+    """[(user, candidates)] from tasklist, or None when it fails. Window
+    titles are in the output and are never kept."""
+    import csv
+    import io
+    rc, out, _ = run(["tasklist", "/v", "/fo", "csv", "/nh"], timeout=30)
+    if rc != 0:
+        return None
+    res = []
+    for row in csv.reader(io.StringIO(out.decode("utf-8", "replace"))):
+        if len(row) >= 7:
+            res.append((row[6], [("name", _proc_base(row[0]))]))
+    return res
+
+
+def running(catalog: dict, *, os_name: str, run: Optional[Callable] = None) -> Optional[dict]:
+    """{catalog process name: {OS users}} for catalog tools running now, or
+    None when the process list could not be read. Never raises."""
+    try:
+        if run is None:
+            from votal_device_agent.platform import run as _run
+            run = _run
+        names, npm = {}, {}
+        for p in catalog.get("processes") or []:
+            pn = [n for n in p.get("names") or [] if isinstance(n, str) and n]
+            if not pn:
+                continue
+            for n in pn:
+                names[n] = n
+            for pkg in p.get("npm") or []:
+                npm[pkg] = pn[0]
+        if not names:
+            return {}
+        if os_name == "macos":
+            procs = _ps_macos(run)
+        elif os_name == "windows":
+            procs = _tasklist_windows(run)
+        else:
+            return {}
+        if procs is None:
+            return None
+        found: dict = {}
+        for user, cands in procs:
+            hit = None
+            for how, v in cands:
+                hit = names.get(v) if how == "name" else npm.get(v)
+                if hit:
+                    break
+            if hit:
+                users = found.setdefault(hit, set())
+                u = str(user or "").strip()[:64]
+                if u.lower() not in _NOT_A_USER:
+                    users.add(u)
+        return found
+    except Exception:
+        return None
+
+
+class RunningSet:
+    """Catalog tools seen running since the start of the current UTC day. The
+    set grows during the day and resets at the first sample after midnight, so
+    the inventory digest changes a few times a day, not with every app opened."""
+
+    def __init__(self) -> None:
+        self.day: Optional[int] = None
+        self.seen: dict = {}
+        self.sampled_at = 0.0
+
+    def due(self, now: float) -> bool:
+        return now - self.sampled_at >= RUNNING_SAMPLE_S
+
+    def add(self, found: Optional[dict], now: float) -> None:
+        day = int(now // 86400)
+        if day != self.day:
+            self.day, self.seen = day, {}
+        self.sampled_at = now
+        for name, users in (found or {}).items():
+            s = self.seen.setdefault(name, set())
+            if len(s) < 50:
+                s.update(users)
+
+    def observations(self) -> list:
+        return [{"kind": "process", "process": n, "users": sorted(u)[:RUNNING_USERS_MAX]}
+                for n, u in sorted(self.seen.items())]
