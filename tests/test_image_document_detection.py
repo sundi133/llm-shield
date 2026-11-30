@@ -55,8 +55,10 @@ class Model:
 @pytest.fixture(autouse=True)
 def _reset_no_vision():
     idd._no_vision_until = 0.0
+    idd._no_vision_strikes = 0
     yield
     idd._no_vision_until = 0.0
+    idd._no_vision_strikes = 0
 
 
 @pytest.fixture
@@ -257,20 +259,65 @@ def test_unreadable_reply_is_unscreened(model, reply):
     assert screen(cfg()).status == "unscreened"
 
 
-def test_text_only_model_is_detected_and_cached(model):
-    model.error = LLMResponseError(
-        "model server returned no answer (HTTP 400): 400: image input is not supported by this model")
-    first = screen(cfg())
-    assert first.status == "unscreened" and first.note == idd.NOTE_NO_VISION
-    second = screen(cfg())
-    assert second.status == "unscreened" and second.note == idd.NOTE_NO_VISION
-    assert len(model.calls) == 1  # cached: the text-only server is not hit again
+TEXT_ONLY = LLMResponseError("model server returned no answer (HTTP 400): 400: image input is not supported by this model")
 
 
-def test_unrelated_400_is_not_mistaken_for_text_only(model):
-    model.error = LLMResponseError("model server returned no answer (HTTP 400): context length exceeded")
-    assert screen(cfg()).note == idd.NOTE_MODEL_FAILED
+def test_text_only_model_is_cached_after_repeated_refusals(model):
+    model.error = TEXT_ONLY
+    for _ in range(idd.NO_VISION_STRIKES):
+        out = screen(cfg())
+        assert out.status == "unscreened" and out.note == idd.NOTE_NO_VISION
+    assert len(model.calls) == idd.NO_VISION_STRIKES
+    later = screen(cfg())
+    assert later.note == idd.NOTE_NO_VISION
+    assert len(model.calls) == idd.NO_VISION_STRIKES  # cached: the text-only server is not hit again
+
+
+def test_one_refusal_does_not_switch_off_images_for_everyone(model):
+    # process-wide state: a single request (one tenant) must not set it
+    model.error = TEXT_ONLY
+    screen(cfg())
     assert idd._no_vision_until == 0.0
+    model.error = None
+    model.reply = {"matches": [{"type": "passport", "confidence": 0.9}]}
+    assert screen(cfg()).status == "flagged"
+
+
+def test_a_good_reply_resets_the_refusal_count(model):
+    for _ in range(idd.NO_VISION_STRIKES - 1):
+        model.error = TEXT_ONLY
+        screen(cfg())
+    model.error = None
+    screen(cfg())
+    model.error = TEXT_ONLY
+    screen(cfg())
+    assert idd._no_vision_until == 0.0
+
+
+@pytest.mark.parametrize("text", [
+    "context length exceeded",
+    "invalid image: could not decode",
+    "image exceeds limit of 20 MB",
+    "image too large",
+    "cannot process image",
+    "rate limit exceeded",
+])
+def test_errors_about_one_image_never_count_as_text_only(model, text):
+    model.error = LLMResponseError(f"model server returned no answer (HTTP 400): {text}")
+    for _ in range(idd.NO_VISION_STRIKES + 1):
+        assert screen(cfg()).note == idd.NOTE_MODEL_FAILED
+    assert idd._no_vision_until == 0.0 and idd._no_vision_strikes == 0
+
+
+@pytest.mark.parametrize("text", [
+    "image input is not supported by this model",
+    "This model does not support images",
+    "multimodal is not enabled for this server",
+    "model was started with --language-model-only",
+    "vision is not supported",
+])
+def test_unambiguous_text_only_errors(text):
+    assert idd._looks_text_only(LLMResponseError(text))
 
 
 # ── custom policies applied to images (per-tenant opt-in) ───────────────────

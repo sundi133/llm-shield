@@ -65,8 +65,15 @@ _SEVERITY = {"pass": 0, "log": 1, "warn": 2, "redact": 3, "block": 4}
 NOTE_NO_VISION = "the Shield model on this server does not accept images"
 NOTE_MODEL_FAILED = "could not check this image"
 
-# monotonic time until which the model is assumed text-only (see _looks_text_only)
-_no_vision_until = 0.0
+# "This model is text-only" is process-wide state: it describes the model
+# server, which every tenant shares. So no single request may set it. It is
+# set only after NO_VISION_STRIKES consecutive replies that unambiguously say
+# the model takes no images (_looks_text_only), and any good model reply
+# resets the count. The image the model sees is always a re-encoded JPEG of at
+# most 1280 px, so an upload cannot itself provoke such a reply.
+NO_VISION_STRIKES = 3
+_no_vision_strikes = 0
+_no_vision_until = 0.0  # monotonic time until which the model is treated as text-only
 
 
 def model_timeout_s() -> float:
@@ -106,13 +113,21 @@ def _severity(action: str) -> int:
     return _SEVERITY.get(action, 0)
 
 
+_TEXT_ONLY_SUBJECTS = ("image input", "images", "vision", "multimodal", "multi-modal")
+_TEXT_ONLY_VERDICTS = ("not supported", "not support", "does not accept", "not enabled", "text-only", "text only")
+
+
 def _looks_text_only(error: Exception) -> bool:
-    """A provider error that says the model cannot take images."""
+    """A provider error that unambiguously says the MODEL cannot take images.
+
+    Deliberately narrow: errors about one particular image ("invalid image",
+    "image too large", "exceeds limit") never count, since they say nothing
+    about the model and must not affect other tenants.
+    """
     text = str(error).lower()
-    return any(k in text for k in ("image", "vision", "multimodal", "multi-modal", "mm_processor")) and any(
-        k in text for k in ("not support", "unsupported", "does not", "doesn't", "cannot", "invalid", "not enabled",
-                            "language-model-only", "limit")
-    )
+    if "language-model-only" in text or "language model only" in text:
+        return True
+    return any(s in text for s in _TEXT_ONLY_SUBJECTS) and any(v in text for v in _TEXT_ONLY_VERDICTS)
 
 
 class ImageDocumentDetectionGuardrail(BaseGuardrail):
@@ -276,7 +291,7 @@ class ImageDocumentDetectionGuardrail(BaseGuardrail):
             return ImageOutcome("passed", self._pass("Image too small to be a document", {"image": image}, start),
                                 image=image)
 
-        global _no_vision_until
+        global _no_vision_until, _no_vision_strikes
         if time.monotonic() < _no_vision_until:
             return self._unscreened(NOTE_NO_VISION, {"reason": "no_vision", "image": image}, start, image)
 
@@ -292,16 +307,20 @@ class ImageDocumentDetectionGuardrail(BaseGuardrail):
             parsed = parse_llm_json(reply["choices"][0]["message"]["content"])
             if not isinstance(parsed, dict) or not isinstance(parsed.get("matches", []), list):
                 raise ValueError("reply has no matches list")
-        except Exception as e:  # noqa: BLE001 - any model failure is "unscreened"
+        except Exception as e:  # noqa: BLE001 - any model failure is "unscreened" (held unless fail_open)
             if _looks_text_only(e):
-                _no_vision_until = time.monotonic() + NO_VISION_TTL_S
-                logger.warning("%s: model rejected image input; treating it as text-only for %d s",
-                               self.name, NO_VISION_TTL_S)
+                _no_vision_strikes += 1
+                if _no_vision_strikes >= NO_VISION_STRIKES:
+                    _no_vision_strikes = 0
+                    _no_vision_until = time.monotonic() + NO_VISION_TTL_S
+                    logger.warning("%s: model rejected image input %d times in a row; treating it as "
+                                   "text-only for %d s", self.name, NO_VISION_STRIKES, NO_VISION_TTL_S)
                 return self._unscreened(NOTE_NO_VISION, {"reason": "no_vision", "image": image}, start, image)
             logger.warning("%s: model call failed: %s", self.name, type(e).__name__)
             return self._unscreened(NOTE_MODEL_FAILED, {"reason": "model_error", "error": type(e).__name__,
                                                         "image": image}, start, image)
 
+        _no_vision_strikes = 0  # the model answered an image: it takes images
         return self._decide(parsed, types, policies, image, start)
 
     def _decide(self, parsed: dict, types: list[DocType], policies: list[dict], image: dict,
