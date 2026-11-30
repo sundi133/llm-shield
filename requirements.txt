@@ -23,5 +23,9 @@ python-multipart
 pypdf
 python-docx
 openpyxl
+# Image screening on /guardrails/file (core/image_normalize.py): decode any
+# popular format and re-encode one small JPEG for the vision model.
+Pillow>=11.3     # 11.3+ reads AVIF natively
+pillow-heif      # HEIC/HEIF (iPhone photos)
 # MCP gateway: connect_upstream() uses the MCP client SDK (stdio/SSE/streamable-http)
 mcp>=1.2.0,<2   # 2.0 moved mcp.server.fastmcp and streamablehttp_client — migrate deliberately
