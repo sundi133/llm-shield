@@ -8,7 +8,8 @@ description: "Run the coding-agent hook checks Claude Code and Codex already hav
 
 # Spec: Shield hooks for VS Code (GitHub Copilot agent) and Copilot CLI
 
-Status: **DRAFT, for approval.** Spec-first per `CLAUDE.md`; no code until sign-off.
+Status: **APPROVED 2026-11-30.** Task 0 is done (§9.1, §9.2), and §1, §4, §5
+and §7 are revised to match what it measured. Next: task 1.
 
 Extends three shipped specs, and changes none of their behaviour for Claude
 Code or Codex:
@@ -31,7 +32,8 @@ Shield check, so a developer who switches editors leaves the policy behind.
 
 VS Code now has agent hooks (Preview). What the docs say (read 2026-11-30 from
 code.visualstudio.com; the GitHub hooks reference was not readable from this
-session, see §9 task 0):
+session). **Where task 0 measured something different, §9.1 and §9.2 win;
+the design in §4 follows the measurements.**
 
 - **Two hook systems.** The current **Copilot harness** is shared by VS Code,
   the GitHub Copilot app and **Copilot CLI**, with one hook format. The older
@@ -52,7 +54,8 @@ session, see §9 task 0):
   to normal permissions, even for policy hooks**.
 - **After a call:** a `postToolUse` hook "can add top-level
   `additionalContext`, but cannot undo an action that has already
-  completed". No documented way to replace or redact the result.
+  completed". (Measured in task 0: it **can** replace what the model sees,
+  with `modifiedResult` or `decision: block`.)
 - **Prompt:** "A hook can also block a submitted prompt before it reaches the
   model." Shape not on the pages read.
 - **Enterprise control:** policy `ChatAllowManagedHooksOnly` (only managed
@@ -73,15 +76,15 @@ session, see §9 task 0):
    the Tool Registry call rules, exactly as for Claude Code. A violation
    denies the call and the agent is told why.
 2. A submitted prompt is checked like Claude Code's `UserPromptSubmit`, and
-   blocked when the policy says block, if task 0 confirms Copilot honours a
-   block.
-3. After a call, Shield checks the result and records what it found. It
-   **cannot redact or withhold it** (Copilot does not allow it, per the docs):
-   it adds a note to the model's context instead, and the console says so.
-4. Deployed and locked by the admin: a policy hook plus
-   `ChatAllowManagedHooksOnly`, by the Votal device agent or by a kit for
-   laptops without it. Fleet modes (off, monitor, enforce) apply to Copilot
-   like to Claude Code.
+   blocked when the policy says block (`decision: block`, verified).
+3. After a call, the result is checked against the result rules, as for
+   Claude Code: secrets and personal data are **redacted** before the model
+   sees them (`modifiedResult`), and a result that must not be shown is
+   **withheld** (`decision: block`). Both verified in task 0.
+4. Deployed and locked by the admin: Shield's hooks plugin, force-enabled
+   through Copilot managed settings with `allowManagedHooksOnly`, by the
+   Votal device agent or by a kit for laptops without it. Fleet modes (off,
+   monitor, enforce) apply to Copilot like to Claude Code.
 5. Every decision is in the audit log and the Hooks coverage table with
    agent `copilot`, user, device, session and tool (never arguments or
    output).
@@ -96,8 +99,6 @@ denied (fail closed).
 
 - The deprecated Local harness (`.vscode`-era PascalCase format, removed in
   February 2027).
-- Redacting or withholding tool results in Copilot. Not possible per the
-  docs; revisit if GitHub adds a result rewrite.
 - Copilot **cloud** agent sessions: "Local hook files aren't automatically
   copied to that environment." Covered by repository hooks or a later spec.
 - Other VS Code extensions with their own agents (Cline, Continue, Roo). They
@@ -175,15 +176,22 @@ Dispatch on the event (camelCase or the PascalCase alias, both accepted):
 | Event | Shield does | Answers |
 |---|---|---|
 | `preToolUse` / `PreToolUse` | normalise (§4.2), then the Claude Code decision path unchanged: runtime profile, then call rules if on | deny: `{"permissionDecision": "deny", "permissionDecisionReason": "Blocked by Votal Shield: <reason>"}`; allow: `{}` |
-| `userPromptSubmitted` / `UserPromptSubmit` | the prompt check from `agent-hooks-prompt-check.md` | block: the shape task 0 confirms; otherwise `{}` |
-| `postToolUse` / `PostToolUse` | result rules if on; records the finding | `{}`, or `{"additionalContext": "Votal Shield: this result contained <what>. Do not repeat it or send it anywhere."}` |
+| `userPromptSubmitted` / `UserPromptSubmit` | the prompt check from `agent-hooks-prompt-check.md` | block: `{"decision": "block", "reason": "Blocked by Votal Shield: <policy>: <reason>"}`; warn: `{"additionalContext": "..."}`; otherwise `{}` |
+| `postToolUse` / `PostToolUse` | result rules if on, as in `agent-hooks-tool-policies.md` | redacted: `{"modifiedResult": {"resultType": "success", "textResultForLlm": "<sanitized>"}, "additionalContext": "Shield redacted <what> from this result."}`; withheld: `{"decision": "block", "reason": "Shield withheld this result: <reason>"}`; allowed: `{}` |
 | anything else | nothing | `{}` |
 
-- `ask` is never returned until task 0 shows how an unattended Copilot session
-  treats it (the docs warn it "requires an interactive approval flow").
-- The exact output shape for the PascalCase alias (top-level fields or
-  `hookSpecificOutput`) is fixed by task 0, and the route answers in whichever
-  form the event name it received requires.
+- **Top-level fields only**, for both event styles. camelCase hooks ignore
+  `hookSpecificOutput` (a deny in that form let the call run), and both
+  styles ignore `updatedToolOutput` (§9.1 V2, V4).
+- **Always valid JSON, always before the deadline.** Copilot runs the tool
+  when a hook answers non-JSON or times out (V3, V7). The route has its own
+  deadline, `SHIELD_HOOK_COPILOT_DEADLINE_S` (default 20, below the kit's
+  `timeoutSec` 30); a check still running at the deadline answers by the
+  policy's fail mode (deny by default), never by silence. Every error path,
+  an unhandled exception included, answers JSON.
+- `ask` is never returned: in a `-p` or unattended session nobody answers it.
+- `modifiedResult.resultType` keeps the original's value where Copilot sent
+  one (`success`, `failure`).
 - Reasons follow the existing rules: name the rule, never echo arguments;
   prompt reasons go through `hook_policies.scrub`.
 
@@ -193,14 +201,34 @@ One pure function, `normalise(agent, payload) -> (canonical_payload,
 original_tool)`, used by the Copilot route before the shared decision code.
 Claude Code payloads pass through untouched.
 
-- **Fields:** camelCase (`toolName`, `toolArgs`, `sessionId`, `cwd`,
-  `prompt`, `toolResult`) and snake_case are both read; `toolArgs` as an
-  object or a JSON string.
-- **Tool names:** a table from Copilot names to canonical ones, filled from
-  task 0's captures (VS Code and Copilot CLI), for example terminal to
-  `Bash`, create/edit to `Write`/`Edit`, read/view to `Read`, search to
-  `Grep`/`Glob`, fetch to `WebFetch`, MCP tools to `mcp__<server>__<tool>`.
-  Argument names are mapped too (`filePath` to `file_path`).
+- **Fields:** camelCase (`sessionId`, `toolName`, `toolArgs`, `toolCallId`,
+  `toolResult`) and the alias's snake_case (`session_id`, `tool_name`,
+  `tool_input`, `tool_use_id`, `tool_result`) are both read. `toolArgs` as an
+  object or a JSON string. `timestamp` as epoch milliseconds (camelCase) or
+  an ISO string (the alias, in VS Code).
+- **Tool names** (captured, §9.1):
+
+  | Copilot (camelCase) | Alias | Canonical | Arguments mapped |
+  |---|---|---|---|
+  | `bash` (`powershell` on Windows, assumed) | `Bash` | `Bash` | `command` |
+  | `view` | `Read` | `Read` | `path` to `file_path` |
+  | `create` | `Write` | `Write` | `path` to `file_path`, `file_text` to `content` |
+  | `edit` | `Edit` | `Edit` | `path` to `file_path`, `old_str`/`new_str` to `old_string`/`new_string` |
+  | `grep` | `Grep` | `Grep` | `paths[0]` to `path` |
+  | `glob` | `Glob` | `Glob` | `paths[0]` to `path` |
+  | `<server>-<tool>` | same | `mcp__<server>__<tool>` | unchanged |
+
+  Copilot's session tools (`read_bash`, `stop_bash`, `list_bash`, `sql`,
+  `session_store_sql`, `task`, `read_agent`, `write_agent`, `list_agents`,
+  `skill`, `run_dynamic_workflow`, `dynamic_workflows_manage`,
+  `fetch_copilot_cli_documentation`) are allowed as not checked, like
+  Claude Code's `TodoWrite`.
+- **MCP split.** Built-in tool names never contain `-`; any other name with
+  `-` is an MCP tool. A server or tool name may itself contain `-`, so every
+  split point is evaluated and the most restrictive answer wins.
+- **Results:** `toolResult.textResultForLlm` (or the alias's
+  `tool_result.text_result_for_llm`) is the `tool_response` text the result
+  rules see.
 - **Unknown tools, defensive fallback:** today an unknown tool name is
   allowed unchecked. For Copilot, before that:
   - an input with a string `command` is checked as `Bash`;
@@ -211,56 +239,81 @@ Claude Code payloads pass through untouched.
   the portal ("Copilot tools Shield does not check"), so a renamed tool shows
   up instead of slipping through quietly.
 
-### 4.3 The command script
+### 4.3 The hook: HTTP by default, command script as the fallback
 
-`claude_code_hook.sh` and `.ps1` gain `--target copilot`:
+Copilot's **HTTP hooks fail closed** on an error answer and on an
+unreachable Shield (§9.1 V7), unlike Claude Code's. So the default needs
+nothing installed beyond the plugin:
 
-- posts to `/v1/shield/hooks/copilot`;
-- deny: prints Shield's JSON and exits with the code task 0 shows Copilot
-  treats as a deny (the docs say a command `preToolUse` error denies);
-- every failure (no config, no curl, unreachable, non-200, bad body) denies,
-  as today. `SHIELD_TIMEOUT` must stay below the hook's `timeoutSec`,
-  because **a Copilot hook timeout falls through to normal permissions, even
-  for policy hooks**. The kit sets `timeoutSec` 15 and `SHIELD_TIMEOUT` 10,
-  and a test holds the two apart;
-- `postToolUse` and prompt failures follow `ON_UNREACHABLE_RESULT` and
-  `ON_UNREACHABLE_PROMPT` unchanged.
+- **HTTP variant (default):** `{"type": "http", "url":
+  "https://<shield>/v1/shield/hooks/copilot", "headers": {"X-API-Key": ...,
+  "X-Agent-Key": "copilot"}, "timeoutSec": 30}` for `preToolUse`,
+  `postToolUse` and `userPromptSubmitted`. It fails open only on a timeout or
+  a non-JSON body, both prevented by the route (§4.1).
+- **Command variant:** for laptops that reach Shield through the Votal device
+  agent (local secret on loopback, which HTTP hooks refuse) or that must keep
+  the key out of a JSON file. `claude_code_hook.sh` and `.ps1` gain
+  `--target copilot`, and switch to it on their own when `COPILOT_CLI=1` is
+  set (Copilot sets it in every hook), so one plugin serves Claude Code and
+  Copilot. The script posts to `/v1/shield/hooks/copilot` and prints
+  Shield's JSON. On any failure:
+  - before a call, it exits 1 (Copilot denies on any non-zero exit,
+    verified);
+  - after a call, it follows `ON_UNREACHABLE_RESULT`;
+  - on a prompt, it follows `ON_UNREACHABLE_PROMPT`, and a prompt failure
+    that must block prints `{"decision": "block", ...}`, because exit codes
+    never block a prompt.
 
-The command hook is the default for Copilot, not the HTTP hook: only the
-script fails closed. An HTTP variant is added only if task 0 finds its failure
-behaviour acceptable for the standard tier.
+  `SHIELD_TIMEOUT` stays below `timeoutSec`; a test holds the two apart.
 
 ### 4.4 Deployment and the policy lock
 
-The hook is a **policy hook**: installed in a managed location, run in every
-Copilot session, outside the sandbox, not removable by a repo.
+Copilot's managed settings have no `hooks` key. Admin hooks come from a
+**plugin force-enabled by managed settings** (§9.1).
 
-- **The hook file**, version 1, registering `preToolUse`, `postToolUse` and
-  `userPromptSubmitted`, each running
-  `/bin/sh '<install dir>/claude_code_hook.sh' --target copilot || exit 2`
-  (and the PowerShell twin on Windows). Its managed location per OS is
-  confirmed in task 0.
-- **The lock:** VS Code policy `ChatAllowManagedHooksOnly = true`, so repo,
-  user and unmanaged plugin hooks cannot run alongside or instead; delivered
-  as a macOS configuration profile, a Windows registry value under
-  `Software\Policies\Microsoft\VSCode`, or `/etc/vscode/policy.json`.
+- **The plugin:** Shield's existing `votal-shield-hooks` plugin
+  (`.claude-plugin`), which already loads in Copilot unchanged, with:
+  - matchers extended to Copilot's MCP names
+    (`Bash|Write|Edit|...|mcp__.*|[^-]+-.+`, harmless in Claude Code);
+  - the script's Copilot auto-switch above;
+  - an HTTP-hook build of the plugin for the default variant, generated per
+    tenant by the kit.
+- **Managed settings**, in one of these places:
+  - `/Library/Application Support/GitHubCopilot/managed-settings.json` (macOS);
+  - `/etc/github-copilot/managed-settings.json` (Linux);
+  - `%ProgramData%\GitHubCopilot\managed-settings.json` (Windows);
+  - or the MDM plist / registry equivalents.
+
+  ```json
+  {
+    "extraKnownMarketplaces": {"votal": {"source": {"source": "directory",
+      "path": "/Library/Application Support/Votal/copilot-marketplace"}}},
+    "enabledPlugins": {"votal-shield-hooks@votal": true},
+    "allowManagedHooksOnly": true
+  }
+  ```
+
+  `allowManagedHooksOnly` is sticky-true across managed sources. It blocks
+  user, repository and user-enabled plugin hooks, and `disableAllHooks` and
+  `disabledHooks` cannot turn off managed hooks. The same file governs VS
+  Code: VS Code's `ChatAllowManagedHooksOnly` policy (1.132+) maps to it.
 - **Votal device agent** (`packages/votal-device-agent`): `agent_hooks.py`
-  gets a Copilot writer next to the Claude Code one. On each bundle sync it
-  writes the hook file and the policy where the agent may (Linux
-  `/etc/vscode/policy.json`, Windows registry), reports `conflict` when a
-  managed file it did not write is present, and leaves it alone, as for
-  Claude Code. On macOS the policy is a configuration profile, which the
-  agent cannot install silently: the kit ships it for the MDM, and the
-  heartbeat reports whether the policy is in effect.
+  gets a Copilot writer next to the Claude Code one. On each bundle sync it:
+  - writes the marketplace folder and the managed settings file
+    (root-owned, like Claude Code's);
+  - reports `conflict` when a managed settings file it did not write is
+    present, and leaves that file alone;
+  - removes both on `off`.
 - **Laptops without the device agent:** `POST
-  /v1/tenant/me/hooks/copilot/kit` (admin and data planes, like the Claude
-  Code kit) returns the hook file, `hook.conf`, the script, the policy
-  (`.mobileconfig`, `.reg`, `policy.json`) and an install script, built by
-  `hook_kit` with a new `target` argument.
+  /v1/tenant/me/hooks/copilot/kit` (both planes, like the Claude Code kit),
+  built by `hook_kit` with a new `target` argument. It returns:
+  - the plugin folder;
+  - the managed settings file;
+  - a `.mobileconfig` and a `.reg` for MDM;
+  - an install script.
 - **Portal:** the Runtime Profiles page gets a Copilot card beside Claude
   Code's: status, the same fleets table (the mode is shared), laptops,
-  "tools Shield does not check", and the kit. It states the result-redaction
-  gap and the timeout behaviour plainly.
+  "tools Shield does not check", the kit, and the gaps in §5.
 
 ## 5. Security and backward compatibility
 
@@ -271,22 +324,31 @@ Copilot session, outside the sandbox, not removable by a repo.
 - **Escape hatch:** fleet mode `off` removes the hook (the device agent
   deletes the files it wrote). `SHIELD_HOOK_COPILOT=0` on the data plane makes
   the route answer `{}` for every Copilot call, without a redeploy of laptops.
-- **Fail closed where Copilot allows it.** Script errors deny. Copilot's own
-  timeout fails open, so the script's timeout must fire first (§4.3). Stated
-  in the console and the guide; an operator who needs more puts the laptop
-  behind the SWG as well.
-- **Gaps, stated, not hidden:** no result redaction; `ask` not used; cloud
-  agent sessions not covered; a Preview API that may change. A drift test on
-  task 0's recorded payloads and the "unchecked tools" list are the
-  tripwires.
+- **Fail closed where Copilot allows it.** HTTP errors, an unreachable
+  Shield and script errors deny. Copilot runs the tool on a hook timeout or
+  a non-JSON answer, so the route always answers valid JSON before its own
+  deadline (§4.1). Stated in the console and the guide; an operator who
+  needs more puts the laptop behind the SWG as well.
+- **Gaps, stated, not hidden:**
+  - `ask` is not used.
+  - Cloud agent sessions are not covered.
+  - It is a Preview API that may change.
+  - VS Code's tool names are assumed equal to the CLI's (§9.2).
+  - The managed plugin and the lock are not yet observed live (§9.2,
+    checked in task 3).
+
+  The tripwires are a drift test on task 0's recorded payloads and the
+  "unchecked tools" list.
 - **Authz:** unchanged. The device key or tenant key decides the tenant; the
   payload's session and cwd are data, never identity.
 - **Never echo:** deny reasons and `additionalContext` name the rule and the
   kind of finding, never the argument or output values.
 - **Interaction with Claude and Codex in VS Code:** turning on Copilot
   enterprise-managed settings disables those harnesses in VS Code unless
-  `vscode.allowedHarnesses` allows them. The kit does not set managed
-  settings; it sets the hook and the hook policy only. Task 0 checks this.
+  `vscode.allowedHarnesses` allows them. The kit's managed settings file
+  turns this on, so the kit adds `"vscode": {"allowedHarnesses": [...]}` for
+  the harnesses the tenant uses (default: Claude and Codex both allowed, so
+  nothing a developer uses today disappears). Checked live in task 3.
 
 ## 6. Packaging and deploy
 
@@ -308,15 +370,17 @@ Copilot session, outside the sandbox, not removable by a repo.
 |---|---|
 | Fleet mode off, or no `copilot` agent bound | Route answers `{}`; device agent installs nothing |
 | Monitor mode | Decision recorded with `monitor: true`, `{}` returned |
-| Shield unreachable or 5xx | Script denies before a call; result and prompt follow `ON_UNREACHABLE_*` |
-| Script missing or unrunnable | `|| exit 2` denies (task 0 confirms Copilot treats it as a deny) |
-| Shield slower than `SHIELD_TIMEOUT` | Script's curl times out first, denies |
-| Copilot's `timeoutSec` reached first (misconfigured) | Copilot runs the tool (documented fail-open); prevented by the kit's timeout pair and its test |
+| Shield unreachable or 5xx | HTTP hook and script both deny before a call (verified); after a call and on a prompt, the HTTP hook errors (deny) and the script follows `ON_UNREACHABLE_*` |
+| Script missing or unrunnable | any non-zero exit denies (verified) |
+| A check slower than the route deadline | route answers by the policy's fail mode (deny by default) before Copilot's `timeoutSec` |
+| Copilot's `timeoutSec` reached first (misconfigured) | Copilot runs the tool (verified fail-open); prevented by the kit's deadline pair and its test |
+| Route answers non-JSON (a bug) | Copilot runs the tool (verified); every route path answers JSON, held by a test |
 | Unknown tool name | Shape fallback (§4.2), otherwise allowed and listed as unchecked |
 | `toolArgs` a JSON string, an object, or invalid JSON | parsed if valid; invalid: checked as no arguments, which denies tools that need a path or command (same as Claude Code's "missing" path) |
 | Huge `toolArgs` or result | existing 4 MB body cap and `max_output_chars`, labelled unjudged |
 | PascalCase alias and camelCase hook both installed | both run; most restrictive wins (VS Code rule); counted once per tool call id where one exists |
-| A repo ships its own `.github/hooks` | blocked by `ChatAllowManagedHooksOnly`; without the policy it runs too, and Shield's deny still wins (most restrictive) |
+| A repo ships its own `.github/hooks` | blocked by `allowManagedHooksOnly`; without it the repo hook runs too, and Shield's deny still wins (a deny from any hook blocks) |
+| `toolResult` missing or not text | result rules see an empty result; nothing to redact; `{}` |
 | Copilot changes the payload (Preview) | normaliser drift: unknown names appear in "unchecked tools"; fixture test fails on the next capture |
 | Redis down | same as Claude Code: profile from cache, else the profile's fail mode |
 
@@ -330,11 +394,20 @@ Copilot session, outside the sandbox, not removable by a repo.
   device key and tenant key; the output shape per event name; prompt block;
   `postToolUse` context note and never an echo of output; reasons never echo
   arguments.
-- **Script tests** (`--target copilot`, sh and ps1): every failure denies;
-  the deny exit code and JSON; default target unchanged.
-- **Kit tests:** files per OS; `timeoutSec` greater than `SHIELD_TIMEOUT`;
-  the policy file contains `ChatAllowManagedHooksOnly`; no key in the process
-  arguments.
+- **Script tests** (`--target copilot` and the `COPILOT_CLI=1` switch, sh
+  and ps1):
+  - every failure exits non-zero before a call;
+  - prompt failures print a block when configured;
+  - the default target is unchanged.
+- **Kit tests:**
+  - files per OS;
+  - `timeoutSec` is greater than the route deadline and `SHIELD_TIMEOUT`;
+  - managed settings contain `allowManagedHooksOnly` and the force-enabled
+    plugin;
+  - matchers cover `server-tool` names;
+  - no key in the process arguments.
+- **The route never answers non-JSON:** every error path, exceptions
+  included.
 - **Device agent tests:** writer installs, updates, removes on `off`, reports
   `conflict` and `error`.
 - **Regression guards:** Claude Code and Codex route and script tests pass
@@ -530,3 +603,50 @@ What the model then saw:
 - V8: Claude and Codex sessions in VS Code;
 - V9: the lowest working versions;
 - PowerShell on Windows.
+
+## 9.2 Task 0 results, part 2: VS Code (2026-11-30), and what stays open
+
+**VS Code 1.148.0 on macOS**, with the same test repo (`.github/hooks`
+registering both event styles), opened as a trusted folder.
+
+- **The hooks run in VS Code**, through the same Copilot runtime as the CLI
+  (the log names it `RemoteAgentHostProtocol`). `sessionStart`,
+  `userPromptSubmitted` (with `prompt`) and `sessionEnd` fired, with the same
+  fields as the CLI.
+- **One difference from the CLI:** in the PascalCase alias, `timestamp` is
+  an ISO string (`2026-11-30T12:04:59.655Z`), not epoch milliseconds. The
+  normaliser accepts both (§4.2).
+- **Tool events were not captured in VS Code.** The test GitHub account has
+  no Copilot licence: the models call returned `403 "unauthorized: not
+  licensed to use Copilot"`, so no model ran and no tool was called.
+- **Decision (user, 2026-11-30):** record VS Code's tool payloads as **the
+  same as the CLI's**, and move on. The grounds:
+  - VS Code runs the same runtime;
+  - the payloads match for every event captured;
+  - task 5's CI test runs on Copilot CLI.
+
+  The VS Code web fetch tool's name stays unknown. It is covered by the
+  unknown-tool fallback (a string `url` argument is checked as `WebFetch`),
+  and it will show up in "tools Shield does not check" if it is ever missed.
+
+**Still open, closed by the live check in task 3** (on a laptop with a
+Copilot licence and root, before the guide in task 4 ships):
+
+- **V6:** a force-enabled managed plugin loads for a normal user, and
+  `allowManagedHooksOnly` stops a repository hook. The rig for this is in
+  `examples/agent-hooks/copilot-task0`. It needs the managed settings file
+  in `/Library/Application Support/GitHubCopilot/`, which was not installed
+  in this session.
+- **V8:** Claude and Codex sessions in VS Code once managed settings apply,
+  with `vscode.allowedHarnesses`.
+- **V9:** the lowest versions where this holds. Copilot CLI 1.0.117 and
+  VS Code 1.148.0 are the versions tested; the kit warns below them until
+  older ones are checked.
+- **Windows:** the shell tool's name (`powershell` is assumed) and the
+  `%ProgramData%` path.
+
+**Blocker for task 1, outside this spec:** the user's own Shield hook
+withholds `api/routes_hooks.py` from this session (the route that task 1
+extends). Task 1 needs that file readable, or a split in which the new
+route lives in its own module and calls only the shared functions in
+`core/runtime_policy/`.
