@@ -506,6 +506,19 @@ def enroll(token: str, body: dict) -> dict:
 
     tenant_id, rec, token_sha = _check_token(token)
     fleet = rec["fleet"]
+    # The install says which tenant and fleet it was configured for (agents
+    # 0.3.0+; older agents send neither). A token for another fleet is refused
+    # here, before a use is taken or a device created: otherwise the agent
+    # refuses the key it was given, and the device left behind blocks every
+    # retry from that laptop (its serial is taken) until someone revokes it.
+    for field, have in (("expected_tenant_id", tenant_id), ("expected_fleet", fleet)):
+        want = body.get(field)
+        if want is not None and want != have:
+            what = "tenant" if field == "expected_tenant_id" else "fleet"
+            raise DeviceError(
+                f"this enrollment token is for {what} {have!r}, but this install is configured "
+                f"for {what} {str(want)[:64]!r}; use a token for {str(want)[:64]!r} or fix the "
+                f"install's {what}. No token use was taken.", status=409)
     if inventory_allows(tenant_id, info["serial_hash"]) is False:
         raise DeviceError(
             "this laptop is not in the company inventory; ask IT to add its serial number",
@@ -526,9 +539,14 @@ def enroll(token: str, body: dict) -> dict:
         if match:
             did, d, last = match
             if time.time() - last < LIVE_WINDOW_S and reenroll_live_mode() == "reject":
+                mins = max(0, int((time.time() - last) // 60))
+                state = (f"still reporting (last heard from {mins} min ago)"
+                         if _hget(_seen_key(tenant_id), did)
+                         else f"still enrolled ({mins} min ago) but has never reported, "
+                              "often an install that did not finish")
                 raise DeviceError(
-                    "a device with this serial is still reporting; to reinstall it, "
-                    "revoke it in the portal first", status=409,
+                    f"a device with this serial in fleet {fleet!r} is {state}; to reinstall "
+                    "it, revoke it in the portal first (Endpoint DLP > Devices)", status=409,
                     alert={"tenant_id": tenant_id, "why": "live_serial",
                            "device_id": did, "fleet": fleet,
                            "hostname_claimed": info["hostname"],

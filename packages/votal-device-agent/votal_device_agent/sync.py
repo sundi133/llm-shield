@@ -134,13 +134,23 @@ def _server_time(headers: dict, store: TrustStore) -> None:
 def enroll(cfg: AgentConfig, token: str, info: dict, *, http: Http = _urllib,
            store=None) -> Credentials:
     """Exchange the MDM's enrollment token for this device's key. Refuses when
-    Shield's signing key is not the one MDM pinned."""
+    Shield's signing key is not the one MDM pinned. Sends the tenant and fleet
+    this install is configured for, so Shield refuses a token for another
+    fleet before spending a use or creating a device (older Shields ignore
+    the two fields, and the check after the answer still catches it)."""
     status, _h, body = http("POST", f"{cfg.shield_url.rstrip('/')}/v1/devices/enroll",
                             {"X-Enrollment-Token": token, "Content-Type": "application/json"},
                             json.dumps({**info, "agent_version": info.get("agent_version")
-                                        or AGENT_VERSION}).encode())
+                                        or AGENT_VERSION,
+                                        "expected_tenant_id": cfg.tenant_id,
+                                        "expected_fleet": cfg.fleet}).encode())
     if status != 200:
-        raise SyncError(f"enrollment refused: HTTP {status} {body[:200]!r}")
+        try:
+            detail = json.loads(body).get("detail")
+        except (ValueError, AttributeError):
+            detail = None
+        why = detail if isinstance(detail, str) else repr(body[:200])
+        raise SyncError(f"enrollment refused: HTTP {status}: {why[:400]}")
     out = json.loads(body)
     if out.get("pinned_public_key", "").lower() != cfg.pinned_public_key:
         raise SyncError("Shield's bundle signing key is not the key your MDM pinned: refusing "
