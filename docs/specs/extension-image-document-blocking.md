@@ -331,6 +331,13 @@ prompt and schema using the same env vars as `core/llm_backend.py`.
   # before tenant monitor mode and telemetry are applied to `response`
   response = merge_into_response(response, await screen_upload(file_bytes, tenant_input_guardrails))
   ```
+- Task 4 done: extension 1.5.0 (`file_kind.js`: image detection by MIME or
+  extension, 15 s wait floor for images; "Image not checked" banner;
+  guardrail label; README). Node tests 48/48; the Firefox manifest picks up
+  the module from the `importScripts` list. Not done: a real-browser upload
+  e2e for images (`tests/test_firefox_extension_e2e.py` is withheld from the
+  agent); CI's Firefox job still loads the 1.5.0 build.
+- Task 5 done: `docs/identity-document-images.md` (/identity-document-images/).
 - Task 3 done: portal form (`static/tenant.html`), drift-guard tests
   (`tests/test_image_document_portal.py`), checked in the browser (load an
   existing config, tick a preset, add a custom type, save via
