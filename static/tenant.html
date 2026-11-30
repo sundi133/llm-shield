@@ -2734,7 +2734,7 @@
   .muted { color: var(--c-fg-subtle); font-size: var(--t-sm); }
   a { color: var(--c-link); text-decoration: none; }
   a:hover { text-decoration: underline; text-underline-offset: 2px; }
-  ::selection { background: rgba(31, 109, 216, 0.16); }
+  ::selection { background: var(--c-blue-bg); }
   :focus-visible { outline: none; box-shadow: var(--focus-ring); }
   code { font-size: 0.92em; }
 
@@ -2750,7 +2750,7 @@
   .nav-item:hover { background: var(--c-fill-hover); color: var(--c-fg); }
   .nav-item.active { background: var(--c-fill-active); color: var(--c-fg); box-shadow: none; }
   .nav-icon { width: 16px; height: 16px; stroke-width: 1.75; opacity: 0.9; }
-  .nav-badge { background: var(--c-primary); color: var(--c-primary-fg); font-size: 11px; font-weight: 500; height: 18px; line-height: 18px; padding: 0 6px; }
+  .nav-badge { background: var(--c-primary); color: var(--c-primary-fg); font-size: var(--t-xs); font-weight: 500; height: 18px; line-height: 18px; padding: 0 6px; }
   .sidebar-footer { border-top: 1px solid var(--c-border); padding: 0.75rem 0.5rem 0; font-size: var(--t-xs); }
   .sidebar-footer .tenant-info .name { font-size: var(--t-sm); }
   .sidebar-footer button { background: var(--c-card); box-shadow: var(--sh-xs); height: var(--control-h); padding: 0 0.75rem; font-size: var(--t-sm); }
@@ -2917,12 +2917,71 @@
   .login-card { border-radius: var(--r-xl); border: 1px solid var(--c-border); box-shadow: var(--sh-lg); }
   .login-card button.primary, .login-card button { min-height: var(--control-h-lg); }
   .login-card input { height: var(--control-h-lg); }
+
+  /* Dark theme (task 2): same token names, dark values, on html[data-theme="dark"].
+     The head script sets the attribute from localStorage before first paint. */
+  html[data-theme="dark"] {
+    color-scheme: dark;
+    --c-bg: #0a0a0a;
+    --c-bg-subtle: #111111;
+    --c-card: #121212;
+    --c-inset: #0d0d0d;
+    --c-fill: #171717;
+    --c-fill-hover: #1f1f1f;
+    --c-fill-active: #262626;
+    --c-border: #262626;
+    --c-border-hover: #383838;
+    --c-border-strong: #4a4a4a;
+    --c-fg: #f5f5f5;
+    --c-fg-muted: #a4a4a4;
+    --c-fg-subtle: #868686;
+    --c-fg-faint: #636363;
+    --c-primary: #f5f5f5;
+    --c-primary-fg: #0a0a0a;
+    --c-primary-hover: #d4d4d4;
+    --c-link: #5ba5f6;
+    --c-scrim: rgba(0, 0, 0, 0.6);
+    --c-knob: #f5f5f5;
+    --c-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23868686' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    --c-red: #f86a6b;    --c-red-bg: rgba(240, 85, 91, 0.13);    --c-red-border: rgba(240, 85, 91, 0.34);
+    --c-amber: #f3af49;  --c-amber-bg: rgba(240, 167, 50, 0.12); --c-amber-border: rgba(240, 167, 50, 0.32);
+    --c-green: #5bcc80;  --c-green-bg: rgba(74, 199, 119, 0.12); --c-green-border: rgba(74, 199, 119, 0.32);
+    --c-blue: #5ba5f6;   --c-blue-bg: rgba(78, 159, 245, 0.14);  --c-blue-border: rgba(78, 159, 245, 0.36);
+    --c-purple: #bf93f1; --c-purple-bg: rgba(182, 130, 237, 0.14); --c-purple-border: rgba(182, 130, 237, 0.36);
+    --sh-xs: 0 0 0 1px rgba(255, 255, 255, 0.02), 0 1px 2px rgba(0, 0, 0, 0.4);
+    --sh-sm: 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 2px 4px rgba(0, 0, 0, 0.4);
+    --sh-lg: 0 0 0 1px rgba(255, 255, 255, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 16px 32px -8px rgba(0, 0, 0, 0.6);
+    --sh-xl: 0 0 0 1px rgba(255, 255, 255, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 32px 64px -12px rgba(0, 0, 0, 0.7);
+    --focus-ring: 0 0 0 1px var(--c-fg-subtle), 0 0 0 4px rgba(255, 255, 255, 0.09);
+    --accent-hover: #7db8f8;
+  }
+  html[data-theme="dark"] .switch input:checked + .slider:before { background: var(--c-primary-fg); }
+  html[data-theme="dark"] ::selection { background: var(--c-blue-border); }
+
+  /* Theme switch: sidebar footer and the sign-in corner */
+  .theme-toggle .theme-toggle-icon { width: 14px; height: 14px; flex-shrink: 0; }
+  .theme-toggle .theme-icon-sun { display: none; }
+  html[data-theme="dark"] .theme-toggle .theme-icon-sun { display: inline; }
+  html[data-theme="dark"] .theme-toggle .theme-icon-moon { display: none; }
+  .theme-toggle-corner { position: fixed; top: 1rem; right: 1rem; z-index: 5; }
 </style>
+<script>
+  // Saved light/dark choice, applied before first paint so the page never flashes
+  // the other theme (docs/specs/portal-visual-refresh.md task 2). Only the two
+  // known values are accepted; anything else, or no storage, means light.
+  (function () {
+    try {
+      var t = localStorage.getItem('shield.portal.theme');
+      if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t);
+    } catch (e) { /* storage blocked: stay light */ }
+  })();
+</script>
 </head>
 <body>
 
 <!-- Login Screen -->
 <div id="login-screen" class="login-wrap">
+  <button type="button" class="theme-toggle theme-toggle-corner small" onclick="togglePortalTheme()" aria-pressed="false"><svg class="theme-toggle-icon theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="theme-toggle-icon theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><span class="theme-toggle-label">Dark mode</span></button>
   <!-- Create an account (docs/specs/self-serve-signup.md): shown instead of the
        sign-in card, only when /v1/signup/config says sign-up is available. -->
   <div class="login-card hidden" id="signup-card">
@@ -3271,6 +3330,7 @@
       </div>
       <button id="change-password-button" class="hidden" onclick="openChangePassword()"
               style="margin-bottom:0.4rem;">Change password</button>
+      <button id="theme-toggle" type="button" class="theme-toggle" onclick="togglePortalTheme()" aria-pressed="false"><svg class="theme-toggle-icon theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="theme-toggle-icon theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><span class="theme-toggle-label">Dark mode</span></button>
       <button onclick="logout()">Sign Out</button>
     </div>
   </aside>
@@ -7513,6 +7573,29 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
 <input id="tenant-bundle-upload" type="file" accept="application/json,.json" class="hidden" onchange="handleTenantBundleUpload(event)">
 
 <script>
+// Light/dark theme (docs/specs/portal-visual-refresh.md task 2). The head
+// script applies the saved choice before first paint; these keep the switch
+// buttons in step and save a new choice. Light is the default.
+const PORTAL_THEME_KEY = 'shield.portal.theme';
+function portalTheme() {
+  return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+}
+function syncThemeToggles() {
+  const dark = portalTheme() === 'dark';
+  document.querySelectorAll('.theme-toggle').forEach(b => {
+    b.setAttribute('aria-pressed', dark ? 'true' : 'false');
+    const label = b.querySelector('.theme-toggle-label');
+    if (label) label.textContent = dark ? 'Light mode' : 'Dark mode';
+  });
+}
+function setPortalTheme(theme) {
+  const t = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', t);
+  try { localStorage.setItem(PORTAL_THEME_KEY, t); } catch (e) { /* not saved; still applied */ }
+  syncThemeToggles();
+}
+function togglePortalTheme() { setPortalTheme(portalTheme() === 'dark' ? 'light' : 'dark'); }
+syncThemeToggles();
 let API_KEY = localStorage.getItem('votal_tenant_key') || '';
 const BASE_URL = window.location.origin;
 let TENANT_INFO = null;
