@@ -220,7 +220,7 @@ Full suite `python -m pytest tests -q` green in a clean venv before the PR.
 | # | Task | Scope |
 |---|---|---|
 | 0 | This spec + before/after screenshots | `docs/specs/portal-visual-refresh.md`, `docs/specs/assets/portal-visual-refresh/` |
-| 1 | Tokens + base components | New last CSS layer (4.1, 4.2), legacy names re-pointed, row-control and page-header fixes. No markup change. |
+| 1 | Tokens + base components | New last CSS layer (4.1, 4.2), legacy names re-pointed, row-control and page-header fixes. Class-level CSS only, no markup change: every colour literal in the old style rules becomes a token (251 declarations), CSS font sizes below 12px move to the scale, and the page families' own controls, labels and pills (`wf-`, `dp-`, `mcp-`, telemetry, governance) join the shared components. |
 | 2 | Dark theme + switch | Dark token block, head script, sidebar and sign-in switch, `tests/test_portal_theme.py` with initial ceilings. |
 | 3 | Shared patterns | `.subtab`, `.kpi`, `.empty-state`, `.filter-bar` classes; strip inline styles from all sub-tab rows and their JS toggles; remove dark-theme leftovers (`.wf-hero` gradients, `#c7d2fe` text). |
 | 4 | Pages: Overview + AI Assets | Overview, AI Inventory, Agent Registry, Tool Registry, AI Bill of Materials. |
