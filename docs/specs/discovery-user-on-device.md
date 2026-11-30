@@ -205,3 +205,20 @@ Plus: existing discovery tests unchanged and green; full suite
 3. Portal: Device filter, "Who ran it" in Details, "AI tools" link on Devices.
 
 All three in one PR (small, one feature).
+
+## Amendment 1 (2026-11-30): device names in the list
+
+Asked after #582 shipped: the list said "1 device" but not which one, and showed
+no device ID.
+
+- Each entry stores `devices`: up to 3 device names, most recently seen first,
+  recomputed from the entry's subjects on every `record` (no new key).
+  Entries written before this get the names on the listed page only, read from
+  their subjects; a read never writes.
+- Portal Where column: each name links to the device-filtered inventory, with
+  its device ID underneath when the name matches one enrolled laptop ("N devices
+  share this name" when several do), then "+N more devices" and the other
+  subject counts. The Device box suggests enrolled hostnames. Both come from one
+  `GET /v1/tenant/me/devices?limit=500` call, cached for a minute; an error
+  there only drops the IDs and suggestions.
+- Admin plane plus the existing ingest; off the guard path.
