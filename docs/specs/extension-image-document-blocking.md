@@ -89,10 +89,23 @@ in the tenant's guardrails config under the name `image_document_detection`:
       {"name": "Employee badge", "description": "blue photo badge with the ACME logo"}
     ],
     "min_confidence": 0.8,
-    "fail_open": false
+    "fail_open": false,
+    "include_custom_policies": false
   }
 }
 ```
+
+Everything above is **set by each tenant** (and can be overridden per team
+through policy scopes). There is no platform-wide list.
+
+- `include_custom_policies` (default `false`, opt-in per tenant): when on, the
+  same single model call also judges the image against the tenant's enabled
+  **input** custom policies (`custom_policy_input` settings `policies`, the
+  ones that already screen prompts), so one rule set covers text and images.
+  Sigma-format policies are skipped (they match text fields, not pictures).
+  At most the first 25 enabled policies are sent, the same cap the text path
+  uses. A violated policy blocks or flags with that policy's own action and
+  name, exactly as it does for a prompt.
 
 - `document_types`: ids from the preset list in
   `guardrails/input/image_document_detection.py` (`PRESET_TYPES`, id -> label +
@@ -135,6 +148,10 @@ Model call: `async_llm_call` with an OpenAI-style multimodal message
 (`content: [{type:"text"}, {type:"image_url", image_url:{url:"data:image/jpeg;base64,..."}}]`)
 and a JSON response schema
 `{matches: [{type: string, confidence: number}], is_identity_document: boolean}`.
+With `include_custom_policies` on, the prompt also lists the tenant's enabled
+input custom policies by id and text, and the schema gains
+`policy_violations: [{policy_id: string, confidence: number}]`. Still one call
+per image.
 `core/llm_backend.py` needs one change: the Ollama native payload takes images in
 a separate `images: [b64]` field, so `_build_ollama_payload` moves image parts
 there. vLLM, LiteLLM and OpenRouter pass the content array through unchanged.
@@ -159,6 +176,7 @@ text-only server is not hit on every upload.
 
 Portal: Guardrails page gets an **Identity document images** card: on/off,
 action, preset checkboxes, a custom-type list (add/remove name + description),
+an "Also apply my custom policies to images" switch (off by default),
 confidence slider hidden behind "Advanced", and a "Test an image" button that
 posts a chosen file to `/guardrails/file` with the tenant's key and shows the
 verdict.
@@ -248,6 +266,9 @@ while it waits.
   revise the model choice (`SHIELD_VISION_MODEL_*`) before task 2. The set lives
   in `tests/fixtures/id_images/` only if every file is a specimen/synthetic with
   a recorded source.
+- Unit: `include_custom_policies` off sends no policies; on sends only enabled,
+  input-stage, non-Sigma policies, capped at 25; a violation blocks with the
+  policy's own action and name; an unknown `policy_id` is ignored.
 - Unit: format sniffing for every listed format, including renamed files;
   each failure row in section 7; prompt builder (presets + custom, caps,
   quoting); JSON parse incl. unknown types and low confidence; Ollama payload
@@ -288,7 +309,8 @@ prompt and schema using the same env vars as `core/llm_backend.py`.
    pillow-heif), first frame/pages, downscale, re-encode JPEG, safety limits.
    Deps in requirements files; clean-venv install check.
 2. **Guardrail + model call**: `guardrails/input/image_document_detection.py`
-   (presets, custom types, prompt, schema, parse), Ollama `images` support in
+   (presets, custom types, per-tenant `include_custom_policies`, prompt,
+   schema, parse), Ollama `images` support in
    `core/llm_backend.py`, hook into `/guardrails/file`, telemetry details.
 3. **Portal card** in `static/tenant.html` (types, custom types, action,
    advanced confidence, Test an image).
