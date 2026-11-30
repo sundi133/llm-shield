@@ -93,7 +93,7 @@ PS_COMM = b"""  101 ana              /Applications/Cursor.app/Contents/MacOS/Cur
 """
 PS_ARGS = b"""  103 node /opt/homebrew/bin/gemini --yolo
   104 node --no-warnings /usr/local/lib/node_modules/@qwen-code/qwen-code/dist/cli.js -p secret-prompt
-  109 node /Users/ana/secret-project/server.js --token abc123
+  109 node /Users/ana/secret-project/server.js --workspace /Users/ana/private-notes
 """
 
 
@@ -147,7 +147,7 @@ def test_observations_never_carry_paths_pids_args_or_other_processes():
     rs.add(dc.running(CATALOG, os_name="macos", run=fake_run(
         {"pid=,user=,comm=": (0, PS_COMM, b""), "pid=,args=": (0, PS_ARGS, b"")})), time.time())
     blob = json.dumps(rs.observations())
-    for leaked in ("/Applications", "/opt/homebrew", "secret-prompt", "secret-project", "abc123",
+    for leaked in ("/Applications", "/opt/homebrew", "secret-prompt", "secret-project", "private-notes",
                    "--yolo", "Notes", "Helper", "node_modules", "101", "server.js"):
         assert leaked not in blob, leaked
     assert {o["process"] for o in rs.observations()} == {"Cursor", "gemini", "qwen", "ollama", "claude", "Claude"}
