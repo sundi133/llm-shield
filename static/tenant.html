@@ -11934,6 +11934,11 @@ function aiInvGoverned(g) {
   return '<span class="badge badge-danger">not governed</span>';
 }
 function aiInvWhen(t) { return t ? new Date(t * 1000).toLocaleDateString() : ''; }
+function aiInvHints(e) {
+  // What an MCP server reaches (resource hints, discovery graph).
+  const h = (((e.signals || {}).mcp || {}).resource_hints) || [];
+  return h.map(x => ` <span class="badge" style="font-weight:500;">${pfpEsc(x)}</span>`).join('');
+}
 function aiInvRunning(e) {
   // A catalog tool the device agent saw running in the last day (discovery.running).
   if (!e.last_running || e.last_running * 1000 < Date.now() - 86400000) return '';
@@ -11968,7 +11973,7 @@ async function aiInvLoad(more) {
     const badge = document.getElementById('nav-badge-ai-inventory');
     if (badge) badge.textContent = s.ungoverned ? String(s.ungoverned) : '';
     const rows = d.entries.map(e => `<tr>
-        <td><div style="font-weight:600;">${pfpEsc(e.name)}${aiInvRunning(e)}</div><div class="muted" style="font-size:11px;">${pfpEsc(e.vendor || '')}</div></td>
+        <td><div style="font-weight:600;">${pfpEsc(e.name)}${aiInvRunning(e)}${aiInvHints(e)}</div><div class="muted" style="font-size:11px;">${pfpEsc(e.vendor || '')}</div></td>
         <td>${pfpEsc(AI_INV_KIND[e.kind] || e.kind)}</td>
         <td>${aiInvGoverned(e.governed)}</td>
         <td><select data-entry="${pfpEsc(e.id)}" onchange="aiInvReview(this.dataset.entry, this.value)">${
@@ -12003,6 +12008,9 @@ async function aiInvDetail(entryId, btn) {
     const e = await apiCall(`/v1/tenant/me/discovery/inventory/${entryId.split('/').map(encodeURIComponent).join('/')}`);
     const sig = e.signals || {};
     const mcp = sig.mcp ? `MCP: ${['server_name', 'command', 'package', 'host', 'client'].filter(k => sig.mcp[k]).map(k => `${k} ${sig.mcp[k]}`).join(' · ')}` : '';
+    const reach = sig.mcp ? [
+      (sig.mcp.resource_hints || []).length ? `Reaches: ${sig.mcp.resource_hints.join(', ')}` : '',
+      (sig.mcp.clients || []).length ? `Used by: ${sig.mcp.clients.join(', ')}` : ''].filter(Boolean).join('. ') : '';
     const subs = (e.subject_list || []).slice(0, 25).map(x => `<code>${pfpEsc(x.subject)}</code> ${pfpEsc(aiInvWhen(x.last_seen))}`).join(', ');
     const ran = (e.running_list || []).slice(0, 25).map(x => `<code>${pfpEsc(x.subject)}</code> ${pfpEsc(aiInvWhen(x.last_running))}`).join(', ');
     const actions = (typeof aiInvActions === 'function') ? aiInvActions(e) : '';
@@ -12010,6 +12018,7 @@ async function aiInvDetail(entryId, btn) {
       <div>First seen ${pfpEsc(aiInvWhen(e.first_seen))}. ${e.governed_by && e.governed_by.length ? 'Governed by ' + pfpEsc(e.governed_by.join(', ')) + '.' : 'No Shield evidence for its traffic yet.'}</div>
       ${sig.domains ? `<div>Domains: ${pfpEsc(sig.domains.join(', '))}</div>` : ''}
       ${mcp ? `<div>${pfpEsc(mcp)}</div>` : ''}
+      ${reach ? `<div>${pfpEsc(reach)}</div>` : ''}
       <div>Seen on ${pfpEsc(e.subject_total)} subject(s)${subs ? ': ' + subs : ''}</div>
       ${e.running_total ? `<div>Ran on ${pfpEsc(e.running_total)} device(s) or user(s): ${ran}</div>` : ''}
       ${actions}

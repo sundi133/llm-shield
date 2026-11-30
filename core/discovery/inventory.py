@@ -21,6 +21,7 @@ from typing import Any, Optional
 
 from core.discovery import catalog as cat
 from core.discovery import governed as gov
+from core.discovery import graph
 
 ENTRIES_MAX = 5_000
 SUBJECTS_MAX = 1_000
@@ -329,6 +330,13 @@ def record(tenant_id: str, source: str, observations: list, *, now: Optional[int
                 doms.append(d)
         if signals.get("mcp"):
             sig["mcp"] = {**(sig.get("mcp") or {}), **{k: v for k, v in signals["mcp"].items() if v}}
+            # Every client seen using this server, and what it reaches
+            # (docs/specs/discovery-running-mcp-graph-posture.md, task 2).
+            clients = sig["mcp"].setdefault("clients", [])
+            c = signals["mcp"].get("client")
+            if c and c not in clients and len(clients) < 10:
+                clients.append(c)
+            sig["mcp"]["resource_hints"] = graph.resource_hints(sig["mcp"])
         if subj:
             sk = _seen_key(tenant_id, eid)
             if _hget(sk, subj) is not None or _hlen(sk) < SUBJECTS_MAX:

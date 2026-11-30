@@ -332,3 +332,22 @@ never a blocked prompt or heartbeat.
 - **Suite.** 63 failures in this environment, 62 of them identical on `main`
   (MCP OAuth, hook-script and plugin tests that need network or shell tools
   here); the 63rd was the signals version, fixed.
+
+## As built (task 2)
+
+- **Clients.** An MCP server entry has one identity across clients (its host,
+  or command and package), and `signals.mcp.client` kept only the last client
+  that reported it. Task 2 adds `signals.mcp.clients`, every client seen (at
+  most 10), so the graph shows that Cursor and Claude Code both use the same
+  server. Entries recorded before this fall back to `client`.
+- **Hints** are stored on `record()` and, for entries recorded before task 2,
+  computed when the graph is read. `vscode` maps to `catalog:github-copilot`
+  (Copilot agent mode reads VS Code's `mcp.json`).
+- **Graph response** carries `nodes` (name and kind for each id) besides
+  `edges` and `truncated`, so a client can label the graph without reading
+  every entry. `resource=database` matches every `database:*` hint; `client=`
+  takes a client name (`cursor`) or a node id (`catalog:cursor`).
+- **Portal.** Hint chips on MCP server rows; "Reaches" and "Used by" in the
+  details. The graph view itself remains a later task.
+- `tests/test_ai_discovery.py::test_mcp_servers_keep_no_secrets_or_arguments`
+  now expects the two derived fields; its no-secret assertions are unchanged.

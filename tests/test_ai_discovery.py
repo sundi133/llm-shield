@@ -133,8 +133,11 @@ def test_mcp_servers_keep_no_secrets_or_arguments():
     [e] = [x for x in inv.all_entries(T) if x["kind"] == "mcp_server"]
     blob = json.dumps(e)
     assert "ghp_secret" not in blob and "--token" not in blob and "abc" not in blob
+    # clients and resource_hints are derived from the fields above
+    # (docs/specs/discovery-running-mcp-graph-posture.md, task 2).
     assert e["signals"]["mcp"] == {"server_name": "github", "command": "npx", "client": "claude-desktop",
-                                   "package": "@modelcontextprotocol/server-github"}
+                                   "package": "@modelcontextprotocol/server-github",
+                                   "clients": ["claude-desktop"], "resource_hints": ["github"]}
 
 
 def test_users_can_be_hashed(monkeypatch):

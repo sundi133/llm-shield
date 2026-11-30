@@ -5,6 +5,7 @@
     PUT  /v1/tenant/me/discovery/inventory/{entry_id}   {status, owner, note}
     POST /v1/tenant/me/discovery/inventory/{entry_id}/actions/{action}
          inspect | block | unblock | route_through_gateway | register | sanction | unsanction | ignore
+    GET  /v1/tenant/me/discovery/graph?resource=&client=   client -> MCP server -> resource edges
     GET  /v1/tenant/me/discovery/events
     GET  /v1/tenant/me/discovery/catalog
     PUT  /v1/tenant/me/discovery/catalog/custom          {entries: [...]}
@@ -118,6 +119,15 @@ async def review_entry(entry_id: str, body: Review, request: Request):
     except Exception:
         pass
     return entry
+
+
+@router.get("/graph")
+async def mcp_graph(request: Request, resource: str = "", client: str = ""):
+    """Which clients use which MCP servers, and what those servers reach
+    (docs/specs/discovery-running-mcp-graph-posture.md, task 2). Read only."""
+    from core.discovery import graph
+    tenant_id = get_tenant_from_request(request)
+    return graph.edges(inventory.all_entries(tenant_id), resource=resource[:100], client=client[:100])
 
 
 @router.get("/events")
