@@ -142,6 +142,21 @@ Optional env `SHIELD_VISION_MODEL_NAME` / `SHIELD_VISION_MODEL_URL` route only
 this guardrail to a different model if the main one has no vision (decided by
 task 0).
 
+**The model: the guardrail model the data plane already uses (Qwen 3.5 9B),
+called multimodally: the image and the tenant's configured document types
+(the policy) go in one request.** Qwen 3.5 is natively vision-language, but
+whether vision is switched on depends on how each deployment serves it:
+
+| Deployment | Image | How the model is served | Vision today |
+|---|---|---|---|
+| On-prem GPU | `Dockerfile` | local vLLM via `scripts/start_vllm.sh` | **Off by default**: `VLLM_LANGUAGE_MODEL_ONLY` defaults to `true`, which passes `--language-model-only`. Operators who want image screening set `VLLM_LANGUAGE_MODEL_ONLY=false` (loads the vision encoder: some extra GPU memory; ~1,000 image tokens per 1280 px image, well under `MAX_MODEL_LEN` 8196). The default is NOT changed by this work. |
+| Cloud | `Dockerfile.cloud` | Ollama (ollama.com or a host) or OpenRouter, model from `LLM_MODEL_NAME` | Depends on the model tag; task 0 checks the configured one. |
+
+When the model rejects image input (HTTP 400 naming images / multimodal), the
+guardrail returns **unscreened** with the note "the Shield model on this server
+does not accept images", logs it once, and caches that answer for 10 minutes so a
+text-only server is not hit on every upload.
+
 Portal: Guardrails page gets an **Identity document images** card: on/off,
 action, preset checkboxes, a custom-type list (add/remove name + description),
 confidence slider hidden behind "Advanced", and a "Test an image" button that
@@ -171,9 +186,9 @@ verdict.
 
 ## 6. Packaging & deploy
 
-- **New pip deps (data plane only):** `Pillow` and `pillow-heif` (HEIC/HEIF;
-  AVIF too if Pillow's bundled AVIF codec is missing on our wheels, verified in
-  task 1) -> `requirements.txt` and `requirements-test.txt`. Not added to
+- **New pip deps (data plane only):** `Pillow>=11.3` (reads AVIF natively;
+  verified with Pillow 13.0 in task 0) and `pillow-heif` (HEIC/HEIF only)
+  -> `requirements.txt` and `requirements-test.txt`. Not added to
   `requirements-admin.txt`: the admin plane never decodes images (the portal's
   "Test an image" posts to the data plane).
 - **Dockerfile.admin: no change.** The new module lives in
@@ -249,6 +264,21 @@ while it waits.
 - Admin Dockerfile import test still green; full suite green in a clean venv;
   CI `pytest` and `extension (node)` gates pass.
 
+## Task 0 status
+
+Tooling: `scripts/id_image_bench.py`. It draws 60 synthetic positives (10 types
+x 6: clean, phone photo on a desk, low resolution, partial crop, inside a
+screenshot) marked SPECIMEN with fictional data, and 64 negatives (receipts,
+slides, code, charts, business and loyalty cards, app UI, scenery, boarding
+passes, invoices, the repo's own diagrams). Formats are rotated across PNG,
+JPEG, WebP, GIF, BMP, TIFF, AVIF and HEIC. It calls the model with the planned
+prompt and schema using the same env vars as `core/llm_backend.py`.
+
+- Stub run (no model), 2026-11-30: all 124 images in all 8 formats decoded;
+  normalisation p50 21 ms, p95 61 ms, max 88 ms (budget 150 ms).
+- Real run against the deployed Qwen 3.5 9B: **pending** (needs the
+  deployment's backend env; see the script's docstring).
+
 ## Tasks (one PR, one commit per task)
 
 0. **Measurement gate**: build the specimen/negative set and runner script;
@@ -273,6 +303,9 @@ while it waits.
 - **Model vision support is unverified.** If the prod model has no vision
   input, task 0 picks a separate vision model and this adds a second model to
   operate. Nothing ships before task 0 answers it.
+- **On-prem vision is off by default** (`VLLM_LANGUAGE_MODEL_ONLY=true`).
+  Customers who turn on the guardrail on-prem must also flip that flag; the
+  portal card and docs say so, and the unscreened note names it.
 - **New native deps** (Pillow, pillow-heif) on the data plane; mitigated by
   wheel-only installs checked in a clean venv and in each data-plane image.
 - **Guard-path latency** for images when enabled (seconds, not ms); scoped to
