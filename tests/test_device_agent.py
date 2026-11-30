@@ -702,3 +702,69 @@ def test_a_refused_enrollment_is_reported_and_retried(tmp_path, shield, ollama):
     new._enroll_tried -= new.ENROLL_RETRY_S + 1                       # an hour later
     new.sync_once()
     assert new.creds is not None and new.status()["enroll_error"] == ""
+
+
+def _tokens(shield):
+    return {t["fleet"]: t for t in shield.get("/v1/tenant/me/devices/enrollment-tokens").json()["tokens"]}
+
+
+def test_a_token_for_another_fleet_is_refused_before_it_is_spent(tmp_path, shield, ollama):
+    """An install configured for one fleet given a token for another: Shield
+    refuses before taking a use or creating a device, so the laptop is not
+    left with a half-enrolled twin that blocks every retry (409 on its serial)."""
+    token = shield.post("/v1/tenant/me/devices/enrollment-tokens",
+                        json={"fleet": "eng", "uses": 1}).json()["enrollment_token"]
+    agent = _agent(tmp_path / "a", shield, ollama)
+    assert agent.cfg.fleet != "eng"
+    with pytest.raises(vsync.SyncError, match="409") as err:
+        agent.enroll_if_needed(token, LAPTOP)
+    assert "for fleet 'eng'" in str(err.value) and "No token use was taken" in str(err.value)
+    assert agent.credentials.load() is None
+    assert shield.get("/v1/tenant/me/devices").json()["devices"] == []
+    assert _tokens(shield)["eng"]["uses_left"] == 1
+
+    # The same token, on an install configured for its fleet, still enrolls.
+    right = _agent(tmp_path / "b", shield, ollama)
+    right.cfg.fleet = "eng"
+    creds = right.enroll_if_needed(token, LAPTOP)
+    assert creds.fleet == "eng" and _tokens(shield)["eng"]["uses_left"] == 0
+
+
+def test_a_token_for_another_tenant_is_refused_before_it_is_spent(tmp_path, shield, ollama):
+    token = shield.post("/v1/tenant/me/devices/enrollment-tokens",
+                        json={"fleet": "sales", "uses": 1}).json()["enrollment_token"]
+    agent = _agent(tmp_path, shield, ollama)
+    agent.cfg.tenant_id = "someone-else"
+    with pytest.raises(vsync.SyncError, match="for tenant"):
+        agent.enroll_if_needed(token, LAPTOP)
+    assert shield.get("/v1/tenant/me/devices").json()["devices"] == []
+    assert _tokens(shield)["sales"]["uses_left"] == 1
+
+
+def test_an_older_agent_without_expectations_enrolls_as_before(tmp_path, shield, ollama):
+    """Agents before 0.3.0 send no expected_* fields: nothing changes for them,
+    and their own check after the answer still refuses a mismatch."""
+    token = shield.post("/v1/tenant/me/devices/enrollment-tokens",
+                        json={"fleet": "sales"}).json()["enrollment_token"]
+
+    def old_agent_http(method, url, headers, body):
+        if url.endswith("/v1/devices/enroll"):
+            doc = json.loads(body)
+            doc.pop("expected_tenant_id"), doc.pop("expected_fleet")
+            body = json.dumps(doc).encode()
+        return shield.http(method, url, headers, body)
+
+    agent = _agent(tmp_path, shield, ollama)
+    agent.http = old_agent_http
+    assert agent.enroll_if_needed(token, LAPTOP).fleet == "sales"
+
+
+def test_a_never_reporting_twin_is_named_as_such(tmp_path, shield, ollama):
+    """The 409 for a serial that is taken says whether that device ever
+    reported, instead of calling a half-finished install 'still reporting'."""
+    token = shield.post("/v1/tenant/me/devices/enrollment-tokens",
+                        json={"fleet": "sales", "uses": 2}).json()["enrollment_token"]
+    _agent(tmp_path / "old", shield, ollama).enroll_if_needed(token, LAPTOP)   # never syncs
+    new = _agent(tmp_path / "new", shield, ollama)
+    with pytest.raises(vsync.SyncError, match="has never reported"):
+        new.enroll_if_needed(token, LAPTOP)
