@@ -300,6 +300,32 @@ prompt and schema using the same env vars as `core/llm_backend.py`.
 - Real run against the deployed Qwen 3.5 9B: **pending** (needs the
   deployment's backend env; see the script's docstring).
 
+## Progress
+
+- Task 1 done (`core/image_normalize.py`, 47 tests). Clean py3.12 venv:
+  9181 passed. Binary wheels exist for Pillow 13 / pillow-heif 1.9 on cp311
+  and cp312, manylinux x86_64 and aarch64.
+- Task 2 done except the call site in the `/guardrails/file` handler
+  (`api/routes_classify.py` is withheld from the agent by the operator's DLP
+  hook). Built: `guardrails/input/image_document_detection.py` (stage
+  `file_image`, explicit opt-in, presets + custom types, per-tenant
+  `include_custom_policies`, unscreened handling, text-only model detection
+  cached 10 min, `merge_into_response()`), Ollama `images` support and
+  image masking in the `LLM_DEBUG` request log in `core/llm_backend.py`.
+  The optional `SHIELD_VISION_MODEL_*` override is NOT built: task 0 has not
+  shown it is needed. Clean venv: 9228 passed.
+  Hook-in, to be placed after the tenant's per-request guardrail configs are
+  set and before monitor mode and telemetry are applied to the response:
+
+  ```python
+  from guardrails.registry import get_guardrail
+  from guardrails.input.image_document_detection import GUARDRAIL_NAME, merge_into_response
+  ...
+  image_guard = get_guardrail(GUARDRAIL_NAME)
+  if image_guard is not None:
+      response = merge_into_response(response, await image_guard.screen(file_bytes))
+  ```
+
 ## Tasks (one PR, one commit per task)
 
 0. **Measurement gate**: build the specimen/negative set and runner script;
