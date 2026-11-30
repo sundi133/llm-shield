@@ -1,10 +1,11 @@
 """The AI inventory (admin plane). Spec: docs/specs/ai-discovery.md, section 4.2.
 
-    GET  /v1/tenant/me/discovery/inventory?kind=&governed=&status=&source=&q=&cursor=&limit=
+    GET  /v1/tenant/me/discovery/inventory?kind=&governed=&status=&source=&running=&q=&cursor=&limit=
     GET  /v1/tenant/me/discovery/inventory/{entry_id}
     PUT  /v1/tenant/me/discovery/inventory/{entry_id}   {status, owner, note}
     POST /v1/tenant/me/discovery/inventory/{entry_id}/actions/{action}
          inspect | block | unblock | route_through_gateway | register | sanction | unsanction | ignore
+    GET  /v1/tenant/me/discovery/graph?resource=&client=   client -> MCP server -> resource edges
     GET  /v1/tenant/me/discovery/events
     GET  /v1/tenant/me/discovery/catalog
     PUT  /v1/tenant/me/discovery/catalog/custom          {entries: [...]}
@@ -50,14 +51,15 @@ def _actor(request: Request) -> str:
 
 @router.get("/inventory")
 async def list_inventory(request: Request, kind: str = "", governed: str = "", status: str = "",
-                         source: str = "", q: str = "", cursor: int = 0, limit: int = 50):
+                         source: str = "", q: str = "", cursor: int = 0, limit: int = 50,
+                         running: str = ""):
     tenant_id = get_tenant_from_request(request)
     try:
         inventory.sync_shield(tenant_id)
     except Exception:
         pass
     return inventory.listing(tenant_id, kind=kind, governed=governed, status=status, source=source,
-                             q=q, cursor=max(0, cursor), limit=limit)
+                             q=q, cursor=max(0, cursor), limit=limit, running=running)
 
 
 @router.get("/inventory/{entry_id:path}")
@@ -67,8 +69,11 @@ async def get_entry(entry_id: str, request: Request):
     if entry is None:
         raise HTTPException(status_code=404, detail=f"no entry '{entry_id}'")
     subs = sorted(inventory.subjects(tenant_id, entry_id).items(), key=lambda kv: -kv[1])
+    ran = sorted(inventory.running_subjects(tenant_id, entry_id).items(), key=lambda kv: -kv[1])
     return {**entry, "subject_list": [{"subject": s, "last_seen": at} for s, at in subs[:200]],
-            "subject_total": len(subs)}
+            "subject_total": len(subs),
+            "running_list": [{"subject": s, "last_running": at} for s, at in ran[:200]],
+            "running_total": len(ran)}
 
 
 @router.post("/inventory/{entry_id:path}/actions/{action}")
@@ -114,6 +119,15 @@ async def review_entry(entry_id: str, body: Review, request: Request):
     except Exception:
         pass
     return entry
+
+
+@router.get("/graph")
+async def mcp_graph(request: Request, resource: str = "", client: str = ""):
+    """Which clients use which MCP servers, and what those servers reach
+    (docs/specs/discovery-running-mcp-graph-posture.md, task 2). Read only."""
+    from core.discovery import graph
+    tenant_id = get_tenant_from_request(request)
+    return graph.edges(inventory.all_entries(tenant_id), resource=resource[:100], client=client[:100])
 
 
 @router.get("/events")

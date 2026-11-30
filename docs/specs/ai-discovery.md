@@ -15,6 +15,8 @@ description: One inventory of the AI apps, agents, MCP servers and AI services i
 > (draft; gap G1 and an identity-provider discovery source),
 > `docs/specs/device-dlp-agent.md` (the device agent), `deploy/swg/` (the proxy),
 > `storage/aibom.py` (the AI bill of materials).
+> Extended by `docs/specs/discovery-running-mcp-graph-posture.md` (running
+> tools, MCP resource hints and graph, device posture).
 
 ## 1. Problem & outcome
 

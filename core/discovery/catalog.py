@@ -18,27 +18,28 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable, Optional
 
-VERSION = "2026.10.1"
+VERSION = "2026.11.1"
 KINDS = ("app", "agent", "ai_service", "model_runtime", "framework", "mcp_server")
 CUSTOM_MAX = 500
 
 
 def _e(id, name, vendor, kind, *, domains=(), app_ids=(), ide_extensions=(), binaries=(),
-       listen_ports=(), packages=(), replaces=()):
+       listen_ports=(), packages=(), replaces=(), process_names=()):
     return {"id": id, "name": name, "vendor": vendor, "kind": kind, "domains": list(domains),
             "app_ids": list(app_ids), "ide_extensions": list(ide_extensions),
             "binaries": list(binaries), "listen_ports": list(listen_ports),
-            "packages": list(packages), "replaces": list(replaces)}
+            "packages": list(packages), "replaces": list(replaces),
+            "process_names": list(process_names)}
 
 
 BUILTIN: list[dict] = [
     # ── assistants and chat apps ─────────────────────────────────────
     _e("chatgpt", "ChatGPT", "OpenAI", "app", domains=["chatgpt.com", "chat.openai.com"],
-       app_ids=["com.openai.chat", "ChatGPT.exe"]),
+       app_ids=["com.openai.chat", "ChatGPT.exe"], process_names=["ChatGPT"]),
     _e("openai-api", "OpenAI API", "OpenAI", "ai_service", domains=["api.openai.com"],
        packages=["openai", "npm:openai"]),
     _e("claude", "Claude", "Anthropic", "app", domains=["claude.ai"],
-       app_ids=["com.anthropic.claudefordesktop", "Claude.exe"]),
+       app_ids=["com.anthropic.claudefordesktop", "Claude.exe"], process_names=["Claude"]),
     _e("anthropic-api", "Anthropic API", "Anthropic", "ai_service", domains=["api.anthropic.com"],
        packages=["anthropic", "npm:@anthropic-ai/sdk"]),
     _e("gemini", "Gemini", "Google", "app", domains=["gemini.google.com", "bard.google.com"]),
@@ -72,7 +73,7 @@ BUILTIN: list[dict] = [
     _e("deepseek", "DeepSeek", "DeepSeek", "ai_service",
        domains=["deepseek.com", "chat.deepseek.com", "api.deepseek.com"]),
     _e("perplexity", "Perplexity", "Perplexity", "app",
-       domains=["perplexity.ai", "api.perplexity.ai"], app_ids=["ai.perplexity.mac", "Perplexity.exe"]),
+       domains=["perplexity.ai", "api.perplexity.ai"], app_ids=["ai.perplexity.mac", "Perplexity.exe"], process_names=["Perplexity"]),
     _e("meta-ai", "Meta AI", "Meta", "app", domains=["meta.ai"]),
     _e("poe", "Poe", "Quora", "app", domains=["poe.com"]),
     _e("character-ai", "Character.AI", "Character.AI", "app", domains=["character.ai", "beta.character.ai"]),
@@ -149,7 +150,7 @@ BUILTIN: list[dict] = [
     _e("grammarly", "Grammarly", "Grammarly", "app", domains=["grammarly.com", "grammarly.io"],
        app_ids=["com.grammarly.ProjectLlama", "Grammarly.exe"]),
     _e("deepl", "DeepL", "DeepL", "app", domains=["deepl.com", "api.deepl.com", "api-free.deepl.com"],
-       app_ids=["com.linguee.DeepLCopyTranslator", "DeepL.exe"]),
+       app_ids=["com.linguee.DeepLCopyTranslator", "DeepL.exe"], process_names=["DeepL"]),
     _e("quillbot", "QuillBot", "QuillBot", "app", domains=["quillbot.com"]),
     _e("jasper", "Jasper", "Jasper", "app", domains=["jasper.ai", "app.jasper.ai"]),
     _e("writer", "Writer", "Writer", "ai_service", domains=["writer.com", "api.writer.com"],
@@ -161,10 +162,10 @@ BUILTIN: list[dict] = [
        domains=["githubcopilot.com", "*.githubcopilot.com", "copilot-proxy.githubusercontent.com"],
        ide_extensions=["github.copilot", "github.copilot-chat"]),
     _e("cursor", "Cursor", "Anysphere", "app", domains=["api2.cursor.sh", "*.cursor.sh", "cursor.com"],
-       app_ids=["com.todesktop.230313mzl4w4u92", "Cursor.exe"], binaries=["cursor-agent"]),
+       app_ids=["com.todesktop.230313mzl4w4u92", "Cursor.exe"], binaries=["cursor-agent"], process_names=["Cursor"]),
     _e("windsurf", "Windsurf", "Windsurf", "app",
        domains=["windsurf.com", "server.codeium.com", "*.codeium.com"],
-       app_ids=["com.exafunction.windsurf", "Windsurf.exe"], ide_extensions=["codeium.codeium"]),
+       app_ids=["com.exafunction.windsurf", "Windsurf.exe"], ide_extensions=["codeium.codeium"], process_names=["Windsurf"]),
     _e("tabnine", "Tabnine", "Tabnine", "app", domains=["tabnine.com", "*.tabnine.com"],
        ide_extensions=["tabnine.tabnine-vscode"]),
     _e("cody", "Sourcegraph Cody", "Sourcegraph", "app", domains=["sourcegraph.com"],
@@ -207,21 +208,21 @@ BUILTIN: list[dict] = [
 
     # ── local model runtimes ─────────────────────────────────────────
     _e("ollama", "Ollama", "Ollama", "model_runtime", app_ids=["com.electron.ollama", "ollama app.exe"],
-       binaries=["ollama"], listen_ports=[11434], packages=["ollama", "npm:ollama"]),
+       binaries=["ollama"], listen_ports=[11434], packages=["ollama", "npm:ollama"], process_names=["Ollama"]),
     _e("lm-studio", "LM Studio", "Element Labs", "model_runtime",
-       app_ids=["ai.elementlabs.lmstudio", "LM Studio.exe"], binaries=["lms"], listen_ports=[1234]),
+       app_ids=["ai.elementlabs.lmstudio", "LM Studio.exe"], binaries=["lms"], listen_ports=[1234], process_names=["LM Studio"]),
     _e("gpt4all", "GPT4All", "Nomic AI", "model_runtime", app_ids=["io.gpt4all.gpt4all", "chat.exe"],
        listen_ports=[4891], packages=["gpt4all"]),
     _e("jan", "Jan", "Menlo Research", "model_runtime", app_ids=["jan.ai.app", "Jan.exe"],
-       listen_ports=[1337]),
+       listen_ports=[1337], process_names=["Jan"]),
     _e("llamafile", "llamafile", "Mozilla", "model_runtime", binaries=["llamafile"]),
     _e("llama-cpp", "llama.cpp server", "ggml", "model_runtime", binaries=["llama-server", "llama-cli"],
        packages=["llama-cpp-python"]),
     _e("vllm", "vLLM", "vLLM", "model_runtime", binaries=["vllm"], packages=["vllm"]),
     _e("localai", "LocalAI", "LocalAI", "model_runtime", binaries=["local-ai"]),
-    _e("msty", "Msty", "Msty", "model_runtime", app_ids=["app.msty.app", "Msty.exe"]),
+    _e("msty", "Msty", "Msty", "model_runtime", app_ids=["app.msty.app", "Msty.exe"], process_names=["Msty"]),
     _e("anythingllm", "AnythingLLM", "Mintplex Labs", "model_runtime",
-       app_ids=["com.anythingllm", "AnythingLLM.exe"]),
+       app_ids=["com.anythingllm", "AnythingLLM.exe"], process_names=["AnythingLLM"]),
 
     # ── frameworks and SDKs (found in code) ──────────────────────────
     _e("langchain", "LangChain", "LangChain", "framework",
@@ -282,9 +283,9 @@ BUILTIN: list[dict] = [
        domains=["connectors.openai.com"]),
     _e("manus", "Manus", "Manus", "agent", domains=["manus.im"]),
     _e("genspark", "Genspark", "Genspark", "agent", domains=["genspark.ai"]),
-    _e("comet", "Comet browser", "Perplexity", "app", app_ids=["ai.perplexity.comet", "Comet.exe"]),
-    _e("chatgpt-atlas", "ChatGPT Atlas", "OpenAI", "app", app_ids=["com.openai.atlas"]),
-    _e("dia", "Dia browser", "The Browser Company", "app", app_ids=["company.thebrowser.dia"]),
+    _e("comet", "Comet browser", "Perplexity", "app", app_ids=["ai.perplexity.comet", "Comet.exe"], process_names=["Comet"]),
+    _e("chatgpt-atlas", "ChatGPT Atlas", "OpenAI", "app", app_ids=["com.openai.atlas"], process_names=["ChatGPT Atlas"]),
+    _e("dia", "Dia browser", "The Browser Company", "app", app_ids=["company.thebrowser.dia"], process_names=["Dia"]),
     _e("raycast-ai", "Raycast AI", "Raycast", "app", domains=["backend.raycast.com"]),
     _e("superhuman-ai", "Superhuman AI", "Superhuman", "app", domains=["superhuman.com"]),
 ]
@@ -391,6 +392,44 @@ def match_field(field: str, value: str, catalog: Optional[list] = None) -> Optio
     return None
 
 
+#: Names too generic to say which product is running (AWS Q's binary `q`,
+#: GPT4All's `chat.exe`, interpreters and editors). They still match as
+#: installed binaries or apps; they never count as a running process.
+GENERIC_PROCESS_NAMES = frozenset({"q", "chat", "app", "node", "bun", "deno", "python", "python3",
+                                   "code", "electron", "java", "ruby", "sh", "bash", "zsh"})
+
+
+def _process_base(name: str) -> str:
+    """The process name as the OS shows it: no folder, no `.exe`."""
+    b = str(name or "").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    return b[:-4] if b.lower().endswith(".exe") else b
+
+
+def process_names_of(e: dict) -> list[str]:
+    """The process names that mean this entry is running: its own
+    `process_names`, its binaries and the base names of its Windows app ids.
+    Case-sensitive: `Claude` (Claude Desktop) is not `claude` (Claude Code)."""
+    out: list[str] = []
+    cands = list(e.get("process_names") or []) + list(e.get("binaries") or []) \
+        + [a for a in e.get("app_ids") or [] if str(a).lower().endswith(".exe")]
+    for c in cands:
+        n = _process_base(c)
+        if n and n not in GENERIC_PROCESS_NAMES and n not in out:
+            out.append(n)
+    return out
+
+
+def match_process(name: str, catalog: Optional[list] = None) -> Optional[dict]:
+    """The catalog entry a running process name belongs to (case-sensitive)."""
+    n = _process_base(name)
+    if not n or n in GENERIC_PROCESS_NAMES:
+        return None
+    for e in catalog if catalog is not None else BUILTIN:
+        if n in process_names_of(e):
+            return e
+    return None
+
+
 def registrable_domain(host: str) -> str:
     """A rough eTLD+1: the last two labels, or three for common two-part TLDs."""
     parts = normalize_host(host).split(".")
@@ -429,7 +468,9 @@ def validate_custom(raw: Any) -> list[dict]:
                       binaries=[str(x)[:64] for x in (e.get("binaries") or [])][:20],
                       listen_ports=[int(p) for p in (e.get("listen_ports") or [])
                                     if isinstance(p, int) and 0 < p < 65536][:10],
-                      packages=[str(x).lower()[:200] for x in (e.get("packages") or [])][:50]))
+                      packages=[str(x).lower()[:200] for x in (e.get("packages") or [])][:50],
+                      process_names=[str(x)[:64] for x in (e.get("process_names") or [])
+                                     if str(x).strip()][:20]))
     if errors:
         raise ValueError("; ".join(errors))
     return out
@@ -444,6 +485,13 @@ def device_bundle(tenant_id: str = "") -> dict:
             "extensions": [{"id": e["id"], "ids": e["ide_extensions"]} for e in cat if e["ide_extensions"]],
             "binaries": [{"id": e["id"], "names": e["binaries"]} for e in cat if e["binaries"]],
             "ports": [{"id": e["id"], "ports": e["listen_ports"]} for e in cat if e["listen_ports"]],
+            # Running processes (docs/specs/discovery-running-mcp-graph-posture.md):
+            # exact names, plus the npm package a CLI agent runs from when it
+            # runs under node, which the device matches locally and never sends.
+            "processes": [p for p in ({"id": e["id"], "names": process_names_of(e),
+                                       "npm": [x[4:] for x in e.get("packages") or []
+                                               if e["kind"] == "agent" and str(x).startswith("npm:")]}
+                                      for e in cat) if p["names"]],
             "mcp_config_paths": MCP_CONFIG_PATHS}
 
 

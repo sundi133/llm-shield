@@ -22,6 +22,8 @@ installers (task 6) come next.
 | Local proxy | `proxy.py`, `capture.py`, `ws.py` | mitmproxy on `127.0.0.1:47824`. Intercepts TLS for AI hosts only and tunnels everything else untouched. Reads bodies with the ICAP adapter's decoder and extractor. Redacts by rewriting the JSON, and blocks with the provider's own error shape. |
 | Device CA | `ca.py` | Name-constrained to the AI hosts, so a stolen key cannot impersonate any other site. Windows (`ca_mode` device): a CA made and trusted on the laptop. macOS (`ca_mode` tenant): a 7-day intermediate, renewed daily, under the tenant root that MDM trusts. The laptop's key never leaves it. |
 | Browser | `native_host.py`, `examples/browser-extension/agent_client.js` | The extension gets the port and secret over native messaging and asks the agent. It falls back to Shield when there is no agent. |
+| AI inventory | `discovery.py` | Off unless the device policy sets `discovery.enabled`. Matches installed AI apps, IDE extensions, CLI agents, local model ports and MCP servers against the catalog in the bundle, and reports matches only. With `discovery.running`, also which catalog tools ran today and as which OS users, from `ps` or `tasklist`; nothing else from the process list is sent. Specs: `docs/specs/ai-discovery.md`, `docs/specs/discovery-running-mcp-graph-posture.md`. |
+| Posture | `posture.py` | Off unless the device policy sets `discovery.posture`. Disk encryption, firewall, OS protection, app control and antivirus, each pass, fail or unknown, at most daily. No tool output is sent; output it cannot read is unknown. |
 
 ## Run it (from a Shield checkout)
 

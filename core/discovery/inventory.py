@@ -21,6 +21,7 @@ from typing import Any, Optional
 
 from core.discovery import catalog as cat
 from core.discovery import governed as gov
+from core.discovery import graph
 
 ENTRIES_MAX = 5_000
 SUBJECTS_MAX = 1_000
@@ -30,7 +31,12 @@ OBS_MAX = 1_000
 SOURCES = ("shield", "device_agent", "proxy", "dns_log", "repo_scan", "idp", "custom")
 SUBJECT_TYPES = ("device", "user", "service", "repo")
 STATUSES = ("unreviewed", "sanctioned", "unsanctioned", "ignored")
-OBS_KINDS = ("domain", "app", "extension", "binary", "port", "package", "mcp_server", "agent", "catalog")
+OBS_KINDS = ("domain", "app", "extension", "binary", "port", "package", "mcp_server", "agent", "catalog",
+             "process")
+#: A `process` observation: a catalog tool seen running today
+#: (docs/specs/discovery-running-mcp-graph-posture.md, task 1).
+RUNNING_WINDOW_S = 86400
+RUNNING_USERS_MAX = 10
 _FIELD = {"app": "app_ids", "extension": "ide_extensions", "binary": "binaries",
           "port": "listen_ports", "package": "packages"}
 _OBS_KEY = {"app": "app_id", "extension": "extension", "binary": "binary", "port": "port",
@@ -107,6 +113,10 @@ def _seen_key(t: str, eid: str) -> str:
     return f"discovery_seen:{t}:{eid}"
 
 
+def _running_key(t: str, eid: str) -> str:
+    return f"discovery_running:{t}:{eid}"
+
+
 def get(tenant_id: str, entry_id: str) -> Optional[dict]:
     raw = _hget(_key(tenant_id), entry_id)
     return json.loads(raw) if raw else None
@@ -156,6 +166,28 @@ def subjects(tenant_id: str, entry_id: str) -> dict:
         except (TypeError, ValueError):
             continue
     return out
+
+
+def running_subjects(tenant_id: str, entry_id: str) -> dict:
+    """{"{type}:{id}": last seen running} within 90 days."""
+    since = int(time.time()) - SEEN_TTL_S
+    out = {}
+    for k, v in _hgetall(_running_key(tenant_id, entry_id)).items():
+        try:
+            if int(v) >= since:
+                out[k] = int(v)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _running_counts(tenant_id: str, entry_id: str, now: int) -> dict:
+    counts = {"device": 0, "user": 0}
+    for s, at in running_subjects(tenant_id, entry_id).items():
+        t = s.split(":", 1)[0]
+        if at >= now - RUNNING_WINDOW_S and t in counts:
+            counts[t] += 1
+    return counts
 
 
 # ── observations ──────────────────────────────────────────────────────
@@ -231,6 +263,11 @@ def resolve(o: dict, catalog: list, by_id: dict) -> tuple:
             return None, None, None, None, None
         name = mcp["server_name"] or mcp["package"] or mcp["host"] or mcp["command"]
         return _mcp_id(mcp), "mcp_server", name, None, {"mcp": mcp}
+    if kind == "process":
+        e = cat.match_process(str(o.get("process") or "")[:64], catalog)
+        if e:
+            return f"catalog:{e['id']}", e["kind"], e["name"], e, {}
+        return None, None, None, None, None
     if kind == "agent":
         agent = str(o.get("name") or "").strip()[:128]
         if not agent:
@@ -293,10 +330,21 @@ def record(tenant_id: str, source: str, observations: list, *, now: Optional[int
                 doms.append(d)
         if signals.get("mcp"):
             sig["mcp"] = {**(sig.get("mcp") or {}), **{k: v for k, v in signals["mcp"].items() if v}}
+            # Every client seen using this server, and what it reaches
+            # (docs/specs/discovery-running-mcp-graph-posture.md, task 2).
+            clients = sig["mcp"].setdefault("clients", [])
+            c = signals["mcp"].get("client")
+            if c and c not in clients and len(clients) < 10:
+                clients.append(c)
+            sig["mcp"]["resource_hints"] = graph.resource_hints(sig["mcp"])
         if subj:
             sk = _seen_key(tenant_id, eid)
             if _hget(sk, subj) is not None or _hlen(sk) < SUBJECTS_MAX:
                 _hset(sk, subj, seen_at, ttl=SEEN_TTL_S)
+        if o.get("kind") == "process":
+            _record_running(tenant_id, eid, subj, o.get("users"), seen_at, hash_users)
+            entry["last_running"] = max(int(entry.get("last_running") or 0), seen_at)
+            entry["_running"] = True
         if entry.get("status") == "unsanctioned" and not entry.get("_new"):
             entry["_unsanctioned_seen"] = True
         touched[eid] = entry
@@ -306,6 +354,8 @@ def record(tenant_id: str, source: str, observations: list, *, now: Optional[int
         for s in subjects(tenant_id, eid):
             counts[s.split(":", 1)[0]] = counts.get(s.split(":", 1)[0], 0) + 1
         entry["subjects"] = counts
+        if entry.pop("_running", False):
+            entry["running"] = _running_counts(tenant_id, eid, now)
         governed, by = gov.compute(entry, ev, by_id.get(entry.get("catalog_id") or ""))
         entry["governed"], entry["governed_by"] = governed, by
         if entry.pop("_new", False):
@@ -320,6 +370,30 @@ def record(tenant_id: str, source: str, observations: list, *, now: Optional[int
             raised.append(e)
         _put(tenant_id, entry)
     return {"accepted": accepted, "dropped": dropped, "pending": pending, "events": raised}
+
+
+def _record_running(tenant_id: str, eid: str, device_subj: Optional[str], users: Any,
+                    seen_at: int, hash_users: bool) -> None:
+    """The device and the OS users that ran a catalog tool. Users follow the
+    same hashing rule as every other user identifier."""
+    subs = [device_subj] if device_subj else []
+    if isinstance(users, list):
+        for u in users[:RUNNING_USERS_MAX]:
+            if isinstance(u, str) and u.strip():
+                subs.append(_subject({"type": "user", "id": u.strip()[:64]}, hash_users, tenant_id))
+    key = _running_key(tenant_id, eid)
+    for sub in subs:
+        if not sub:
+            continue
+        prev = _hget(key, sub)
+        if prev is None and _hlen(key) >= SUBJECTS_MAX:
+            continue
+        try:
+            newer = prev is None or int(prev) < seen_at
+        except (TypeError, ValueError):
+            newer = True
+        if newer:
+            _hset(key, sub, seen_at, ttl=SEEN_TTL_S)
 
 
 def _second_sighting(tenant_id: str, eid: str, subj: Optional[str], source: str) -> bool:
@@ -383,16 +457,19 @@ def sync_shield(tenant_id: str, *, force: bool = False) -> int:
 
 
 def listing(tenant_id: str, *, kind: str = "", governed: str = "", status: str = "",
-            source: str = "", q: str = "", cursor: int = 0, limit: int = 50) -> dict:
+            source: str = "", q: str = "", cursor: int = 0, limit: int = 50,
+            running: str = "") -> dict:
     rows = all_entries(tenant_id)
     week = int(time.time()) - 7 * 86400
+    ran_since = int(time.time()) - RUNNING_WINDOW_S
     summary = {"entries": len(rows),
                "by_kind": {k: sum(r["kind"] == k for r in rows) for k in cat.KINDS},
                "governed": sum(r.get("governed") is True for r in rows),
                "partial": sum(r.get("governed") == "partial" for r in rows),
                "ungoverned": sum(r.get("governed") is False for r in rows),
                "by_status": {s: sum(r.get("status") == s for r in rows) for s in STATUSES},
-               "new_this_week": sum(int(r.get("first_seen") or 0) >= week for r in rows)}
+               "new_this_week": sum(int(r.get("first_seen") or 0) >= week for r in rows),
+               "running_today": sum(int(r.get("last_running") or 0) >= ran_since for r in rows)}
     needle = (q or "").strip().lower()
 
     def keep(r: dict) -> bool:
@@ -406,6 +483,8 @@ def listing(tenant_id: str, *, kind: str = "", governed: str = "", status: str =
         if status and r.get("status") != status:
             return False
         if source and source not in (r.get("sources") or []):
+            return False
+        if running in ("true", "yes", "1") and int(r.get("last_running") or 0) < ran_since:
             return False
         return not needle or needle in f"{r['name']} {r.get('vendor', '')} {r['id']}".lower()
     rows = [r for r in rows if keep(r)]
