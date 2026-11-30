@@ -351,3 +351,28 @@ never a blocked prompt or heartbeat.
   details. The graph view itself remains a later task.
 - `tests/test_ai_discovery.py::test_mcp_servers_keep_no_secrets_or_arguments`
   now expects the two derived fields; its no-secret assertions are unchanged.
+
+## As built (task 3)
+
+- **Sending.** The agent collects the five checks at most once a day and sends
+  the cached snapshot with every heartbeat, with `collected_at_s_ago`. The
+  device's `seen` record is rewritten on each heartbeat, so this keeps the
+  latest posture on it without a separate store; when the policy switch is
+  turned off, posture stops being sent and drops off the device list.
+- **Windows antivirus** passes when Defender's antivirus and real-time
+  protection are on, or when Windows Security Center lists another product
+  whose scanner state is on (a third-party antivirus turns Defender off; that
+  is not a failure). On Windows Server, which has no Security Center, a
+  Defender that is off reads `fail`, and no Defender reads `unknown`.
+- **macOS antivirus** is `pass` when XProtect is present and `unknown`, not
+  `fail`, when it is not.
+- **Server.** `_posture_state` keeps known check ids with known statuses (the
+  first of a duplicate id wins); an age outside 0 to 30 days counts as now.
+  Nothing about posture can refuse a heartbeat.
+- **Portal.** A Posture column on the device list: "N/5 pass" or "N failing",
+  with each check and the collection time in the tooltip, which also says the
+  agent reports posture and nothing attests it.
+- **Policy.** `discovery.posture` does not need `discovery.enabled`; the bundle
+  carries the switch without the AI catalog.
+- **Suite.** 62 failures in this environment, exactly the set that fails on
+  `main`; no new ones.

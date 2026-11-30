@@ -655,6 +655,29 @@ def capture_filter_value(row: dict) -> str:
     return (row.get("capture") or {}).get("state") or "not_reported"
 
 
+POSTURE_CHECKS = ("disk_encryption", "firewall", "os_protection", "app_control", "antivirus")
+POSTURE_STATUSES = ("pass", "fail", "unknown")
+POSTURE_MAX_AGE_S = 30 * 86400
+
+
+def _posture_state(v, now: int) -> Optional[dict]:
+    """The heartbeat's `posture` (docs/specs/discovery-running-mcp-graph-posture.md,
+    task 3): known check ids with a known status, the rest dropped. Never a
+    reason to refuse the heartbeat; None when nothing usable was sent."""
+    if not isinstance(v, dict) or not isinstance(v.get("checks"), list):
+        return None
+    checks = {}
+    for c in v["checks"][:20]:
+        if isinstance(c, dict) and c.get("id") in POSTURE_CHECKS and c.get("status") in POSTURE_STATUSES:
+            checks.setdefault(c["id"], c["status"])
+    if not checks:
+        return None
+    ago = v.get("collected_at_s_ago")
+    if isinstance(ago, bool) or not isinstance(ago, int) or not 0 <= ago <= POSTURE_MAX_AGE_S:
+        ago = 0
+    return {"at": now - ago, "checks": [{"id": k, "status": checks[k]} for k in POSTURE_CHECKS if k in checks]}
+
+
 def _os_events_state(v) -> dict:
     """The device agent's report on its OS event collectors
     (docs/specs/agent-os-events.md section 3)."""
@@ -746,6 +769,9 @@ def heartbeat(tenant_id: str, device_id: str, body: dict, record: Optional[dict]
     cap = body.get("capture")
     if cap is not None:
         seen["capture"] = _capture_state(cap)
+    posture = _posture_state(body.get("posture"), seen["at"])
+    if posture:
+        seen["posture"] = posture
     # Agent health (docs/specs/device-block-and-stop-alerts.md): durations from
     # the agent, turned into server-clock times here, so no clock agreement is
     # needed. Bad values are dropped, never a reason to refuse the heartbeat.
@@ -828,6 +854,8 @@ def _row(did: str, d: dict, s: Optional[dict], now: int, limit: int,
         row["agent_hooks"] = s["agent_hooks"]
     if s.get("os_events"):
         row["os_events"] = s["os_events"]
+    if s.get("posture"):
+        row["posture"] = s["posture"]
     if s.get("capture"):
         row["capture"] = s["capture"]
     if s.get("health"):

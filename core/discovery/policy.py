@@ -6,6 +6,8 @@ like agent_hooks, so tenants that never use it keep their policy hash:
   "discovery": {"enabled": false,      # the device agent's AI inventory collector (opt-in)
                 "running": false,      # also report which catalog tools ran today (opt-in;
                                        # stored only when true; docs/specs/discovery-running-mcp-graph-posture.md)
+                "posture": false,      # also report the laptop's security posture (opt-in; stored only
+                                       # when true; independent of `enabled`)
                 "blocked_hosts": []}   # AI destinations the agent and proxy deny
 """
 
@@ -22,7 +24,7 @@ def validate(raw: Any, errors: list) -> dict:
     if not isinstance(raw, dict):
         errors.append("discovery: an object")
         return {"enabled": False, "blocked_hosts": []}
-    unknown = set(raw) - {"enabled", "running", "blocked_hosts"}
+    unknown = set(raw) - {"enabled", "running", "posture", "blocked_hosts"}
     if unknown:
         errors.append(f"discovery: unknown field(s) {', '.join(sorted(unknown))}")
     enabled = raw.get("enabled", False)
@@ -49,4 +51,10 @@ def validate(raw: Any, errors: list) -> dict:
     elif running:
         # Stored only when on, so existing policies keep their hash.
         out["running"] = True
+    posture = raw.get("posture", False)
+    if not isinstance(posture, bool):
+        errors.append("discovery.posture: true or false")
+    elif posture:
+        # Not AI inventory, so it does not need `enabled`; stored only when on.
+        out["posture"] = True
     return out
