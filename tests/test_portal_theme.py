@@ -18,9 +18,9 @@ from pathlib import Path
 HTML = (Path(__file__).resolve().parent.parent / "static" / "tenant.html").read_text()
 
 # Ratchet ceilings. Lower them as page batches land; never raise them.
-MAX_HEX_COLOURS = 351
-MAX_RGB_COLOURS = 93
-MAX_SMALL_FONT_SIZES = 290
+MAX_HEX_COLOURS = 342
+MAX_RGB_COLOURS = 70
+MAX_SMALL_FONT_SIZES = 282
 
 _TOKEN_BLOCK = re.compile(r'(?:^|\n)\s*(?::root|html\[data-theme="dark"\])\s*\{[^}]*\}')
 _HEX = re.compile(r"(?<![&\w])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b")
@@ -96,3 +96,28 @@ def test_css_rules_have_no_colour_literals_or_tiny_fonts():
     assert not _HEX.findall(css), _HEX.findall(css)[:10]
     assert not _RGB.findall(css), "rgb()/rgba() in style rules outside token blocks"
     assert not [v for v in _FONT_PX.findall(css) if float(v) < 12]
+
+
+SUBTAB_FAMILIES = ["api-sub-tab", "ex-tab", "dd-subtab", "dpl-subtab", "tp-subtab"]
+
+
+def test_subtabs_take_their_look_from_the_shared_rule():
+    # Task 3: tab buttons carry no inline style, and the JS marks the current
+    # tab with .active instead of writing colours into style (which the theme
+    # cannot reach). exTab used to set colours only, so it must toggle .active.
+    for fam in SUBTAB_FAMILIES:
+        buttons = re.findall(r'<button class="' + fam + r'(?: active)?"[^>]*>', HTML)
+        assert buttons, fam
+        assert not [b for b in buttons if "style=" in b], f"{fam} buttons have inline styles"
+        assert f".{fam}" in HTML[HTML.index("Sub-tabs (task 3)"):HTML.index("</style>")], fam
+    assert "style.borderBottomColor" not in HTML
+    ex = HTML[HTML.index("function exTab("):]
+    assert "b.classList.toggle('active', on);" in ex[:300]
+
+
+def test_runtime_css_lives_in_the_style_block():
+    # Injected <style> elements load after the stylesheet and override the
+    # tokens; keep shared CSS in the one block.
+    assert "document.createElement('style')" not in HTML
+    css = HTML[HTML.index("<style>"):HTML.index("</style>")]
+    assert ".tp-tool-shell" in css and "@keyframes spin" in css

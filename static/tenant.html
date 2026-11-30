@@ -2484,6 +2484,214 @@
     }
   }
 
+  /* Moved from a runtime-injected <style> in the script (task 3). */
+  @keyframes slideIn {
+    from { transform: translateX(100%); opacity: 0; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+
+  @keyframes slideOut {
+    from { transform: translateX(0); opacity: 1; }
+    to { transform: translateX(100%); opacity: 0; }
+  }
+
+  @keyframes spin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+  }
+
+  .status-badge.enabled {
+    background: var(--c-green-bg);
+    color: var(--c-green);
+  }
+
+  .status-badge.disabled {
+    background: var(--c-red-bg);
+    color: var(--c-red);
+  }
+
+  .toggle input:checked + .slider {
+    background: var(--c-primary);
+  }
+
+  /* This toggle supplies its own knob via .slider-dot, so suppress the generic
+     .slider:before knob (line ~250) that would otherwise show as a stray grey
+     circle on the left in both states. */
+  .toggle .slider::before {
+    display: none;
+  }
+
+  .permissions-matrix table th,
+  .permissions-matrix table td {
+    border: none;
+  }
+
+  .permissions-matrix table tbody tr:hover {
+    background: var(--c-bg-subtle);
+  }
+
+  .sdk-code-block {
+    position: relative;
+    background: var(--c-inset);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    margin-bottom: 1rem;
+  }
+  .sdk-code-block .code-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.4rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+    font-size: var(--t-xs);
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+  .sdk-code-block pre {
+    padding: 0.75rem;
+    margin: 0;
+    font-size: 12px;
+    overflow-x: auto;
+    white-space: pre;
+    line-height: 1.6;
+    max-height: 400px;
+    overflow-y: auto;
+  }
+  .sdk-section { margin-bottom: 1.5rem; }
+  .sdk-section-title {
+    font-size: 14px; font-weight: 600; margin-bottom: 0.25rem;
+  }
+  .sdk-section-desc {
+    font-size: 12px; color: var(--text-dim); margin-bottom: 0.75rem;
+  }
+  .ep-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .ep-table th { text-align: left; padding: 0.4rem 0.5rem; color: var(--text-muted); font-size: var(--t-xs); font-weight: 500; border-bottom: 1px solid var(--border); }
+  .ep-table td { padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--c-border); }
+  .ep-table tr:hover td { background: var(--c-bg-subtle); }
+  .method-badge { display:inline-block;padding:0.1rem 0.4rem;border-radius:var(--r-xs);font-size:var(--t-xs);font-weight:600;font-family:'JetBrains Mono',monospace;color:var(--c-on-color); }
+  .tp-tool-shell {
+    padding: 0;
+    border-radius: var(--r-lg);
+    overflow: hidden;
+    border: 1px solid var(--c-border);
+    background: var(--c-card);
+    box-shadow: var(--sh-xs);
+  }
+  .tp-tool-row {
+    border-bottom: 1px solid var(--c-border);
+  }
+  .tp-tool-row:last-child {
+    border-bottom: none;
+  }
+  .tp-tool-summary {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 1rem 1.1rem;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+  .tp-tool-summary:hover {
+    background: var(--c-bg-subtle);
+  }
+  .tp-tool-title {
+    font-weight: 600;
+    font-size: 15px;
+    color: var(--text);
+    letter-spacing: -0.01em;
+  }
+  .tp-tool-code {
+    font-size: var(--t-xs);
+    color: var(--text);
+    background: var(--c-fill);
+    border: 1px solid var(--c-border);
+    padding: 2px 7px;
+    border-radius: var(--r-sm);
+  }
+  .tp-tool-status {
+    display: inline-block;
+    padding: 0.18rem 0.55rem;
+    border-radius: var(--r-sm);
+    font-size: var(--t-xs);
+    font-weight: 500;
+    letter-spacing: 0;
+  }
+  .tp-tool-status.active {
+    background: var(--c-green-bg);
+    color: var(--c-green);
+    border: 1px solid var(--c-green-border);
+  }
+  .tp-tool-status.empty {
+    background: var(--c-fill);
+    color: var(--c-fg-muted);
+    border: 1px solid var(--c-border);
+  }
+  .tp-tool-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    margin-top: 0.45rem;
+    font-size: var(--t-sm);
+    color: var(--text);
+    flex-wrap: wrap;
+  }
+  .tp-tool-sep {
+    color: var(--c-fg-faint);
+  }
+  .tp-tool-key {
+    color: var(--c-fg-subtle);
+  }
+  .tp-tool-value {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .tp-tool-agent-chip {
+    font-size: var(--t-xs);
+    padding: 2px 7px;
+    border-radius: var(--r-sm);
+    background: var(--c-blue-bg);
+    color: var(--c-blue);
+    border: 1px solid var(--c-blue-border);
+    font-weight: 500;
+  }
+  .tp-tool-expand {
+    padding: 0 1.1rem 1rem 1.1rem;
+  }
+  .tp-tool-expand table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    margin-top: 0.25rem;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-md);
+    overflow: hidden;
+    background: var(--c-card);
+  }
+  .tp-tool-expand thead tr {
+    background: var(--c-bg-subtle);
+  }
+  .tp-tool-expand th {
+    text-align: left;
+    padding: 0.55rem 0.75rem;
+    font-size: var(--t-xs);
+    color: var(--c-fg-subtle);
+    font-weight: 500;
+  }
+  .tp-tool-expand td {
+    padding: 0.55rem 0.75rem;
+    border-top: 1px solid var(--c-border);
+    color: var(--text);
+  }
+  .tp-tool-footer {
+    margin-top: 0.85rem;
+    display: flex;
+    gap: 1.25rem;
+    font-size: var(--t-sm);
+    color: var(--c-fg-subtle);
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
   /* ============================================================
      Design refresh: Votal Nexus look (tokens mirrored from
      nexus/apps/web/src/app/globals.css so both products match).
@@ -2669,6 +2877,7 @@
     --c-link: #1f6dd8;
     --c-scrim: rgba(0, 0, 0, 0.32);
     --c-knob: #ffffff;
+    --c-on-color: #ffffff;
     --c-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236a6a6a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     /* Status: text / tint / hairline */
     --c-red: #d02c2a;    --c-red-bg: #fff1f1;    --c-red-border: #fdcdcc;
@@ -2913,6 +3122,28 @@
   .stat::after { display: none; }
   .stat:hover { transform: none; border-color: var(--c-border); }
 
+  /* Sub-tabs (task 3): one underline style for every in-page tab row. The
+     buttons keep their own classes (JS and tests select them); the JS only
+     toggles .active. */
+  .subtab-row { display: flex; flex-wrap: wrap; gap: 0.25rem; border-bottom: 1px solid var(--c-border); margin-bottom: 1rem; }
+  :is(.api-sub-tab, .ex-tab, .dd-subtab, .dpl-subtab, .tp-subtab) {
+    min-height: 36px; padding: 0 0.75rem; margin-bottom: -1px; gap: 0.375rem;
+    background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; box-shadow: none;
+    color: var(--c-fg-subtle); font-size: var(--t-sm); font-weight: 500;
+  }
+  :is(.api-sub-tab, .ex-tab, .dd-subtab, .dpl-subtab, .tp-subtab):hover { background: none; color: var(--c-fg); }
+  :is(.api-sub-tab, .ex-tab, .dd-subtab, .dpl-subtab, .tp-subtab).active { color: var(--c-fg); border-bottom-color: var(--c-fg); }
+  :is(.api-sub-tab, .ex-tab, .dd-subtab, .dpl-subtab, .tp-subtab):active:not(:disabled) { transform: none; }
+
+  /* Filter bars: a row of search + selects + actions above a table */
+  .filter-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.75rem; }
+  .filter-bar > :is(select, input[type=search], input[type=text], input:not([type])) { width: auto; min-width: 140px; }
+  .filter-bar > input[type=search] { min-width: 220px; }
+  .filter-bar label { display: inline-flex; align-items: center; gap: 0.375rem; margin: 0; font-weight: 400; color: var(--c-fg-muted); }
+
+  /* Empty states inside tables and cards */
+  .empty-state { padding: 1.5rem 1rem; text-align: center; color: var(--c-fg-subtle); font-size: var(--t-sm); }
+
   /* Sign-in */
   .login-card { border-radius: var(--r-xl); border: 1px solid var(--c-border); box-shadow: var(--sh-lg); }
   .login-card button.primary, .login-card button { min-height: var(--control-h-lg); }
@@ -2942,6 +3173,7 @@
     --c-link: #5ba5f6;
     --c-scrim: rgba(0, 0, 0, 0.6);
     --c-knob: #f5f5f5;
+    --c-on-color: #ffffff;
     --c-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23868686' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     --c-red: #f86a6b;    --c-red-bg: rgba(240, 85, 91, 0.13);    --c-red-border: rgba(240, 85, 91, 0.34);
     --c-amber: #f3af49;  --c-amber-bg: rgba(240, 167, 50, 0.12); --c-amber-border: rgba(240, 167, 50, 0.32);
@@ -3460,8 +3692,8 @@
       </div>
 
       <!-- Sub-tabs -->
-      <div style="display:flex;gap:0;border-bottom:2px solid var(--border);margin-bottom:1rem;">
-        <button class="tp-subtab active" data-subtab="data-policies" onclick="switchTPSubtab('data-policies')" style="padding:0.5rem 1.25rem;border:none;background:none;color:var(--text-muted);font-size:12px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:all 0.15s;">Data Policies</button>
+      <div class="subtab-row">
+        <button class="tp-subtab active" data-subtab="data-policies" onclick="switchTPSubtab('data-policies')">Data Policies</button>
       </div>
 
       <!-- Sub-tab: Tools & Role Access (existing) -->
@@ -3488,9 +3720,9 @@
         <!-- Tools and the tenant-wide default, each in its own tab
              (docs/specs/tool-registry-scale.md §4). The list is paged on the
              server: GET /v1/tenant/me/tool-catalog. -->
-        <div style="display:flex;gap:0;border-bottom:1px solid var(--border);margin-bottom:0.9rem;">
-          <button class="dpl-subtab active" data-subtab="tools" onclick="switchDPLSubtab('tools')" style="padding:0.4rem 1rem;border:none;background:none;color:var(--text);font-size:12px;font-weight:600;cursor:pointer;border-bottom:2px solid var(--accent);margin-bottom:-1px;">Tools</button>
-          <button class="dpl-subtab" data-subtab="default" onclick="switchDPLSubtab('default')" style="padding:0.4rem 1rem;border:none;background:none;color:var(--text-muted);font-size:12px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;">Default policy</button>
+        <div class="subtab-row">
+          <button class="dpl-subtab active" data-subtab="tools" onclick="switchDPLSubtab('tools')">Tools</button>
+          <button class="dpl-subtab" data-subtab="default" onclick="switchDPLSubtab('default')">Default policy</button>
           <div style="margin-left:auto;display:flex;gap:0.5rem;padding-bottom:0.4rem;">
             <button class="small" onclick="downloadTenantBundle()">Download Config</button>
             <button class="small" onclick="triggerTenantBundleUpload()">Upload Config</button>
@@ -3501,7 +3733,7 @@
         <div id="dpl-pane-tools" class="dpl-subtab-pane">
           <div id="dpl-default" class="muted" style="font-size:12.5px;margin-bottom:0.6rem;"></div>
           <div id="dpl-cards" class="stats-grid stat-grid-compact" style="grid-template-columns:repeat(auto-fill,minmax(140px,1fr));margin-bottom:0.75rem;"></div>
-          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.6rem;font-size:13px;">
+          <div class="filter-bar">
             <input id="dpl-q" type="text" autocomplete="off" maxlength="128" placeholder="Search tools by name..." oninput="dplSearch()" style="flex:2;min-width:180px;">
             <input id="dpl-agent" type="text" autocomplete="off" maxlength="256" list="dpl-agents" placeholder="Agent" onchange="dplSetFilter({agent: this.value.trim()})" style="flex:1;min-width:140px;">
             <datalist id="dpl-agents"></datalist>
@@ -4165,16 +4397,16 @@
       </div>
 
       <!-- Sub-tabs -->
-      <div style="display:flex;gap:0.25rem;margin-bottom:1.25rem;border-bottom:1px solid var(--border);padding-bottom:0;">
-        <button class="api-sub-tab active" data-api-tab="quick-start" onclick="switchApiTab(this)" style="padding:0.5rem 1rem;font-size:12px;font-weight:600;border:none;background:none;color:var(--text-muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;">Quick Start</button>
-        <button class="api-sub-tab" data-api-tab="python-sdk" onclick="switchApiTab(this)" style="padding:0.5rem 1rem;font-size:12px;font-weight:600;border:none;background:none;color:var(--text-muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;">Python</button>
-        <button class="api-sub-tab" data-api-tab="js-sdk" onclick="switchApiTab(this)" style="padding:0.5rem 1rem;font-size:12px;font-weight:600;border:none;background:none;color:var(--text-muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;">JavaScript</button>
-        <button class="api-sub-tab" data-api-tab="curl-examples" onclick="switchApiTab(this)" style="padding:0.5rem 1rem;font-size:12px;font-weight:600;border:none;background:none;color:var(--text-muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;">cURL</button>
-        <button class="api-sub-tab" data-api-tab="langchain" onclick="switchApiTab(this)" style="padding:0.5rem 1rem;font-size:12px;font-weight:600;border:none;background:none;color:var(--text-muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;">LangChain</button>
-        <button class="api-sub-tab" data-api-tab="crewai" onclick="switchApiTab(this)" style="padding:0.5rem 1rem;font-size:12px;font-weight:600;border:none;background:none;color:var(--text-muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;">CrewAI</button>
-        <button class="api-sub-tab" data-api-tab="openai-agents" onclick="switchApiTab(this)" style="padding:0.5rem 1rem;font-size:12px;font-weight:600;border:none;background:none;color:var(--text-muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;">OpenAI Agents</button>
-        <button class="api-sub-tab" data-api-tab="anthropic" onclick="switchApiTab(this)" style="padding:0.5rem 1rem;font-size:12px;font-weight:600;border:none;background:none;color:var(--text-muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;">Anthropic</button>
-        <button class="api-sub-tab" data-api-tab="api-reference" onclick="switchApiTab(this)" style="padding:0.5rem 1rem;font-size:12px;font-weight:600;border:none;background:none;color:var(--text-muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;">API Reference</button>
+      <div class="subtab-row">
+        <button class="api-sub-tab active" data-api-tab="quick-start" onclick="switchApiTab(this)">Quick Start</button>
+        <button class="api-sub-tab" data-api-tab="python-sdk" onclick="switchApiTab(this)">Python</button>
+        <button class="api-sub-tab" data-api-tab="js-sdk" onclick="switchApiTab(this)">JavaScript</button>
+        <button class="api-sub-tab" data-api-tab="curl-examples" onclick="switchApiTab(this)">cURL</button>
+        <button class="api-sub-tab" data-api-tab="langchain" onclick="switchApiTab(this)">LangChain</button>
+        <button class="api-sub-tab" data-api-tab="crewai" onclick="switchApiTab(this)">CrewAI</button>
+        <button class="api-sub-tab" data-api-tab="openai-agents" onclick="switchApiTab(this)">OpenAI Agents</button>
+        <button class="api-sub-tab" data-api-tab="anthropic" onclick="switchApiTab(this)">Anthropic</button>
+        <button class="api-sub-tab" data-api-tab="api-reference" onclick="switchApiTab(this)">API Reference</button>
       </div>
 
       <!-- Quick Start -->
@@ -5833,10 +6065,10 @@ if __name__ == "__main__":
       </div>
 
       <!-- Sub-tabs: each loads its data when first opened (docs/specs/device-fleet-scale.md §4) -->
-      <div style="display:flex;gap:0;border-bottom:2px solid var(--border);margin-bottom:1rem;">
-        <button class="dd-subtab active" data-subtab="devices" onclick="switchDDSubtab('devices')" style="padding:0.5rem 1.25rem;border:none;background:none;color:var(--text);font-size:12px;font-weight:600;cursor:pointer;border-bottom:2px solid var(--accent);margin-bottom:-2px;transition:all 0.15s;">Devices</button>
-        <button class="dd-subtab" data-subtab="enrollment" onclick="switchDDSubtab('enrollment')" style="padding:0.5rem 1.25rem;border:none;background:none;color:var(--text-muted);font-size:12px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:all 0.15s;">Enrollment</button>
-        <button class="dd-subtab" data-subtab="policy" onclick="switchDDSubtab('policy')" style="padding:0.5rem 1.25rem;border:none;background:none;color:var(--text-muted);font-size:12px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:all 0.15s;">Policy</button>
+      <div class="subtab-row">
+        <button class="dd-subtab active" data-subtab="devices" onclick="switchDDSubtab('devices')">Devices</button>
+        <button class="dd-subtab" data-subtab="enrollment" onclick="switchDDSubtab('enrollment')">Enrollment</button>
+        <button class="dd-subtab" data-subtab="policy" onclick="switchDDSubtab('policy')">Policy</button>
       </div>
 
       <div id="dd-sub-devices" class="dd-subtab-pane">
@@ -5845,7 +6077,7 @@ if __name__ == "__main__":
           <div class="card-desc">Every enrolled laptop, its last heartbeat and what it runs. A device that stops reporting turns stale: uninstalled, blocked from reaching Shield, switched off, or tampered with. Click a card to filter.</div></div>
           <button class="small" onclick="ddDevices()">Refresh</button></div>
         <div id="dd-cards" class="stats-grid stat-grid-compact" style="grid-template-columns:repeat(auto-fill,minmax(140px,1fr));margin-bottom:0.75rem;"></div>
-        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.6rem;font-size:13px;">
+        <div class="filter-bar">
           <input id="dd-q" type="text" autocomplete="off" maxlength="64" placeholder="Search hostname (starts with)" oninput="ddSearch()" style="flex:1;min-width:180px;">
           <select id="dd-f-fleet" style="width:auto;" onchange="ddSetFilter({fleet: this.value})"><option value="">All fleets</option></select>
           <select id="dd-f-state" style="width:auto;" onchange="ddSetFilter({state: this.value})">
@@ -5965,15 +6197,15 @@ if __name__ == "__main__":
         <div class="card-header"><div><div class="card-title">Requests</div>
           <div class="card-desc">Open a request to read the prompt and decide. Approve when the user is authorised to send it; tick "policy was wrong" when it should never have been blocked. Pending requests are oldest first.</div></div>
           <button class="small" onclick="exLoad()">Refresh</button></div>
-        <div style="display:flex;gap:0;border-bottom:2px solid var(--border);margin-bottom:0.8rem;flex-wrap:wrap;">
-          <button class="ex-tab" data-status="pending" onclick="exTab('pending')" style="padding:0.5rem 1rem;border:none;background:none;color:var(--text-muted);font-size:12px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;">Pending <span class="ex-tab-n muted"></span></button>
-          <button class="ex-tab" data-status="approved" onclick="exTab('approved')" style="padding:0.5rem 1rem;border:none;background:none;color:var(--text-muted);font-size:12px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;">Approved <span class="ex-tab-n muted"></span></button>
-          <button class="ex-tab" data-status="used" onclick="exTab('used')" style="padding:0.5rem 1rem;border:none;background:none;color:var(--text-muted);font-size:12px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;">Sent <span class="ex-tab-n muted"></span></button>
-          <button class="ex-tab" data-status="denied" onclick="exTab('denied')" style="padding:0.5rem 1rem;border:none;background:none;color:var(--text-muted);font-size:12px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;">Denied <span class="ex-tab-n muted"></span></button>
-          <button class="ex-tab" data-status="expired" onclick="exTab('expired')" style="padding:0.5rem 1rem;border:none;background:none;color:var(--text-muted);font-size:12px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;">Expired <span class="ex-tab-n muted"></span></button>
-          <button class="ex-tab" data-status="all" onclick="exTab('all')" style="padding:0.5rem 1rem;border:none;background:none;color:var(--text-muted);font-size:12px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;">All <span class="ex-tab-n muted"></span></button>
+        <div class="subtab-row">
+          <button class="ex-tab" data-status="pending" onclick="exTab('pending')">Pending <span class="ex-tab-n muted"></span></button>
+          <button class="ex-tab" data-status="approved" onclick="exTab('approved')">Approved <span class="ex-tab-n muted"></span></button>
+          <button class="ex-tab" data-status="used" onclick="exTab('used')">Sent <span class="ex-tab-n muted"></span></button>
+          <button class="ex-tab" data-status="denied" onclick="exTab('denied')">Denied <span class="ex-tab-n muted"></span></button>
+          <button class="ex-tab" data-status="expired" onclick="exTab('expired')">Expired <span class="ex-tab-n muted"></span></button>
+          <button class="ex-tab" data-status="all" onclick="exTab('all')">All <span class="ex-tab-n muted"></span></button>
         </div>
-        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.7rem;font-size:13px;">
+        <div class="filter-bar">
           <select id="ex-f-policy" onchange="exList(true)" style="min-width:200px;"><option value="">All policies</option></select>
           <input id="ex-f-user" type="text" placeholder="User" style="width:180px;" onkeydown="if(event.key==='Enter')exList(true)">
           <input id="ex-f-site" type="text" placeholder="AI site, e.g. chatgpt.com" style="width:180px;" onkeydown="if(event.key==='Enter')exList(true)">
@@ -6028,7 +6260,7 @@ if __name__ == "__main__":
         <div class="card-header">
           <div><div class="card-title">Query Decisions</div></div>
         </div>
-        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+        <div class="filter-bar">
           <select id="dec-action" style="padding:0.45rem 0.6rem;background:var(--bg-3);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-family:inherit;">
             <option value="">All actions</option><option value="block">Block</option><option value="warn">Warn</option><option value="pass">Pass</option>
           </select>
@@ -6612,7 +6844,7 @@ if __name__ == "__main__":
         <div id="mr-target-form" class="hidden" style="margin-top:0.75rem;"></div>
         <div style="overflow-x:auto;margin-top:0.75rem;"><table class="gov-table" style="width:100%;font-size:13px;">
           <thead><tr><th>Target</th><th>Model</th><th>Endpoint</th><th>Where</th><th>Key</th><th>Price per 1M tokens</th><th>Health</th><th>Routes</th><th></th></tr></thead>
-          <tbody id="mr-targets"><tr><td colspan="9" class="muted" style="padding:1rem;">Loading…</td></tr></tbody>
+          <tbody id="mr-targets"><tr><td colspan="9" class="empty-state">Loading…</td></tr></tbody>
         </table></div>
       </div>
 
@@ -6624,7 +6856,7 @@ if __name__ == "__main__":
         <div id="mr-route-form" class="hidden" style="margin-top:0.75rem;"></div>
         <div style="overflow-x:auto;margin-top:0.75rem;"><table class="gov-table" style="width:100%;font-size:13px;">
           <thead><tr><th>Route (send as model)</th><th>Targets, in order</th><th>Strategy</th><th>Rules</th><th>Budget this month</th><th></th></tr></thead>
-          <tbody id="mr-routes"><tr><td colspan="6" class="muted" style="padding:1rem;">Loading…</td></tr></tbody>
+          <tbody id="mr-routes"><tr><td colspan="6" class="empty-state">Loading…</td></tr></tbody>
         </table></div>
       </div>
 
@@ -6647,7 +6879,7 @@ if __name__ == "__main__":
         <div class="muted" style="font-size:12px;margin-bottom:0.5rem;">Counts trail live traffic by up to 30 seconds. Cost uses the prices you enter on each target.</div>
         <div style="overflow-x:auto;"><table class="gov-table" style="width:100%;font-size:13px;">
           <thead><tr><th>Day</th><th>Route</th><th>Target</th><th>Calls</th><th>Errors</th><th>Failed over</th><th>Tokens in / out</th><th>Cost</th><th>Avg latency</th></tr></thead>
-          <tbody id="mr-usage"><tr><td colspan="9" class="muted" style="padding:1rem;">Loading…</td></tr></tbody>
+          <tbody id="mr-usage"><tr><td colspan="9" class="empty-state">Loading…</td></tr></tbody>
         </table></div>
       </div>
     </div>
@@ -6663,7 +6895,7 @@ if __name__ == "__main__":
         </div>
       </div>
       <div id="ai-inv-summary" style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-bottom:1rem;"></div>
-      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.75rem;align-items:center;">
+      <div class="filter-bar">
         <input id="ai-inv-q" type="search" placeholder="Search name or vendor" style="max-width:240px;" oninput="aiInvDebounce()">
         <select id="ai-inv-kind" onchange="aiInvLoad()">
           <option value="">All kinds</option><option value="app">Apps</option><option value="agent">Agents</option>
@@ -6687,7 +6919,7 @@ if __name__ == "__main__":
       </div>
       <div class="card" style="padding:0;overflow-x:auto;"><table class="gov-table" style="width:100%;font-size:13px;">
         <thead><tr><th>Name</th><th>Kind</th><th>Governed</th><th>Review</th><th>Seen by</th><th>Where</th><th>Last seen</th><th></th></tr></thead>
-        <tbody id="ai-inv-rows"><tr><td colspan="8" class="muted" style="padding:1rem;">Loading…</td></tr></tbody>
+        <tbody id="ai-inv-rows"><tr><td colspan="8" class="empty-state">Loading…</td></tr></tbody>
       </table></div>
       <div id="ai-inv-more" style="margin-top:0.75rem;"></div>
     </div>
@@ -12154,7 +12386,7 @@ function mrRenderTargets() {
       <td style="white-space:nowrap;"><button class="small secondary" data-id="${pfpEsc(t.id)}" onclick="mrTargetForm(this.dataset.id)">Edit</button>
         <button class="small danger" data-id="${pfpEsc(t.id)}" onclick="mrDelete('targets', this.dataset.id)">Delete</button></td></tr>`;
   }).join('');
-  document.getElementById('mr-targets').innerHTML = rows || '<tr><td colspan="9" class="muted" style="padding:1rem;">No targets yet. Add the providers and models calls may use, for example OpenAI, Azure OpenAI or an on-prem vLLM server.</td></tr>';
+  document.getElementById('mr-targets').innerHTML = rows || '<tr><td colspan="9" class="empty-state">No targets yet. Add the providers and models calls may use, for example OpenAI, Azure OpenAI or an on-prem vLLM server.</td></tr>';
 }
 function mrRenderRoutes() {
   const rows = MR.routes.map(r => {
@@ -12174,7 +12406,7 @@ function mrRenderRoutes() {
       <td style="white-space:nowrap;"><button class="small secondary" data-name="${pfpEsc(r.name)}" onclick="mrRouteForm(this.dataset.name)">Edit</button>
         <button class="small danger" data-name="${pfpEsc(r.name)}" onclick="mrDelete('routes', this.dataset.name)">Delete</button></td></tr>`;
   }).join('');
-  document.getElementById('mr-routes').innerHTML = rows || '<tr><td colspan="6" class="muted" style="padding:1rem;">No routes yet. A route is a name callers send as <code>model</code>, with the targets it may use in order.</td></tr>';
+  document.getElementById('mr-routes').innerHTML = rows || '<tr><td colspan="6" class="empty-state">No routes yet. A route is a name callers send as <code>model</code>, with the targets it may use in order.</td></tr>';
 }
 function mrRenderUsage(rows) {
   document.getElementById('mr-usage').innerHTML = rows.map(x => `<tr>
@@ -12182,7 +12414,7 @@ function mrRenderUsage(rows) {
     <td>${pfpEsc(x.calls)}</td><td>${pfpEsc(x.errors)}</td><td>${pfpEsc(x.failovers_from)}</td>
     <td>${pfpEsc(x.input_tokens)} / ${pfpEsc(x.output_tokens)}${x.estimated ? ' <span class="muted" title="Some streams reported no usage; tokens were estimated">est.</span>' : ''}</td>
     <td>${pfpEsc(x.cost.toFixed(4))}</td><td>${x.latency_ms_avg == null ? '' : pfpEsc(x.latency_ms_avg) + ' ms'}</td></tr>`).join('')
-    || '<tr><td colspan="9" class="muted" style="padding:1rem;">No routed calls in the last 7 days.</td></tr>';
+    || '<tr><td colspan="9" class="empty-state">No routed calls in the last 7 days.</td></tr>';
 }
 function mrTargetForm(id) {
   const t = MR.targets.find(x => x.id === id) || { id: '', name: '', base_url: 'https://api.openai.com/v1', flavor: 'openai', model: '', location: 'cloud', auth: { mode: 'vault', secret_ref: '' }, price: null, enabled: true, timeout_s: 60, first_byte_timeout_s: 20, allow_private: false, azure: { deployment: '', api_version: '' } };
@@ -12382,7 +12614,7 @@ async function aiInvLoad(more) {
         <td><button class="small secondary" data-entry="${pfpEsc(e.id)}" onclick="aiInvDetail(this.dataset.entry, this)">Details</button></td>
       </tr>`).join('');
     if (more) tbody.insertAdjacentHTML('beforeend', rows);
-    else tbody.innerHTML = rows || `<tr><td colspan="8" class="muted" style="padding:1rem;">Nothing here yet. Shield fills this from its own traffic, the device agent (turn on discovery in the device policy), the proxy shipper, DNS or firewall log imports, and <code>shield-mcp discover</code> in CI.</td></tr>`;
+    else tbody.innerHTML = rows || `<tr><td colspan="8" class="empty-state">Nothing here yet. Shield fills this from its own traffic, the device agent (turn on discovery in the device policy), the proxy shipper, DNS or firewall log imports, and <code>shield-mcp discover</code> in CI.</td></tr>`;
     AI_INV_CURSOR = d.next_cursor || 0;
     document.getElementById('ai-inv-more').innerHTML = d.next_cursor
       ? `<button class="secondary small" onclick="aiInvLoad(true)">Show more (${pfpEsc(d.total - d.next_cursor)} left)</button>` : '';
@@ -12769,236 +13001,19 @@ async function handleTenantBundleUpload(event) {
 }
 
 // Add CSS for animations
-const style = document.createElement('style');
-style.textContent = `
-  @keyframes slideIn {
-    from { transform: translateX(100%); opacity: 0; }
-    to { transform: translateX(0); opacity: 1; }
-  }
-
-  @keyframes slideOut {
-    from { transform: translateX(0); opacity: 1; }
-    to { transform: translateX(100%); opacity: 0; }
-  }
-
-  @keyframes spin {
-    0% { transform: rotate(0deg); }
-    100% { transform: rotate(360deg); }
-  }
-
-  .status-badge.enabled {
-    background: rgba(16, 185, 129, 0.1);
-    color: #10b981;
-  }
-
-  .status-badge.disabled {
-    background: rgba(239, 68, 68, 0.1);
-    color: #ef4444;
-  }
-
-  .toggle input:checked + .slider {
-    background: #10b981;
-  }
-
-  /* This toggle supplies its own knob via .slider-dot, so suppress the generic
-     .slider:before knob (line ~250) that would otherwise show as a stray grey
-     circle on the left in both states. */
-  .toggle .slider::before {
-    display: none;
-  }
-
-  .permissions-matrix table th,
-  .permissions-matrix table td {
-    border: none;
-  }
-
-  .permissions-matrix table tbody tr:hover {
-    background: rgba(255, 255, 255, 0.05);
-  }
-
-  .api-sub-tab.active {
-    color: var(--accent) !important;
-    border-bottom-color: var(--accent) !important;
-  }
-  .api-sub-tab:hover { color: var(--text) !important; }
-
-  .sdk-code-block {
-    position: relative;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    margin-bottom: 1rem;
-  }
-  .sdk-code-block .code-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.4rem 0.75rem;
-    border-bottom: 1px solid var(--border);
-    font-size: 11px;
-    color: var(--text-muted);
-    font-weight: 600;
-  }
-  .sdk-code-block pre {
-    padding: 0.75rem;
-    margin: 0;
-    font-size: 12px;
-    overflow-x: auto;
-    white-space: pre;
-    line-height: 1.6;
-    max-height: 400px;
-    overflow-y: auto;
-  }
-  .sdk-section { margin-bottom: 1.5rem; }
-  .sdk-section-title {
-    font-size: 14px; font-weight: 600; margin-bottom: 0.25rem;
-  }
-  .sdk-section-desc {
-    font-size: 12px; color: var(--text-dim); margin-bottom: 0.75rem;
-  }
-  .ep-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  .ep-table th { text-align: left; padding: 0.4rem 0.5rem; color: var(--text-muted); font-size: 11px; font-weight: 600; border-bottom: 1px solid var(--border); }
-  .ep-table td { padding: 0.4rem 0.5rem; border-bottom: 1px solid rgba(39,39,47,0.5); }
-  .ep-table tr:hover td { background: rgba(255,255,255,0.02); }
-  .method-badge { display:inline-block;padding:0.1rem 0.4rem;border-radius:3px;font-size:10px;font-weight:700;font-family:'JetBrains Mono',monospace;color:#fff; }
-  .tp-tool-shell {
-    padding: 0;
-    border-radius: 14px;
-    overflow: hidden;
-    border: 1px solid rgba(82, 82, 91, 0.7);
-    background: linear-gradient(180deg, rgba(20,20,29,0.98) 0%, rgba(15,15,22,0.98) 100%);
-  }
-  .tp-tool-row {
-    border-bottom: 1px solid rgba(63, 63, 70, 0.8);
-  }
-  .tp-tool-row:last-child {
-    border-bottom: none;
-  }
-  .tp-tool-summary {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    padding: 1rem 1.1rem;
-    cursor: pointer;
-    transition: background 0.14s ease, border-color 0.14s ease;
-  }
-  .tp-tool-summary:hover {
-    background: rgba(255,255,255,0.035);
-  }
-  .tp-tool-title {
-    font-weight: 700;
-    font-size: 15px;
-    color: var(--text);
-    letter-spacing: -0.02em;
-  }
-  .tp-tool-code {
-    font-size: 11px;
-    color: var(--text);
-    background: rgba(255,255,255,0.06);
-    border: 1px solid rgba(255,255,255,0.07);
-    padding: 2px 7px;
-    border-radius: 5px;
-  }
-  .tp-tool-status {
-    display: inline-block;
-    padding: 0.18rem 0.55rem;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.01em;
-  }
-  .tp-tool-status.active {
-    background: rgba(16,185,129,0.14);
-    color: #6ee7b7;
-    border: 1px solid rgba(16,185,129,0.24);
-  }
-  .tp-tool-status.empty {
-    background: rgba(148,163,184,0.12);
-    color: var(--text);
-    border: 1px solid rgba(148,163,184,0.18);
-  }
-  .tp-tool-meta {
-    display: flex;
-    align-items: center;
-    gap: 0.8rem;
-    margin-top: 0.45rem;
-    font-size: 12.5px;
-    color: var(--text);
-    flex-wrap: wrap;
-  }
-  .tp-tool-sep {
-    color: #52525b;
-  }
-  .tp-tool-key {
-    color: #a1a1aa;
-  }
-  .tp-tool-value {
-    color: var(--text);
-    font-weight: 600;
-  }
-  .tp-tool-agent-chip {
-    font-size: 10.5px;
-    padding: 2px 7px;
-    border-radius: 999px;
-    background: rgba(59,130,246,0.14);
-    color: #93c5fd;
-    border: 1px solid rgba(59,130,246,0.22);
-    font-weight: 600;
-  }
-  .tp-tool-expand {
-    padding: 0 1.1rem 1rem 1.1rem;
-  }
-  .tp-tool-expand table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 13px;
-    margin-top: 0.25rem;
-    border: 1px solid rgba(63, 63, 70, 0.9);
-    border-radius: 8px;
-    overflow: hidden;
-    background: rgba(9,9,14,0.72);
-  }
-  .tp-tool-expand thead tr {
-    background: rgba(255,255,255,0.04);
-  }
-  .tp-tool-expand th {
-    text-align: left;
-    padding: 0.55rem 0.75rem;
-    font-size: 11.5px;
-    color: var(--text);
-    font-weight: 700;
-  }
-  .tp-tool-expand td {
-    padding: 0.55rem 0.75rem;
-    border-top: 1px solid rgba(63, 63, 70, 0.75);
-    color: var(--text);
-  }
-  .tp-tool-footer {
-    margin-top: 0.85rem;
-    display: flex;
-    gap: 1.25rem;
-    font-size: 12.5px;
-    color: #a1a1aa;
-    flex-wrap: wrap;
-    align-items: center;
-  }
-`;
-document.head.appendChild(style);
+// Shared CSS that used to be injected here now lives in the <style> block
+// (docs/specs/portal-visual-refresh.md task 3), so the new layer can follow it.
 
 // ── Tool Policies ─────────────────────────
 
 function switchTPSubtab(name) {
   document.querySelectorAll('.tp-subtab').forEach(b => {
     b.classList.remove('active');
-    b.style.borderBottomColor = 'transparent';
-    b.style.color = 'var(--text-muted)';
   });
   document.querySelectorAll('.tp-subtab-pane').forEach(p => p.style.display = 'none');
   const btn = document.querySelector(`.tp-subtab[data-subtab="${name}"]`);
   if (btn) {
     btn.classList.add('active');
-    btn.style.borderBottomColor = 'var(--accent)';
-    btn.style.color = 'var(--text)';
   }
   const pane = document.getElementById(`tp-sub-${name}`);
   if (pane) pane.style.display = '';
@@ -14153,8 +14168,6 @@ function switchDPLSubtab(name) {
   document.querySelectorAll('.dpl-subtab').forEach(b => {
     const on = b.dataset.subtab === name;
     b.classList.toggle('active', on);
-    b.style.borderBottomColor = on ? 'var(--accent)' : 'transparent';
-    b.style.color = on ? 'var(--text)' : 'var(--text-muted)';
   });
   document.querySelectorAll('.dpl-subtab-pane').forEach(p => { p.style.display = p.id === `dpl-pane-${name}` ? '' : 'none'; });
   if (name === 'default') loadGlobalDataPolicy();
@@ -22989,8 +23002,6 @@ function switchDDSubtab(name) {
   document.querySelectorAll('.dd-subtab').forEach(b => {
     const on = b.dataset.subtab === name;
     b.classList.toggle('active', on);
-    b.style.borderBottomColor = on ? 'var(--accent)' : 'transparent';
-    b.style.color = on ? 'var(--text)' : 'var(--text-muted)';
   });
   document.querySelectorAll('.dd-subtab-pane').forEach(p => { p.style.display = p.id === `dd-sub-${name}` ? '' : 'none'; });
   if (!ddLoaded[name]) { ddLoaded[name] = true; ddLoadSub(name); }
@@ -23277,8 +23288,7 @@ function exTab(status) {
   EX.status = status;
   document.querySelectorAll('.ex-tab').forEach(b => {
     const on = b.dataset.status === status;
-    b.style.borderBottomColor = on ? 'var(--accent)' : 'transparent';
-    b.style.color = on ? 'var(--text)' : 'var(--text-muted)';
+    b.classList.toggle('active', on);
   });
   exList(true);
 }
