@@ -8,7 +8,8 @@ description: Extends AI discovery with which AI tools are actually running and b
 
 # Spec: AI discovery, running tools, MCP resource graph and device posture
 
-> Status: **DRAFT, awaiting approval.**
+> Status: **APPROVED and built** (tasks 1 to 4; see "As built" at the end).
+> Branch `feat/discovery-running-tools`.
 > Builds on: `docs/specs/ai-discovery.md` (approved and built),
 > `docs/specs/device-dlp-agent.md` (the device agent).
 > Related: `docs/specs/agent-os-events.md` (approved; per-event process
@@ -376,3 +377,13 @@ never a blocked prompt or heartbeat.
   carries the switch without the AI catalog.
 - **Suite.** 62 failures in this environment, exactly the set that fails on
   `main`; no new ones.
+
+## As built (task 4)
+
+- Device agent version 0.3.0 (`_version.py` and `core/dlp/kits.py
+  DEFAULT_AGENT_VERSION`, kept equal by the existing test). After merge, tag
+  `device-agent-v0.3.0` on main so the release workflow builds the installers
+  (`packages/votal-device-agent/README.md`, Releasing). Until that release
+  exists, new rollout kits default to a version with no published installers.
+- The device agent README lists the AI inventory and posture collectors and
+  their policy switches; `docs/specs/ai-discovery.md` links here.
