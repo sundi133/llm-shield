@@ -12,6 +12,7 @@ const GUARDRAIL_LABELS = {
   pii_leakage: "Personal data",
   topic_restriction: "Restricted topic",
   length_limit: "Prompt length limit",
+  image_document_detection: "Identity document images",
 };
 const WHY_MAX = 220;
 const SHOWN_MAX = 2;

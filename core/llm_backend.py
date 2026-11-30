@@ -597,6 +597,7 @@ def _build_ollama_payload(
       guardrails (custom_policy, role_based_policy).
     No /no_think prompt hack needed — `think` is first-class here.
     """
+    messages = _ollama_image_messages(messages)
     if response_format:
         # Ollama's `format` is only a hint (unlike vLLM's guided decoding), so
         # reasoning models sometimes answer in prose and ignore it. Reinforcing
@@ -619,6 +620,42 @@ def _build_ollama_payload(
     if response_format:
         payload["format"] = response_format
     return payload
+
+
+def _ollama_image_messages(messages: list) -> list:
+    """OpenAI-style multimodal content -> Ollama native ``content`` + ``images``.
+
+    The image guardrail (guardrails/input/image_document_detection.py) sends
+    ``content: [{type: text}, {type: image_url, image_url: {url: data:...;base64,X}}]``.
+    vLLM, LiteLLM and OpenRouter take that as is; Ollama's /api/chat wants the
+    text as a string and the raw base64 in ``images``. String content (every
+    text guardrail) is returned untouched. Non-data image URLs are dropped:
+    the guardrail never sends one, and Ollama cannot fetch them.
+    """
+    if not any(isinstance(m.get("content"), list) for m in messages):
+        return messages
+    out = []
+    for m in messages:
+        content = m.get("content")
+        if not isinstance(content, list):
+            out.append(m)
+            continue
+        texts, images = [], []
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "text":
+                texts.append(str(part.get("text") or ""))
+            elif part.get("type") == "image_url":
+                url = str((part.get("image_url") or {}).get("url") or "")
+                if url.startswith("data:") and "," in url:
+                    images.append(url.split(",", 1)[1])
+        msg = {k: v for k, v in m.items() if k != "content"}
+        msg["content"] = "\n".join(texts)
+        if images:
+            msg["images"] = images
+        out.append(msg)
+    return out
 
 
 _JSON_ONLY_HINT = (
@@ -800,7 +837,37 @@ def _print_llm_request(endpoint_url: str, payload: dict):
     """
     if not LLM_DEBUG:
         return
-    logger.info("LLM REQUEST | URL: %s | PAYLOAD: %s", endpoint_url, json.dumps(payload, ensure_ascii=False))
+    logger.info("LLM REQUEST | URL: %s | PAYLOAD: %s", endpoint_url,
+                json.dumps(_mask_images(payload), ensure_ascii=False))
+
+
+def _mask_images(payload: dict) -> dict:
+    """Copy of ``payload`` for logging with image data replaced by its size.
+
+    Uploaded images (identity documents, by design) must never reach a log,
+    even with LLM_DEBUG on. Text is left as is (LLM_DEBUG already logs it).
+    """
+    msgs = payload.get("messages") if isinstance(payload, dict) else None
+    if not isinstance(msgs, list):
+        return payload
+    masked = []
+    for m in msgs:
+        if not isinstance(m, dict):
+            masked.append(m)
+            continue
+        m = dict(m)
+        if isinstance(m.get("images"), list):
+            m["images"] = [f"<image {len(str(i))} b64 chars>" for i in m["images"]]
+        if isinstance(m.get("content"), list):
+            parts = []
+            for p in m["content"]:
+                if isinstance(p, dict) and p.get("type") == "image_url":
+                    url = str((p.get("image_url") or {}).get("url") or "")
+                    p = {"type": "image_url", "image_url": {"url": f"<image {len(url)} chars>"}}
+                parts.append(p)
+            m["content"] = parts
+        masked.append(m)
+    return {**payload, "messages": masked}
 
 
 class LLMResponseError(RuntimeError):

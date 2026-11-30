@@ -112,8 +112,14 @@ can provide the real serial/asset id (not available on Windows/macOS).
   enforce mode prompts are then held, not sent.
 - **Output is post-hoc**: only prompts are screened here; model responses stream
   into the DOM and would need separate (after-the-fact) redaction.
-- **Attachments**: images/scans are not OCR'd (filename-only screening);
-  extraction covers the first ~20k chars of a document (`SHIELD_FILE_EXTRACT_MAX_CHARS`),
+- **Attachments**: images (PNG, JPEG, WebP, GIF, BMP, TIFF, HEIC, AVIF) are
+  checked only when the tenant turns on the **Identity Document Images**
+  guardrail: Shield's model then looks at the picture for the document types
+  the tenant picked (passport, Aadhaar, its own types) and, if the tenant
+  chose, its custom policies. Otherwise, and for SVG, only the filename is
+  screened. An image Shield cannot check is held in enforce mode unless the
+  tenant lets it through. Images inside PDFs or Office files are not checked.
+  Text extraction covers the first ~20k chars of a document (`SHIELD_FILE_EXTRACT_MAX_CHARS`),
   so content hidden deep in a huge file can slip past; >10 MB files pass
   unscreened with a banner note.
 - **Token storage**: locally-entered keys live in `chrome.storage.local`
