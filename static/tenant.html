@@ -6346,7 +6346,8 @@ if __name__ == "__main__":
         <select id="ai-inv-running" onchange="aiInvLoad()">
           <option value="">Installed or running</option><option value="true">Ran in the last day</option>
         </select>
-        <input id="ai-inv-device" type="search" placeholder="Device (hostname)" title="Everything seen or running on this laptop" style="max-width:200px;" oninput="aiInvDebounce()">
+        <input id="ai-inv-device" type="search" list="ai-inv-device-list" placeholder="Device (hostname)" title="Everything seen or running on this laptop" style="max-width:200px;" oninput="aiInvDebounce()">
+        <datalist id="ai-inv-device-list"></datalist>
       </div>
       <div class="card" style="padding:0;overflow-x:auto;"><table class="gov-table" style="width:100%;font-size:13px;">
         <thead><tr><th>Name</th><th>Kind</th><th>Governed</th><th>Review</th><th>Seen by</th><th>Where</th><th>Last seen</th><th></th></tr></thead>
@@ -11956,6 +11957,41 @@ function aiInvWhere(s) {
   if (s.repo) parts.push(`${s.repo} repo${s.repo === 1 ? '' : 's'}`);
   return parts.join(', ') || '';
 }
+// Enrolled laptops (Endpoint DLP > Devices), so a hostname in the inventory
+// shows its device ID and the Device box can suggest names. Cached a minute;
+// an error (device DLP off, no access) just means no IDs and no suggestions.
+let AI_INV_DEVICES = null, AI_INV_DEVICES_AT = 0;
+async function aiInvDevices() {
+  if (AI_INV_DEVICES && Date.now() - AI_INV_DEVICES_AT < 60000) return AI_INV_DEVICES;
+  const byHost = {};
+  try {
+    const d = await apiCall('/v1/tenant/me/devices?limit=500');
+    for (const r of (d.devices || [])) {
+      const name = r.hostname || r.device_id;
+      if (name) (byHost[name] = byHost[name] || []).push(r.device_id);
+    }
+  } catch (e) { /* no device list: names only */ }
+  AI_INV_DEVICES = byHost; AI_INV_DEVICES_AT = Date.now();
+  const dl = document.getElementById('ai-inv-device-list');
+  if (dl) dl.innerHTML = Object.keys(byHost).sort().map(h => `<option value="${pfpEsc(h)}"></option>`).join('');
+  return byHost;
+}
+function aiInvDeviceLink(name) {
+  const ids = (AI_INV_DEVICES || {})[name] || [];
+  const sub = ids.length === 1 && ids[0] !== name ? `<div style="font-size:10px;"><code>${pfpEsc(ids[0])}</code></div>`
+    : ids.length > 1 ? `<div style="font-size:10px;">${pfpEsc(ids.length)} devices share this name</div>` : '';
+  return `<div><a href="#" data-device="${pfpEsc(name)}" onclick="aiInvByDevice(this.dataset.device); return false;" title="Everything seen or running on this laptop">${pfpEsc(name)}</a>${sub}</div>`;
+}
+function aiInvWhereCell(e) {
+  // Which laptops (newest first, up to 3) plus the other subject counts.
+  const s = e.subjects || {}, devs = e.devices || [];
+  if (!devs.length) return pfpEsc(aiInvWhere(s));
+  const more = (s.device || 0) - devs.length;
+  const rest = aiInvWhere({ ...s, device: 0 });
+  return devs.map(aiInvDeviceLink).join('')
+    + (more > 0 ? `<div>+${pfpEsc(more)} more device${more === 1 ? '' : 's'}</div>` : '')
+    + (rest ? `<div>${pfpEsc(rest)}</div>` : '');
+}
 async function aiInvLoad(more) {
   if (!more) AI_INV_CURSOR = 0;
   const qs = new URLSearchParams({ q: document.getElementById('ai-inv-q').value || '',
@@ -11965,7 +12001,7 @@ async function aiInvLoad(more) {
     device: ((document.getElementById('ai-inv-device') || {}).value || '').trim(), cursor: AI_INV_CURSOR, limit: 50 });
   const tbody = document.getElementById('ai-inv-rows');
   try {
-    const d = await apiCall(`/v1/tenant/me/discovery/inventory?${qs}`);
+    const [d] = await Promise.all([apiCall(`/v1/tenant/me/discovery/inventory?${qs}`), aiInvDevices()]);
     const s = d.summary;
     document.getElementById('ai-inv-summary').innerHTML = [
       ['In use', s.entries], ['Not governed', s.ungoverned], ['Partly governed', s.partial],
@@ -11982,7 +12018,7 @@ async function aiInvLoad(more) {
           ['unreviewed', 'sanctioned', 'unsanctioned', 'ignored'].map(x =>
             `<option value="${x}" ${e.status === x ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
         <td class="muted" style="font-size:12px;">${pfpEsc((e.sources || []).join(', '))}</td>
-        <td class="muted" style="font-size:12px;">${pfpEsc(aiInvWhere(e.subjects || {}))}</td>
+        <td class="muted" style="font-size:12px;">${aiInvWhereCell(e)}</td>
         <td class="muted" style="font-size:12px;" title="${e.device_seen ? 'Last seen on this device' : ''}">${pfpEsc(aiInvWhen(e.device_seen || e.last_seen))}</td>
         <td><button class="small secondary" data-entry="${pfpEsc(e.id)}" onclick="aiInvDetail(this.dataset.entry, this)">Details</button></td>
       </tr>`).join('');

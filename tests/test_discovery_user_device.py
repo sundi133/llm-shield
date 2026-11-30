@@ -352,3 +352,44 @@ def test_the_portal_shows_pairs_escaped_and_links_devices_to_the_inventory():
     # Endpoint DLP > Devices: one "AI tools" link per row, by hostname (or device id)
     assert re.search(r'data-device="\$\{xfEsc\(r\.hostname \|\| r\.device_id\)\}" '
                      r'onclick="aiInvByDevice\(this\.dataset\.device\)"[^>]*>AI tools</button>', html)
+
+
+# ── 8. device names in the list (Where column) ───────────────────────
+
+
+def test_entries_carry_their_most_recent_device_names(store):
+    now = int(time.time())
+    for i, host in enumerate(["a", "b", "c", "d"]):
+        inv.record(T, "device_agent", [{**installed("codex", host), "seen_at": now - 100 + i}], now=now)
+    e = inv.get(T, "catalog:codex")
+    assert e["devices"] == ["d", "c", "b"] and e["subjects"]["device"] == 4
+    row = inv.listing(T)["entries"][0]
+    assert row["devices"] == ["d", "c", "b"]
+
+
+def test_entries_without_devices_have_an_empty_list(store):
+    inv.record(T, "custom", [{"kind": "agent", "name": "helper", "subject": {"type": "user", "id": "x"}}])
+    assert inv.get(T, "agent:helper")["devices"] == []
+
+
+def test_older_entries_get_device_names_on_the_page_without_a_write(store):
+    seed_two_laptops()
+    e = inv.get(T, "catalog:codex")
+    del e["devices"]
+    inv._put(T, e)
+    row = next(r for r in inv.listing(T)["entries"] if r["id"] == "catalog:codex")
+    assert sorted(row["devices"]) == ["mbp-17", "win-04"]
+    assert "devices" not in inv.get(T, "catalog:codex")          # a read never writes
+
+
+def test_the_where_column_links_device_names_escaped():
+    import os
+    html = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             "static", "tenant.html")).read()
+    start = html.index("// ── AI Inventory (docs/specs/ai-discovery.md)")
+    block = html[start:html.index("// ── Suggested policy (docs/specs/policy-from-purpose.md)")]
+    assert "${aiInvWhereCell(e)}" in block
+    for raw in ("${name}", "${ids[0]}", "${h}", "${more}", "${rest}"):
+        assert raw not in block, f"unescaped {raw} in the AI Inventory tab"
+    assert 'list="ai-inv-device-list"' in html and '<datalist id="ai-inv-device-list">' in html
+    assert "apiCall('/v1/tenant/me/devices?limit=500')" in block

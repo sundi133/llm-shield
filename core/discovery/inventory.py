@@ -318,6 +318,17 @@ def _backfill_device_index(tenant_id: str) -> None:
         _fb()[marker] = "1"
 
 
+#: How many device names an entry carries for the list's Where column.
+DEVICES_SHOWN = 3
+
+
+def _recent_devices(seen: dict) -> list[str]:
+    """The most recently seen device names among an entry's subjects."""
+    devs = sorted(((at, s[len("device:"):]) for s, at in seen.items() if s.startswith("device:")),
+                  key=lambda x: (-x[0], x[1]))
+    return [d for _, d in devs[:DEVICES_SHOWN]]
+
+
 def _running_counts(tenant_id: str, entry_id: str, now: int) -> dict:
     counts = {"device": 0, "user": 0}
     for s, at in running_subjects(tenant_id, entry_id).items():
@@ -492,9 +503,11 @@ def record(tenant_id: str, source: str, observations: list, *, now: Optional[int
         accepted += 1
     for eid, entry in touched.items():
         counts = {t: 0 for t in SUBJECT_TYPES}
-        for s in subjects(tenant_id, eid):
+        seen = subjects(tenant_id, eid)
+        for s in seen:
             counts[s.split(":", 1)[0]] = counts.get(s.split(":", 1)[0], 0) + 1
         entry["subjects"] = counts
+        entry["devices"] = _recent_devices(seen)
         if entry.pop("_running", False):
             entry["running"] = _running_counts(tenant_id, eid, now)
         governed, by = gov.compute(entry, ev, by_id.get(entry.get("catalog_id") or ""))
@@ -640,6 +653,11 @@ def listing(tenant_id: str, *, kind: str = "", governed: str = "", status: str =
                              -int(r.get("last_seen") or 0), r["name"].lower()))
     limit = max(1, min(int(limit), 200))
     page = rows[cursor:cursor + limit]
+    for r in page:
+        # Entries recorded before device names were stored: read them for this
+        # page only (never written back from a read).
+        if "devices" not in r and (r.get("subjects") or {}).get("device"):
+            r["devices"] = _recent_devices(subjects(tenant_id, r["id"]))
     if on_device is not None:
         page = [{**r, "device_seen": on_device[r["id"]]} for r in page]
     nxt = cursor + limit if cursor + limit < len(rows) else None
