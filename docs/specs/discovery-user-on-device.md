@@ -1,6 +1,6 @@
 # Spec: AI inventory, which user on which device
 
-Status: DRAFT, awaiting approval. Builds on `docs/specs/ai-discovery.md` and
+Status: APPROVED 2026-11-30. Builds on `docs/specs/ai-discovery.md` and
 `docs/specs/discovery-running-mcp-graph-posture.md` (#580).
 
 ## 1. Problem & outcome

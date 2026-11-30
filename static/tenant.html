@@ -6346,6 +6346,7 @@ if __name__ == "__main__":
         <select id="ai-inv-running" onchange="aiInvLoad()">
           <option value="">Installed or running</option><option value="true">Ran in the last day</option>
         </select>
+        <input id="ai-inv-device" type="search" placeholder="Device (hostname)" title="Everything seen or running on this laptop" style="max-width:200px;" oninput="aiInvDebounce()">
       </div>
       <div class="card" style="padding:0;overflow-x:auto;"><table class="gov-table" style="width:100%;font-size:13px;">
         <thead><tr><th>Name</th><th>Kind</th><th>Governed</th><th>Review</th><th>Seen by</th><th>Where</th><th>Last seen</th><th></th></tr></thead>
@@ -11960,7 +11961,8 @@ async function aiInvLoad(more) {
   const qs = new URLSearchParams({ q: document.getElementById('ai-inv-q').value || '',
     kind: document.getElementById('ai-inv-kind').value, governed: document.getElementById('ai-inv-governed').value,
     status: document.getElementById('ai-inv-status').value,
-    running: (document.getElementById('ai-inv-running') || {}).value || '', cursor: AI_INV_CURSOR, limit: 50 });
+    running: (document.getElementById('ai-inv-running') || {}).value || '',
+    device: ((document.getElementById('ai-inv-device') || {}).value || '').trim(), cursor: AI_INV_CURSOR, limit: 50 });
   const tbody = document.getElementById('ai-inv-rows');
   try {
     const d = await apiCall(`/v1/tenant/me/discovery/inventory?${qs}`);
@@ -11981,7 +11983,7 @@ async function aiInvLoad(more) {
             `<option value="${x}" ${e.status === x ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
         <td class="muted" style="font-size:12px;">${pfpEsc((e.sources || []).join(', '))}</td>
         <td class="muted" style="font-size:12px;">${pfpEsc(aiInvWhere(e.subjects || {}))}</td>
-        <td class="muted" style="font-size:12px;">${pfpEsc(aiInvWhen(e.last_seen))}</td>
+        <td class="muted" style="font-size:12px;" title="${e.device_seen ? 'Last seen on this device' : ''}">${pfpEsc(aiInvWhen(e.device_seen || e.last_seen))}</td>
         <td><button class="small secondary" data-entry="${pfpEsc(e.id)}" onclick="aiInvDetail(this.dataset.entry, this)">Details</button></td>
       </tr>`).join('');
     if (more) tbody.insertAdjacentHTML('beforeend', rows);
@@ -11992,6 +11994,15 @@ async function aiInvLoad(more) {
   } catch (e) {
     tbody.innerHTML = `<tr><td colspan="8"><div class="toast error" style="position:static;">${pfpEsc(e.message)}</div></td></tr>`;
   }
+}
+function aiInvByDevice(device) {
+  // Open AI Inventory filtered to one laptop (from Details or Endpoint DLP > Devices).
+  const box = document.getElementById('ai-inv-device');
+  if (!box) return;
+  box.value = device || '';
+  const nav = document.querySelector('.nav-item[data-tab="ai-inventory"]');
+  if (nav && !nav.classList.contains('active')) nav.click();
+  else aiInvLoad();
 }
 async function aiInvReview(entryId, status) {
   try {
@@ -12013,6 +12024,8 @@ async function aiInvDetail(entryId, btn) {
       (sig.mcp.clients || []).length ? `Used by: ${sig.mcp.clients.join(', ')}` : ''].filter(Boolean).join('. ') : '';
     const subs = (e.subject_list || []).slice(0, 25).map(x => `<code>${pfpEsc(x.subject)}</code> ${pfpEsc(aiInvWhen(x.last_seen))}`).join(', ');
     const ran = (e.running_list || []).slice(0, 25).map(x => `<code>${pfpEsc(x.subject)}</code> ${pfpEsc(aiInvWhen(x.last_running))}`).join(', ');
+    // Which user ran it on which laptop (docs/specs/discovery-user-on-device.md).
+    const who = (e.pair_list || []).slice(0, 25).map(p => `<code>${pfpEsc(p.user)}</code> on <a href="#" data-device="${pfpEsc(p.device)}" onclick="aiInvByDevice(this.dataset.device); return false;" title="Everything seen or running on this laptop">${pfpEsc(p.device)}</a> ${pfpEsc(aiInvWhen(p.last_running))}`).join(', ');
     const actions = (typeof aiInvActions === 'function') ? aiInvActions(e) : '';
     tr.insertAdjacentHTML('afterend', `<tr class="ai-inv-detail"><td colspan="8" style="background:var(--bg-3);font-size:12px;">
       <div>First seen ${pfpEsc(aiInvWhen(e.first_seen))}. ${e.governed_by && e.governed_by.length ? 'Governed by ' + pfpEsc(e.governed_by.join(', ')) + '.' : 'No Shield evidence for its traffic yet.'}</div>
@@ -12021,6 +12034,7 @@ async function aiInvDetail(entryId, btn) {
       ${reach ? `<div>${pfpEsc(reach)}</div>` : ''}
       <div>Seen on ${pfpEsc(e.subject_total)} subject(s)${subs ? ': ' + subs : ''}</div>
       ${e.running_total ? `<div>Ran on ${pfpEsc(e.running_total)} device(s) or user(s): ${ran}</div>` : ''}
+      ${e.pair_total ? `<div>Who ran it (${pfpEsc(e.pair_total)}): ${who}</div>` : ''}
       ${actions}
     </td></tr>`);
   } catch (err) { showToast(err.message, 'error'); }
@@ -22714,7 +22728,7 @@ async function ddDevices() {
         <td style="${DD_TD}">${ddPosture(r.posture)}</td>
         <td style="${DD_TD}">${xfEsc(r.mode || '-')}</td>
         <td style="${DD_TD}">${r.model_ok === null ? '-' : r.model_ok ? 'as pinned' : '<span class="badge badge-danger">digest differs</span>'}</td>
-        <td style="${DD_TD}"><button class="small danger" data-id="${xfEsc(r.device_id)}" data-host="${xfEsc(r.hostname)}" onclick="ddRevoke(this.dataset.id, this.dataset.host)">Revoke</button></td></tr>`).join('')}</tbody></table>`;
+        <td style="${DD_TD}white-space:nowrap;"><button class="small secondary" data-device="${xfEsc(r.hostname || r.device_id)}" onclick="aiInvByDevice(this.dataset.device)" title="AI apps, agents and MCP servers seen or running on this laptop">AI tools</button> <button class="small danger" data-id="${xfEsc(r.device_id)}" data-host="${xfEsc(r.hostname)}" onclick="ddRevoke(this.dataset.id, this.dataset.host)">Revoke</button></td></tr>`).join('')}</tbody></table>`;
   const prev = ddView.page > 0, next = !!d.next_cursor;
   const short = d.devices.length < DD_PAGE && next;
   document.getElementById('dd-pager').innerHTML = (prev || next) ? `

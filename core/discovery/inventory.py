@@ -9,6 +9,13 @@ from Shield's own evidence).
   discovery_pending:{tenant}            HASH domain -> {subjects, sources}: uncatalogued
                                         domains waiting for a second sighting
   discovery_events:{tenant}             LIST newest first (500)
+  discovery_running:{tenant}:{entry_id} HASH "{type}:{id}" -> last seen running
+  discovery_pairs:{tenant}:{entry_id}   HASH "{user}@{device}" -> last seen running (1,000; 90 days)
+  discovery_device:{tenant}:{sha16(device)}
+                                        HASH entry_id -> last seen or running on that device
+  discovery_device_index:{tenant}       "1" once the device index backfill ran
+
+The pairs and the device index: docs/specs/discovery-user-on-device.md.
 """
 
 from __future__ import annotations
@@ -117,6 +124,32 @@ def _running_key(t: str, eid: str) -> str:
     return f"discovery_running:{t}:{eid}"
 
 
+def _pairs_key(t: str, eid: str) -> str:
+    return f"discovery_pairs:{t}:{eid}"
+
+
+def _device_key(t: str, device: str) -> str:
+    # Hashed so an odd hostname cannot shape the key.
+    return f"discovery_device:{t}:{hashlib.sha256(device.encode()).hexdigest()[:16]}"
+
+
+def _device_marker(t: str) -> str:
+    return f"discovery_device_index:{t}"
+
+
+def _set_newer(key: str, field: str, at: int, cap: int) -> None:
+    """Keep the newest timestamp for a field; refuse new fields past the cap."""
+    prev = _hget(key, field)
+    if prev is None and _hlen(key) >= cap:
+        return
+    try:
+        newer = prev is None or int(prev) < at
+    except (TypeError, ValueError):
+        newer = True
+    if newer:
+        _hset(key, field, at, ttl=SEEN_TTL_S)
+
+
 def get(tenant_id: str, entry_id: str) -> Optional[dict]:
     raw = _hget(_key(tenant_id), entry_id)
     return json.loads(raw) if raw else None
@@ -179,6 +212,110 @@ def running_subjects(tenant_id: str, entry_id: str) -> dict:
         except (TypeError, ValueError):
             continue
     return out
+
+
+def pairs(tenant_id: str, entry_id: str) -> list[dict]:
+    """[{user, device, last_running}] within 90 days, newest first: which user
+    ran this on which device."""
+    since = int(time.time()) - SEEN_TTL_S
+    out = []
+    for k, v in _hgetall(_pairs_key(tenant_id, entry_id)).items():
+        user, sep, device = k.rpartition("@")
+        try:
+            at = int(v)
+        except (TypeError, ValueError):
+            continue
+        if sep and user and device and at >= since:
+            out.append({"user": user, "device": device, "last_running": at})
+    out.sort(key=lambda p: (-p["last_running"], p["device"], p["user"]))
+    return out
+
+
+def device_entries(tenant_id: str, device: str) -> dict:
+    """{entry_id: last seen or running on this device} within 90 days."""
+    _backfill_device_index(tenant_id)
+    since = int(time.time()) - SEEN_TTL_S
+    out = {}
+    for k, v in _hgetall(_device_key(tenant_id, device)).items():
+        try:
+            if int(v) >= since:
+                out[k] = int(v)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+_BACKFILL_CHUNK = 200
+
+
+def _as_dict(raw) -> dict:
+    """An HGETALL result from either Redis client: a dict, or a flat list."""
+    if isinstance(raw, dict):
+        items = raw.items()
+    elif isinstance(raw, (list, tuple)):
+        items = zip(raw[0::2], raw[1::2])
+    else:
+        return {}
+    return {(k.decode() if isinstance(k, bytes) else k): (v.decode() if isinstance(v, bytes) else v)
+            for k, v in items}
+
+
+def _backfill_device_index(tenant_id: str) -> None:
+    """Once per tenant: build every device's index from the per-entry seen and
+    running hashes written before the index existed. Pipelined in chunks so it
+    costs a few round trips on either Redis client. The marker is set only
+    after it finishes, so an interrupted run repeats (the writes are idempotent)."""
+    marker = _device_marker(tenant_id)
+    r = _r()
+    if (r.get(marker) if r else _fb().get(marker)) is not None:
+        return
+    since = int(time.time()) - SEEN_TTL_S
+    eids = list(_hgetall(_key(tenant_id)).keys())
+    found: dict[str, dict[str, int]] = {}
+
+    def take(eid: str, hashed: dict) -> None:
+        for k, v in hashed.items():
+            if not k.startswith("device:"):
+                continue
+            try:
+                at = int(v)
+            except (TypeError, ValueError):
+                continue
+            if at >= since:
+                dev = found.setdefault(k[len("device:"):], {})
+                dev[eid] = max(dev.get(eid, 0), at)
+
+    if r:
+        from storage.tenant_store import run_pipeline
+        for i in range(0, len(eids), _BACKFILL_CHUNK):
+            chunk = eids[i:i + _BACKFILL_CHUNK]
+            pipe = r.pipeline()
+            for eid in chunk:
+                pipe.hgetall(_seen_key(tenant_id, eid))
+                pipe.hgetall(_running_key(tenant_id, eid))
+            res = run_pipeline(pipe)
+            for j, eid in enumerate(chunk):
+                take(eid, _as_dict(res[2 * j]))
+                take(eid, _as_dict(res[2 * j + 1]))
+        writes = [(_device_key(tenant_id, d), eid, at) for d, m in found.items() for eid, at in m.items()]
+        for i in range(0, len(writes), 500):
+            pipe = r.pipeline()
+            keys = set()
+            for key, eid, at in writes[i:i + 500]:
+                pipe.hset(key, eid, at)
+                keys.add(key)
+            for key in keys:
+                pipe.expire(key, SEEN_TTL_S)
+            run_pipeline(pipe)
+        r.set(marker, "1")
+    else:
+        for eid in eids:
+            take(eid, _hgetall(_seen_key(tenant_id, eid)))
+            take(eid, _hgetall(_running_key(tenant_id, eid)))
+        for d, m in found.items():
+            for eid, at in m.items():
+                _set_newer(_device_key(tenant_id, d), eid, at, ENTRIES_MAX)
+        _fb()[marker] = "1"
 
 
 def _running_counts(tenant_id: str, entry_id: str, now: int) -> dict:
@@ -292,6 +429,7 @@ def record(tenant_id: str, source: str, observations: list, *, now: Optional[int
     accepted = dropped = pending = 0
     raised: list[dict] = []
     touched: dict[str, dict] = {}
+    on_device: dict[tuple, int] = {}        # (device, entry_id) -> newest seen_at in this batch
     for o in observations:
         if not isinstance(o, dict) or o.get("kind") not in OBS_KINDS:
             dropped += 1
@@ -341,6 +479,9 @@ def record(tenant_id: str, source: str, observations: list, *, now: Optional[int
             sk = _seen_key(tenant_id, eid)
             if _hget(sk, subj) is not None or _hlen(sk) < SUBJECTS_MAX:
                 _hset(sk, subj, seen_at, ttl=SEEN_TTL_S)
+            if subj.startswith("device:"):
+                dk = (subj[len("device:"):], eid)
+                on_device[dk] = max(on_device.get(dk, 0), seen_at)
         if o.get("kind") == "process":
             _record_running(tenant_id, eid, subj, o.get("users"), seen_at, hash_users)
             entry["last_running"] = max(int(entry.get("last_running") or 0), seen_at)
@@ -369,31 +510,34 @@ def record(tenant_id: str, source: str, observations: list, *, now: Optional[int
             _event(tenant_id, e)
             raised.append(e)
         _put(tenant_id, entry)
+    # "Everything seen or running on this laptop" (discovery-user-on-device.md).
+    for (device, eid), at in on_device.items():
+        _set_newer(_device_key(tenant_id, device), eid, at, ENTRIES_MAX)
     return {"accepted": accepted, "dropped": dropped, "pending": pending, "events": raised}
 
 
 def _record_running(tenant_id: str, eid: str, device_subj: Optional[str], users: Any,
                     seen_at: int, hash_users: bool) -> None:
-    """The device and the OS users that ran a catalog tool. Users follow the
-    same hashing rule as every other user identifier."""
+    """The device and the OS users that ran a catalog tool, and each user paired
+    with that device ("{user}@{device}"), so a login is tied to the laptop it
+    ran on. Users follow the same hashing rule as every other user identifier;
+    the device part is never hashed."""
     subs = [device_subj] if device_subj else []
+    user_subs = []
     if isinstance(users, list):
         for u in users[:RUNNING_USERS_MAX]:
             if isinstance(u, str) and u.strip():
-                subs.append(_subject({"type": "user", "id": u.strip()[:64]}, hash_users, tenant_id))
+                s = _subject({"type": "user", "id": u.strip()[:64]}, hash_users, tenant_id)
+                if s:
+                    user_subs.append(s)
     key = _running_key(tenant_id, eid)
-    for sub in subs:
-        if not sub:
-            continue
-        prev = _hget(key, sub)
-        if prev is None and _hlen(key) >= SUBJECTS_MAX:
-            continue
-        try:
-            newer = prev is None or int(prev) < seen_at
-        except (TypeError, ValueError):
-            newer = True
-        if newer:
-            _hset(key, sub, seen_at, ttl=SEEN_TTL_S)
+    for sub in subs + user_subs:
+        _set_newer(key, sub, seen_at, SUBJECTS_MAX)
+    if device_subj and device_subj.startswith("device:"):
+        device = device_subj[len("device:"):]
+        pk = _pairs_key(tenant_id, eid)
+        for s in user_subs:
+            _set_newer(pk, f"{s[len('user:'):]}@{device}", seen_at, SUBJECTS_MAX)
 
 
 def _second_sighting(tenant_id: str, eid: str, subj: Optional[str], source: str) -> bool:
@@ -458,8 +602,10 @@ def sync_shield(tenant_id: str, *, force: bool = False) -> int:
 
 def listing(tenant_id: str, *, kind: str = "", governed: str = "", status: str = "",
             source: str = "", q: str = "", cursor: int = 0, limit: int = 50,
-            running: str = "") -> dict:
+            running: str = "", device: str = "") -> dict:
     rows = all_entries(tenant_id)
+    device = (device or "").strip()[:200]
+    on_device = device_entries(tenant_id, device) if device else None
     week = int(time.time()) - 7 * 86400
     ran_since = int(time.time()) - RUNNING_WINDOW_S
     summary = {"entries": len(rows),
@@ -486,12 +632,16 @@ def listing(tenant_id: str, *, kind: str = "", governed: str = "", status: str =
             return False
         if running in ("true", "yes", "1") and int(r.get("last_running") or 0) < ran_since:
             return False
+        if on_device is not None and r["id"] not in on_device:
+            return False
         return not needle or needle in f"{r['name']} {r.get('vendor', '')} {r['id']}".lower()
     rows = [r for r in rows if keep(r)]
     rows.sort(key=lambda r: (r.get("governed") is True, r.get("status") != "unreviewed",
                              -int(r.get("last_seen") or 0), r["name"].lower()))
     limit = max(1, min(int(limit), 200))
     page = rows[cursor:cursor + limit]
+    if on_device is not None:
+        page = [{**r, "device_seen": on_device[r["id"]]} for r in page]
     nxt = cursor + limit if cursor + limit < len(rows) else None
     return {"summary": summary, "entries": page, "total": len(rows), "next_cursor": nxt}
 
