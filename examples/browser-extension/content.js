@@ -492,6 +492,9 @@
         banner(n.kind, { title: n.title, detail: n.detail });
       } else if (v.note === "too large to screen") {
         banner("warn", { title: "Attachment not screened.", detail: "'" + f.name + "' is too large to screen and was sent without screening." });
+      } else if (v.note && !v.warn && v.kind === "image") {
+        // Shield's image check could not run and the tenant lets such images through.
+        banner("warn", { title: "Image not checked.", detail: "'" + f.name + "': " + sentence(v.note) + " It was sent without an image check." });
       } else if (v.note && !v.warn) {
         banner("warn", "Attachment '" + f.name + "': " + v.note + " (filename screened)");
       } else if (v.warn) {

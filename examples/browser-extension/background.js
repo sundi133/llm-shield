@@ -20,6 +20,8 @@ if (typeof importScripts === "function") {
   importScripts("exception_client.js");
   // Which AI sites the user has withdrawn access to (site_access.js).
   importScripts("site_access.js");
+  // Image uploads: what counts as one and how long to wait (file_kind.js).
+  importScripts("file_kind.js");
 }
 
 const DEFAULTS = {
@@ -195,12 +197,6 @@ async function screen(text, origin) {
 // ── file attachment screening ─────────────────────────────────────────────
 const FILE_MAX_BYTES = 10 * 1024 * 1024; // keep in sync with SHIELD_FILE_MAX_BYTES
 
-function fileTimeoutMs(size, base) {
-  // configured base + 2s per MB, capped at base + 18s — uploads take longer
-  // than text, and the headroom scales with the configured timeout.
-  return Math.min(base + Math.ceil(size / 1048576) * 2000, base + 18000);
-}
-
 function b64ToBlob(b64, type) {
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
@@ -234,7 +230,8 @@ async function screenFile(meta) {
   const url = cfg.shieldUrl.replace(/\/+$/, "") + "/guardrails/file";
   try {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), fileTimeoutMs(meta.size, resolveTimeoutMs(cfg)));
+    const t = setTimeout(() => ctrl.abort(),
+      fileTimeoutMs(meta.size, resolveTimeoutMs(cfg), isImageFile(meta.name, meta.mime)));
     const resp = await fetch(url, { method: "POST", headers, body: form, signal: ctrl.signal });
     clearTimeout(t);
     if (!resp.ok) return unavailableVerdict(cfg, "HTTP " + resp.status, identity);
@@ -244,8 +241,10 @@ async function screenFile(meta) {
     // keeps each failed guardrail for an exception request.
     const { reason, items: blocked_by } = explainVerdict(data);
     const note = data.file && data.file.note ? data.file.note : undefined;
-    if (cfg.mode === "monitor") return { block: false, warn: flagged, reason, blocked_by, note, mode: "monitor", identity };
-    return { block: flagged, warn: false, reason, blocked_by, note, mode: "enforce", identity };
+    // "image" when Shield ran its image check on this upload (banner wording).
+    const kind = data.file && data.file.kind ? data.file.kind : undefined;
+    if (cfg.mode === "monitor") return { block: false, warn: flagged, reason, blocked_by, note, kind, mode: "monitor", identity };
+    return { block: flagged, warn: false, reason, blocked_by, note, kind, mode: "enforce", identity };
   } catch (e) {
     const timedOut = e && (e.name === "AbortError" || String(e).includes("aborted"));
     return unavailableVerdict(cfg, timedOut ? "Shield did not respond in time" : String(e), identity);

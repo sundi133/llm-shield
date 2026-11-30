@@ -321,6 +321,7 @@ def test_policy_violation_uses_the_policys_own_action_and_name(model):
     model.reply = {"matches": [], "policy_violations": [{"policy_id": "p5", "confidence": 0.9}]}
     r = screen(with_policies(document_types=[])).result
     assert r.action == "warn" and r.details["policy_name"] == "Warn on logos" and r.details["policy_id"] == "p5"
+    assert r.message == "Image breaks this policy"
 
 
 def test_worst_action_wins(model):
@@ -369,10 +370,20 @@ def test_merge_never_downgrades(model):
     assert resp["safe"] is False and resp["action"] == "block"
 
 
-def test_merge_unscreened_note(model):
+def test_merge_unscreened_note_replaces_the_filename_note(model):
     model.error = RuntimeError("x")
-    resp = merge_into_response({"safe": True, "action": "pass", "file": {}}, screen(cfg()))
+    resp = merge_into_response({"safe": True, "action": "pass", "file": {"note": "image: filename only"}}, screen(cfg()))
     assert resp["file"]["note"] == idd.NOTE_MODEL_FAILED and resp["safe"] is False
+
+
+def test_merge_checked_image_drops_the_filename_note(model):
+    resp = merge_into_response({"safe": True, "action": "pass", "file": {"note": "image: filename only"}}, screen(cfg()))
+    assert "note" not in resp["file"] and resp["file"]["kind"] == "image"
+
+
+def test_merge_skipped_keeps_the_route_note(model):
+    resp = merge_into_response({"safe": True, "file": {"note": "image: filename only"}}, screen({}))
+    assert resp["file"] == {"note": "image: filename only"}
 
 
 # ── screen_upload: the route's entry point; tenant pipeline exclusion ──────

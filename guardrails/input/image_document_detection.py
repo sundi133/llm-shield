@@ -346,8 +346,9 @@ class ImageDocumentDetectionGuardrail(BaseGuardrail):
             article = "an" if label[:1].lower() in "aeiou" else "a"
             candidates.append((doc_action, POLICY_LABEL, "", f"Image looks like {article} {label}"))
         for v in violated:
-            candidates.append((v["action"], v["policy_name"], v["policy_id"],
-                               f"Image violates the '{v['policy_name']}' policy"))
+            # The banner already names the policy ("“X” policy: ..."); the
+            # message says only what happened.
+            candidates.append((v["action"], v["policy_name"], v["policy_id"], "Image breaks this policy"))
         action, policy_name, policy_id, message = max(candidates, key=lambda c: _severity(c[0]))
         details.update({"policy_name": policy_name, "policy_id": policy_id or None,
                         "policy_violations": violated})
@@ -423,8 +424,13 @@ def merge_into_response(response: dict, outcome: ImageOutcome) -> dict:
         file_info["kind"] = "image"
         if outcome.image:
             file_info["image"] = outcome.image
-        if outcome.note and not file_info.get("note"):
+        # The route's own note for an image says only its filename was read.
+        # Once the image check ran, that is no longer true; when it could not
+        # run, its reason is the note the user needs.
+        if outcome.status == "unscreened" and outcome.note:
             file_info["note"] = outcome.note
+        elif outcome.status in ("passed", "flagged"):
+            file_info.pop("note", None)
     if not r.passed and _severity(r.action) > _severity(str(response.get("action") or "pass")):
         response["action"] = r.action
     if r.action == "block" and not r.passed:
