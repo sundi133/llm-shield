@@ -2945,7 +2945,7 @@
   a:hover { text-decoration: underline; text-underline-offset: 2px; }
   ::selection { background: var(--c-blue-bg); }
   :focus-visible { outline: none; box-shadow: var(--focus-ring); }
-  code { font-size: 0.92em; }
+  code { font-size: max(var(--t-xs), 0.92em); }
 
   /* Sidebar */
   .sidebar { background: var(--c-bg-subtle); border-right: 1px solid var(--c-border); padding: 1rem 0.625rem; }
@@ -3281,11 +3281,11 @@
       <button class="primary" style="width:100%;" id="pw-button" onclick="passwordSignIn()">Sign in</button>
       <div style="text-align:right;margin-top:0.4rem;">
         <a href="#" id="forgot-toggle" class="hidden" onclick="revealForgot(event)"
-           style="font-size:12px;color:var(--accent,#4f46e5);text-decoration:none;">Forgot password?</a>
+           style="font-size:12px;color:var(--accent);text-decoration:none;">Forgot password?</a>
       </div>
       <div style="display:flex;align-items:center;gap:0.6rem;margin:0.9rem 0;">
         <div style="flex:1;height:1px;background:var(--border);"></div>
-        <span style="font-size:11px;color:var(--text-muted);">or</span>
+        <span style="font-size:var(--t-xs);color:var(--text-muted);">or</span>
         <div style="flex:1;height:1px;background:var(--border);"></div>
       </div>
     </div>
@@ -3301,7 +3301,7 @@
         Also sets a first password, if you have never had one. The link works once, for 30 minutes.
       </div>
       <div style="text-align:center;margin-top:0.6rem;">
-        <a href="#" onclick="hideForgot(event)" style="font-size:12px;color:var(--accent,#4f46e5);text-decoration:none;">Back to sign in</a>
+        <a href="#" onclick="hideForgot(event)" style="font-size:12px;color:var(--accent);text-decoration:none;">Back to sign in</a>
       </div>
     </div>
 
@@ -3329,11 +3329,11 @@
          credential, or tenants without SSO). Each shows only where it works. -->
     <div style="text-align:center;margin-top:1rem;display:flex;gap:1rem;justify-content:center;flex-wrap:wrap;">
       <a href="#" id="link-toggle" class="hidden" onclick="revealLink(event)"
-         style="font-size:12px;color:var(--accent,#4f46e5);text-decoration:none;">
+         style="font-size:12px;color:var(--accent);text-decoration:none;">
         Email me a sign-in link
       </a>
       <a href="#" id="key-toggle" onclick="revealKey(event)"
-         style="font-size:12px;color:var(--accent,#4f46e5);text-decoration:none;">
+         style="font-size:12px;color:var(--accent);text-decoration:none;">
         Use an API key instead
       </a>
     </div>
@@ -3341,7 +3341,7 @@
     <div id="link-block" class="hidden">
       <div style="display:flex;align-items:center;gap:0.6rem;margin:0.9rem 0;">
         <div style="flex:1;height:1px;background:var(--border);"></div>
-        <span style="font-size:11px;color:var(--text-muted);">or</span>
+        <span style="font-size:var(--t-xs);color:var(--text-muted);">or</span>
         <div style="flex:1;height:1px;background:var(--border);"></div>
       </div>
       <div class="field">
@@ -3358,7 +3358,7 @@
     <div id="key-block" class="hidden">
       <div style="display:flex;align-items:center;gap:0.6rem;margin:0.9rem 0;">
         <div style="flex:1;height:1px;background:var(--border);"></div>
-        <span style="font-size:11px;color:var(--text-muted);">or</span>
+        <span style="font-size:var(--t-xs);color:var(--text-muted);">or</span>
         <div style="flex:1;height:1px;background:var(--border);"></div>
       </div>
       <div class="field">
@@ -7303,7 +7303,7 @@ X-User-Role: reader</pre></div>
         <div style="font-size:13px;line-height:1.7;color:var(--text-dim);">
           <p style="margin:0 0 0.75rem;">A certificate, and its fingerprint, is public. What proves an agent is who it says is the TLS handshake in which it uses the certificate's private key. That handshake happens at your proxy (Envoy, nginx or a load balancer), which forwards the certificate to Shield. Shield accepts a forwarded certificate only from that proxy: it must send <code style="background:var(--bg-3);padding:2px 6px;border-radius:4px;">SHIELD_TRUSTED_PROXY_SECRET</code> as <code style="background:var(--bg-3);padding:2px 6px;border-radius:4px;">X-Shield-Proxy-Token</code>, with <code style="background:var(--bg-3);padding:2px 6px;border-radius:4px;">SHIELD_TRUSTED_PROXY_ONLY=true</code> set on Shield. Without that, certificate headers are ignored.</p>
 
-          <p style="margin:0 0 0.75rem;"><strong style="color:var(--text);">Trust levels:</strong> <code style="background:var(--bg-3);padding:2px 6px;border-radius:4px;color:#10b981;">high</code> for a certificate verified through your proxy, or an agent token whose key proof (DPoP) verified. <code style="background:var(--bg-3);padding:2px 6px;border-radius:4px;color:#f59e0b;">medium</code> for an agent named by key or a bearer agent token. <code style="background:var(--bg-3);padding:2px 6px;border-radius:4px;">low</code> for no agent. The <code style="background:var(--bg-3);padding:2px 6px;border-radius:4px;">cert_identity</code> guardrail can require a minimum trust per tool (<code style="background:var(--bg-3);padding:2px 6px;border-radius:4px;">min_trust_for_tools</code>) and blocks callers below it. Agents can also be required to prove their identity under Agent Registry (<code style="background:var(--bg-3);padding:2px 6px;border-radius:4px;">identity.require</code>).</p>
+          <p style="margin:0 0 0.75rem;"><strong style="color:var(--text);">Trust levels:</strong> <code style="background:var(--bg-3);padding:2px 6px;border-radius:4px;color:var(--c-green);">high</code> for a certificate verified through your proxy, or an agent token whose key proof (DPoP) verified. <code style="background:var(--bg-3);padding:2px 6px;border-radius:4px;color:var(--c-amber);">medium</code> for an agent named by key or a bearer agent token. <code style="background:var(--bg-3);padding:2px 6px;border-radius:4px;">low</code> for no agent. The <code style="background:var(--bg-3);padding:2px 6px;border-radius:4px;">cert_identity</code> guardrail can require a minimum trust per tool (<code style="background:var(--bg-3);padding:2px 6px;border-radius:4px;">min_trust_for_tools</code>) and blocks callers below it. Agents can also be required to prove their identity under Agent Registry (<code style="background:var(--bg-3);padding:2px 6px;border-radius:4px;">identity.require</code>).</p>
 
           <p style="margin:0 0 0.5rem;"><strong style="color:var(--text);">Step 1:</strong> Issue the agent a client certificate from your CA, and either register the certificate above or add your CA as a trust anchor with a mapping rule.</p>
 
@@ -7351,11 +7351,11 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
           </div>
           <div class="stat">
             <div class="stat-label">Capabilities minted</div>
-            <div class="stat-value" id="authz-stat-minted" style="color:#22c55e;">—</div>
+            <div class="stat-value" id="authz-stat-minted" style="color:var(--c-green);">—</div>
           </div>
           <div class="stat">
             <div class="stat-label">AuthZ denials</div>
-            <div class="stat-value" id="authz-stat-denied" style="color:#f59e0b;">—</div>
+            <div class="stat-value" id="authz-stat-denied" style="color:var(--c-amber);">—</div>
           </div>
           <div class="stat">
             <div class="stat-label">Capabilities verified</div>
@@ -7363,12 +7363,12 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
           </div>
           <div class="stat">
             <div class="stat-label">Replays caught</div>
-            <div class="stat-value" id="authz-stat-replay" style="color:#ef4444;">—</div>
-            <div style="font-size:10px;color:var(--text-muted);margin-top:0.25rem;">Non-zero = someone tried to reuse a one-shot token.</div>
+            <div class="stat-value" id="authz-stat-replay" style="color:var(--c-red);">—</div>
+            <div style="font-size:var(--t-xs);color:var(--text-muted);margin-top:0.25rem;">Non-zero = someone tried to reuse a one-shot token.</div>
           </div>
           <div class="stat">
             <div class="stat-label">Invalid tokens</div>
-            <div class="stat-value" id="authz-stat-invalid" style="color:#ef4444;">—</div>
+            <div class="stat-value" id="authz-stat-invalid" style="color:var(--c-red);">—</div>
           </div>
           <div class="stat">
             <div class="stat-label">Revocations</div>
@@ -7381,7 +7381,7 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
       <div class="card" style="margin-top:1rem;">
         <div class="card-header">
           <div class="card-title">Recent decisions</div>
-          <div style="font-size:11px;color:var(--text-muted);">Auto-refreshes every 10s · last 50 events</div>
+          <div style="font-size:var(--t-xs);color:var(--text-muted);">Auto-refreshes every 10s · last 50 events</div>
         </div>
         <div style="overflow-x:auto;">
           <table style="width:100%;border-collapse:collapse;font-size:12px;">
@@ -7407,12 +7407,12 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
       <div class="card" style="margin-top:1rem;">
         <div class="card-header">
           <div class="card-title">How to integrate</div>
-          <div style="font-size:11px;color:var(--text-muted);">Three calls. Copy-paste ready.</div>
+          <div style="font-size:var(--t-xs);color:var(--text-muted);">Three calls. Copy-paste ready.</div>
         </div>
         <div style="padding:1rem;display:flex;flex-direction:column;gap:1rem;">
           <div>
             <div style="font-weight:600;margin-bottom:0.4rem;">1. Mint an agent token (control plane, admin-gated)</div>
-            <pre style="background:var(--bg-3);padding:0.75rem;border-radius:6px;overflow-x:auto;font-size:11px;">curl -X POST $BASE/v1/shield/auth/agent-token \
+            <pre style="background:var(--bg-3);padding:0.75rem;border-radius:6px;overflow-x:auto;font-size:var(--t-xs);">curl -X POST $BASE/v1/shield/auth/agent-token \
   -H "X-Admin-Key: $ADMIN_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -7428,18 +7428,18 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
           </div>
           <div>
             <div style="font-weight:600;margin-bottom:0.4rem;">2. Before every tool call, mint a capability</div>
-            <pre style="background:var(--bg-3);padding:0.75rem;border-radius:6px;overflow-x:auto;font-size:11px;">curl -X POST $BASE/v1/shield/cap/mint \
+            <pre style="background:var(--bg-3);padding:0.75rem;border-radius:6px;overflow-x:auto;font-size:var(--t-xs);">curl -X POST $BASE/v1/shield/cap/mint \
   -H "X-Agent-Token: $AGENT_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"tool":"send_email","resource":"alice/inbox","ttl_seconds":30}'</pre>
-            <div style="font-size:11px;color:var(--text-muted);margin-top:0.4rem;">Returns a single-use cap. If RBAC denies, you get <code>403</code> with reasons — visible in the table above.</div>
+            <div style="font-size:var(--t-xs);color:var(--text-muted);margin-top:0.4rem;">Returns a single-use cap. If RBAC denies, you get <code>403</code> with reasons — visible in the table above.</div>
           </div>
           <div>
             <div style="font-weight:600;margin-bottom:0.4rem;">3. Tool/MCP server verifies the cap before executing</div>
-            <pre style="background:var(--bg-3);padding:0.75rem;border-radius:6px;overflow-x:auto;font-size:11px;">curl -X POST $BASE/v1/shield/cap/verify \
+            <pre style="background:var(--bg-3);padding:0.75rem;border-radius:6px;overflow-x:auto;font-size:var(--t-xs);">curl -X POST $BASE/v1/shield/cap/verify \
   -H "Content-Type: application/json" \
   -d '{"cap_token":"$CAP","expected_tool":"send_email"}'</pre>
-            <div style="font-size:11px;color:var(--text-muted);margin-top:0.4rem;">Verifies signature + expiry + tool binding + burns the nonce (one-shot). A replay attempt shows up in the table as <code>cap_replay</code> in red.</div>
+            <div style="font-size:var(--t-xs);color:var(--text-muted);margin-top:0.4rem;">Verifies signature + expiry + tool binding + burns the nonce (one-shot). A replay attempt shows up in the table as <code>cap_replay</code> in red.</div>
           </div>
           <div style="background:var(--bg-3);padding:0.75rem;border-radius:6px;border-left:3px solid var(--accent);font-size:12px;line-height:1.5;">
             <strong>Quick reality check:</strong>
@@ -7459,7 +7459,7 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
 </div>
 
 <!-- Add Policy Modal -->
-<div id="add-policy-modal" class="hidden" style="position: fixed; inset: 0; background: rgba(0,0,0,0.6); backdrop-filter: blur(4px); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 2rem;">
+<div id="add-policy-modal" class="hidden" style="position: fixed; inset: 0; background: var(--c-scrim); backdrop-filter: blur(4px); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 2rem;">
   <div style="background: var(--bg-2); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; max-width: 600px; width: 100%; box-shadow: var(--shadow-lg); max-height: calc(100vh - 4rem); overflow-y: auto;">
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border);">
       <div style="font-size: 16px; font-weight: 600;" id="add-policy-title">Add Policy</div>
@@ -7485,10 +7485,10 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
       <textarea id="add-policy-settings" style="min-height: 140px;" oninput="iddFromJson()">{}</textarea>
       <div id="add-policy-settings-hint" style="display:none;margin-top:0.5rem;padding:0.75rem;background:var(--bg);border:1px solid var(--border);border-radius:6px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.4rem;">
-          <span style="font-size:11px;font-weight:600;color:var(--text-muted);">EXAMPLE SETTINGS</span>
-          <button class="small" onclick="useExampleSettings()" style="font-size:10px;padding:0.15rem 0.5rem;">Use this example</button>
+          <span style="font-size:var(--t-xs);font-weight:600;color:var(--text-muted);">EXAMPLE SETTINGS</span>
+          <button class="small" onclick="useExampleSettings()" style="font-size:var(--t-xs);padding:0.15rem 0.5rem;">Use this example</button>
         </div>
-        <pre id="add-policy-example-json" style="font-size:11px;margin:0;padding:0;background:none;border:none;color:var(--text-dim);white-space:pre-wrap;max-height:200px;overflow-y:auto;"></pre>
+        <pre id="add-policy-example-json" style="font-size:var(--t-xs);margin:0;padding:0;background:none;border:none;color:var(--text-dim);white-space:pre-wrap;max-height:200px;overflow-y:auto;"></pre>
       </div>
     </div>
     <button class="primary" onclick="confirmAddPolicy()">Add Policy</button>
@@ -7497,9 +7497,9 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
 
 <!-- Agent Modal (Add/Edit) -->
 <!-- Change password (docs/specs/password-sign-in.md, task 4). -->
-<div id="pw-change-modal" class="hidden" style="position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 2rem;">
-  <div style="background: var(--bg-2); border-radius: 12px; border: 1px solid var(--border); width: 100%; max-width: 420px; padding: 1.25rem 1.5rem;">
-    <div style="font-size: 16px; font-weight: 700;">Change password</div>
+<div id="pw-change-modal" class="hidden" style="position: fixed; inset: 0; background: var(--c-scrim); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 2rem;">
+  <div style="background: var(--bg-2); border-radius: 12px; border: 1px solid var(--border); width: 100%; max-width: 420px; padding: 1.25rem 1.5rem; box-shadow: var(--shadow-lg);">
+    <div style="font-size: 16px; font-weight:600;">Change password</div>
     <div style="font-size: 12px; color: var(--text-muted); margin: 0.25rem 0 1rem;">Saving signs you out everywhere else. This browser stays signed in.</div>
     <div class="field"><label>Current password</label><input type="password" id="pwc-current" autocomplete="current-password"></div>
     <div class="field"><label>New password</label><input type="password" id="pwc-new" autocomplete="new-password" minlength="12"></div>
@@ -7512,11 +7512,11 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
   </div>
 </div>
 
-<div id="apikey-modal" class="hidden" style="position: fixed; inset: 0; background: rgba(0,0,0,0.6); backdrop-filter: blur(4px); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 2rem;">
-  <div style="background: var(--bg-2); border-radius: 12px; border: 1px solid var(--border); width: 100%; max-width: 520px;">
+<div id="apikey-modal" class="hidden" style="position: fixed; inset: 0; background: var(--c-scrim); backdrop-filter: blur(4px); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 2rem;">
+  <div style="background: var(--bg-2); border-radius: 12px; border: 1px solid var(--border); width: 100%; max-width: 520px; box-shadow: var(--shadow-lg);">
     <div style="padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--border);">
-      <div style="font-size: 16px; font-weight: 700;" id="apikey-modal-title">New API Key</div>
-      <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;" id="apikey-modal-sub">Your existing keys keep working. Nothing is revoked by creating one.</div>
+      <div style="font-size: 16px; font-weight:600;" id="apikey-modal-title">New API Key</div>
+      <div style="font-size: var(--t-xs); color: var(--text-muted); margin-top: 2px;" id="apikey-modal-sub">Your existing keys keep working. Nothing is revoked by creating one.</div>
     </div>
 
     <!-- Step 1: describe it -->
@@ -7524,7 +7524,7 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
       <div class="field">
         <label style="font-size: 12px; font-weight: 600;">Label</label>
         <input type="text" id="apikey-label" placeholder="ci-pipeline-v2" style="font-size: 13px;">
-        <div style="font-size: 11px; color: var(--text-muted); margin-top: 0.25rem;">
+        <div style="font-size: var(--t-xs); color: var(--text-muted); margin-top: 0.25rem;">
           What uses this key. It is the only way to tell rows apart later.
         </div>
       </div>
@@ -7534,7 +7534,7 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
           <option value="runtime" selected>An app or server: screens traffic, cannot change settings</option>
           <option value="full">Managing this workspace's settings: full access</option>
         </select>
-        <div style="font-size: 11px; color: var(--text-muted); margin-top: 0.25rem;">
+        <div style="font-size: var(--t-xs); color: var(--text-muted); margin-top: 0.25rem;">
           Keys in apps end up in code and config files, so give them only what they need.
         </div>
       </div>
@@ -7546,7 +7546,7 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
           <option value="90">90 days</option>
           <option value="365">1 year</option>
         </select>
-        <div style="font-size: 11px; color: var(--text-muted); margin-top: 0.25rem;">
+        <div style="font-size: var(--t-xs); color: var(--text-muted); margin-top: 0.25rem;">
           Shield never expires a key you did not set an expiry on.
         </div>
       </div>
@@ -7554,7 +7554,7 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
 
     <!-- Step 2: the key, once -->
     <div id="apikey-result" class="hidden" style="padding: 1.25rem 1.5rem;">
-      <div style="background: var(--warn-bg, #fef3c7); color: var(--warn, #92400e);
+      <div style="background: var(--warn-bg); color: var(--warn);
                   padding: 0.6rem 0.8rem; border-radius: 6px; font-size: 12px; font-weight: 600;">
         Copy this now. It is not stored and cannot be shown again.
       </div>
@@ -7564,7 +7564,7 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
               word-break: break-all;"></code>
         <button class="small primary" onclick="copyNewApiKey()" style="font-size: 12px; white-space: nowrap;">Copy</button>
       </div>
-      <div style="font-size: 11px; color: var(--text-muted); margin-top: 0.75rem; line-height: 1.6;">
+      <div style="font-size: var(--t-xs); color: var(--text-muted); margin-top: 0.75rem; line-height: 1.6;">
         <strong>Next:</strong> roll this out to whatever used the old key, wait until
         the old key&rsquo;s <em>Last used</em> stops advancing, then revoke it.
         Both keys work in the meantime, so there is no window where neither does.
@@ -19237,7 +19237,7 @@ async function loadAuthzStats() {
     const badge = document.getElementById('nav-badge-authz');
     if (badge) {
       const alerts = (t.cap_replay || 0) + (t.cap_invalid || 0);
-      if (alerts > 0) { badge.textContent = String(alerts); badge.style.background = '#ef4444'; badge.style.color = '#fff'; }
+      if (alerts > 0) { badge.textContent = String(alerts); badge.style.background = 'var(--c-red)'; badge.style.color = 'var(--c-on-color)'; }
       else { badge.textContent = ''; }
     }
   } catch (e) {
@@ -19247,13 +19247,13 @@ async function loadAuthzStats() {
 
 const _AUTHZ_EVENT_STYLES = {
   token_issued:   { label: 'token issued',   color: 'var(--text)' },
-  token_rejected: { label: 'token rejected', color: '#ef4444' },
-  cap_minted:     { label: 'cap minted',     color: '#22c55e' },
-  cap_denied:     { label: 'cap denied',     color: '#f59e0b' },
+  token_rejected: { label: 'token rejected', color: 'var(--c-red)' },
+  cap_minted:     { label: 'cap minted',     color: 'var(--c-green)' },
+  cap_denied:     { label: 'cap denied',     color: 'var(--c-amber)' },
   cap_verified:   { label: 'cap verified',   color: 'var(--text)' },
-  cap_replay:     { label: 'REPLAY',         color: '#ef4444' },
-  cap_invalid:    { label: 'cap invalid',    color: '#ef4444' },
-  revoke:         { label: 'revoke',         color: '#a78bfa' },
+  cap_replay:     { label: 'REPLAY',         color: 'var(--c-red)' },
+  cap_invalid:    { label: 'cap invalid',    color: 'var(--c-red)' },
+  revoke:         { label: 'revoke',         color: 'var(--c-purple)' },
 };
 
 function _fmtAge(ts) {
@@ -19286,16 +19286,16 @@ async function loadAuthzRecent() {
         <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.5rem 0.75rem;color:var(--text-muted);white-space:nowrap;">${_esc(_fmtAge(e.ts))}</td>
           <td style="padding:0.5rem 0.75rem;color:${style.color};font-weight:500;white-space:nowrap;">${_esc(style.label)}</td>
-          <td style="padding:0.5rem 0.75rem;"><code style="font-size:11px;">${_esc(e.agent_id || '—')}</code></td>
-          <td style="padding:0.5rem 0.75rem;"><code style="font-size:11px;">${_esc(e.user_sub || '—')}</code></td>
-          <td style="padding:0.5rem 0.75rem;"><code style="font-size:11px;">${_esc(e.tool || '—')}</code></td>
-          <td style="padding:0.5rem 0.75rem;"><code style="font-size:11px;color:var(--text-muted);">${_esc(e.resource || '—')}</code></td>
-          <td style="padding:0.5rem 0.75rem;color:var(--text-muted);font-size:11px;">${_esc(e.reason || '')}</td>
+          <td style="padding:0.5rem 0.75rem;"><code style="font-size:var(--t-xs);">${_esc(e.agent_id || '—')}</code></td>
+          <td style="padding:0.5rem 0.75rem;"><code style="font-size:var(--t-xs);">${_esc(e.user_sub || '—')}</code></td>
+          <td style="padding:0.5rem 0.75rem;"><code style="font-size:var(--t-xs);">${_esc(e.tool || '—')}</code></td>
+          <td style="padding:0.5rem 0.75rem;"><code style="font-size:var(--t-xs);color:var(--text-muted);">${_esc(e.resource || '—')}</code></td>
+          <td style="padding:0.5rem 0.75rem;color:var(--text-muted);font-size:var(--t-xs);">${_esc(e.reason || '')}</td>
         </tr>`;
     }).join('');
   } catch (e) {
     const tbody = document.getElementById('authz-recent-tbody');
-    if (tbody) tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:1rem;color:#ef4444;">Failed to load: ${_esc(e.message)}</td></tr>`;
+    if (tbody) tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:1rem;color:var(--c-red);">Failed to load: ${_esc(e.message)}</td></tr>`;
   }
 }
 
@@ -20254,12 +20254,12 @@ function ppRender(d, m) {
     d.people.map(p => {
       const last = p.role === 'admin' && admins <= 1;
       return `<tr data-eh="${pwEsc(p.email_hash)}" style="border-top:1px solid var(--border);">
-        <td><b>${pwEsc(p.name || p.email)}</b>${p.name ? `<br><span style="color:var(--text-muted);font-size:11px;">${pwEsc(p.email)}</span>` : ''}</td>
+        <td><b>${pwEsc(p.name || p.email)}</b>${p.name ? `<br><span style="color:var(--text-muted);font-size:var(--t-xs);">${pwEsc(p.email)}</span>` : ''}</td>
         <td>${edit ? `<select onchange="ppRole(this)" ${last ? 'disabled title="The last admin"' : ''}>
               <option value="admin" ${p.role === 'admin' ? 'selected' : ''}>Admin</option>
               <option value="viewer" ${p.role === 'viewer' ? 'selected' : ''}>Viewer</option></select>`
             : pwEsc(p.role)}</td>
-        <td>${p.status === 'invited' ? '<span style="color:var(--warn,#b45309);">Invited</span>' : 'Active'}</td>
+        <td>${p.status === 'invited' ? '<span style="color:var(--warn);">Invited</span>' : 'Active'}</td>
         <td>${p.has_password ? 'Set' : '<span style="color:var(--text-muted);">None</span>'}</td>
         <td>${pwEsc(when(p.last_sign_in)) || '<span style="color:var(--text-muted);">never</span>'}</td>
         <td style="white-space:nowrap;">${edit ? `${p.status === 'invited' ? '<button class="small" onclick="ppResend(this)">Resend</button> ' : ''}
@@ -21184,7 +21184,7 @@ async function idCerts() {
         <th style="${td}">Agent</th><th style="${td}">Certificate</th><th style="${td}">Expires</th><th style="${td}">Last seen</th><th style="${td}"></th></tr></thead>
       <tbody>${d.certs.map(c => `<tr>
         <td style="${td}"><b>${_esc(c.agent_key)}</b></td>
-        <td style="${td}"><code title="${_esc(c.fingerprint)}">${_esc(c.fingerprint.slice(0, 16))}...</code><div class="muted" style="font-size:11px;">${_esc(c.subject || '')}</div></td>
+        <td style="${td}"><code title="${_esc(c.fingerprint)}">${_esc(c.fingerprint.slice(0, 16))}...</code><div class="muted" style="font-size:var(--t-xs);">${_esc(c.subject || '')}</div></td>
         <td style="${td}">${idExpiryBadge(c.not_after)}</td>
         <td style="${td}">${c.last_seen ? `${_esc(new Date(c.last_seen.at * 1000).toLocaleString())} <span class="muted">(${_esc(c.last_seen.method)})</span>` : '<span class="muted">never</span>'}</td>
         <td style="${td}"><button class="small danger" data-agent="${_esc(c.agent_key)}" data-fp="${_esc(c.fingerprint)}" onclick="idRevokeOne(this.dataset.agent, this.dataset.fp)">Revoke</button></td></tr>`).join('')}</tbody></table>
@@ -21216,11 +21216,11 @@ async function idAnchors() {
              <button class="small" data-id="${_esc(a.id)}" onclick="idRemoveCrl(this.dataset.id)">Remove</button>`
           : '<span class="muted">none</span>';
         return `<tr>
-          <td style="${td}"><b>${_esc(a.name)}</b><div class="muted" style="font-size:11px;">${_esc(a.subject)}</div></td>
+          <td style="${td}"><b>${_esc(a.name)}</b><div class="muted" style="font-size:var(--t-xs);">${_esc(a.subject)}</div></td>
           <td style="${td}">${idExpiryBadge(a.not_after)}</td>
           <td style="${td}">${crlCell}
             <details style="margin-top:0.3rem;"><summary class="muted" style="cursor:pointer;">Load CRL</summary>
-              <textarea id="id-crl-${_esc(a.id)}" spellcheck="false" placeholder="-----BEGIN X509 CRL-----" style="width:100%;min-height:70px;font-family:var(--font-mono,monospace);font-size:11px;"></textarea>
+              <textarea id="id-crl-${_esc(a.id)}" spellcheck="false" placeholder="-----BEGIN X509 CRL-----" style="width:100%;min-height:70px;font-family:var(--font-mono,monospace);font-size:var(--t-xs);"></textarea>
               <select id="id-crl-stale-${_esc(a.id)}" style="width:auto;"><option value="fail_closed">If out of date: refuse</option><option value="fail_open">If out of date: accept</option></select>
               <button class="small" data-id="${_esc(a.id)}" onclick="idUploadCrl(this.dataset.id)">Load</button>
             </details></td>
@@ -21309,7 +21309,7 @@ async function queryIdentity() {
       <div style="padding:0.75rem;background:var(--bg-3);border-radius:var(--radius-sm);border:1px solid var(--border);">
         <div style="display:flex;align-items:center;gap:0.75rem;">
           <span class="mono" style="font-size:14px;font-weight:600;">${_esc(agentKey)}</span>
-          <span class="badge" style="background:${levelColor}22;color:${levelColor};font-weight:700;">${_esc(t.trust_level || 'unknown')}</span>
+          <span class="badge" style="background:${levelColor}22;color:${levelColor};font-weight:600;">${_esc(t.trust_level || 'unknown')}</span>
         </div>
         <div style="margin-top:0.4rem;font-size:12px;color:var(--text-muted);">
           Method: <span class="mono">${_esc(t.identity_method || 'string_key')}</span>
