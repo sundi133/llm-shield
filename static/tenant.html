@@ -3141,6 +3141,16 @@
   .filter-bar > input[type=search] { min-width: 220px; }
   .filter-bar label { display: inline-flex; align-items: center; gap: 0.375rem; margin: 0; font-weight: 400; color: var(--c-fg-muted); }
 
+  /* Callouts: a quiet note at the top of a page ("where these controls live") */
+  .card.callout { background: var(--c-bg-subtle); border-color: var(--c-border); box-shadow: none; margin-bottom: 1rem; }
+  .callout-row { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; flex-wrap: wrap; }
+  .callout-eyebrow { font-size: var(--t-xs); font-weight: 500; color: var(--c-fg-subtle); margin-bottom: 0.25rem; }
+  .callout-title { font-size: var(--t-base); font-weight: 600; color: var(--c-fg); margin-bottom: 0.25rem; }
+  .callout-body { font-size: var(--t-sm); color: var(--c-fg-muted); line-height: 1.6; max-width: 760px; }
+
+  /* Page batch 4 (Overview + AI Assets) */
+  #ai-inv-summary { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 1rem; }
+
   /* Empty states inside tables and cards */
   .empty-state { padding: 1.5rem 1rem; text-align: center; color: var(--c-fg-subtle); font-size: var(--t-sm); }
 
@@ -3680,12 +3690,12 @@
         <div class="page-desc">This is where teams manage tool-level protections: data policy, approvals, parameter checks, and runtime safety defaults.</div>
       </div>
 
-      <div class="card" style="margin-bottom:1rem;background:linear-gradient(180deg,rgba(99,102,241,0.08),rgba(99,102,241,0.03));border-color:rgba(99,102,241,0.2);">
-        <div style="display:flex;justify-content:space-between;gap:1rem;align-items:flex-start;flex-wrap:wrap;">
+      <div class="card callout">
+        <div class="callout-row">
           <div>
-            <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--accent-hover);margin-bottom:0.4rem;">Tool Controls Live Here</div>
-            <div style="font-size:14px;color:var(--text);font-weight:600;margin-bottom:0.25rem;">Keep tool safety and tool permissions in one place.</div>
-            <div style="font-size:12.5px;color:var(--text-dim);line-height:1.6;max-width:760px;">Use this page for per-tool data policy, approval requirements, parameter-level limits, circuit-breaker thresholds, and any temporary execution exceptions your operators need to understand.</div>
+            <div class="callout-eyebrow">Tool Controls Live Here</div>
+            <div class="callout-title">Keep tool safety and tool permissions in one place.</div>
+            <div class="callout-body">Use this page for per-tool data policy, approval requirements, parameter-level limits, circuit-breaker thresholds, and any temporary execution exceptions your operators need to understand.</div>
           </div>
           <button class="small" onclick="document.querySelector('.nav-item[data-tab=workflow-controls]').click()">View Status</button>
         </div>
@@ -3731,7 +3741,7 @@
         </div>
 
         <div id="dpl-pane-tools" class="dpl-subtab-pane">
-          <div id="dpl-default" class="muted" style="font-size:12.5px;margin-bottom:0.6rem;"></div>
+          <div id="dpl-default" class="muted" style="font-size:var(--t-sm);margin-bottom:0.6rem;"></div>
           <div id="dpl-cards" class="stats-grid stat-grid-compact" style="grid-template-columns:repeat(auto-fill,minmax(140px,1fr));margin-bottom:0.75rem;"></div>
           <div class="filter-bar">
             <input id="dpl-q" type="text" autocomplete="off" maxlength="128" placeholder="Search tools by name..." oninput="dplSearch()" style="flex:2;min-width:180px;">
@@ -3807,7 +3817,7 @@
     <div id="tab-agents" class="tab-pane hidden">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;">
         <div>
-          <div style="font-size:22px;font-weight:700;letter-spacing:-0.3px;color:var(--text);">Agent Registry</div>
+          <div style="font-size:22px;font-weight:600;letter-spacing:-0.3px;color:var(--text);">Agent Registry</div>
           <div style="color:var(--text-dim);font-size:13px;margin-top:0.2rem;">Register AI agents, define allowed tools, and set delegation or budget defaults without changing prompt guardrails.</div>
         </div>
         <div style="display:flex;gap:0.5rem;align-items:center;flex-shrink:0;">
@@ -3818,12 +3828,12 @@
           <button class="primary" data-registry-write onclick="showAddAgentModal()" style="font-size:12px;">+ Add Agent</button>
         </div>
       </div>
-      <div class="card" style="margin-bottom:1rem;background:linear-gradient(180deg,rgba(16,185,129,0.08),rgba(16,185,129,0.03));border-color:rgba(16,185,129,0.18);">
-        <div style="display:flex;justify-content:space-between;gap:1rem;align-items:flex-start;flex-wrap:wrap;">
+      <div class="card callout">
+        <div class="callout-row">
           <div>
-            <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#6ee7b7;margin-bottom:0.4rem;">Agent Controls Live Here</div>
-            <div style="font-size:14px;color:var(--text);font-weight:600;margin-bottom:0.25rem;">Use agents for who can act, not for what data should be exposed.</div>
-            <div style="font-size:12.5px;color:var(--text-dim);line-height:1.6;max-width:760px;">Keep tool access, agent-to-agent delegation, and workflow-level execution limits here. Use Tool Policies for data handling and I/O Guardrails for prompt and response safety.</div>
+            <div class="callout-eyebrow">Agent Controls Live Here</div>
+            <div class="callout-title">Use agents for who can act, not for what data should be exposed.</div>
+            <div class="callout-body">Keep tool access, agent-to-agent delegation, and workflow-level execution limits here. Use Tool Policies for data handling and I/O Guardrails for prompt and response safety.</div>
           </div>
           <button class="small" onclick="document.querySelector('.nav-item[data-tab=workflow-controls]').click()">View Status</button>
         </div>
@@ -6894,7 +6904,7 @@ if __name__ == "__main__":
           <button class="small" onclick="aiInvLoad()">Refresh</button>
         </div>
       </div>
-      <div id="ai-inv-summary" style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-bottom:1rem;"></div>
+      <div id="ai-inv-summary" class="stats-grid"></div>
       <div class="filter-bar">
         <input id="ai-inv-q" type="search" placeholder="Search name or vendor" style="max-width:240px;" oninput="aiInvDebounce()">
         <select id="ai-inv-kind" onchange="aiInvLoad()">
@@ -7568,14 +7578,14 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
   </div>
 </div>
 
-<div id="agent-modal" class="hidden" style="position: fixed; inset: 0; background: rgba(0,0,0,0.6); backdrop-filter: blur(4px); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 2rem;">
+<div id="agent-modal" class="hidden" style="position: fixed; inset: 0; background: var(--c-scrim); backdrop-filter: blur(4px); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 2rem;">
   <div style="background: var(--bg-2); border: 1px solid var(--border); border-radius: 12px; padding: 0; max-width: 760px; width: 100%; box-shadow: var(--shadow-lg); max-height: 90vh; overflow-y: auto;">
 
     <!-- Header -->
     <div style="display: flex; justify-content: space-between; align-items: center; padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg-2); z-index: 1; border-radius: 12px 12px 0 0;">
       <div>
-        <div style="font-size: 16px; font-weight: 700;" id="agent-modal-title">Add Agent</div>
-        <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Configure the agent's identity, tools, and role-based access</div>
+        <div style="font-size: 16px; font-weight:600;" id="agent-modal-title">Add Agent</div>
+        <div style="font-size: var(--t-xs); color: var(--text-muted); margin-top: 2px;">Configure the agent's identity, tools, and role-based access</div>
       </div>
       <button onclick="closeAgentModal()" style="background: transparent; border: none; color: var(--text-muted); font-size: 22px; cursor: pointer; padding: 4px 8px; border-radius: 6px;" onmouseover="this.style.background='var(--bg-3)'" onmouseout="this.style.background='transparent'">&times;</button>
     </div>
@@ -7584,7 +7594,7 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
 
       <!-- Section 1: Identity -->
       <div style="margin-bottom: 1.25rem;">
-        <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); margin-bottom: 0.75rem;">Agent Identity</div>
+        <div style="font-size: 12px; font-weight:600; color: var(--text-muted); margin-bottom: 0.75rem;">Agent Identity</div>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
           <div class="field" style="margin-bottom: 0;">
             <label style="font-size: 12px; font-weight: 600;">Agent ID <span class="muted">(unique, cannot change)</span></label>
@@ -7615,7 +7625,7 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
                    placeholder="#payments-oncall or payments@example.com" style="font-size: 13px;">
           </div>
         </div>
-        <div style="font-size: 11px; color: var(--text-muted); margin-top: 0.375rem;">
+        <div style="font-size: var(--t-xs); color: var(--text-muted); margin-top: 0.375rem;">
           Who to ask at review time. Metadata only &mdash; it never affects what this agent may do.
         </div>
         <div class="field" style="margin-top: 0.75rem; margin-bottom: 0;">
@@ -7624,7 +7634,7 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
                  placeholder="prod, staging &mdash; leave blank to run anywhere"
                  style="font-size: 13px;">
         </div>
-        <div style="font-size: 11px; color: var(--text-muted); margin-top: 0.375rem;">
+        <div style="font-size: var(--t-xs); color: var(--text-muted); margin-top: 0.375rem;">
           Enforced only where <code>SHIELD_ENVIRONMENT</code> is set on the Shield
           deployment. Guards against a copied config, not against an attacker.
         </div>
@@ -7632,7 +7642,7 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
           <label style="font-size: 12px; font-weight: 600;">Runtime profile</label>
           <select id="agent-modal-runtime-profile" style="font-size: 13px;"><option value="">None: not checked</option></select>
         </div>
-        <div style="font-size: 11px; color: var(--text-muted); margin-top: 0.375rem;">
+        <div style="font-size: var(--t-xs); color: var(--text-muted); margin-top: 0.375rem;">
           The boundary this agent runs under: what it may run, write and reach (Runtime Profiles).
           Coding agents on laptops, such as Claude Code, are checked against it.
         </div>
@@ -7642,28 +7652,28 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
       <div style="margin-bottom: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border);">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
           <div>
-            <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">Tools</div>
-            <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Tools this agent can use. Separate with commas.</div>
+            <div style="font-size: 12px; font-weight:600; color: var(--text-muted);">Tools</div>
+            <div style="font-size: var(--t-xs); color: var(--text-muted); margin-top: 2px;">Tools this agent can use. Separate with commas.</div>
           </div>
           <div style="display: flex; gap: 0.35rem;" id="agent-modal-tool-templates">
-            <button class="small" onclick="insertToolTemplate('banking')" style="font-size:10px;padding:3px 8px;">Banking</button>
-            <button class="small" onclick="insertToolTemplate('healthcare')" style="font-size:10px;padding:3px 8px;">Healthcare</button>
-            <button class="small" onclick="insertToolTemplate('support')" style="font-size:10px;padding:3px 8px;">Support</button>
+            <button class="small" onclick="insertToolTemplate('banking')" style="font-size:var(--t-xs);padding:3px 8px;">Banking</button>
+            <button class="small" onclick="insertToolTemplate('healthcare')" style="font-size:var(--t-xs);padding:3px 8px;">Healthcare</button>
+            <button class="small" onclick="insertToolTemplate('support')" style="font-size:var(--t-xs);padding:3px 8px;">Support</button>
           </div>
         </div>
         <textarea id="agent-modal-tools" rows="2" placeholder="customer_profile_get, email_send, transaction_history, wire_transfer_execute" style="font-size: 13px; font-family: monospace; resize: vertical; width: 100%; padding: 0.5rem 0.75rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text);" oninput="updateRoleCheckboxes(); updateAgentPermCheckboxes(); updateToolCount()"></textarea>
-        <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;" id="agent-modal-tool-count">0 tools configured</div>
+        <div style="font-size: var(--t-xs); color: var(--text-muted); margin-top: 4px;" id="agent-modal-tool-count">0 tools configured</div>
       </div>
 
       <!-- Section 3: Roles -->
       <div style="margin-bottom: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border);">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
           <div>
-            <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">Role Permissions</div>
-            <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Define which roles can use which tools. Each role sees only the tools checked below.</div>
+            <div style="font-size: 12px; font-weight:600; color: var(--text-muted);">Role Permissions</div>
+            <div style="font-size: var(--t-xs); color: var(--text-muted); margin-top: 2px;">Define which roles can use which tools. Each role sees only the tools checked below.</div>
           </div>
           <div style="display: flex; gap: 0.35rem;">
-            <button class="small" onclick="addRoleRow()" style="font-size: 11px;">+ Add Role</button>
+            <button class="small" onclick="addRoleRow()" style="font-size: var(--t-xs);">+ Add Role</button>
           </div>
         </div>
         <div id="agent-modal-roles"></div>
@@ -7671,18 +7681,18 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
           No roles configured. Click <strong>+ Add Role</strong> to define role-based tool access.
         </div>
         <div style="display: flex; gap: 0.35rem; margin-top: 0.5rem;">
-          <button class="small" onclick="addRoleRow('admin'); addRoleRow('manager'); addRoleRow('analyst'); addRoleRow('viewer');" style="font-size: 10px; padding: 3px 8px; color: var(--text-muted);">Quick: admin, manager, analyst, viewer</button>
+          <button class="small" onclick="addRoleRow('admin'); addRoleRow('manager'); addRoleRow('analyst'); addRoleRow('viewer');" style="font-size: var(--t-xs); padding: 3px 8px; color: var(--text-muted);">Quick: admin, manager, analyst, viewer</button>
         </div>
       </div>
 
       <!-- Section 4: Agent-to-Agent -->
       <details style="margin-bottom: 0.5rem; padding-top: 1rem; border-top: 1px solid var(--border);">
-        <summary style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); cursor: pointer; user-select: none;">
+        <summary style="font-size: 12px; font-weight:600; color: var(--text-muted); cursor: pointer; user-select: none;">
           Agent-to-Agent Permissions <span style="font-weight: 400; text-transform: none; letter-spacing: 0;">(optional)</span>
         </summary>
-        <div style="font-size: 11px; color: var(--text-muted); margin: 0.5rem 0;">Which other agents can call tools on this agent. Leave empty if not needed.</div>
+        <div style="font-size: var(--t-xs); color: var(--text-muted); margin: 0.5rem 0;">Which other agents can call tools on this agent. Leave empty if not needed.</div>
         <div id="agent-modal-agent-perms"></div>
-        <button class="small" onclick="addAgentPermRow()" style="margin-top: 0.5rem; font-size: 11px;">+ Add Calling Agent</button>
+        <button class="small" onclick="addAgentPermRow()" style="margin-top: 0.5rem; font-size: var(--t-xs);">+ Add Calling Agent</button>
       </details>
     </div>
 
@@ -7695,7 +7705,7 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
 </div>
 
 <!-- Tool Policy Modal -->
-<div id="tool-policy-modal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);backdrop-filter:blur(4px);z-index:100;display:flex;align-items:center;justify-content:center;padding:2rem;">
+<div id="tool-policy-modal" class="hidden" style="position:fixed;inset:0;background:var(--c-scrim);backdrop-filter:blur(4px);z-index:100;display:flex;align-items:center;justify-content:center;padding:2rem;">
   <div style="background:var(--bg-2);border:1px solid var(--border);border-radius:12px;padding:1.5rem;max-width:520px;width:100%;box-shadow:var(--shadow-lg);max-height:90vh;overflow-y:auto;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;padding-bottom:0.75rem;border-bottom:1px solid var(--border);">
       <div style="font-size:16px;font-weight:600;" id="tp-modal-title">Add Tool Policy</div>
@@ -7711,14 +7721,14 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
     <!-- Role access grid -->
     <div style="margin-bottom:1rem;">
       <label style="font-size:12px;font-weight:600;display:block;margin-bottom:0.5rem;">Role access</label>
-      <div style="font-size:11px;color:var(--text-muted);margin-bottom:0.4rem;">Control what each role can do with this tool's input and output.</div>
-      <div id="tp-roles-empty" class="muted" style="font-size:11px;display:none;">No roles found. Register agents with roles first.</div>
+      <div style="font-size:var(--t-xs);color:var(--text-muted);margin-bottom:0.4rem;">Control what each role can do with this tool's input and output.</div>
+      <div id="tp-roles-empty" class="muted" style="font-size:var(--t-xs);display:none;">No roles found. Register agents with roles first.</div>
       <table id="tp-modal-role-grid" style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
           <tr style="border-bottom:1px solid var(--border);">
-            <th style="text-align:left;padding:0.4rem 0.5rem;color:var(--text-muted);font-weight:600;font-size:11px;">Role</th>
-            <th style="text-align:center;padding:0.4rem 0.3rem;color:var(--text-muted);font-weight:600;font-size:11px;">Input</th>
-            <th style="text-align:center;padding:0.4rem 0.3rem;color:var(--text-muted);font-weight:600;font-size:11px;">Output</th>
+            <th style="text-align:left;padding:0.4rem 0.5rem;color:var(--text-muted);font-weight:600;font-size:var(--t-xs);">Role</th>
+            <th style="text-align:center;padding:0.4rem 0.3rem;color:var(--text-muted);font-weight:600;font-size:var(--t-xs);">Input</th>
+            <th style="text-align:center;padding:0.4rem 0.3rem;color:var(--text-muted);font-weight:600;font-size:var(--t-xs);">Output</th>
           </tr>
         </thead>
         <tbody id="tp-modal-roles"></tbody>
@@ -7728,7 +7738,7 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
     <!-- PII protection -->
     <div style="margin-bottom:1rem;">
       <label style="font-size:12px;font-weight:600;display:block;margin-bottom:0.4rem;">PII protection</label>
-      <div style="font-size:11px;color:var(--text-muted);margin-bottom:0.5rem;">Automatically detect and redact sensitive data in tool calls.</div>
+      <div style="font-size:var(--t-xs);color:var(--text-muted);margin-bottom:0.5rem;">Automatically detect and redact sensitive data in tool calls.</div>
       <div id="tp-modal-sanitize" style="display:grid;grid-template-columns:1fr 1fr;gap:0.4rem 1rem;">
         <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;"><input type="checkbox" value="ssn" class="tp-san-toggle"> SSN / National ID</label>
         <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;"><input type="checkbox" value="phone" class="tp-san-toggle"> Phone numbers</label>
@@ -7748,7 +7758,7 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
         <div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
             <label style="font-size:12px;font-weight:600;">Custom regex patterns</label>
-            <button class="small" onclick="addCustomPatternRow()" style="font-size:10px;padding:2px 8px;">+ Add</button>
+            <button class="small" onclick="addCustomPatternRow()" style="font-size:var(--t-xs);padding:2px 8px;">+ Add</button>
           </div>
           <div id="tp-custom-patterns"></div>
         </div>
@@ -7758,11 +7768,11 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
           <label style="display:flex;align-items:center;gap:0.5rem;font-size:12px;font-weight:600;cursor:pointer;">
             <input type="checkbox" id="tp-modal-llm-enabled" onchange="document.getElementById('tp-llm-fields').classList.toggle('hidden',!this.checked)"> AI-powered validation
           </label>
-          <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">Use an LLM to detect sensitive data that regex patterns miss.</div>
+          <div style="font-size:var(--t-xs);color:var(--text-muted);margin-top:2px;">Use an LLM to detect sensitive data that regex patterns miss.</div>
           <div id="tp-llm-fields" class="hidden" style="margin-top:0.5rem;padding:0.75rem;background:var(--bg);border:1px solid var(--border);border-radius:6px;">
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.5rem;">
               <div class="field" style="margin-bottom:0;">
-                <label style="font-size:11px;">Severity</label>
+                <label style="font-size:var(--t-xs);">Severity</label>
                 <select id="tp-modal-llm-severity" style="width:100%;font-size:12px;">
                   <option value="low">Low</option>
                   <option value="medium" selected>Medium</option>
@@ -7771,17 +7781,17 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
                 </select>
               </div>
               <div class="field" style="margin-bottom:0;">
-                <label style="font-size:11px;">Threshold</label>
+                <label style="font-size:var(--t-xs);">Threshold</label>
                 <input type="text" id="tp-modal-llm-threshold" value="0.8" style="width:100%;font-size:12px;">
               </div>
             </div>
             <div class="field" style="margin-top:0.5rem;margin-bottom:0;">
-              <label style="font-size:11px;">Scan types</label>
+              <label style="font-size:var(--t-xs);">Scan types</label>
               <div id="tp-modal-scan-types" style="display:flex;flex-wrap:wrap;gap:0.4rem;">
-                <label style="display:flex;align-items:center;gap:4px;font-size:11px;"><input type="checkbox" value="pii"> PII</label>
-                <label style="display:flex;align-items:center;gap:4px;font-size:11px;"><input type="checkbox" value="phi"> PHI</label>
-                <label style="display:flex;align-items:center;gap:4px;font-size:11px;"><input type="checkbox" value="secrets"> Secrets</label>
-                <label style="display:flex;align-items:center;gap:4px;font-size:11px;"><input type="checkbox" value="financial"> Financial</label>
+                <label style="display:flex;align-items:center;gap:4px;font-size:var(--t-xs);"><input type="checkbox" value="pii"> PII</label>
+                <label style="display:flex;align-items:center;gap:4px;font-size:var(--t-xs);"><input type="checkbox" value="phi"> PHI</label>
+                <label style="display:flex;align-items:center;gap:4px;font-size:var(--t-xs);"><input type="checkbox" value="secrets"> Secrets</label>
+                <label style="display:flex;align-items:center;gap:4px;font-size:var(--t-xs);"><input type="checkbox" value="financial"> Financial</label>
               </div>
             </div>
           </div>
@@ -8725,9 +8735,9 @@ function renderSessionBadge() {
   const who = SESSION.name || SESSION.email || SESSION.sub;
   el.innerHTML = `
     <span title="${escapeHtml(SESSION.email || '')} · ${escapeHtml(SESSION.issuer || '')}"
-          style="font-size:11px;color:var(--text-dim);display:inline-flex;
+          style="font-size:var(--t-xs);color:var(--text-dim);display:inline-flex;
                  align-items:center;gap:0.4rem;">
-      <span style="width:6px;height:6px;border-radius:50%;background:var(--success,#10b981);"></span>
+      <span style="width:6px;height:6px;border-radius:50%;background:var(--success);"></span>
       ${escapeHtml(who)}${SESSION.is_admin ? '' : ' &middot; read only'}
     </span>`;
 }
@@ -8769,7 +8779,7 @@ function showApp() {
     // docs/specs/self-serve-signup.md task 5: say how long the trial has left.
     const left = Math.ceil((TENANT_INFO.trial.expires_at * 1000 - Date.now()) / 86400000);
     document.getElementById('sidebar-tenant-plan').innerHTML +=
-      ` <span class="muted" style="font-size:11px;">${left > 0 ? `${left} day${left === 1 ? '' : 's'} left` : 'ended'}</span>`;
+      ` <span class="muted" style="font-size:var(--t-xs);">${left > 0 ? `${left} day${left === 1 ? '' : 's'} left` : 'ended'}</span>`;
   }
   // Once per sign-in, before anyone reaches for a control: which writes this
   // session may make, and the banner that says so when it may not.
@@ -9220,7 +9230,7 @@ function renderOverview() {
     </div>
     <div class="stat">
       <div class="stat-label">Blocked</div>
-      <div class="stat-value" style="color:#f85149;" id="ov-blocked-today">--</div>
+      <div class="stat-value" style="color:var(--c-red);" id="ov-blocked-today">--</div>
       <div class="muted">Guardrail blocks</div>
     </div>
     <div class="stat">
@@ -9385,7 +9395,7 @@ async function loadOverviewFindings() {
     header = `<div style="color:var(--warn);font-size:13px;margin-bottom:0.5rem;">
       No findings could be checked. This is a connectivity problem, not a clean tenant.</div>`;
   } else if (found === 0 && failed === 0) {
-    header = `<div style="color:#10b981;font-size:13px;margin-bottom:0.5rem;">
+    header = `<div style="color:var(--c-green);font-size:13px;margin-bottom:0.5rem;">
       Nothing outstanding. All five checks ran and found nothing.</div>`;
   }
 
@@ -9426,7 +9436,7 @@ async function loadOverviewAnalytics() {
     if (el('ov-tool-blocked')) el('ov-tool-blocked').textContent = blockedTools > 0 ? `${blockedTools} blocked` : 'None blocked';
     if (el('ov-block-rate')) {
       el('ov-block-rate').textContent = blockRate + '%';
-      el('ov-block-rate').style.color = parseFloat(blockRate) > 10 ? '#f85149' : '#10b981';
+      el('ov-block-rate').style.color = parseFloat(blockRate) > 10 ? 'var(--c-red)' : 'var(--c-green)';
     }
 
     // Top triggered guardrails
@@ -9446,9 +9456,9 @@ async function loadOverviewAnalytics() {
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
           <span style="font-size:12px;font-weight:600;min-width:140px;color:var(--text-dim);">${name}</span>
           <div style="flex:1;height:16px;background:var(--bg-3);border-radius:4px;overflow:hidden;">
-            <div style="height:100%;width:${Math.round(count/maxGCount*100)}%;background:#f85149;border-radius:4px;"></div>
+            <div style="height:100%;width:${Math.round(count/maxGCount*100)}%;background:var(--c-red);border-radius:4px;"></div>
           </div>
-          <span style="font-size:11px;font-weight:700;min-width:24px;text-align:right;">${count}</span>
+          <span style="font-size:var(--t-xs);font-weight:600;min-width:24px;text-align:right;">${count}</span>
         </div>`).join('')
       : '<div class="muted" style="font-size:12px;">No guardrails triggered yet</div>';
 
@@ -9472,10 +9482,10 @@ async function loadOverviewAnalytics() {
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
           <span style="font-size:12px;font-weight:600;min-width:140px;color:var(--text-dim);">${name}</span>
           <div style="flex:1;height:16px;background:var(--bg-3);border-radius:4px;overflow:hidden;display:flex;">
-            <div style="height:100%;width:${Math.round(s.total/maxTCount*pctAllowed/100*100)}%;background:#10b981;"></div>
-            <div style="height:100%;width:${Math.round(s.total/maxTCount*pctBlocked/100*100)}%;background:#f85149;"></div>
+            <div style="height:100%;width:${Math.round(s.total/maxTCount*pctAllowed/100*100)}%;background:var(--c-green);"></div>
+            <div style="height:100%;width:${Math.round(s.total/maxTCount*pctBlocked/100*100)}%;background:var(--c-red);"></div>
           </div>
-          <span style="font-size:11px;min-width:50px;text-align:right;">${s.total} <span style="color:${s.blocked?'#f85149':'var(--text-muted)'}">${s.blocked?'('+s.blocked+' blocked)':''}</span></span>
+          <span style="font-size:var(--t-xs);min-width:50px;text-align:right;">${s.total} <span style="color:${s.blocked?'var(--c-red)':'var(--text-muted)'}">${s.blocked?'('+s.blocked+' blocked)':''}</span></span>
         </div>`;
       }).join('')
       : '<div class="muted" style="font-size:12px;">No tool calls recorded yet</div>';
@@ -9496,7 +9506,7 @@ async function loadOverviewAnalytics() {
             const _tsd = e.timestamp ? new Date(e.timestamp) : null;
             const ts = (_tsd && !isNaN(_tsd.getTime())) ? _tsd.toLocaleTimeString() : '--';
             const status = e.status || (e.blocked ? 'block' : 'pass');
-            const statusColor = status === 'block' ? '#f85149' : status === 'warn' ? '#d29922' : '#10b981';
+            const statusColor = status === 'block' ? 'var(--c-red)' : status === 'warn' ? 'var(--c-amber)' : 'var(--c-green)';
             const msg = (e.message || e.input_text || '').substring(0, 50);
             const tools = (e.tool_calls || []).map(t => t.tool_name || t.name).join(', ') || '--';
             const latency = e.latency_ms ? Math.round(e.latency_ms) + 'ms' : '--';
@@ -9504,7 +9514,7 @@ async function loadOverviewAnalytics() {
               <td style="padding:6px 8px;color:var(--text-muted);white-space:nowrap;">${ts}</td>
               <td style="padding:6px 8px;font-weight:500;">${e.agent_key || '--'}</td>
               <td style="padding:6px 8px;color:var(--text-dim);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${msg}${msg.length >= 50 ? '...' : ''}</td>
-              <td style="padding:6px 8px;"><span style="color:${statusColor};font-weight:700;text-transform:uppercase;font-size:11px;">${status}</span></td>
+              <td style="padding:6px 8px;"><span style="color:${statusColor};font-weight:600;font-size:var(--t-xs);">${status}</span></td>
               <td style="padding:6px 8px;color:var(--text-dim);">${tools}</td>
               <td style="padding:6px 8px;color:var(--text-muted);">${latency}</td>
             </tr>`;
@@ -11504,7 +11514,7 @@ async function loadAgentData() {
   } catch (error) {
     console.log('API unavailable:', error.message);
     document.getElementById('agents-content').innerHTML = `
-      <div style="background: var(--warn); color: var(--bg); padding: 0.75rem; border-radius: 6px; margin-bottom: 1rem; font-size: 13px;">
+      <div class="toast" style="background: var(--c-amber-bg); color: var(--c-amber); border-color: var(--c-amber-border); margin: 0 0 1rem;">
         ⚠️ <strong>Could not load agents:</strong> ${error.message}. Use the Agent Registry API or Seed Test Data to create agents.
       </div>
       <div style="text-align:center; padding:2rem; color:var(--text-muted);">
@@ -11550,14 +11560,14 @@ function displayAgents(agents, unreg) {
         const src = meta.source === 'middleware_discovery' ? 'API' : 'chat';
         return `<tr data-search="${itemId.toLowerCase()}" style="border-bottom:1px solid var(--border);">
           <td style="padding:0.5rem 0.75rem;font-family:var(--font-mono);font-size:12px;color:var(--warn);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${itemId}</td>
-          <td style="padding:0.5rem 0.75rem;"><span style="font-size:10px;padding:2px 8px;border-radius:10px;background:rgba(245,158,11,0.15);color:var(--warn);font-weight:600;">${src}</span></td>
+          <td style="padding:0.5rem 0.75rem;"><span style="font-size:var(--t-xs);padding:2px 8px;border-radius:10px;background:var(--c-amber-bg);color:var(--warn);font-weight:600;">${src}</span></td>
           <td style="padding:0.5rem 0.75rem;font-size:12px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${endpoints || '—'}</td>
           <td style="padding:0.5rem 0.75rem;font-size:12px;color:var(--text-dim);">${roles || '—'}</td>
           <td style="padding:0.5rem 0.75rem;font-size:12px;color:var(--text-dim);text-align:right;">${meta.call_count || 1}</td>
           <td style="padding:0.5rem 0.75rem;font-size:12px;color:var(--text-dim);text-align:right;white-space:nowrap;">${ago}</td>
           <td style="padding:0.5rem 0.5rem;text-align:right;display:flex;gap:4px;justify-content:flex-end;align-items:center;">
-            <button onclick="blockShadowAgent('${itemId}')" style="background:rgba(248,81,73,0.1);color:#fca5a5;border:1px solid rgba(248,81,73,0.3);border-radius:4px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer;" title="Block this agent" onmouseover="this.style.background='rgba(248,81,73,0.2)'" onmouseout="this.style.background='rgba(248,81,73,0.1)'">Block</button>
-            <button onclick="registerShadowAgent('${itemId}')" style="background:rgba(16,185,129,0.1);color:#10b981;border:1px solid rgba(16,185,129,0.3);border-radius:4px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer;" title="Register this agent" onmouseover="this.style.background='rgba(16,185,129,0.2)'" onmouseout="this.style.background='rgba(16,185,129,0.1)'">Register</button>
+            <button onclick="blockShadowAgent('${itemId}')" style="background:var(--c-red-bg);color:var(--c-red);border:1px solid var(--c-red-border);border-radius:4px;padding:2px 8px;font-size:var(--t-xs);font-weight:600;cursor:pointer;" title="Block this agent" onmouseover="this.style.background='var(--c-red-bg)'" onmouseout="this.style.background='var(--c-red-bg)'">Block</button>
+            <button onclick="registerShadowAgent('${itemId}')" style="background:var(--c-green-bg);color:var(--c-green);border:1px solid var(--c-green-border);border-radius:4px;padding:2px 8px;font-size:var(--t-xs);font-weight:600;cursor:pointer;" title="Register this agent" onmouseover="this.style.background='var(--c-green-bg)'" onmouseout="this.style.background='var(--c-green-bg)'">Register</button>
             <button onclick="dismissUnregistered('agents','${itemId}')" style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:13px;padding:2px 6px;border-radius:4px;" title="Dismiss" onmouseover="this.style.color='var(--warn)'" onmouseout="this.style.color='var(--text-muted)'">✕</button>
           </td>
         </tr>`;
@@ -11731,29 +11741,29 @@ function createAgentCard(agentId, agent) {
             <div style="display: flex; align-items: center; gap: 0.5rem;">
               ${isPending
                 ? `<span title="Self-registered with no permissions. RBACGuard blocks every call until it is approved."
-                         style="font-size: 11px; padding: 0.25rem 0.5rem; border-radius: 12px; font-weight: 600;
-                                background: var(--warn-bg, #fef3c7); color: var(--warn, #92400e);">
+                         style="font-size: var(--t-xs); padding: 0.25rem 0.5rem; border-radius: 12px; font-weight: 600;
+                                background: var(--warn-bg); color: var(--warn);">
                      &#9203; Pending approval
                    </span>
                    <button onclick="approveAgent('${agentId}', ${(agent.tools || []).length})"
                            data-registry-write
-                           class="primary" style="font-size: 11px; padding: 0.3rem 0.7rem;">Approve</button>`
+                           class="primary" style="font-size: var(--t-xs); padding: 0.3rem 0.7rem;">Approve</button>`
                 /* No enable/disable toggle while pending. The toggle writes
                    status=active, so flicking it off and on would approve the
                    agent through a control labelled "enable" — an approval by
                    accident, which is exactly what pending exists to prevent. */
-                : `<span class="status-badge ${isEnabled ? 'enabled' : 'disabled'}" style="font-size: 11px; padding: 0.25rem 0.5rem; border-radius: 12px; font-weight: 500;">
+                : `<span class="status-badge ${isEnabled ? 'enabled' : 'disabled'}" style="font-size: var(--t-xs); padding: 0.25rem 0.5rem; border-radius: 12px; font-weight: 500;">
                      ${isEnabled ? '● Active' : '○ Disabled'}
                    </span>
                    <label class="toggle" style="position: relative; display: inline-block; width: 44px; height: 24px;">
                      <input type="checkbox" ${isEnabled ? 'checked' : ''} onchange="toggleAgent('${agentId}', this.checked)" style="opacity: 0; width: 0; height: 0;">
-                     <span class="slider" style="position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background: ${isEnabled ? '#10b981' : '#6b7280'}; transition: .4s; border-radius: 24px;"></span>
+                     <span class="slider" style="position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background: ${isEnabled ? 'var(--c-green)' : 'var(--c-fg-muted)'}; transition: .4s; border-radius: 24px;"></span>
                      <span class="slider-dot" style="position: absolute; content: ''; height: 18px; width: 18px; left: ${isEnabled ? '23px' : '3px'}; bottom: 3px; background: white; transition: .4s; border-radius: 50%;"></span>
                    </label>`}
             </div>
           </div>
           <div style="font-size: 12px; color: var(--text-dim); margin-bottom: 0.5rem;">${agent.description || 'No description'}</div>
-          <div style="font-size: 11px; color: var(--text-muted); display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+          <div style="font-size: var(--t-xs); color: var(--text-muted); display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
             <code style="background: var(--bg); padding: 0.25rem 0.5rem; border-radius: 4px;">${agentId}</code>
             ${agent.owner
               ? `<span title="${escapeHtml(agent.owner_contact || 'no contact recorded')}"
@@ -11763,7 +11773,7 @@ function createAgentCard(agentId, agent) {
                  looking at a grant list needs to know there is nobody to ask
                  BEFORE they approve it. */
               : `<span title="No owner recorded — nobody to ask at review time"
-                       style="background: var(--warn-bg, #fef3c7); color: var(--warn, #92400e);
+                       style="background: var(--warn-bg); color: var(--warn);
                               padding: 0.25rem 0.5rem; border-radius: 4px; font-weight: 600;">
                    unowned</span>`}
             ${(agent.environments && agent.environments.length)
@@ -11777,9 +11787,9 @@ function createAgentCard(agentId, agent) {
           </div>
         </div>
         <div style="display: flex; gap: 0.5rem;">
-          <button onclick="editAgent('${agentId}')" data-registry-write class="secondary" style="font-size: 11px; padding: 0.4rem 0.75rem;">Edit</button>
-          <button onclick="pfpOpen(this.dataset.agent)" data-agent="${pfpEsc(agentId)}" class="secondary" style="font-size: 11px; padding: 0.4rem 0.75rem;" title="Draft a least-privilege policy from what this agent is for and what it was seen doing">Suggested policy</button>
-          <button onclick="deleteAgent('${agentId}')" data-registry-write class="danger" style="font-size: 11px; padding: 0.4rem 0.75rem; background: var(--danger); color: white; border: none;">Delete</button>
+          <button onclick="editAgent('${agentId}')" data-registry-write class="secondary" style="font-size: var(--t-xs); padding: 0.4rem 0.75rem;">Edit</button>
+          <button onclick="pfpOpen(this.dataset.agent)" data-agent="${pfpEsc(agentId)}" class="secondary" style="font-size: var(--t-xs); padding: 0.4rem 0.75rem;" title="Draft a least-privilege policy from what this agent is for and what it was seen doing">Suggested policy</button>
+          <button onclick="deleteAgent('${agentId}')" data-registry-write class="danger" style="font-size: var(--t-xs); padding: 0.4rem 0.75rem; background: var(--danger); color: white; border: none;">Delete</button>
         </div>
       </div>
 
@@ -11880,18 +11890,18 @@ function _renderPendingBanner(pending) {
       <span style="color:var(--text-muted);">${escapeHtml(a.name || '')}</span>
       ${a.owner ? `<span style="color:var(--text-muted);">owner ${escapeHtml(a.owner)}</span>` : ''}
       <button onclick="editAgent('${id}')" data-registry-write class="small"
-              style="font-size:11px;padding:0.2rem 0.55rem;margin-left:auto;">Review</button>
+              style="font-size:var(--t-xs);padding:0.2rem 0.55rem;margin-left:auto;">Review</button>
       <button onclick="approveAgent('${id}', ${(a.tools || []).length})" data-registry-write
-              class="primary" style="font-size:11px;padding:0.2rem 0.55rem;">Approve</button>
+              class="primary" style="font-size:var(--t-xs);padding:0.2rem 0.55rem;">Approve</button>
     </div>`).join('');
 
   el.innerHTML = `
-    <div class="card" style="margin-bottom:1rem;background:var(--warn-bg,#fef3c7);
-                             border-color:var(--warn,#92400e);">
-      <div style="font-weight:600;font-size:13px;color:var(--warn,#92400e);">
+    <div class="card" style="margin-bottom:1rem;background:var(--warn-bg);
+                             border-color:var(--warn);">
+      <div style="font-weight:600;font-size:13px;color:var(--warn);">
         ${pending.length} agent${pending.length > 1 ? 's' : ''} awaiting approval
       </div>
-      <div style="font-size:11px;color:var(--text-dim);margin:0.15rem 0 0.5rem;">
+      <div style="font-size:var(--t-xs);color:var(--text-dim);margin:0.15rem 0 0.5rem;">
         Self-registered with no permissions. Every call is blocked until approved,
         so nothing is running unreviewed.
       </div>
@@ -11959,10 +11969,10 @@ function renderKeyScopeBadge() {
   el.innerHTML = `<span title="${blocked
       ? 'This key cannot write the agent registry. Use an admin-scoped key.'
       : 'Scope of the API key this session is using.'}"
-      style="font-size:11px;padding:0.25rem 0.6rem;border-radius:12px;font-weight:600;
+      style="font-size:var(--t-xs);padding:0.25rem 0.6rem;border-radius:12px;font-weight:600;
              white-space:nowrap;
-             background:${blocked ? 'var(--warn-bg,#fef3c7)' : 'var(--bg-3,#eef2ff)'};
-             color:${blocked ? 'var(--warn,#92400e)' : 'var(--text-dim)'};">
+             background:${blocked ? 'var(--warn-bg)' : 'var(--bg-3)'};
+             color:${blocked ? 'var(--warn)' : 'var(--text-dim)'};">
       ${escapeHtml(KEY_SCOPE.scope || 'unscoped')} key${blocked ? ' &middot; read only' : ''}
     </span>`;
 }
@@ -12598,11 +12608,11 @@ async function aiInvLoad(more) {
       ['In use', s.entries], ['Not governed', s.ungoverned], ['Partly governed', s.partial],
       ['Unreviewed', s.by_status.unreviewed], ['New this week', s.new_this_week],
       ['Ran in the last day', s.running_today || 0]]
-      .map(([k, v]) => `<div class="card" style="padding:0.6rem 0.9rem;min-width:120px;"><div class="muted" style="font-size:11px;">${pfpEsc(k)}</div><div style="font-size:20px;font-weight:700;">${pfpEsc(v)}</div></div>`).join('');
+      .map(([k, v]) => `<div class="stat"><div class="stat-label">${pfpEsc(k)}</div><div class="stat-value">${pfpEsc(v)}</div></div>`).join('');
     const badge = document.getElementById('nav-badge-ai-inventory');
     if (badge) badge.textContent = s.ungoverned ? String(s.ungoverned) : '';
     const rows = d.entries.map(e => `<tr>
-        <td><div style="font-weight:600;">${pfpEsc(e.name)}${aiInvRunning(e)}${aiInvHints(e)}</div><div class="muted" style="font-size:11px;">${pfpEsc(e.vendor || '')}</div></td>
+        <td><div style="font-weight:600;">${pfpEsc(e.name)}${aiInvRunning(e)}${aiInvHints(e)}</div><div class="muted" style="font-size:var(--t-xs);">${pfpEsc(e.vendor || '')}</div></td>
         <td>${pfpEsc(AI_INV_KIND[e.kind] || e.kind)}</td>
         <td>${aiInvGoverned(e.governed)}</td>
         <td><select data-entry="${pfpEsc(e.id)}" onchange="aiInvReview(this.dataset.entry, this.value)">${
@@ -12894,11 +12904,12 @@ async function pfpSuggestions() {
 }
 
 function showToast(message, type = 'info') {
+  // A neutral card with the status in its left edge (portal visual refresh).
   const toastColors = {
-    info: 'background: var(--accent); color: white;',
-    success: 'background: var(--success); color: white;',
-    warning: 'background: var(--warn); color: var(--bg);',
-    error: 'background: var(--danger); color: white;'
+    info: 'border-left: 3px solid var(--c-fg);',
+    success: 'border-left: 3px solid var(--c-green);',
+    warning: 'border-left: 3px solid var(--c-amber);',
+    error: 'border-left: 3px solid var(--c-red);'
   };
 
   const toast = document.createElement('div');
@@ -12907,11 +12918,16 @@ function showToast(message, type = 'info') {
     top: 20px;
     right: 20px;
     padding: 12px 16px;
-    border-radius: 6px;
-    font-size: 14px;
+    max-width: 420px;
+    border-radius: var(--r-md);
+    background: var(--c-card);
+    color: var(--c-fg);
+    border: 1px solid var(--c-border);
+    box-shadow: var(--sh-lg);
+    font-size: var(--t-sm);
     font-weight: 500;
     z-index: 1000;
-    ${toastColors[type]}
+    ${toastColors[type] || toastColors.info}
     animation: slideIn 0.3s ease;
   `;
   toast.textContent = message;
@@ -13168,7 +13184,7 @@ function displayToolPolicies() {
   REGISTERED_AGENT_ROLES.forEach(r => allRoles.add(r));
   const roles = [...allRoles].sort();
 
-  const roleColor = (a) => a === 'allow' ? '#10b981' : a === 'block' ? '#ef4444' : a === 'redact' ? '#f59e0b' : a === 'mask' ? '#8b5cf6' : '#71717a';
+  const roleColor = (a) => a === 'allow' ? 'var(--c-green)' : a === 'block' ? 'var(--c-red)' : a === 'redact' ? 'var(--c-amber)' : a === 'mask' ? 'var(--c-purple)' : 'var(--c-fg-muted)';
   const actionBadge = (a, size) => {
     const sz = size || '11px';
     return a ? `<span style="display:inline-block;padding:0.15rem 0.5rem;background:${roleColor(a)}18;color:${roleColor(a)};border-radius:4px;font-size:${sz};font-weight:600;">${a}</span>` : `<span style="color:var(--text-muted);font-size:${sz};">—</span>`;
@@ -13215,22 +13231,22 @@ function displayToolPolicies() {
               <span class="tp-tool-status ${isConfigured ? 'active' : 'empty'}">${isConfigured ? 'Active' : 'No Policy'}</span>
             </div>
             <div class="tp-tool-meta">
-              <span><span class="tp-tool-key">Agents:</span> ${(TOOL_AGENT_MAP[toolName] || []).map(a => `<span class="tp-tool-agent-chip">${a}</span>`).join(' ') || '<span style="color:#71717a;">none</span>'}</span>
+              <span><span class="tp-tool-key">Agents:</span> ${(TOOL_AGENT_MAP[toolName] || []).map(a => `<span class="tp-tool-agent-chip">${a}</span>`).join(' ') || '<span style="color:var(--c-fg-muted);">none</span>'}</span>
               <span class="tp-tool-sep">|</span>
               <span><span class="tp-tool-key">Roles:</span> ${roleSummary}</span>
               <span class="tp-tool-sep">|</span>
               <span><span class="tp-tool-key">Patterns:</span> <span class="tp-tool-value">${isConfigured ? sanitizationText : '—'}</span></span>
               <span class="tp-tool-sep">|</span>
-              <span><span class="tp-tool-key">LLM:</span> <span class="tp-tool-value" style="color:${hasLLM ? '#6ee7b7' : '#d4d4d8'};">${hasLLM ? 'On' : 'Off'}</span></span>
+              <span><span class="tp-tool-key">LLM:</span> <span class="tp-tool-value" style="color:${hasLLM ? 'var(--c-green)' : 'var(--c-fg-faint)'};">${hasLLM ? 'On' : 'Off'}</span></span>
             </div>
           </div>
           <div style="display:flex;gap:0.4rem;flex-shrink:0;">
             ${isConfigured
-              ? `<button class="small" onclick="event.stopPropagation();editToolPolicy('${toolName}')" style="font-size:11px;padding:0.3rem 0.7rem;">Edit</button>
-                 <button class="danger small" onclick="event.stopPropagation();removeToolPolicy('${toolName}')" style="font-size:11px;padding:0.3rem 0.7rem;">Delete</button>`
-              : `<button class="primary small" onclick="event.stopPropagation();showAddToolPolicyModalFor('${toolName}')" style="font-size:11px;padding:0.3rem 0.7rem;">+ Add Policy</button>`
+              ? `<button class="small" onclick="event.stopPropagation();editToolPolicy('${toolName}')" style="font-size:var(--t-xs);padding:0.3rem 0.7rem;">Edit</button>
+                 <button class="danger small" onclick="event.stopPropagation();removeToolPolicy('${toolName}')" style="font-size:var(--t-xs);padding:0.3rem 0.7rem;">Delete</button>`
+              : `<button class="primary small" onclick="event.stopPropagation();showAddToolPolicyModalFor('${toolName}')" style="font-size:var(--t-xs);padding:0.3rem 0.7rem;">+ Add Policy</button>`
             }
-            <button class="danger small" onclick="event.stopPropagation();removeToolFromAgents('${toolName}')" style="font-size:10px;padding:0.25rem 0.5rem;opacity:0.6;" title="Remove tool from all agents">✕</button>
+            <button class="danger small" onclick="event.stopPropagation();removeToolFromAgents('${toolName}')" style="font-size:var(--t-xs);padding:0.25rem 0.5rem;opacity:0.6;" title="Remove tool from all agents">✕</button>
           </div>
         </div>
         <!-- Expanded role details -->
@@ -13266,10 +13282,10 @@ function displayToolPolicies() {
 
   html += `</div>
   <div class="tp-tool-footer">
-    <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#10b981;margin-right:5px;vertical-align:middle;"></span>allow</span>
-    <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#f59e0b;margin-right:5px;vertical-align:middle;"></span>redact</span>
-    <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#8b5cf6;margin-right:5px;vertical-align:middle;"></span>mask</span>
-    <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#ef4444;margin-right:5px;vertical-align:middle;"></span>block</span>
+    <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--c-green);margin-right:5px;vertical-align:middle;"></span>allow</span>
+    <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--c-amber);margin-right:5px;vertical-align:middle;"></span>redact</span>
+    <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--c-purple);margin-right:5px;vertical-align:middle;"></span>mask</span>
+    <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--c-red);margin-right:5px;vertical-align:middle;"></span>block</span>
     <span style="margin-left:auto;font-size:12px;">${configuredTools.length}/${allTools.length} tools with policies</span>
   </div>`;
 
@@ -13754,7 +13770,7 @@ function peRoleChoices(policy, registered) {
 
 function peRenderHtml(id, st, library) {
   const box = 'background:var(--bg-3);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:12px;padding:0.3rem 0.45rem;';
-  const head = t => `<div style="font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-muted,#888);margin:0.9rem 0 0.35rem;">${t}</div>`;
+  const head = t => `<div style="font-size:var(--t-xs);font-weight:600;color:var(--text-muted);margin:0.9rem 0 0.35rem;">${t}</div>`;
   const group = (side, label) => {
     const items = library.filter(e => e.side === side).map(e => {
       const on = st.ticked.includes(e.id);
@@ -13766,24 +13782,24 @@ function peRenderHtml(id, st, library) {
       // on the same line; the rule text opens underneath. The checkbox's top
       // margin centres it on the first line of a name that wraps.
       return `<div style="padding:0.2rem 0;min-width:0;">
-        <div style="display:flex;gap:0.45rem;align-items:flex-start;font-size:12.5px;line-height:1.4;">
+        <div style="display:flex;gap:0.45rem;align-items:flex-start;font-size:var(--t-sm);line-height:1.4;">
           <input type="checkbox" id="${_esc(id)}-pe-${_esc(e.id)}" ${on ? 'checked' : ''} data-pe="${_esc(id)}" data-entry="${_esc(e.id)}" onchange="peToggle(this)"
             style="margin:2px 0 0;flex:none;cursor:pointer;">
           <label for="${_esc(id)}-pe-${_esc(e.id)}" style="cursor:pointer;flex:0 1 auto;min-width:0;">${_esc(e.name)}
-            <span class="muted" style="font-size:10.5px;">${_esc(threats)}</span>${e.recommended ? '' : '<span class="muted" style="font-size:10.5px;"> · needs your input</span>'}</label>
+            <span class="muted" style="font-size:var(--t-xs);">${_esc(threats)}</span>${e.recommended ? '' : '<span class="muted" style="font-size:var(--t-xs);"> · needs your input</span>'}</label>
           <button type="button" class="muted" aria-expanded="false" onclick="peRuleToggle(this)"
-            style="flex:none;background:none;border:0;padding:0 0.1rem;font-size:10.5px;cursor:pointer;color:var(--text-muted,#888);text-decoration:underline dotted;">rule</button>
+            style="flex:none;background:none;border:0;padding:0 0.1rem;font-size:var(--t-xs);cursor:pointer;color:var(--text-muted);text-decoration:underline dotted;">rule</button>
         </div>
-        <div class="muted pe-rule" hidden style="font-size:11px;white-space:pre-wrap;margin:0.2rem 0 0 1.45rem;">${_esc(detail)}</div>
+        <div class="muted pe-rule" hidden style="font-size:var(--t-xs);white-space:pre-wrap;margin:0.2rem 0 0 1.45rem;">${_esc(detail)}</div>
         ${needs}
       </div>`;
     });
     const count = library.filter(e => e.side === side && st.ticked.includes(e.id)).length;
     return `<div style="margin-bottom:0.6rem;">
       <div style="font-size:12px;font-weight:600;margin-bottom:0.2rem;">${label}
-        <span class="muted" style="font-weight:400;font-size:11px;">${count} of ${items.length} on</span></div>
+        <span class="muted" style="font-weight:400;font-size:var(--t-xs);">${count} of ${items.length} on</span></div>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr));column-gap:1.25rem;">
-        ${items.join('') || '<div class="muted" style="font-size:11px;">Library unavailable.</div>'}</div></div>`;
+        ${items.join('') || '<div class="muted" style="font-size:var(--t-xs);">Library unavailable.</div>'}</div></div>`;
   };
   // One box per side, one rule per line: the storage contract the old
   // Configure screen had (split on newlines, trimmed, blanks dropped), so a
@@ -13794,7 +13810,7 @@ function peRenderHtml(id, st, library) {
     const rows = Math.max(3, Math.min(st[key].length + 1, 18));
     return `
     <div style="margin-bottom:0.6rem;"><div style="font-size:12px;font-weight:600;margin-bottom:0.25rem;">${label}
-        <span class="muted" style="font-weight:400;font-size:11px;">one rule per line</span></div>
+        <span class="muted" style="font-weight:400;font-size:var(--t-xs);">one rule per line</span></div>
       <textarea rows="${rows}" spellcheck="false" placeholder="${_esc(example)}"
         data-pe="${_esc(id)}" data-list="${key}" oninput="peLines(this)"
         style="${box}width:100%;min-height:0;line-height:1.45;resize:vertical;">${_esc(text)}</textarea></div>`;
@@ -13805,8 +13821,8 @@ function peRenderHtml(id, st, library) {
       <input type="text" value="${_esc(r.name)}" placeholder="name" data-pe="${_esc(id)}" data-i="${i}" data-field="name" oninput="pePattern(this)" style="${box}width:9rem;">
       <input type="text" value="${_esc(r.regex)}" placeholder="pattern (regex)" data-pe="${_esc(id)}" data-i="${i}" data-field="regex" oninput="pePattern(this)" style="${box}flex:1;min-width:10rem;font-family:ui-monospace,monospace;">
       <input type="text" value="${_esc(r.replacement)}" placeholder="replace with" data-pe="${_esc(id)}" data-i="${i}" data-field="replacement" oninput="pePattern(this)" style="${box}width:9rem;">
-      <label style="font-size:11px;"><input type="checkbox" ${r.enabled ? 'checked' : ''} data-pe="${_esc(id)}" data-i="${i}" data-field="enabled" onchange="pePattern(this)"> on</label>
-      <label style="font-size:11px;" title="Withhold the whole result instead of replacing the match"><input type="checkbox" ${r.block ? 'checked' : ''} data-pe="${_esc(id)}" data-i="${i}" data-field="block" onchange="pePattern(this)"> block whole result</label>
+      <label style="font-size:var(--t-xs);"><input type="checkbox" ${r.enabled ? 'checked' : ''} data-pe="${_esc(id)}" data-i="${i}" data-field="enabled" onchange="pePattern(this)"> on</label>
+      <label style="font-size:var(--t-xs);" title="Withhold the whole result instead of replacing the match"><input type="checkbox" ${r.block ? 'checked' : ''} data-pe="${_esc(id)}" data-i="${i}" data-field="block" onchange="pePattern(this)"> block whole result</label>
       <button class="small" title="Remove" data-pe="${_esc(id)}" data-list="patterns" data-i="${i}" onclick="peRemove(this)">✕</button></div>`).join('')}
     <button class="small" data-pe="${_esc(id)}" data-list="patterns" onclick="peAdd(this)">+ Add pattern</button>`;
   const hidden = peHiddenSettings(st);
@@ -13824,10 +13840,10 @@ function peRenderHtml(id, st, library) {
     <div id="${_esc(id)}-try-out" style="font-size:12px;margin-top:0.35rem;"></div>`;
   if (st.view === 'json') {
     return `${switcher}
-    <div class="muted" style="font-size:11px;margin:0.5rem 0 0.3rem;">The whole policy as it is stored.
+    <div class="muted" style="font-size:var(--t-xs);margin:0.5rem 0 0.3rem;">The whole policy as it is stored.
       Save JSON saves exactly this; the server checks it first.</div>
     <textarea id="${_esc(id)}-json" spellcheck="false" data-pe="${_esc(id)}" oninput="peJsonInput(this)"
-      style="${box}width:100%;font-family:ui-monospace,monospace;font-size:11px;min-height:0;height:24rem;">${_esc(peJsonText(st, library))}</textarea>
+      style="${box}width:100%;font-family:ui-monospace,monospace;font-size:var(--t-xs);min-height:0;height:24rem;">${_esc(peJsonText(st, library))}</textarea>
     <div style="margin-top:0.5rem;display:flex;gap:0.4rem;">
       ${st.embedded ? '' : `<button class="primary small" data-pe="${_esc(id)}" onclick="peSaveJson(this)">Save JSON</button>`}
       <button class="small" data-pe="${_esc(id)}" data-view="form" onclick="peView(this)">Show as form</button></div>
@@ -13842,7 +13858,7 @@ function peRenderHtml(id, st, library) {
       <span style="font-size:12px;font-weight:600;">Rules for</span>
       <select data-pe="${_esc(id)}" onchange="peRole(this)" style="${box}width:auto;">
         ${st.roleChoices.map(r => opt(r, r === '*' ? 'Everyone (*)' : r, st.role)).join('')}</select>
-      <span class="muted" style="font-size:11px;margin-left:0.4rem;">when a rule is broken</span>
+      <span class="muted" style="font-size:var(--t-xs);margin-left:0.4rem;">when a rule is broken</span>
       <select data-pe="${_esc(id)}" data-field="action" onchange="peRoleSet(this)" style="${box}width:auto;"
         title="allow = full access, redact = mask sensitive fields, mask = partial mask, block = deny">
         ${['allow', 'redact', 'mask', 'block'].map(a => opt(a, a, st.rs.action)).join('')}</select>
@@ -13856,7 +13872,7 @@ function peRenderHtml(id, st, library) {
     </div>` : '';
   return `${switcher}${roleBar}
     <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;margin:0.9rem 0 0.45rem;">
-      <div style="font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-muted,#888);">Ready-made protections</div>
+      <div style="font-size:var(--t-xs);font-weight:600;color:var(--text-muted);">Ready-made protections</div>
       <span style="margin-left:auto;display:flex;gap:0.35rem;">
         <button class="small" data-pe="${_esc(id)}" onclick="peRecommended(this)">Tick recommended</button>
         <button class="small" data-pe="${_esc(id)}" onclick="peClear(this)">Clear</button></span></div>
@@ -13865,13 +13881,13 @@ function peRenderHtml(id, st, library) {
     <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
       <select data-pe="${_esc(id)}" data-field="failClosed" onchange="peSet(this)" style="${box}width:auto;">
         ${fail.options.map(o => `<option value="${_esc(o.value)}" ${o.value === fail.value ? 'selected' : ''} ${o.disabled ? 'disabled' : ''}>${_esc(o.label)}</option>`).join('')}</select>
-      <span class="muted" style="font-size:11px;flex:1 1 20rem;">The model that checks these rules can fail or time out.
+      <span class="muted" style="font-size:var(--t-xs);flex:1 1 20rem;">The model that checks these rules can fail or time out.
         Blocking is safer for tools that move money or data; letting through keeps agents working.
         Either way it is counted, and alerted to webhooks subscribed to <code>check_unavailable</code>.</span></div>
     ${head('Your rules')}
     ${list('calls', 'Tool calls', 'e.g. BLOCK sending email outside acme.com\nBLOCK attachments larger than 10 MB')}
     ${list('results', 'Tool results', 'e.g. Mask account numbers except the last 4 digits')}${patterns}
-    ${hidden.length ? `<div class="muted" style="font-size:11px;margin-top:0.6rem;">Also contains ${_esc(hidden.join(', '))}; kept as they are. Edit them in the JSON view.</div>` : ''}
+    ${hidden.length ? `<div class="muted" style="font-size:var(--t-xs);margin-top:0.6rem;">Also contains ${_esc(hidden.join(', '))}; kept as they are. Edit them in the JSON view.</div>` : ''}
     ${tryIt}
     ${st.embedded ? '' : `<div style="margin-top:0.8rem;"><button class="primary small" data-pe="${_esc(id)}" onclick="peSave(this)">Save</button></div>`}`;
 }
@@ -14017,7 +14033,7 @@ async function peTry(el) {
                  user_role: PE[id].role === '*' ? '' : PE[id].role };
   if (side === 'call') {
     try { body.arguments = input.trim() ? JSON.parse(input) : {}; }
-    catch (e) { out.innerHTML = `<span style="color:var(--danger,#e5484d);">Arguments must be JSON: ${_esc(e.message)}</span>`; return; }
+    catch (e) { out.innerHTML = `<span style="color:var(--danger);">Arguments must be JSON: ${_esc(e.message)}</span>`; return; }
   } else body.result = input;
   out.innerHTML = '<span class="muted">Checking…</span>';
   try {
@@ -14027,12 +14043,12 @@ async function peTry(el) {
     const raw = await res.text();
     if (!res.ok) throw new Error(peErrorText(raw));
     const d = JSON.parse(raw);
-    const colour = { blocked: 'var(--danger,#e5484d)', redacted: 'var(--warn,#d4a017)',
-                     allowed: 'var(--success,#30a46c)', not_checked: 'var(--text-muted,#888)' }[d.decision] || 'inherit';
+    const colour = { blocked: 'var(--danger)', redacted: 'var(--warn)',
+                     allowed: 'var(--success)', not_checked: 'var(--text-muted)' }[d.decision] || 'inherit';
     const label = { blocked: 'Blocked', redacted: 'Redacted', allowed: 'Allowed', not_checked: 'Not checked' }[d.decision] || d.decision;
     out.innerHTML = `<strong style="color:${colour};">${_esc(label)}</strong> <span class="muted">${_esc(d.reason || '')}</span>
-      ${d.sanitized != null && d.decision !== 'allowed' ? `<pre style="white-space:pre-wrap;font-size:11px;margin:0.3rem 0 0;">${_esc(d.sanitized)}</pre>` : ''}`;
-  } catch (e) { out.innerHTML = `<span style="color:var(--danger,#e5484d);">${_esc(e.message)}</span>`; }
+      ${d.sanitized != null && d.decision !== 'allowed' ? `<pre style="white-space:pre-wrap;font-size:var(--t-xs);margin:0.3rem 0 0;">${_esc(d.sanitized)}</pre>` : ''}`;
+  } catch (e) { out.innerHTML = `<span style="color:var(--danger);">${_esc(e.message)}</span>`; }
 }
 
 async function peSave(el) {
@@ -14058,14 +14074,14 @@ async function loadGlobalDataPolicy() {
   const roles = (p.role_policies || []).length;
   const rules = (p.sanitization_rules || []).length;
   el.innerHTML = `
-    <div class="card" style="border-left:3px solid var(--accent-hover,#6366f1);">
+    <div class="card" style="border-left:3px solid var(--accent-hover);">
       <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
         <strong style="font-size:13px;">Default policy (all tools)</strong>
-        <span class="muted" style="font-size:11px;">
+        <span class="muted" style="font-size:var(--t-xs);">
           ${exists ? `${roles} role rule(s), ${rules} sanitization rule(s)` : 'not set'}
         </span>
-        <span style="font-size:10px;padding:0.15rem 0.5rem;border-radius:10px;
-              background:${exists && on ? 'rgba(99,102,241,0.15)' : 'var(--bg-3)'};">
+        <span style="font-size:var(--t-xs);padding:0.15rem 0.5rem;border-radius:10px;
+              background:${exists && on ? 'var(--c-blue-bg)' : 'var(--bg-3)'};">
           ${exists ? (on ? 'ACTIVE' : 'DISABLED') : 'NONE'}
         </span>
         <span style="margin-left:auto;display:flex;gap:0.4rem;">
@@ -14073,7 +14089,7 @@ async function loadGlobalDataPolicy() {
           ${exists ? '<button class="small" onclick="deleteGlobalDataPolicy()">Remove</button>' : ''}
         </span>
       </div>
-      <div class="muted" style="font-size:11px;margin-top:0.4rem;">
+      <div class="muted" style="font-size:var(--t-xs);margin-top:0.4rem;">
         Applies to every tool call. A tool with its own policy is judged by both;
         the default cannot be cancelled from below. Start at
         <code>warn</code> and escalate once Telemetry looks right.
@@ -14096,7 +14112,7 @@ async function loadToolPolicyStatus() {
   const line = peStatusLine(await peFetchStatus());
   const el = document.getElementById('gdp-status');
   if (!el || !line) return;
-  el.innerHTML = `<span style="color:${line.warn ? 'var(--warn,#d4a017)' : 'var(--text-muted,#888)'};">${_esc(line.text)}</span>`;
+  el.innerHTML = `<span style="color:${line.warn ? 'var(--warn)' : 'var(--text-muted)'};">${_esc(line.text)}</span>`;
 }
 
 async function saveGlobalDataPolicy(body) {
@@ -14275,7 +14291,7 @@ function dplRenderControls(s) {
   roleSel.value = v.role;
 }
 function dplActionColor(a) {
-  return a === 'allow' ? '#10b981' : a === 'block' ? '#ef4444' : a === 'redact' ? '#f59e0b' : a === 'mask' ? '#8b5cf6' : '#71717a';
+  return a === 'allow' ? 'var(--c-green)' : a === 'block' ? 'var(--c-red)' : a === 'redact' ? 'var(--c-amber)' : a === 'mask' ? 'var(--c-purple)' : 'var(--c-fg-muted)';
 }
 function dplRenderList(d) {
   const container = document.getElementById('data-policies-content');
@@ -14311,27 +14327,27 @@ function dplRow(r, i) {
   const roleSummary = roles.length
     ? roles.slice(0, 6).map(([role, a]) => `<span style="color:${dplActionColor(a)};font-weight:600;">${_esc(role)}</span>`).join(', ') + (roles.length > 6 ? ` +${roles.length - 6}` : '')
     : '<span style="color:var(--text-muted);">No role policies</span>';
-  const agents = (r.agents || []).map(a => `<span style="font-size:10px;padding:1px 6px;border-radius:3px;background:rgba(88,166,255,0.1);color:#58a6ff;font-weight:500;">${_esc(a)}</span>`).join('')
-    + (r.agent_count > (r.agents || []).length ? `<span class="muted" style="font-size:11px;">+${r.agent_count - r.agents.length} more</span>` : '');
+  const agents = (r.agents || []).map(a => `<span style="font-size:var(--t-xs);padding:1px 6px;border-radius:3px;background:var(--c-blue-bg);color:var(--c-blue);font-weight:500;">${_esc(a)}</span>`).join('')
+    + (r.agent_count > (r.agents || []).length ? `<span class="muted" style="font-size:var(--t-xs);">+${r.agent_count - r.agents.length} more</span>` : '');
   const sep = '<span style="color:var(--border);">|</span>';
   return `<div style="border-bottom:1px solid var(--border);">
     <div style="display:flex;align-items:center;gap:0.75rem;padding:0.85rem 1rem;">
       <input type="checkbox" data-tool="${_esc(r.tool)}" ${dplSelected.has(r.tool) ? 'checked' : ''} onchange="dplSelect(this.dataset.tool, this.checked)" aria-label="Select ${_esc(r.tool)}">
       <div style="flex:1;min-width:0;cursor:pointer;" data-i="${i}" onclick="dplToggle(Number(this.dataset.i))">
         <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
-          <span style="font-weight:700;font-size:14px;">${_esc(r.tool)}</span>
+          <span style="font-weight:600;font-size:14px;">${_esc(r.tool)}</span>
           ${r.source === 'policy_only' ? '<span class="badge badge-warn" title="Has a policy, but no agent lists this tool">no agent</span>' : ''}
           ${agents}
         </div>
         <div style="display:flex;align-items:center;gap:0.75rem;margin-top:0.35rem;font-size:12px;color:var(--text-muted);flex-wrap:wrap;">
-          ${r.compliance_framework ? `<span>Compliance: <span style="font-weight:600;color:#8b5cf6;text-transform:uppercase;">${_esc(r.compliance_framework)}</span></span>${sep}` : ''}
+          ${r.compliance_framework ? `<span>Compliance: <span style="font-weight:600;color:var(--c-purple);">${_esc(r.compliance_framework)}</span></span>${sep}` : ''}
           <span>Roles: ${roleSummary}</span>${sep}
-          <span>Sanitization: <span style="font-weight:600;color:${r.sanitization_count ? '#10b981' : 'var(--text-muted)'};">${r.sanitization_count ? `${r.sanitization_count} rule${r.sanitization_count > 1 ? 's' : ''}` : 'None'}</span></span>${sep}
-          <span>Audit: <span style="font-weight:600;color:${r.audit_required ? '#10b981' : 'var(--text-muted)'};">${r.audit_required ? 'On' : 'Off'}</span></span>
+          <span>Sanitization: <span style="font-weight:600;color:${r.sanitization_count ? 'var(--c-green)' : 'var(--text-muted)'};">${r.sanitization_count ? `${r.sanitization_count} rule${r.sanitization_count > 1 ? 's' : ''}` : 'None'}</span></span>${sep}
+          <span>Audit: <span style="font-weight:600;color:${r.audit_required ? 'var(--c-green)' : 'var(--text-muted)'};">${r.audit_required ? 'On' : 'Off'}</span></span>
           ${r.has_policy ? '' : `${sep}<span>No policy of its own</span>`}
         </div>
       </div>
-      <button class="primary small" data-tool="${_esc(r.tool)}" onclick="openDataPolicyModal(this.dataset.tool)" style="font-size:11px;padding:0.3rem 0.7rem;flex-shrink:0;">Configure</button>
+      <button class="primary small" data-tool="${_esc(r.tool)}" onclick="openDataPolicyModal(this.dataset.tool)" style="font-size:var(--t-xs);padding:0.3rem 0.7rem;flex-shrink:0;">Configure</button>
     </div>
     <div id="dpl-detail-${i}" class="hidden" style="padding:0 1rem 0.85rem 2.6rem;"></div>
   </div>`;
@@ -14354,11 +14370,11 @@ async function dplToggle(i) {
   let dp;
   try { dp = await dplPolicy(row.tool); } catch (e) { el.innerHTML = `<div class="muted">${_esc('Could not load the policy: ' + e.message)}</div>`; return; }
   const rps = (dp.role_policies || []).filter(rp => rp && rp.role);
-  const rules = list => (list && list.length) ? list.map(x => `<span style="display:block;font-size:11px;color:var(--text-dim);padding:1px 0;">• ${_esc(x)}</span>`).join('') : '<span style="color:var(--text-muted);font-size:11px;">-</span>';
+  const rules = list => (list && list.length) ? list.map(x => `<span style="display:block;font-size:var(--t-xs);color:var(--text-dim);padding:1px 0;">• ${_esc(x)}</span>`).join('') : '<span style="color:var(--text-muted);font-size:var(--t-xs);">-</span>';
   const th = 'text-align:left;padding:0.5rem 0.75rem;font-size:12px;color:var(--text-muted);font-weight:600;';
   el.innerHTML = !rps.length ? '<div class="muted" style="font-size:13px;">No role policies on this tool. The default policy still applies.</div>' : `
     <table style="width:100%;border-collapse:collapse;font-size:13px;border:1px solid var(--border);border-radius:6px;overflow:hidden;">
-      <thead><tr style="background:rgba(255,255,255,0.03);"><th style="${th}width:15%;">Role</th><th style="${th}width:10%;">Action</th><th style="${th}width:20%;">Data scope</th><th style="${th}">Input rules</th><th style="${th}">Output rules</th></tr></thead>
+      <thead><tr style="background:var(--c-bg-subtle);"><th style="${th}width:15%;">Role</th><th style="${th}width:10%;">Action</th><th style="${th}width:20%;">Data scope</th><th style="${th}">Input rules</th><th style="${th}">Output rules</th></tr></thead>
       <tbody>${rps.map(rp => `<tr style="border-top:1px solid var(--border);vertical-align:top;">
         <td style="padding:0.5rem 0.75rem;font-weight:600;">${_esc(rp.role)}</td>
         <td style="padding:0.5rem 0.75rem;"><span style="color:${dplActionColor(rp.action)};font-weight:600;">${_esc(rp.action || '-')}</span></td>
@@ -14459,7 +14475,7 @@ async function dplBulk(dryRun) {
   if (dryRun) {
     msg.innerHTML = d.changed
       ? `Will change <b>${d.changed}</b> of ${d.targets} tool(s); ${d.unchanged} already match. <button class="primary small" onclick="dplBulk(false)">Apply</button>
-         <span class="muted" style="font-size:11px;">${_esc(d.tools.slice(0, 8).join(', '))}${d.tools.length > 8 ? ', ...' : ''}</span>`
+         <span class="muted" style="font-size:var(--t-xs);">${_esc(d.tools.slice(0, 8).join(', '))}${d.tools.length > 8 ? ', ...' : ''}</span>`
       : `Nothing to change: all ${d.targets} tool(s) already match.`;
     return;
   }
@@ -14523,24 +14539,24 @@ async function openDataPolicyModal(toolName) {
               <span class="dp-advanced-copy">Optional. Deterministic checks that run before any model, on every path.</span>
             </summary>
             <div class="dp-advanced-body">
-              <div class="muted" style="font-size:11px;line-height:1.6;margin-bottom:0.5rem;">
+              <div class="muted" style="font-size:var(--t-xs);line-height:1.6;margin-bottom:0.5rem;">
                 <code>allowlist</code> — values or patterns a rule match may not act on (a test card number, your own email domain).
                 <code>thresholds</code> — more than <code>max_count</code> matches of a rule's <code>pattern_id</code> in one payload escalates it to block.
                 <code>exact_match</code> — salted SHA-256 digests of known values (customer IDs, account numbers). Build them with the helper below so raw values are never stored.
               </div>
               <textarea id="dp-floor-json" rows="9" spellcheck="false"
-                style="width:100%;background:var(--bg-3);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-family:ui-monospace,monospace;font-size:11px;padding:0.5rem;resize:vertical;"
+                style="width:100%;background:var(--bg-3);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-family:ui-monospace,monospace;font-size:var(--t-xs);padding:0.5rem;resize:vertical;"
                 >${_esc(JSON.stringify({
                   allowlist:   dp.allowlist   || [],
                   thresholds:  dp.thresholds  || [],
                   exact_match: dp.exact_match || [] }, null, 2))}</textarea>
               <div style="display:flex;gap:0.4rem;align-items:center;margin-top:0.5rem;flex-wrap:wrap;">
-                <input type="text" id="dp-floor-hash-list" placeholder="list_id (e.g. customers)" style="font-size:11px;padding:0.3rem 0.5rem;width:11rem;">
-                <input type="text" id="dp-floor-hash-salt" placeholder="salt" autocomplete="off" style="font-size:11px;padding:0.3rem 0.5rem;width:9rem;">
-                <input type="text" id="dp-floor-hash-values" placeholder="values, comma-separated (never stored)" style="font-size:11px;padding:0.3rem 0.5rem;flex:1;min-width:14rem;">
+                <input type="text" id="dp-floor-hash-list" placeholder="list_id (e.g. customers)" style="font-size:var(--t-xs);padding:0.3rem 0.5rem;width:11rem;">
+                <input type="text" id="dp-floor-hash-salt" placeholder="salt" autocomplete="off" style="font-size:var(--t-xs);padding:0.3rem 0.5rem;width:9rem;">
+                <input type="text" id="dp-floor-hash-values" placeholder="values, comma-separated (never stored)" style="font-size:var(--t-xs);padding:0.3rem 0.5rem;flex:1;min-width:14rem;">
                 <button type="button" class="small" onclick="dpHashExactMatch()">Hash &amp; add list</button>
               </div>
-              <div class="muted" style="font-size:10.5px;margin-top:0.3rem;">
+              <div class="muted" style="font-size:var(--t-xs);margin-top:0.3rem;">
                 Values are sent once to <code>/v1/data-policies/exact-match/hash</code>, which returns digests and stores nothing. Keep the salt: you need it to add values to the same list later.
               </div>
             </div>
@@ -15172,9 +15188,9 @@ function dpJumpToRules(presetKind) {
   el.scrollIntoView({ behavior: 'smooth', block: 'center' });
   el.animate(
     [
-      { boxShadow: '0 0 0 0 rgba(99,102,241,0)' },
-      { boxShadow: '0 0 0 6px rgba(99,102,241,0.35)' },
-      { boxShadow: '0 0 0 0 rgba(99,102,241,0)' },
+      { boxShadow: '0 0 0 0 transparent' },
+      { boxShadow: '0 0 0 6px var(--c-blue-bg)' },
+      { boxShadow: '0 0 0 0 transparent' },
     ],
     { duration: 900, easing: 'ease-out' }
   );
@@ -15390,7 +15406,7 @@ async function dpRunAIReview(stage, toolName) {
   }
 
   _dpSetVerdict('pass', 'Running AI review…');
-  resultEl.innerHTML = `<div class="dp-ai-result loading"><div class="dp-ai-result-head"><span class="dp-ai-stage">${_dpEscapeHtml(stage)}</span><span style="color:var(--text-muted);font-size:11.5px;">Calling Shield LLM — this may take a few seconds…</span></div></div>`;
+  resultEl.innerHTML = `<div class="dp-ai-result loading"><div class="dp-ai-result-head"><span class="dp-ai-stage">${_dpEscapeHtml(stage)}</span><span style="color:var(--text-muted);font-size:var(--t-xs);">Calling Shield LLM — this may take a few seconds…</span></div></div>`;
 
   try {
     const res = await fetch('/v1/data-policies/preview-sanitization', {
@@ -15434,7 +15450,7 @@ async function dpRunAIReview(stage, toolName) {
         <div class="dp-ai-result-head">
           <span class="dp-ai-verdict ${verdict}">${_dpEscapeHtml(verdict)}</span>
           <span class="dp-ai-stage">${_dpEscapeHtml(stage)}</span>
-          <span style="font-size:11px;color:var(--text-muted);">model reasoned semantically — not pattern-matched</span>
+          <span style="font-size:var(--t-xs);color:var(--text-muted);">model reasoned semantically — not pattern-matched</span>
         </div>
         <div class="dp-ai-reasoning">${_dpEscapeHtml(reasoning || '(no reasoning returned)')}</div>
         ${redactions.length ? `<div class="dp-ai-redact-list">${redactRows}</div>` : ''}
@@ -15556,13 +15572,13 @@ async function loadRolesOverview() {
     html += `<div class="card" style="margin-bottom:0.75rem;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
         <div>
-          <span style="font-size:14px;font-weight:700;">${role}</span>
-          <span style="font-size:11px;color:var(--text-muted);margin-left:8px;">${agentAccess.length} agent(s) &middot; ${toolCount} tool(s)</span>
+          <span style="font-size:14px;font-weight:600;">${role}</span>
+          <span style="font-size:var(--t-xs);color:var(--text-muted);margin-left:8px;">${agentAccess.length} agent(s) &middot; ${toolCount} tool(s)</span>
         </div>
       </div>`;
 
     if (agentAccess.length) {
-      html += `<table style="width:100%;border-collapse:collapse;font-size:11px;">
+      html += `<table style="width:100%;border-collapse:collapse;font-size:var(--t-xs);">
         <thead>
           <tr style="border-bottom:1px solid var(--border);">
             <th style="text-align:left;padding:0.35rem 0.5rem;color:var(--text-muted);font-weight:600;">Agent</th>
@@ -15573,16 +15589,16 @@ async function loadRolesOverview() {
         const toolList = Array.isArray(tools) ? tools : [];
         html += `<tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.35rem 0.5rem;font-weight:600;">
-            <span style="font-size:10px;padding:2px 6px;border-radius:3px;background:rgba(88,166,255,0.1);color:#58a6ff;">${agentId}</span>
+            <span style="font-size:var(--t-xs);padding:2px 6px;border-radius:3px;background:var(--c-blue-bg);color:var(--c-blue);">${agentId}</span>
           </td>
           <td style="padding:0.35rem 0.5rem;">
-            ${toolList.map(t => `<code style="font-size:10px;padding:1px 5px;border-radius:3px;background:var(--bg);margin-right:3px;">${t}</code>`).join('')}
+            ${toolList.map(t => `<code style="font-size:var(--t-xs);padding:1px 5px;border-radius:3px;background:var(--bg);margin-right:3px;">${t}</code>`).join('')}
           </td>
         </tr>`;
       });
       html += '</tbody></table>';
     } else {
-      html += '<div class="muted" style="font-size:11px;">No agents define this role.</div>';
+      html += '<div class="muted" style="font-size:var(--t-xs);">No agents define this role.</div>';
     }
     html += '</div>';
   });
@@ -18761,29 +18777,29 @@ function renderAibom(bom) {
       if (!items.length) {
         return _aibomRow(`
           <span style="font-weight:600;min-width:130px;">${label}</span>
-          <span style="background:var(--warn);color:#000;font-size:10px;font-weight:700;border-radius:8px;padding:1px 7px;">missing</span>
+          <span style="background:var(--warn);color:var(--c-fg);font-size:var(--t-xs);font-weight:600;border-radius:8px;padding:1px 7px;">missing</span>
           <span style="color:var(--text-dim);flex:1;">${desc}</span>`);
       }
-      return `<div style="margin-bottom:0.5rem;"><div style="font-size:11px;font-weight:700;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.5px;margin:0.5rem 0 0.25rem;">${label} (${items.length})</div>` +
+      return `<div style="margin-bottom:0.5rem;"><div style="font-size:var(--t-xs);font-weight:600;color:var(--text-dim);margin:0.5rem 0 0.25rem;">${label} (${items.length})</div>` +
         items.map(c => _aibomRow(`
           <span style="font-weight:600;flex:1;">${escapeHtml(c.name || c.component_id || '')}</span>
           <span style="color:var(--text-dim);">${escapeHtml(String(c.version || c.provider || c.type || ''))}</span>
-          ${c.source === 'cyclonedx-ingest' ? '<span style="color:var(--text-dim);font-size:10px;">ingested</span>' : ''}`)).join('') + '</div>';
+          ${c.source === 'cyclonedx-ingest' ? '<span style="color:var(--text-dim);font-size:var(--t-xs);">ingested</span>' : ''}`)).join('') + '</div>';
     }).join('') +
     (envMissing ? _aibomRow(`
         <span style="font-weight:600;min-width:130px;">Metadata</span>
-        <span style="background:var(--warn);color:#000;font-size:10px;font-weight:700;border-radius:8px;padding:1px 7px;">missing</span>
+        <span style="background:var(--warn);color:var(--c-fg);font-size:var(--t-xs);font-weight:600;border-radius:8px;padding:1px 7px;">missing</span>
         <span style="color:var(--text-dim);flex:1;">environment (dev/stage/production), owner, git commit</span>`) : '') +
     ((missing.length || envMissing) ? `
       <details style="margin-top:0.75rem;">
         <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--accent);">How to declare the missing pieces</summary>
         <div style="font-size:12px;color:var(--text-dim);margin:0.5rem 0 0.25rem;">
           1. Save this starter as <code>aibom.json</code> in your app repo, edit it to match your stack, and push it from CI on every deploy:</div>
-        <pre id="aibom-manifest-starter" style="background:var(--bg-3);padding:0.75rem;border-radius:var(--radius-sm);font-size:11px;overflow-x:auto;margin:0 0 0.5rem;">${escapeHtml(aibomManifestStarter(bom))}</pre>
+        <pre id="aibom-manifest-starter" style="background:var(--bg-3);padding:0.75rem;border-radius:var(--radius-sm);font-size:var(--t-xs);overflow-x:auto;margin:0 0 0.5rem;">${escapeHtml(aibomManifestStarter(bom))}</pre>
         <button class="small" onclick="copyAibomStarter()">Copy manifest starter</button>
         <div style="font-size:12px;color:var(--text-dim);margin:0.75rem 0 0.25rem;">
           2. Push it (one call, sections merge by id):</div>
-        <pre style="background:var(--bg-3);padding:0.75rem;border-radius:var(--radius-sm);font-size:11px;overflow-x:auto;margin:0 0 0.5rem;">curl -X PUT ${BASE_URL}/v1/tenant/me/aibom/components \\
+        <pre style="background:var(--bg-3);padding:0.75rem;border-radius:var(--radius-sm);font-size:var(--t-xs);overflow-x:auto;margin:0 0 0.5rem;">curl -X PUT ${BASE_URL}/v1/tenant/me/aibom/components \\
   -H "X-API-Key: $SHIELD_TENANT_KEY" -H "Content-Type: application/json" \\
   -d @aibom.json</pre>
         <div style="font-size:12px;color:var(--text-dim);margin:0.75rem 0 0.25rem;">
@@ -18835,7 +18851,7 @@ async function loadAibomDrift() {
         (v.changed || []).forEach(c => bits.push(
           `<span style="color:var(--warn);">~ ${escapeHtml(String(c.key))}.${escapeHtml(String(c.field))}: ${escapeHtml(JSON.stringify(c.before))} → ${escapeHtml(JSON.stringify(c.after))}</span>`));
         return `<div style="font-size:12px;padding:0.3rem 0;border-bottom:1px solid var(--border);">
-          <span style="font-weight:700;text-transform:capitalize;">${escapeHtml(name.replace(/_/g, ' '))}</span>
+          <span style="font-weight:600;text-transform:capitalize;">${escapeHtml(name.replace(/_/g, ' '))}</span>
           <div style="display:flex;flex-direction:column;gap:2px;margin-top:2px;">${bits.join('')}</div></div>`;
       }).join('');
   } catch (e) {

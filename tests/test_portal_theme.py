@@ -18,9 +18,9 @@ from pathlib import Path
 HTML = (Path(__file__).resolve().parent.parent / "static" / "tenant.html").read_text()
 
 # Ratchet ceilings. Lower them as page batches land; never raise them.
-MAX_HEX_COLOURS = 342
-MAX_RGB_COLOURS = 70
-MAX_SMALL_FONT_SIZES = 282
+MAX_HEX_COLOURS = 279
+MAX_RGB_COLOURS = 46
+MAX_SMALL_FONT_SIZES = 181
 
 _TOKEN_BLOCK = re.compile(r'(?:^|\n)\s*(?::root|html\[data-theme="dark"\])\s*\{[^}]*\}')
 _HEX = re.compile(r"(?<![&\w])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b")
