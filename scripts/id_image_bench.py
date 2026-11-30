@@ -641,8 +641,8 @@ def build_messages(types: list[tuple[str, str, str]], jpeg_b64: str) -> list[dic
     return [
         {"role": "system", "content": system},
         {"role": "user", "content": [
-            {"type": "text", "text": user_text},
             {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{jpeg_b64}"}},
+            {"type": "text", "text": user_text},
         ]},
     ]
 

@@ -240,9 +240,11 @@ class ImageDocumentDetectionGuardrail(BaseGuardrail):
         b64 = base64.b64encode(jpeg).decode("ascii")
         return [
             {"role": "system", "content": system},
+            # Image first, then the question: the order Qwen's examples (and
+            # the operator's known-good vLLM request) use.
             {"role": "user", "content": [
-                {"type": "text", "text": text},
                 {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                {"type": "text", "text": text},
             ]},
         ]
 
@@ -374,6 +376,31 @@ class ImageDocumentDetectionGuardrail(BaseGuardrail):
                                      message=f"Could not check this image: {note}", details=details,
                                      latency_ms=self._ms(start))
         return ImageOutcome("unscreened", result, note=note, image=image or {})
+
+
+async def screen_upload(data: bytes, tenant_input_guardrails: Optional[dict]) -> ImageOutcome:
+    """Screen one upload with the tenant's own guardrail config installed.
+
+    ``tenant_input_guardrails`` is the dict the ``/guardrails/file`` handler
+    already resolved for its text pipeline (team overrides included): the
+    tenant's ``input_guardrails``. Installing it here, instead of relying on
+    the contextvar the text pipeline set, keeps the call independent of where
+    the handler puts it (``run_tenant_pipeline`` resets that contextvar when it
+    returns). With no tenant config the guardrail is off.
+    """
+    from core.tenant_pipeline import REPLACE, resolve_tenant_guardrails
+    from guardrails.base import _request_configs
+    from guardrails.registry import get_guardrail
+
+    guard = get_guardrail(GUARDRAIL_NAME)
+    if guard is None or not tenant_input_guardrails or not data:
+        return ImageOutcome("skipped")
+    configs, _ = resolve_tenant_guardrails("input", tenant_input_guardrails, {}, REPLACE)
+    token = _request_configs.set(configs)
+    try:
+        return await guard.screen(data)
+    finally:
+        _request_configs.reset(token)
 
 
 def merge_into_response(response: dict, outcome: ImageOutcome) -> dict:

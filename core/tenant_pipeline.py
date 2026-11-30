@@ -119,6 +119,11 @@ def resolve_tenant_guardrails(
             "settings": gcfg.get("settings", {}),
         }
         g = get_guardrail(name)
+        # Guardrails of another stage (image_document_detection, stage
+        # "file_image") are stored with the input guardrails but only run on
+        # uploads; their config is installed, they never join a text run.
+        if g and g.stage == "file_image":
+            continue
         if g and g.name not in seen:
             singletons.append(g)
             seen.add(g.name)

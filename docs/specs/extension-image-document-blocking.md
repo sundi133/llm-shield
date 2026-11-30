@@ -177,9 +177,12 @@ text-only server is not hit on every upload.
 Portal: Guardrails page gets an **Identity document images** card: on/off,
 action, preset checkboxes, a custom-type list (add/remove name + description),
 an "Also apply my custom policies to images" switch (off by default),
-confidence slider hidden behind "Advanced", and a "Test an image" button that
-posts a chosen file to `/guardrails/file` with the tenant's key and shows the
-verdict.
+minimum confidence and "let unchecked images through" behind "Advanced".
+The form sits inside the existing add/edit guardrail dialog and only writes its
+Settings (JSON) box, so saving, team (policy scope) views and raw JSON editing
+use the same path as every guardrail. ~~"Test an image" button~~ dropped in
+task 3: the portal never calls data-plane guard endpoints and the data plane
+serves no CORS headers by design; test with the extension instead.
 
 ## 5. Security & backward compatibility
 
@@ -317,14 +320,23 @@ prompt and schema using the same env vars as `core/llm_backend.py`.
   Hook-in, to be placed after the tenant's per-request guardrail configs are
   set and before monitor mode and telemetry are applied to the response:
 
+  Replaced in task 3 by a helper that installs the tenant's config itself,
+  so the call no longer depends on the text pipeline's contextvar (which
+  `run_tenant_pipeline` resets on return). The handler passes the same
+  `input_guardrails` dict (team overrides included) it gives the text pipeline:
+
   ```python
-  from guardrails.registry import get_guardrail
-  from guardrails.input.image_document_detection import GUARDRAIL_NAME, merge_into_response
+  from guardrails.input.image_document_detection import merge_into_response, screen_upload
   ...
-  image_guard = get_guardrail(GUARDRAIL_NAME)
-  if image_guard is not None:
-      response = merge_into_response(response, await image_guard.screen(file_bytes))
+  # before tenant monitor mode and telemetry are applied to `response`
+  response = merge_into_response(response, await screen_upload(file_bytes, tenant_input_guardrails))
   ```
+- Task 3 done: portal form (`static/tenant.html`), drift-guard tests
+  (`tests/test_image_document_portal.py`), checked in the browser (load an
+  existing config, tick a preset, add a custom type, save via
+  `confirmAddPolicy`, a name with quotes and `<b>` stays text). Also in task
+  3: `core/tenant_pipeline.py` installs a `file_image` guardrail's config but
+  never adds it to a text run (a tenant stores it with its input guardrails).
 
 ## Tasks (one PR, one commit per task)
 

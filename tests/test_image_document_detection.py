@@ -375,6 +375,44 @@ def test_merge_unscreened_note(model):
     assert resp["file"]["note"] == idd.NOTE_MODEL_FAILED and resp["safe"] is False
 
 
+# ── screen_upload: the route's entry point; tenant pipeline exclusion ──────
+
+def test_screen_upload_installs_the_tenant_config(model):
+    model.reply = {"matches": [{"type": "passport", "confidence": 0.9}]}
+    tenant = {GUARDRAIL_NAME: {"enabled": True, "action": "block", "settings": {"document_types": ["passport"]}}}
+    out = asyncio.run(idd.screen_upload(png(), tenant))
+    assert out.status == "flagged" and out.result.action == "block"
+
+
+@pytest.mark.parametrize("tenant", [None, {}, {"toxicity": {"enabled": True}},
+                                    {GUARDRAIL_NAME: {"enabled": False, "settings": {"document_types": ["passport"]}}}])
+def test_screen_upload_off_without_tenant_opt_in(model, tenant):
+    assert asyncio.run(idd.screen_upload(png(), tenant)).status == "skipped"
+    assert model.calls == []
+
+
+def test_screen_upload_does_not_leak_config_into_the_caller():
+    tenant = {GUARDRAIL_NAME: {"enabled": True, "settings": {"document_types": ["passport"]}}}
+
+    async def go():
+        await idd.screen_upload(b"not an image", tenant)
+        return _request_configs.get()
+
+    assert asyncio.run(go()) is None
+
+
+def test_tenant_text_pipeline_never_runs_the_image_guardrail():
+    from core.tenant_pipeline import REPLACE, UNION, resolve_tenant_guardrails
+
+    tenant = {GUARDRAIL_NAME: {"enabled": True, "settings": {"document_types": ["passport"]}},
+              "toxicity": {"enabled": True}}
+    for mode in (REPLACE, UNION):
+        configs, guards = resolve_tenant_guardrails("input", tenant, {}, mode)
+        assert GUARDRAIL_NAME in configs  # config still installed for the upload path
+        assert GUARDRAIL_NAME not in {g.name for g in guards}
+        assert "toxicity" in {g.name for g in guards}
+
+
 # ── core/llm_backend.py: Ollama images, log masking ────────────────────────
 
 def _mm_messages():
