@@ -1,6 +1,6 @@
 # Spec: Tenant portal visual refresh (chatcn-style tokens, light and dark)
 
-Status: **draft 2026-11-30, awaiting approval.** Branch `feat/portal-visual-refresh`.
+Status: **approved 2026-11-30.** Tasks 0 to 5 built on `feat/portal-visual-refresh` (first PR); tasks 6 to 8 follow.
 
 One line: restyle every page of the tenant portal (`static/tenant.html`) after
 chatcn.dev/pro, with one set of design tokens and components, in light and dark,
@@ -233,8 +233,7 @@ Full suite `python -m pytest tests -q` green in a clean venv before the PR.
 
 Taken in the built-in browser against a local admin server with an empty demo
 tenant (no Redis, so cards show empty or "could not be checked" states). "After"
-is the task 1 + 2 CSS injected as a preview, before any inline styles are
-removed, so pages still carry some old inline colours and sizes.
+is the branch after tasks 1 to 5 (the dark shot shows the sidebar switch).
 
 | Page | Before | After |
 |---|---|---|
