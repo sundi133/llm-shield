@@ -20,7 +20,9 @@ with sensitive values masked are opt-in.
 
 ## What you need
 
-- **An MDM:** Jamf Pro or Kandji for Macs, Intune for Windows (and Macs).
+- **An MDM or RMM tool:** Jamf Pro or Kandji for Macs, Intune for Windows (and
+  Macs), or for Windows only, Kaseya or another RMM tool that can run an
+  installer as System.
 - **Laptops:** macOS 14 or later, or Windows 10 or 11 (x64), with about 1.5 GB
   free disk and 1 GB free memory for the local model.
 - **Shield set up for devices.** Your Shield administrator (Votal, if Votal
@@ -81,7 +83,8 @@ The kit's `README.md` has the exact steps for your MDM. In short:
 |---|---|---|
 | Jamf Pro | the `.pkg` (a policy, once per computer) and `Votal-Device-Agent.mobileconfig` (a configuration profile) | extension attribute |
 | Kandji | the `.pkg` (a Custom App) and `Votal-Device-Agent.mobileconfig` (a Custom Profile) | audit script |
-| Intune, Windows | the `.msi` (a line-of-business app, with the arguments from `install-command.txt`) and the kit's platform scripts | remediation detection script |
+| Intune, Windows | the `.msi` (a line-of-business app, with the arguments from `install-command.txt`); from agent 0.4.0 that is all, older kits also have platform scripts | remediation detection script |
+| Kaseya or another RMM tool, Windows | the `.msi`, run as System with the `msiexec` line from `install-command.txt` | `detect.ps1` as a monitor |
 | Intune, Mac | the `.pkg` (a macOS app) and `Votal-Device-Agent.mobileconfig` (a custom profile) | custom attribute |
 
 The kit's `get-installer` script downloads the installer and checks that it is
@@ -254,7 +257,10 @@ decrypted. Java, WSL, Docker containers and the fish shell are not covered.
 
 - **macOS:** run `packaging/macos/uninstall.sh` as root (Jamf and Kandji can
   run it as a script), then remove the profile.
-- **Windows:** uninstall the app in Intune, and remove the proxy and extension
+- **Windows:** uninstall the app in Intune or your RMM tool (`msiexec /x`).
+  From agent 0.4.0 this also removes the proxy, Firefox and extension
+  policies the installer set, and puts back any value it replaced. With an
+  older agent, also remove the proxy and extension
   settings the kit's scripts made.
 
 Uninstalling removes the device key and the agent's certificate. Revoke the
@@ -306,7 +312,14 @@ contains are in `packages/votal-device-agent/packaging/`:
 - **macOS:** profile templates in `macos/mdm/` for settings, proxy and
   extension. The root certificate profile is under **MDM settings** in the
   portal. The values (Shield URL, tenant, pinned key) are shown there too.
-- **Windows:** the MSI takes the settings as properties
+- **Windows:** from agent 0.4.0 one `.msi` does everything. Besides the
+  settings below, it takes `INCLUDEPROXY=1` (the machine PAC), `INCLUDEFIREFOX=1`
+  (the Firefox policy) and `EXTENSIONUPDATEURL=<https URL>` (forces the
+  `EXTENSIONIDS` extensions in Chrome and Edge from that URL). It records what
+  it set, removes it on uninstall, and never removes a value someone else set.
+  Run it as System; `/qn /norestart` for an unattended install; exit code 3010
+  means a restart is pending.
+- **Windows (all versions):** the MSI takes the settings as properties
   (`SHIELDURL`, `TENANTID`, `FLEET`, `PINNEDPUBLICKEY`, `ENROLLMENTTOKEN`,
   `EXTENSIONIDS`), written to `HKLM\SOFTWARE\Policies\Votal\DeviceAgent`, and
   `windows/intune/set-pac.ps1` sets the proxy.

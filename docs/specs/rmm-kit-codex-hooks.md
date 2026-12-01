@@ -8,8 +8,12 @@ description: The device agent MSI also sets the browser extension, Firefox and p
 
 # Spec: One MSI for Windows, with Codex hooks and prompt checks from the device agent
 
-> Status: **APPROVED 2026-12-01** (user: "approved, build it"). Built on
-> `spec/rmm-kit-codex-hooks`, one commit per task; see Amendments at the end.
+> Status: **APPROVED 2026-12-01** (user: "approved, build it"). Tasks 1 to 5
+> built on `spec/rmm-kit-codex-hooks`, one commit per task; see Amendments at
+> the end. Left: task 0 on real machines (Windows Codex path, managed hooks
+> firing, the MSI as SYSTEM on a clean VM, one Kaseya job) and task 6 (the
+> signed `device-agent-v0.4.0` release). Test installers: workflow_dispatch
+> runs of "Device agent installers" on this branch.
 > Rev 2: one MSI instead of an MSI plus `install.ps1`; prompt check
 > (UserPromptSubmit) added for Claude Code and Codex.
 > Builds on: `docs/specs/device-rollout-kit.md` (the kit),
@@ -465,3 +469,11 @@ assumptions the code relies on.
    hooks fire in an interactive session without a trust prompt.
 6. **Version.** Agent and kits move to 0.4.0 with task 1 (the installer
    behaves differently), not task 4.
+7. **Codex Windows path is a placeholder** (task 4):
+   `%ProgramData%\OpenAI\Codex\requirements.toml`
+   (`CODEX_REQUIREMENTS_WINDOWS` in `agent_hooks.py`). If task 0 finds
+   another location, it is a one-line change; until then a Windows laptop may
+   report Codex `active` while Codex does not read the file.
+8. **The Codex plugin kit is unchanged** (task 5). Its files are part of a
+   released, checksummed zip; the coding-agent guide says instead that the
+   plugin is not an enforcement control and the device agent replaces it.
