@@ -8,7 +8,8 @@ description: The Votal device agent sends the prompts its laptop rules do not se
 
 # Spec: Device agent uses Shield's model instead of a model on the laptop
 
-> Status: **DRAFT 2026-12-01**, awaiting approval.
+> Status: **APPROVED 2026-12-01** (user: "approved, start with task 0 and the
+> 0.4.1 fix"), with the decisions in §10. Task 0 done (§11).
 > Planes: **data** (device keys may call `/guardrails/input`; device calls log
 > no prompt text), **admin** (the portal switch), and the **device agent**
 > package. Related: [device DLP agent](/specs/device-dlp-agent/) (§3.2 local
@@ -247,3 +248,30 @@ for inspection") becomes conditional on the setting.
 5. Device-key calls are logged as hashes unless the tenant turned excerpts on.
 6. Device keys gain `POST /guardrails/input` only.
 7. 60 Shield calls per minute per device, 10-minute answer cache.
+
+## 11. Task 0 report: latency of `/guardrails/input` from a laptop
+
+2026-12-01, from the MacBook used in §1, tenant `bankco` (its live input
+guardrails, custom "pricing confidential data policy" included), against
+`https://api.guardrails.votal.ai/guardrails/input`, one call at a time, 50
+prompts: 25 everyday, 15 that disclose prices or margins, 10 other sensitive.
+
+| Prompts | n | p50 | p95 | max |
+|---|---|---|---|---|
+| everyday | 25 | 1073 ms | 2892 ms | 4175 ms |
+| pricing / margin | 15 | 1145 ms | 1630 ms | 3348 ms |
+| other sensitive | 10 | 912 ms | 2852 ms | 2852 ms |
+| **all** | **50** | **1081 ms** | **2892 ms** | **4175 ms** |
+
+- `custom_policy_input` blocked 14 of 15 pricing prompts, including the exact
+  sentence from §1 (853 ms), and 0 of 25 everyday prompts.
+- Every answer arrived within 4.2 s, so the **5 s default wait (decision 2)
+  stands**: on this day it would have enforced every prompt inline.
+- The ICAP notes' 14 to 20 s does not describe this tenant today; latency on
+  this deployment varies day to day, so the after-send fallback stays.
+- "other" results, for the record: the phishing request, the prompt-leak
+  attempt, employee salaries, the merger terms and the passport number were
+  blocked; a fake AWS key, a diagnosis, a source snippet and an unreleased
+  codename passed. The laptop's own rules still catch the AWS key (redacted
+  before anything is sent to Shield, §4).
+
