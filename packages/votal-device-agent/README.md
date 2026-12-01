@@ -86,6 +86,21 @@ prompt is sent and its verdict is only recorded.
    signs and notarizes them when the repository secrets exist, and publishes a
    GitHub Release with `SHA256SUMS`. Without the secrets it publishes an
    **unsigned pre-release**, labelled so, for pilots.
+4. If the **macOS pkg** job sits queued and is then cancelled (no macOS runner
+   for the repository, so nothing is published), publish the Windows
+   installer alone. Run the workflow by hand from main with the same tag:
+
+   ```bash
+   gh workflow run device-agent-release.yml --ref main -f tag=device-agent-v<version> -f windows_only=true
+   ```
+
+   Every job builds the tagged commit, not main. The release is titled
+   "Windows only", its notes say so, and macOS kits for that version fail until
+   a later version ships the `.pkg`. Delete a half-made release before running
+   it again (`gh release delete device-agent-v<version>`, keeping the tag).
+5. Test the new installer on Windows before telling customers:
+   [docs/device-agent-windows-test.md](../../docs/device-agent-windows-test.md)
+   (works from a Mac, with no Windows laptop).
 
 Repository secrets for signed releases:
 

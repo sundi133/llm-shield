@@ -87,6 +87,9 @@ The kit's `README.md` has the exact steps for your MDM. In short:
 | Kaseya or another RMM tool, Windows | the `.msi`, run as System with the `msiexec` line from `install-command.txt` | `detect.ps1` as a monitor |
 | Intune, Mac | the `.pkg` (a macOS app) and `Votal-Device-Agent.mobileconfig` (a custom profile) | custom attribute |
 
+To try a Windows rollout first, including from a Mac with no Windows laptop,
+follow [Test the device agent on Windows](/device-agent-windows-test/).
+
 The kit's `get-installer` script downloads the installer and checks that it is
 the release's and signed by Votal before you upload it. The Mac profile holds
 everything a Mac needs: the agent's settings, the root certificate, the proxy
