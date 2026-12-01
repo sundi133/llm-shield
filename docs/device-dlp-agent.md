@@ -282,6 +282,10 @@ reason for any failure:
 | browser extension host | The extension ids in the kit do not match the installed extension. |
 | audit chain | The local decision log was altered. Report it: this is a tamper signal. |
 | Firefox policy | Firefox is installed but its policy is missing, so prompts typed in Firefox are not checked. Build a kit with Firefox included and upload the new profile (Mac) or `set-pac.ps1` (Windows). |
+| proxy set by install | The installer was given `INCLUDEPROXY=1` but the machine PAC is not the agent's: something changed it after install (often a VPN client or a group policy). Run the installer again (repair), or remove the other setting. |
+| Firefox policy set by install | The installer was given `INCLUDEFIREFOX=1` but the Firefox policy is missing or changed. Run the installer again (repair). |
+| extension forced | The installer was given `EXTENSIONUPDATEURL` but Chrome's or Edge's forced extension list lacks the Votal extension. Run the installer again (repair); check another policy is not replacing the list. |
+| installer policies | The agent could not read the registry to check the three lines above. Run `verify` as an administrator. |
 | terminal coverage | Only checked when the kit turns terminal coverage on. "no CA bundle": the system root store could not be exported, so the CA bundle variables are not set (proxy and Node still work). "no block": a shell startup file could not be written. "set by another tool": a variable was already set and the agent left it alone. |
 
 ## Privacy

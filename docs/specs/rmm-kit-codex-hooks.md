@@ -8,7 +8,8 @@ description: The device agent MSI also sets the browser extension, Firefox and p
 
 # Spec: One MSI for Windows, with Codex hooks and prompt checks from the device agent
 
-> Status: **DRAFT rev 2, 2026-12-01**, awaiting approval.
+> Status: **APPROVED 2026-12-01** (user: "approved, build it"). Built on
+> `spec/rmm-kit-codex-hooks`, one commit per task; see Amendments at the end.
 > Rev 2: one MSI instead of an MSI plus `install.ps1`; prompt check
 > (UserPromptSubmit) added for Claude Code and Codex.
 > Builds on: `docs/specs/device-rollout-kit.md` (the kit),
@@ -431,3 +432,18 @@ prompt checks through the same MSI.
 Vendor docs for Codex and Kaseya were not read while writing this spec, so
 the Codex managed path and Kaseya behaviour are task 0 checks, not
 assumptions the code relies on.
+
+## Amendments (made while building)
+
+1. **The extension is forced only with `EXTENSIONUPDATEURL`** (task 1).
+   `EXTENSIONIDS` alone keeps its old meaning (the native host only). Older
+   kits pass it without an update URL, and a customer that installs the
+   extension from the Chrome Web Store would otherwise have its forcelist
+   entry replaced by Votal's hosted URL. New kits always pass the URL.
+2. **No workflow change for the frozen binary** (task 1).
+   `machine_policies.py` is a plain import of `installed.py`, so PyInstaller
+   bundles it like every other module; only data files needed the existing
+   check.
+3. **Where it lives:** `votal_device_agent/platform/machine_policies.py`, next
+   to the other OS integrations. The Windows CI job tests it against the real
+   registry under a throwaway HKCU key (`tests/test_machine_policies_windows.py`).

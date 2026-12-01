@@ -10,6 +10,13 @@
     msiexec /i votal-device-agent.msi /qn SHIELDURL=https://... TENANTID=acme
       FLEET=sales PINNEDPUBLICKEY=<64 hex> ENROLLMENTTOKEN=vde....
       EXTENSIONIDS=<id>[,<id>] TERMINALCOVERAGE=1
+
+  Machine policies, written by the install-hooks step and removed on
+  uninstall (machine_policies.py; docs/specs/rmm-kit-codex-hooks.md):
+      INCLUDEPROXY=1        the machine PAC, pointing AI services at the agent
+      INCLUDEFIREFOX=1      the Firefox policy (and its proxy with INCLUDEPROXY)
+      EXTENSIONUPDATEURL=https://...  force EXTENSIONIDS in Chrome and Edge
+  Without them nothing new is written, as before.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Votal Device Agent" Manufacturer="Votal AI" Version="$(Version)"
@@ -26,6 +33,9 @@
     <Property Id="CAPTURE" Secure="yes" />
     <Property Id="MODELINLINE" Secure="yes" />
     <Property Id="TERMINALCOVERAGE" Secure="yes" />
+    <Property Id="INCLUDEPROXY" Secure="yes" />
+    <Property Id="INCLUDEFIREFOX" Secure="yes" />
+    <Property Id="EXTENSIONUPDATEURL" Secure="yes" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="VotalDir" Name="Votal">
@@ -72,10 +82,14 @@
         <RegistryValue Name="Capture" Type="string" Value="[CAPTURE]" />
         <RegistryValue Name="ModelInline" Type="string" Value="[MODELINLINE]" />
         <RegistryValue Name="TerminalCoverage" Type="string" Value="[TERMINALCOVERAGE]" />
+        <RegistryValue Name="IncludeProxy" Type="string" Value="[INCLUDEPROXY]" />
+        <RegistryValue Name="IncludeFirefox" Type="string" Value="[INCLUDEFIREFOX]" />
+        <RegistryValue Name="ExtensionUpdateURL" Type="string" Value="[EXTENSIONUPDATEURL]" />
       </RegistryKey>
     </Component>
 
-    <!-- agent.json from the policy key, and the browser host registration. -->
+    <!-- agent.json from the policy key, the browser host registration, and the
+         machine policies (proxy, Firefox, extension); uninstall takes them away. -->
     <CustomAction Id="InstallHooks" FileRef="AgentExe" ExeCommand="install-hooks"
                   Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="UninstallHooks" FileRef="AgentExe" ExeCommand="uninstall-hooks"

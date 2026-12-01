@@ -18,7 +18,7 @@ from typing import Callable, Optional
 
 from votal_device_agent import sync, terminal
 from votal_device_agent.platform import Paths, Run, paths as os_paths, run as _run, system
-from votal_device_agent.platform import credentials, managed, native_messaging, trust_store
+from votal_device_agent.platform import credentials, machine_policies, managed, native_messaging, trust_store
 
 NATIVE_HOST = {"macos": "bin/votal-native-host", "windows": "votal-native-host.cmd"}
 OLLAMA_BIN = {"macos": "ollama/ollama", "windows": "ollama/ollama.exe"}
@@ -29,9 +29,11 @@ def _host_path(p: Paths, os_name: str) -> str:
 
 
 def install_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
-                  settings: Optional[dict] = None, run: Run = _run, mac_dirs=None) -> dict:
-    """Write agent.json from MDM settings and register the browser host. Safe to
-    run again (upgrades, changed MDM settings)."""
+                  settings: Optional[dict] = None, run: Run = _run, mac_dirs=None,
+                  registry=None) -> dict:
+    """Write agent.json from MDM settings, register the browser host and, on
+    Windows, set the machine policies the installer asked for (proxy, Firefox,
+    extension). Safe to run again (repair, upgrades, changed settings)."""
     os_name = os_name or system()
     p = p or os_paths(os_name)
     m = settings if settings is not None else managed.read(os_name)
@@ -54,13 +56,23 @@ def install_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
     out["native_messaging"] = native_messaging.install(
         _host_path(p, os_name), m.get("ExtensionIDs") or [], os_name=os_name,
         manifest_dir=p.install_dir, run=run, **kw)
+    if os_name == "windows":
+        try:
+            out["machine_policies"] = machine_policies.apply(m, p.state_dir, registry)
+        except Exception as e:            # never fails the install: verify reports it
+            out["machine_policies"] = f"failed: {type(e).__name__}: {e}"[:200]
     return out
 
 
 def uninstall_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
-                    run: Run = _run) -> None:
+                    run: Run = _run, registry=None) -> None:
     os_name = os_name or system()
     p = p or os_paths(os_name)
+    if os_name == "windows":
+        try:
+            machine_policies.remove(p.state_dir, registry)
+        except Exception:                 # a registry error must not stop the uninstall
+            pass
     native_messaging.uninstall(os_name=os_name, manifest_dir=p.install_dir, run=run)
     terminal.remove(p, os_name)               # shell block / machine variables, if any
     meta = p.state_dir / "ca" / "votal-ca.json"
@@ -251,7 +263,7 @@ def _local(port: int, secret: str, path: str) -> tuple:
 
 
 def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run = _run,
-           local: Callable = _local) -> tuple[bool, list[tuple[str, bool, str]]]:
+           local: Callable = _local, registry=None) -> tuple[bool, list[tuple[str, bool, str]]]:
     """(all critical checks passed, [(check, ok, detail)])."""
     os_name = os_name or system()
     p = p or os_paths(os_name)
@@ -305,6 +317,12 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
     add("Firefox policy", *firefox_policy_check(os_name, run))
     if managed.terminal_coverage(m):
         add("terminal coverage", *terminal.status(p, os_name))
+    if os_name == "windows":
+        try:
+            for line in machine_policies.status(m, registry):
+                add(*line)
+        except Exception as e:            # no registry access: say so, not crash
+            add("installer policies", False, f"unreadable ({type(e).__name__})")
     critical = {"MDM settings", "agent.json", "enrolled", "agent running", "policy bundle",
                 "local proxy", "device CA trusted", "audit chain"}
     return all(ok for name, ok, _ in checks if name in critical), checks
