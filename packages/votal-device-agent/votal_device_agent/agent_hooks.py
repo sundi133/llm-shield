@@ -140,10 +140,18 @@ class AgentHooks:
 
     def hook_command(self, target: str = "claude-code") -> str:
         if self.os_name == "windows":
-            # How Claude Code runs a command hook on Windows is task 0's open
-            # check; "|| exit 2" assumes a shell that has it.
-            return (f'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '
-                    f'"{self.script_path}" -Config "{self.conf_path}" -Target {target} || exit 2')
+            cmd = (f'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '
+                   f'"{self.script_path}" -Config "{self.conf_path}" -Target {target}')
+            if target == "codex":
+                # Codex runs hook commands through PowerShell (-NoProfile
+                # -Command), and Windows PowerShell 5.1 cannot parse "||": the
+                # whole command failed before the script ran, so every call
+                # went through (seen on a Windows Server 2022 VM, Codex
+                # 0.155.1). The script answers with JSON and exits non-zero
+                # on its own failures, so the suffix adds nothing here.
+                return cmd
+            # Claude Code runs Windows hooks in Git Bash, which has "||".
+            return cmd + " || exit 2"
         return (f"/bin/sh '{self.script_path}' --config '{self.conf_path}' --target {target} "
                 f"|| exit 2")
 
