@@ -226,6 +226,43 @@ def _resolve_request_identity(request, body=None):
         return ResolvedIdentity()
 
 
+#: How much of a device's prompt telemetry may keep when the tenant turned
+#: excerpts on (the agent's own audit excerpt is the same length).
+DEVICE_EXCERPT_CHARS = 200
+
+
+def _device_telemetry(request, message: str) -> Optional[dict]:
+    """For a call made with a laptop's device key (docs/specs/device-remote-model.md
+    section 3): what telemetry may keep of the prompt. None for every other
+    caller, whose telemetry is unchanged.
+
+    The device agent promises that prompts are not stored on Shield unless the
+    tenant turned excerpts on. It says which with X-Shield-Capture, from its
+    signed policy bundle: "excerpt" keeps the first 200 characters, anything
+    else keeps only the SHA-256 and the length. Free-text guardrail messages
+    (a model's explanation can quote the prompt) are dropped too; guardrail
+    names and actions stay. A prefix test and a header read: no I/O.
+    """
+    try:
+        from core.auth import _extract_api_key
+        from storage.tenant_store import DEVICE_KEY_PREFIX
+        key = _extract_api_key(request) or ""
+    except Exception:
+        return None
+    if not key.startswith(DEVICE_KEY_PREFIX):
+        return None
+    excerpt = (request.headers.get("x-shield-capture") or "").strip().lower() == "excerpt"
+    import hashlib
+    return {
+        "input_text": message[:DEVICE_EXCERPT_CHARS] if excerpt else "",
+        "keep_messages": excerpt,
+        "meta": {"input_sha256": hashlib.sha256(message.encode("utf-8", "replace")).hexdigest(),
+                 "input_len": len(message),
+                 "capture": "excerpt" if excerpt else "hash",
+                 "source": (request.headers.get("x-shield-source") or "device-agent")[:40]},
+    }
+
+
 def _remember_block_bg(request, message: str, result: dict) -> None:
     try:
         import asyncio
@@ -371,10 +408,12 @@ async def classify(request: Request, body: dict):
     if _policy_scope is not None:
         result["policy_scope"] = _policy_scope
 
+    _device = _device_telemetry(request, message)
+    _keep_messages = _device is None or _device["keep_messages"]
     await audit_logger.log({
         "agent_key": agent_key,
         "endpoint": "/guardrails/input",
-        "input_text": message[:500],
+        "input_text": message[:500] if _device is None else _device["input_text"],
         "action_taken": root_action,
         "guardrails_triggered": triggered,
         "latency_ms": result.get("inference_time_ms", 0),
@@ -396,15 +435,18 @@ async def classify(request: Request, body: dict):
             "device_id": device_id,
             "destination": destination,
             "blocked": blocked,
-            "block_reason": "; ".join(gr.get("message", "") for gr in guardrail_results if not gr.get("passed")) if blocked else None,
+            "block_reason": ("; ".join((gr.get("message", "") if _keep_messages else gr.get("guardrail", ""))
+                                       for gr in guardrail_results if not gr.get("passed"))
+                             if blocked else None),
             "session_id": body.get("session_id", ""),
             "exception": result.get("exception") or result.get("exception_error"),
             "tool_calls": [],
             "tool_call_count": 0,
-            "input_guardrails": [{"guardrail": gr["guardrail"], "passed": gr["passed"], "action": gr["action"], "message": gr.get("message", "")} for gr in guardrail_results],
+            "input_guardrails": [{"guardrail": gr["guardrail"], "passed": gr["passed"], "action": gr["action"], "message": gr.get("message", "") if _keep_messages else ""} for gr in guardrail_results],
             "output_guardrails": [],
             "usage": {},
             "policy_scope": _policy_scope,
+            **({"device_prompt": _device["meta"]} if _device is not None else {}),
         },
     })
 

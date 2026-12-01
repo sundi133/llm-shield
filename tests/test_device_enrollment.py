@@ -215,7 +215,9 @@ def device(app, admin):
 
 
 @pytest.mark.parametrize("method, path", [
-    ("POST", "/guardrails/input"),
+    # /guardrails/input is allowed (docs/specs/device-remote-model.md);
+    # the rest of the guard path is not.
+    ("POST", "/guardrails/output"),
     ("PUT", "/v1/tenant/me/dlp-policy"),
     ("GET", "/v1/tenant/me/dlp-policy"),
     ("GET", "/v1/tenant/me/devices"),

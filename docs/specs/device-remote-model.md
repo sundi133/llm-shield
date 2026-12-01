@@ -275,3 +275,25 @@ prompts: 25 everyday, 15 that disclose prices or margins, 10 other sensitive.
   codename passed. The laptop's own rules still catch the AWS key (redacted
   before anything is sent to Shield, §4).
 
+## 12. Amendments from task 1
+
+1. **Two telemetry sinks, not one.** Besides the tenant audit entry written by
+   `/guardrails/input` (`api/routes_classify.py`), `core/telemetry_middleware.py`
+   records every request's body, extracted text and response for the
+   telemetry exporters. Both now apply the device rule: for a `vdk_` key, the
+   prompt is stored as `input_sha256` and `input_len` (`device_prompt` in the
+   audit metadata; `message_sha256`/`message_len` in the middleware's body
+   copy), or its first 200 characters with `X-Shield-Capture: excerpt`.
+2. **Guardrail explanations are dropped too, in hash mode.** A model-judged
+   policy's message can quote the prompt ("discloses ... 'margin is 62%'").
+   The stored `block_reason` holds guardrail names instead of messages, and
+   stored guardrail results keep only name, action, verdict, category and
+   numbers. With excerpts on, messages are kept. The laptop's own answer is
+   never changed: it still gets the full messages to show the user.
+3. **Revocation.** `/guardrails/input` resolves the device key's tenant like
+   any guard call (no device-record read added to the guard path), so a
+   revoked device stops when the key store says so; the other device paths
+   check the device record directly. Documented in `core/dlp/devices.py`.
+4. **Prompt-exception memory** (`core/prompt_exceptions.remember_block`)
+   already stores only the prompt's hash; unchanged.
+

@@ -248,7 +248,7 @@ def test_tenant_keys_work_as_before(app, tenant):
 
 def test_a_device_key_still_reaches_nothing_else(app, tenant):
     d = _device(app, tenant, "eng")
-    for method, path in (("POST", "/guardrails/input"), ("GET", "/v1/tenant/me/dlp-policy"),
+    for method, path in (("POST", "/guardrails/output"), ("GET", "/v1/tenant/me/dlp-policy"),
                          ("POST", "/v1/shield/runtime/check"),
                          ("GET", "/v1/tenant/me/hooks/claude-code")):
         r = d.request(method, path, json={})
