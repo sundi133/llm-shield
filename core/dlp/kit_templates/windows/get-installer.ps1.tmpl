@@ -8,9 +8,9 @@ param([switch]$AllowUnsigned)
 $ErrorActionPreference = "Stop"
 $Version = "{{version}}"
 $Base = "{{release_base}}/device-agent-v$Version"
-$Msi = Join-Path (Get-Location) "votal-device-agent-$Version.msi"
+$Msi = Join-Path (Get-Location) "votal-device-agent-$Version{{installer_suffix}}.msi"
 try {
-  Invoke-WebRequest -UseBasicParsing -Uri "$Base/votal-device-agent-$Version.msi" -OutFile $Msi
+  Invoke-WebRequest -UseBasicParsing -Uri "$Base/votal-device-agent-$Version{{installer_suffix}}.msi" -OutFile $Msi
   $Resp = Invoke-WebRequest -UseBasicParsing -Uri "$Base/SHA256SUMS"
   # GitHub serves release files as application/octet-stream, which Windows
   # PowerShell 5.1 hands back as bytes, not text.
@@ -19,7 +19,7 @@ try {
   Write-Error "Could not download the release device-agent-v$Version. Check that it exists: {{release_page}}"
   exit 1
 }
-$Line = ($Sums -split "`n") | Where-Object { $_ -match "votal-device-agent-$Version\.msi" } | Select-Object -First 1
+$Line = ($Sums -split "`n") | Where-Object { $_ -match "votal-device-agent-$Version{{installer_suffix}}\.msi" } | Select-Object -First 1
 if (-not $Line) { Write-Error "SHA256SUMS has no entry for the .msi: refusing."; exit 2 }
 $Want = ($Line -split "\s+")[0].ToLower()
 $Have = (Get-FileHash -Algorithm SHA256 $Msi).Hash.ToLower()

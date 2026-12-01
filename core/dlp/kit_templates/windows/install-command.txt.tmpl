@@ -6,4 +6,4 @@ SHIELDURL={{shield_url}} TENANTID={{tenant_id}} FLEET={{fleet}} PINNEDPUBLICKEY=
 
 The full command, run as System (an RMM job, a manual install, or another deployment tool):
 
-msiexec /i votal-device-agent-{{version}}.msi {{msiexec_flags}} SHIELDURL={{shield_url}} TENANTID={{tenant_id}} FLEET={{fleet}} PINNEDPUBLICKEY={{pinned_public_key}} ENROLLMENTTOKEN={{token}}{{extension_ids_property}}{{terminal_property}}{{policy_properties}}
+msiexec /i votal-device-agent-{{version}}{{installer_suffix}}.msi {{msiexec_flags}} SHIELDURL={{shield_url}} TENANTID={{tenant_id}} FLEET={{fleet}} PINNEDPUBLICKEY={{pinned_public_key}} ENROLLMENTTOKEN={{token}}{{extension_ids_property}}{{terminal_property}}{{policy_properties}}

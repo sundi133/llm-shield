@@ -36,6 +36,9 @@ DEFAULT_PLATFORMS = {"jamf": ("macos",), "kandji": ("macos",), "intune": ("windo
 #: From this agent version the Windows installer sets the proxy, Firefox and
 #: extension policies itself (MSI properties), so kits need no scripts for them.
 MSI_POLICIES_SINCE = (0, 4, 0)
+#: The first release with installers without Ollama (-lite), for tenants whose
+#: policy uses Shield's model (docs/specs/device-remote-model.md, task 4).
+LITE_SINCE = (0, 5, 0)
 LOCAL_PORT, PROXY_PORT = 47823, 47824
 PAC_URL = f"http://127.0.0.1:{LOCAL_PORT}/proxy.pac"
 AGENT_LABEL = "ai.votal.device-agent"
@@ -99,6 +102,7 @@ class KitRequest:
     root_fingerprint: str = ""
     apple_team_id: str = ""           # Votal's Apple Team ID, once the release is signed
     windows_signer: str = "Votal"     # the Authenticode signer's name
+    lite: bool = False                # the tenant uses Shield's model: no Ollama needed
     release_page: str = ""
     created_at: int = 0
     expires_at: int = 0
@@ -113,6 +117,12 @@ def _version_tuple(v: str) -> tuple:
         return tuple(int(x) for x in str(v).split("-")[0].split(".")[:3])
     except ValueError:
         return ()
+
+
+def uses_lite(req: KitRequest) -> bool:
+    """The installer without Ollama: when the tenant's policy uses Shield's model
+    and the release has one."""
+    return req.lite and _version_tuple(req.agent_version) >= LITE_SINCE
 
 
 def msi_policies(req: KitRequest) -> bool:
@@ -192,6 +202,7 @@ def _values(req: KitRequest) -> dict:
         "release_page": req.release_page or req.release_base.rstrip("/").rsplit("/download", 1)[0],
         "apple_team_id": req.apple_team_id, "windows_signer": req.windows_signer,
         "extension_ids_csv": ",".join(ids),
+        "installer_suffix": "-lite" if uses_lite(req) else "",
         # Only with a value: msiexec reads "EXTENSIONIDS= INCLUDEPROXY=1" as
         # EXTENSIONIDS="INCLUDEPROXY=1", so an empty property swallowed the next
         # one and the agent refused its settings (found on a win-test kit).
@@ -465,7 +476,8 @@ def manifest(req: KitRequest) -> dict:
             "extension_ids": list(req.extension_ids),
             "extension_update_url": req.extension_update_url, "shield_url": req.shield_url,
             "root_fingerprint_sha256": req.root_fingerprint, "token_id": req.token_id,
-            "created_at": req.created_at, "expires_at": req.expires_at}
+            "created_at": req.created_at, "expires_at": req.expires_at,
+            "installer": "lite" if uses_lite(req) else "full"}
 
 
 def build(req: KitRequest) -> bytes:

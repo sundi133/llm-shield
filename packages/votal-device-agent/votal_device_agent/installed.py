@@ -320,8 +320,16 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
     add("policy bundle", t.get("status") == "verified",
         f"{t.get('status', '?')} v{t.get('bundle_version')}" + (f": {t['reason']}" if t.get("reason") else ""))
     model = status.get("model") or {}
-    add("decision model", model.get("state") == "ok",
-        f"{model.get('state', '?')}, p95 {model.get('p95_ms')} ms, inline {model.get('inline')}")
+    if model.get("source") == "shield":
+        # Shield's model (docs/specs/device-remote-model.md): nothing to run on
+        # the laptop. "unknown" until the first prompt; a slow answer is still
+        # an answer. Refused or unreachable is what needs fixing.
+        add("decision model", model.get("state") not in ("shield_refused", "shield_unreachable"),
+            f"Shield's model, {model.get('state', '?')}, p95 {model.get('p95_ms')} ms, "
+            f"wait {model.get('wait_ms')} ms")
+    else:
+        add("decision model", model.get("state") == "ok",
+            f"{model.get('state', '?')}, p95 {model.get('p95_ms')} ms, inline {model.get('inline')}")
     cap = status.get("capture") or {}
     add("local proxy", bool(cap.get("proxy_port")), f"127.0.0.1:{cap.get('proxy_port')}")
     sc = cap.get("self_check") or {}

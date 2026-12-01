@@ -143,6 +143,15 @@ jobs:
             pkgutil --check-signature "$PKG" | grep -q "Developer ID Installer"
             spctl -a -vv -t install "$PKG"
           fi
+          # The lite package: same agent, no Ollama (docs/specs/device-remote-model.md).
+          LITE=packages/votal-device-agent/dist/votal-device-agent-${{ needs.version.outputs.version }}-lite.pkg
+          pkgutil --expand-full "$LITE" "$RUNNER_TEMP/lite"
+          LBASE="$RUNNER_TEMP/lite/Payload/Library/Application Support/Votal/DeviceAgent"
+          test "$("$LBASE/bin/votal-device-agent" version)" = "${{ needs.version.outputs.version }}"
+          test ! -e "$LBASE/ollama"
+          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+            pkgutil --check-signature "$LITE" | grep -q "Developer ID Installer"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: release-macos
@@ -201,6 +210,12 @@ jobs:
           $want = -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text)) | ForEach-Object { $_.ToString("x2") })
           if ((& $exe.FullName claude-code-hook | ConvertFrom-Json).ps1_sha256 -ne $want) { throw "Claude Code hook script not bundled" }
           if (-not (Get-ChildItem -Recurse C:\votal-extract -Filter ollama.exe)) { throw "Ollama not bundled" }
+          # The lite installer: same agent, no Ollama (docs/specs/device-remote-model.md).
+          $lite = Get-Item "packages/votal-device-agent/dist/votal-device-agent-${{ needs.version.outputs.version }}-lite.msi"
+          Start-Process msiexec -ArgumentList "/a `"$($lite.FullName)`" /qn TARGETDIR=C:\votal-extract-lite" -Wait
+          $lexe = Get-ChildItem -Recurse C:\votal-extract-lite -Filter votal-device-agent.exe | Select-Object -First 1
+          if ((& $lexe.FullName version) -ne "${{ needs.version.outputs.version }}") { throw "lite: wrong version" }
+          if (Get-ChildItem -Recurse C:\votal-extract-lite -Filter ollama.exe) { throw "lite bundles Ollama" }
           if ("${{ steps.sign.outputs.signed }}" -eq "true") {
             if ((Get-AuthenticodeSignature $msi.FullName).Status -ne "Valid") { throw "msi signature invalid" }
           }
