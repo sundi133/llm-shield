@@ -121,3 +121,35 @@ def test_the_portal_asks_for_windows_for_an_rmm_kit():
     assert set(rk.PLATFORMS) == {"jamf", "kandji", "intune", "rmm"}
     assert rk.PLATFORMS["rmm"] == ("windows",)
     assert set(rk.PLATFORMS["jamf"]) == set(rk.PLATFORMS["kandji"]) == {"macos"}
+
+
+@pytest.mark.parametrize("mdm", ["rmm", "intune"])
+@pytest.mark.parametrize("ext", [[], [EXT]])
+@pytest.mark.parametrize("version", ["0.3.0", "0.4.1"])
+@pytest.mark.parametrize("proxy,firefox", [(True, True), (False, True), (True, False), (False, False)])
+def test_every_msiexec_property_has_a_value(mdm, ext, version, proxy, firefox):
+    """msiexec reads "EXTENSIONIDS= INCLUDEPROXY=1" as EXTENSIONIDS="INCLUDEPROXY=1":
+    a kit without the extension swallowed the next property, the agent refused
+    its settings and stopped (found installing a win-test kit for bankco)."""
+    files = rk.files(kit_req(NO_ROOT, mdm=mdm, platforms=["windows"], extension_ids=ext,
+                             agent_version=version, include_proxy=proxy,
+                             include_firefox=firefox))
+    text = files["windows/install-command.txt"].decode()
+    lines = [l for l in text.splitlines() if l.startswith("msiexec ") or l.startswith("SHIELDURL=")]
+    assert len(lines) == 2
+    for line in lines:
+        for word in line.split():
+            if "=" in word:
+                name, value = word.split("=", 1)
+                assert value, f"{name} has no value in: {line}"
+        assert ("EXTENSIONIDS=" in line) == bool(ext)
+        if ext:
+            assert f"EXTENSIONIDS={EXT}" in line
+
+
+def test_get_installer_reads_the_checksums_as_text():
+    """Windows PowerShell 5.1 returns GitHub's application/octet-stream
+    SHA256SUMS as bytes; splitting bytes found no line and the script refused."""
+    script = rk.files(kit_req(NO_ROOT, mdm="rmm", platforms=["windows"],
+                              agent_version="0.4.1"))["windows/get-installer.ps1"].decode()
+    assert "-is [byte[]]" in script and "UTF8.GetString" in script

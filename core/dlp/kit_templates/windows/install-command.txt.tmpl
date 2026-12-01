@@ -2,8 +2,8 @@ Votal device agent {{version}}, fleet {{fleet}}. This file contains an enrollmen
 
 {{install_command_intro}}
 
-SHIELDURL={{shield_url}} TENANTID={{tenant_id}} FLEET={{fleet}} PINNEDPUBLICKEY={{pinned_public_key}} ENROLLMENTTOKEN={{token}} EXTENSIONIDS={{extension_ids_csv}}{{terminal_property}}{{policy_properties}}
+SHIELDURL={{shield_url}} TENANTID={{tenant_id}} FLEET={{fleet}} PINNEDPUBLICKEY={{pinned_public_key}} ENROLLMENTTOKEN={{token}}{{extension_ids_property}}{{terminal_property}}{{policy_properties}}
 
 The full command, run as System (an RMM job, a manual install, or another deployment tool):
 
-msiexec /i votal-device-agent-{{version}}.msi {{msiexec_flags}} SHIELDURL={{shield_url}} TENANTID={{tenant_id}} FLEET={{fleet}} PINNEDPUBLICKEY={{pinned_public_key}} ENROLLMENTTOKEN={{token}} EXTENSIONIDS={{extension_ids_csv}}{{terminal_property}}{{policy_properties}}
+msiexec /i votal-device-agent-{{version}}.msi {{msiexec_flags}} SHIELDURL={{shield_url}} TENANTID={{tenant_id}} FLEET={{fleet}} PINNEDPUBLICKEY={{pinned_public_key}} ENROLLMENTTOKEN={{token}}{{extension_ids_property}}{{terminal_property}}{{policy_properties}}
