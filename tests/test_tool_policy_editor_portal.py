@@ -331,7 +331,7 @@ def test_each_group_is_its_own_grid_with_a_count():
     assert html.count("grid-template-columns:repeat(auto-fill") == 3
     n = {side: sum(1 for e in lib.ENTRIES if e["side"] == side) for side in ("call", "result", "secret")}
     for label, side in (("Tool calls", "call"), ("Tool results", "result"), ("Secrets", "secret")):
-        assert f"{label}\n        <span class=\"muted\" style=\"font-weight:400;font-size:11px;\">0 of {n[side]} on</span>" in html
+        assert f"{label}\n        <span class=\"muted\" style=\"font-weight:400;font-size:var(--t-xs);\">0 of {n[side]} on</span>" in html
 
 
 def test_every_protection_has_a_labelled_checkbox_and_a_hidden_rule():
