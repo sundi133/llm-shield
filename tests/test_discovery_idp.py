@@ -981,3 +981,42 @@ def test_admin_app_mounts_the_routes_and_the_data_plane_does_not_import_them():
     assert "COPY api/routes_discovery_sources.py api/" in pathlib.Path("Dockerfile.admin").read_text()
     data_plane = pathlib.Path("core/app.py").read_text()
     assert "routes_discovery_sources" not in data_plane and "discovery import idp" not in data_plane
+
+
+# ── task 5: portal ────────────────────────────────────────────────────
+
+import re  # noqa: E402
+
+
+def _tenant_html() -> str:
+    import pathlib
+    return pathlib.Path("static/tenant.html").read_text()
+
+
+def _portal_idp_js() -> str:
+    html = _tenant_html()
+    start = html.index("// ── Identity providers (docs/specs/discovery-idp-source.md)")
+    return html[start:html.index("function aiInvRunning(e)", start)]
+
+
+def test_portal_never_interpolates_idp_values_unescaped():
+    js = _portal_idp_js()
+    assert "pfpEsc(" in js
+    raw = re.findall(r"\$\{(?:s|g|d|c)\.[A-Za-z_]+\}", js)
+    assert raw == [], raw
+
+
+def test_portal_sends_the_credential_once_and_clears_it():
+    js = _portal_idp_js()
+    assert "document.getElementById('ai-idp-secret').value = ''" in js
+    assert "private_key: v('ai-idp-secret')" in js and "secret: v('ai-idp-secret')" in js
+    after = _tenant_html().split('id="ai-idp-secret"')[1][:120]
+    assert 'autocomplete="off"' in after
+
+
+def test_portal_shows_grants_in_details_and_sources_on_load():
+    html = _tenant_html()
+    assert "/v1/tenant/me/discovery/grants?entry_id=${encodeURIComponent(entryId)}" in html
+    assert "(sig.idp && sig.idp.grants) ? await aiIdpGrants(entryId)" in html
+    assert "if (!more) aiIdpLoad();" in html
+    assert 'id="ai-inv-idp"' in html
