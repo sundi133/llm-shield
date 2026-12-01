@@ -1,0 +1,482 @@
+"""Identity-provider connectors for the AI inventory: read-only pollers for
+Microsoft Entra ID and Okta. Spec: docs/specs/discovery-idp-source.md.
+
+Each connector lists the apps the directory knows, keeps only those the AI
+catalog matches (or the IdP calls agents), and reports for each one the access
+it was granted and who uses it, as `idp_app` observations for
+`inventory.record(tenant, "idp", ...)`.
+
+Only matched apps are read in detail, so a directory of 20,000 apps costs one
+listing plus a few calls per AI app. Nothing here writes to the IdP.
+
+Endpoint and permission names are written from the vendors' public API
+references; task 0 of the spec (checking them against live tenants) has not
+run yet, so a source's first poll is the real test. Every IdP-specific
+detail is in this file.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+import uuid
+from datetime import datetime, timezone
+from typing import Callable, Iterable, Optional
+from urllib.parse import quote, urlsplit
+
+import httpx
+
+from core.discovery import idp_sources as src
+
+log = logging.getLogger("votal.discovery.idp")
+
+TIMEOUT_S = 20.0
+RETRY_WAIT_MAX_S = 60
+SOURCE_BUDGET_S = 600
+APPS_MAX = 20_000
+GRANTS_MAX = 50_000
+SIGNINS_PER_APP_MAX = 20_000
+USERS_PER_APP_MAX = 1_000
+SIGNIN_LOOKBACK_S = 30 * 86400
+ERROR_CODES = ("token", "permission", "unreachable", "rate_limited", "credential", "config")
+
+
+class IdpError(Exception):
+    """A poll or a connection test that could not finish. `code` is one of
+    ERROR_CODES; `detail` never holds a secret or a token."""
+
+    def __init__(self, code: str, detail: str = ""):
+        super().__init__(f"{code}: {detail}" if detail else code)
+        self.code = code
+        self.detail = detail[:300]
+
+
+class Skipped(Exception):
+    """One optional read the credential is not allowed (403) or the IdP does
+    not offer (400/404); the poll goes on without it."""
+
+
+def _iso(at: int) -> str:
+    return datetime.fromtimestamp(int(at), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _epoch(s) -> int:
+    try:
+        return int(datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp())
+    except (TypeError, ValueError):
+        return 0
+
+
+class Http:
+    """httpx with the rules every connector call follows: only the hosts the
+    source allows, no redirects, one wait on a rate limit, and errors reduced
+    to a code a portal can show."""
+
+    def __init__(self, allowed_hosts: Iterable[str], *, transport: Optional[httpx.BaseTransport] = None,
+                 sleep: Callable[[float], None] = time.sleep, deadline: Optional[float] = None,
+                 check_host: Optional[Callable[[str], None]] = None):
+        self.allowed = {h.lower() for h in allowed_hosts}
+        self.sleep = sleep
+        self.deadline = deadline
+        self.check_host = check_host
+        self._checked: set = set()
+        self.client = httpx.Client(timeout=TIMEOUT_S, follow_redirects=False, transport=transport)
+
+    def close(self) -> None:
+        self.client.close()
+
+    def _host_ok(self, url: str) -> None:
+        host = (urlsplit(url).hostname or "").lower()
+        if urlsplit(url).scheme != "https" or host not in self.allowed:
+            raise IdpError("config", f"refused a call to {host or 'an unknown host'}")
+        if self.check_host and host not in self._checked:
+            self.check_host(host)
+            self._checked.add(host)
+
+    def request(self, method: str, url: str, *, optional: bool = False, **kw) -> httpx.Response:
+        self._host_ok(url)
+        if self.deadline and time.time() > self.deadline:
+            raise IdpError("unreachable", "the poll ran out of time; it resumes next time")
+        for attempt in (0, 1):
+            try:
+                resp = self.client.request(method, url, **kw)
+            except httpx.HTTPError as e:
+                raise IdpError("unreachable", type(e).__name__)
+            if resp.status_code == 429 and attempt == 0:
+                self.sleep(self._retry_after(resp))
+                continue
+            break
+        code = resp.status_code
+        if code == 429:
+            raise IdpError("rate_limited", "the identity provider asked us to slow down")
+        if code == 401:
+            raise IdpError("token", _err(resp))
+        if code == 403:
+            if optional:
+                raise Skipped(_err(resp))
+            raise IdpError("permission", _err(resp))
+        if code in (400, 404) and optional:
+            raise Skipped(_err(resp))
+        if 300 <= code < 400:
+            raise IdpError("unreachable", f"unexpected redirect ({code})")
+        if code >= 400:
+            raise IdpError("unreachable" if code >= 500 else "config", f"HTTP {code} {_err(resp)}".strip())
+        return resp
+
+    @staticmethod
+    def _retry_after(resp: httpx.Response) -> float:
+        ra = resp.headers.get("Retry-After")
+        reset = resp.headers.get("X-Rate-Limit-Reset")
+        wait = 5.0
+        try:
+            if ra is not None:
+                wait = float(ra)
+            elif reset is not None:
+                wait = float(reset) - time.time()
+        except ValueError:
+            pass
+        return max(1.0, min(float(RETRY_WAIT_MAX_S), wait))
+
+    def json(self, method: str, url: str, **kw):
+        resp = self.request(method, url, **kw)
+        try:
+            return resp.json(), resp
+        except ValueError:
+            raise IdpError("unreachable", "the identity provider sent something that is not JSON")
+
+
+def _err(resp: httpx.Response) -> str:
+    """The IdP's own error code, never its whole body (which can echo input)."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    e = body.get("error")
+    if isinstance(e, dict):
+        return str(e.get("code") or "")[:80]
+    if isinstance(e, str):
+        return e[:80]
+    return str(body.get("errorCode") or "")[:80]
+
+
+def _probe(idp: str, app_id: str, name: str, hosts: list, **kw) -> dict:
+    return {"kind": "idp_app", "idp": idp, "app_id": str(app_id or "")[:100], "name": str(name or "")[:100],
+            "hosts": [str(h)[:200] for h in hosts if isinstance(h, str) and h][:20], **kw}
+
+
+class Matcher:
+    """Which directory apps the tenant's AI catalog recognizes."""
+
+    def __init__(self, tenant_id: str):
+        from core.discovery import catalog as cat
+        from core.discovery import inventory as inv
+        self.inv = inv
+        self.catalog = cat.entries(tenant_id)
+        self.by_id = cat.by_id(tenant_id)
+
+    def match(self, o: dict) -> Optional[str]:
+        eid = self.inv.resolve(o, self.catalog, self.by_id)[0]
+        return eid
+
+
+# ── Microsoft Entra ID ────────────────────────────────────────────────
+
+GRAPH = f"https://{src.GRAPH_HOST}"
+LOGIN = f"https://{src.ENTRA_TOKEN_HOST}"
+#: Microsoft Graph's own application id, to name the app permissions it grants.
+GRAPH_APP_ID = "00000003-0000-0000-c000-000000000000"
+_SP_SELECT = ("id,appId,displayName,publisherName,verifiedPublisher,homepage,replyUrls,"
+              "servicePrincipalType,preferredSingleSignOnMode")
+
+
+class Entra:
+    idp = "entra"
+
+    def __init__(self, source: dict, secret: str, http: Http, matcher: Matcher, now: int):
+        self.s, self.secret, self.http, self.m, self.now = source, secret, http, matcher, now
+        self.token = ""
+        self.notes: list[str] = []
+
+    def _auth(self) -> dict:
+        return {"Authorization": f"Bearer {self.token}"}
+
+    def get_token(self) -> None:
+        body, _ = self.http.json("POST", f"{LOGIN}/{quote(self.s['entra_tenant'], safe='')}/oauth2/v2.0/token",
+                                 data={"client_id": self.s["client_id"], "client_secret": self.secret,
+                                       "scope": f"{GRAPH}/.default", "grant_type": "client_credentials"})
+        tok = body.get("access_token") if isinstance(body, dict) else None
+        if not tok:
+            raise IdpError("token", "no access token in the reply")
+        self.token = tok
+
+    def pages(self, url: str, cap: int, *, optional: bool = False):
+        n = 0
+        while url and n < cap:
+            body, _ = self.http.json("GET", url, headers=self._auth(), optional=optional)
+            rows = body.get("value") if isinstance(body, dict) else None
+            for row in rows if isinstance(rows, list) else []:
+                if isinstance(row, dict):
+                    n += 1
+                    yield row
+                    if n >= cap:
+                        return
+            nxt = body.get("@odata.nextLink") if isinstance(body, dict) else None
+            url = nxt if isinstance(nxt, str) and nxt.startswith(GRAPH + "/") else None
+
+    def test(self) -> dict:
+        self.get_token()
+        list(self.pages(f"{GRAPH}/v1.0/servicePrincipals?$top=1&$select=id", 1))
+        return {"scopes": []}
+
+    def collect(self, cursor: int) -> tuple[list[dict], int, dict]:
+        self.get_token()
+        matched: dict[str, dict] = {}              # service principal object id -> obs
+        apps = 0
+        for sp in self.pages(f"{GRAPH}/v1.0/servicePrincipals?$top=999&$select={_SP_SELECT}", APPS_MAX):
+            apps += 1
+            vp = sp.get("verifiedPublisher") if isinstance(sp.get("verifiedPublisher"), dict) else {}
+            o = _probe("entra", sp.get("appId"), sp.get("displayName"),
+                       [sp.get("homepage")] + list(sp.get("replyUrls") or []),
+                       publisher=str(sp.get("publisherName") or vp.get("displayName") or "")[:100],
+                       verified_publisher=bool(vp.get("verifiedPublisherId")),
+                       source_id=self.s["source_id"])
+            if self.m.match(o) and sp.get("id"):
+                o["_sso"] = str(sp.get("preferredSingleSignOnMode") or "") not in ("", "notSupported")
+                matched[str(sp["id"])] = o
+        agents = self._agents(matched)
+        self._delegated(matched)
+        self._app_permissions(matched)
+        self._assigned(matched)
+        self._names(matched)
+        new_cursor = cursor
+        if self.s.get("signins", True):
+            new_cursor = self._signins(matched, cursor)
+        obs = []
+        for o in matched.values():
+            o["grant"] = {"consent": o.pop("_consent", "none"), "scopes": sorted(o.pop("_scopes", set())),
+                          "users_consented": len(o.pop("_consented", set())),
+                          "users_assigned": len(o.pop("_assigned", set())),
+                          "sso": o.pop("_sso", False)}
+            o.pop("_principals", None)
+            obs.append(o)
+        return obs, new_cursor, {"apps": apps, "matched": len(matched) - agents, "agents": agents,
+                                 "grants": sum(1 for o in obs if o["grant"]["consent"] != "none"),
+                                 "users": len({u for o in obs for u in (o.get("users") or [])})}
+
+    def _agents(self, matched: dict) -> int:
+        """Agent identities (Microsoft Entra Agent ID). A preview API: when the
+        tenant or the credential does not have it, the poll goes on without it."""
+        if not self.s.get("agents", True):
+            return 0
+        n = 0
+        try:
+            for a in self.pages(f"{GRAPH}/beta/servicePrincipals/microsoft.graph.agentIdentity"
+                                f"?$select=id,appId,displayName", APPS_MAX, optional=True):
+                if not a.get("id") or str(a["id"]) in matched:
+                    continue
+                o = _probe("entra", a.get("appId") or a.get("id"), a.get("displayName"), [],
+                           agent=True, source_id=self.s["source_id"])
+                if self.m.match(o):
+                    matched[str(a["id"])] = o
+                    n += 1
+        except Skipped:
+            self.notes.append("agent identities: not available to this credential or tenant")
+        return n
+
+    def _delegated(self, matched: dict) -> None:
+        """Delegated consents: an admin for everyone (AllPrincipals) or one
+        user at a time (Principal)."""
+        if not matched:
+            return
+        try:
+            for g in self.pages(f"{GRAPH}/v1.0/oauth2PermissionGrants", GRANTS_MAX, optional=True):
+                o = matched.get(str(g.get("clientId") or ""))
+                if o is None:
+                    continue
+                o.setdefault("_scopes", set()).update(str(g.get("scope") or "").split())
+                if g.get("consentType") == "AllPrincipals":
+                    o["_consent"] = "admin"
+                elif g.get("consentType") == "Principal" and g.get("principalId"):
+                    o.setdefault("_consented", set()).add(str(g["principalId"]))
+                    if o.get("_consent") != "admin":
+                        o["_consent"] = "user"
+        except Skipped:
+            self.notes.append("consents: grant DelegatedPermissionGrant.Read.All to read them")
+
+    def _graph_roles(self) -> dict:
+        try:
+            body, _ = self.http.json(
+                "GET", f"{GRAPH}/v1.0/servicePrincipals(appId='{GRAPH_APP_ID}')?$select=id,appRoles",
+                headers=self._auth(), optional=True)
+        except Skipped:
+            return {}
+        roles = body.get("appRoles") if isinstance(body, dict) else None
+        return {str(r.get("id")): str(r.get("value") or "") for r in roles or [] if isinstance(r, dict)}
+
+    def _app_permissions(self, matched: dict) -> None:
+        """App permissions the AI app holds on its own (always admin-consented)."""
+        roles = None
+        for sp_id, o in matched.items():
+            try:
+                for a in self.pages(f"{GRAPH}/v1.0/servicePrincipals/{quote(sp_id, safe='')}/appRoleAssignments",
+                                    200, optional=True):
+                    if roles is None:
+                        roles = self._graph_roles()
+                    name = roles.get(str(a.get("appRoleId") or ""))
+                    o.setdefault("_scopes", set()).add(
+                        name or f"{str(a.get('resourceDisplayName') or 'app')[:60]}: app role")
+                    o["_consent"] = "admin"
+            except Skipped:
+                self.notes.append("app permissions: grant Application.Read.All to read them")
+                return
+
+    def _assigned(self, matched: dict) -> None:
+        for sp_id, o in matched.items():
+            try:
+                for a in self.pages(f"{GRAPH}/v1.0/servicePrincipals/{quote(sp_id, safe='')}/appRoleAssignedTo",
+                                    USERS_PER_APP_MAX, optional=True):
+                    if a.get("principalType") == "User" and a.get("principalId"):
+                        o.setdefault("_assigned", set()).add(str(a["principalId"]))
+            except Skipped:
+                self.notes.append("assignments: grant Application.Read.All to read them")
+                return
+
+    def _names(self, matched: dict) -> None:
+        """User object ids to sign-in names, for the users who consented or are
+        assigned. Without User.Read.All the counts stay and the names do not."""
+        ids = sorted({i for o in matched.values() for i in o.get("_consented", set()) | o.get("_assigned", set())})
+        names: dict = {}
+        try:
+            for i in range(0, len(ids), 1000):
+                body, _ = self.http.json("POST", f"{GRAPH}/v1.0/directoryObjects/getByIds",
+                                         headers=self._auth(), optional=True,
+                                         json={"ids": ids[i:i + 1000], "types": ["user"]})
+                for u in (body.get("value") if isinstance(body, dict) else None) or []:
+                    if isinstance(u, dict) and u.get("id") and u.get("userPrincipalName"):
+                        names[str(u["id"])] = str(u["userPrincipalName"]).lower()
+        except Skipped:
+            if ids:
+                self.notes.append("user names: grant User.Read.All to see who consented or is assigned")
+        for o in matched.values():
+            who = o.get("_consented", set()) | o.get("_assigned", set())
+            o["users"] = sorted({names[i] for i in who if i in names})[:USERS_PER_APP_MAX]
+
+    def _signins(self, matched: dict, cursor: int) -> int:
+        """Who signed in to each matched app since the last poll (at most 30
+        days back). Filtered by app on the server, so a busy tenant's other
+        sign-ins are never read. Needs AuditLog.Read.All and Entra ID P1."""
+        since = max(int(cursor or 0), self.now - SIGNIN_LOOKBACK_S)
+        app_ids = {o["app_id"] for o in matched.values() if o.get("app_id") and not o.get("agent")}
+        for app_id in sorted(app_ids):
+            q = f"createdDateTime ge {_iso(since)} and appId eq '{app_id}'"
+            url = f"{GRAPH}/v1.0/auditLogs/signIns?$top=1000&$filter={quote(q, safe='')}"
+            seen: dict = {}
+            try:
+                for ev in self.pages(url, SIGNINS_PER_APP_MAX, optional=True):
+                    upn = str(ev.get("userPrincipalName") or "").strip().lower()
+                    at = _epoch(ev.get("createdDateTime"))
+                    if upn and at and at > seen.get(upn, 0):
+                        seen[upn] = at
+            except Skipped:
+                self.notes.append("sign-ins: grant AuditLog.Read.All (needs Entra ID P1 or P2)")
+                return cursor
+            for o in matched.values():
+                if o.get("app_id") == app_id:
+                    o["signins"] = dict(sorted(seen.items(), key=lambda kv: -kv[1])[:USERS_PER_APP_MAX])
+        return self.now
+
+
+# ── running a source ─────────────────────────────────────────────────
+
+CONNECTORS = {"entra": Entra}
+
+
+def _connector(source: dict, secret: str, http: Http, tenant_id: str, now: int):
+    cls = CONNECTORS.get(source.get("idp"))
+    if cls is None:
+        raise IdpError("config", "this identity provider is not supported yet")
+    return cls(source, secret, http, Matcher(tenant_id), now)
+
+
+def _http(source: dict, *, transport=None, sleep=time.sleep, deadline=None) -> Http:
+    if source.get("idp") == "okta":
+        host = urlsplit(source.get("org_url") or "").hostname or ""
+
+        def check(h: str) -> None:
+            try:
+                src.okta_origin(f"https://{h}", resolve_dns=transport is None)
+            except src.SourceError as e:
+                raise IdpError("config", str(e))
+        return Http([host], transport=transport, sleep=sleep, deadline=deadline, check_host=check)
+    return Http([src.ENTRA_TOKEN_HOST, src.GRAPH_HOST], transport=transport, sleep=sleep, deadline=deadline)
+
+
+def test_connection(tenant_id: str, source: dict, secret: str, *, transport=None) -> dict:
+    """Fetch a token and make one read with a credential before it is saved.
+    Returns {"scopes": [...]} (what Okta granted) or raises IdpError."""
+    http = _http(source, transport=transport, sleep=lambda s: None)
+    try:
+        return _connector(source, secret, http, tenant_id, int(time.time())).test()
+    finally:
+        http.close()
+
+
+def _secret(tenant_id: str, source: dict) -> str:
+    from storage import vault_store
+    try:
+        value = vault_store.resolve_secret_value(tenant_id, source.get("secret_ref") or "")
+    except Exception:
+        raise IdpError("credential", "the secret vault could not open the credential")
+    if not value:
+        raise IdpError("credential", "credential missing: connect the source again")
+    return value
+
+
+def _error_event(tenant_id: str, source: dict, err: IdpError, now: int) -> None:
+    """At most one `discovery_source_error` event per source per day."""
+    from core.discovery import inventory as inv
+    if src.take_lock(f"{tenant_id}:{source['source_id']}:error:{now // 86400}", 86400 * 2):
+        inv._event(tenant_id, {"type": "discovery_source_error", "source_id": source["source_id"],
+                               "idp": source.get("idp"), "error": err.code, "detail": err.detail, "at": now})
+
+
+def poll_source(tenant_id: str, source_id: str, *, now: Optional[int] = None, transport=None,
+                sleep: Callable[[float], None] = time.sleep) -> dict:
+    """One poll of one source: read the IdP, record what matched, and store
+    the source's status. Never raises; a failure leaves the inventory as it was."""
+    from core.discovery import inventory as inv
+    now = int(now or time.time())
+    source = src.get_source(tenant_id, source_id)
+    if source is None:
+        return {"error": "gone"}
+    http = None
+    try:
+        secret = _secret(tenant_id, source)
+        http = _http(source, transport=transport, sleep=sleep, deadline=time.time() + SOURCE_BUDGET_S)
+        conn = _connector(source, secret, http, tenant_id, now)
+        obs, cursor, counts = conn.collect(src.get_cursor(tenant_id, source_id))
+        for i in range(0, max(len(obs), 1), inv.OBS_MAX):
+            if src.get_source(tenant_id, source_id) is None:          # removed mid-poll
+                return {"error": "gone"}
+            if obs[i:i + inv.OBS_MAX]:
+                inv.record(tenant_id, "idp", obs[i:i + inv.OBS_MAX], now=now)
+        if cursor and cursor != src.get_cursor(tenant_id, source_id):
+            src.set_cursor(tenant_id, source_id, cursor)
+        notes = sorted(set(conn.notes))[:10]
+        src.update_status(tenant_id, source_id, last_poll_at=now, last_ok_at=now, last_error="",
+                          last_counts=counts, notes=notes)
+        return {"ok": True, "counts": counts, "notes": notes}
+    except IdpError as e:
+        msg = f"{e.code}: {e.detail}" if e.detail else e.code
+        src.update_status(tenant_id, source_id, last_poll_at=now, last_error=msg)
+        _error_event(tenant_id, source, e, now)
+        return {"error": e.code, "detail": e.detail}
+    except Exception:
+        log.warning("idp discovery: %s/%s poll failed", tenant_id, source_id, exc_info=True)
+        src.update_status(tenant_id, source_id, last_poll_at=now, last_error="unreachable: internal error")
+        return {"error": "unreachable"}
+    finally:
+        if http is not None:
+            http.close()

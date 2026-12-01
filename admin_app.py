@@ -2132,6 +2132,13 @@ def create_admin_app() -> FastAPI:
             device_watch.start()
         except Exception:
             pass
+        # AI inventory from identity providers (docs/specs/discovery-idp-
+        # source.md): polls connected Okta and Entra sources when due.
+        try:
+            from core.discovery import idp_poller
+            idp_poller.start()
+        except Exception:
+            pass
 
     return app
 
