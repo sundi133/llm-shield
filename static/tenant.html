@@ -3920,7 +3920,7 @@
             <button data-config-write class="primary small" id="ps-new-create" onclick="psNewCreate()" disabled>Create team rule</button>
           </div>
         </div>
-        <div id="ps-warnings" class="hidden" style="margin-top:0.75rem;font-size:12px;color:var(--warn, #f59e0b);"></div>
+        <div id="ps-warnings" class="hidden" style="margin-top:0.75rem;font-size:12px;color:var(--warn);"></div>
         <div id="ps-settings" class="hidden ps-panel">
           <div class="ps-grid">
             <div>
@@ -3952,7 +3952,7 @@
             <summary style="cursor:pointer;font-size:13px;font-weight:500;">Lock API keys to teams <span class="muted" style="font-weight:400;">(optional)</span></summary>
             <div class="ps-hint" style="margin:0.5rem 0;">Only needed when your apps set the team header themselves: a locked key can't claim another team's policy. Not needed when a gateway sets the header.
               <button class="small" onclick="psLoadKeys()" style="margin-left:0.5rem;">Refresh</button></div>
-            <div id="ps-keys" style="font-size:12.5px;"></div>
+            <div id="ps-keys" style="font-size:var(--t-sm);"></div>
           </details>
         </div>
         <div id="ps-msg" class="hidden"></div>
@@ -3983,7 +3983,7 @@
               </div>
             </div>
             <details id="ps-match-more" style="margin-top:0.75rem;">
-              <summary style="cursor:pointer;font-size:12.5px;color:var(--text-dim);">Patterns for values you haven't seen yet <span class="muted">(optional)</span></summary>
+              <summary style="cursor:pointer;font-size:var(--t-sm);color:var(--text-dim);">Patterns for values you haven't seen yet <span class="muted">(optional)</span></summary>
               <input type="text" id="ps-match-glob" placeholder="e.g. eng-*" oninput="psMatchChanged()" style="margin-top:0.5rem;">
               <div class="ps-hint">Use * as a wildcard, for example eng-* for every value starting with eng-.</div>
             </details>
@@ -4028,7 +4028,7 @@
           </div>
           <button class="small" onclick="psLoadDiscovered()">Refresh</button>
         </div>
-        <div id="ps-discovered" style="font-size:12.5px;"></div>
+        <div id="ps-discovered" style="font-size:var(--t-sm);"></div>
       </div>
 
       <div id="ps-try-card" class="card hidden">
@@ -4043,7 +4043,7 @@
           <input type="text" id="ps-try-value" placeholder="a header value" style="flex:1;min-width:160px;" onkeydown="if(event.key==='Enter')psTry()">
           <button class="small" onclick="psTry()">Test</button>
         </div>
-        <div id="ps-try-result" style="margin-top:0.75rem;font-size:12.5px;"></div>
+        <div id="ps-try-result" style="margin-top:0.75rem;font-size:var(--t-sm);"></div>
       </div>
 
       <!-- Full JSON Preview -->
@@ -4053,10 +4053,10 @@
             <div class="card-title"><span class="toggle-arrow" style="margin-right:0.4rem;">▸</span>Full Policy JSON</div>
             <div class="card-subtitle">Complete <code>input_guardrails</code> + <code>output_guardrails</code> config — click to expand</div>
           </div>
-          <button class="small" onclick="event.stopPropagation();copyFullPoliciesJSON()" style="font-size:11px;">Copy</button>
+          <button class="small" onclick="event.stopPropagation();copyFullPoliciesJSON()" style="font-size:var(--t-xs);">Copy</button>
         </div>
         <div id="full-json-preview" class="hidden">
-          <pre id="full-json-pre" style="font-size:11.5px;max-height:400px;overflow-y:auto;line-height:1.5;color:var(--text-dim);"></pre>
+          <pre id="full-json-pre" style="font-size:var(--t-xs);max-height:400px;overflow-y:auto;line-height:1.5;color:var(--text-dim);"></pre>
         </div>
       </div>
 
@@ -4083,7 +4083,7 @@
             <div style="display: flex; gap: 0.5rem; align-items: center;">
               <button data-config-write class="small" onclick="importSigmaPolicies('input')" title="Import Sigma rules (.yml) as input policies">Import Sigma</button>
               <button class="small" onclick="exportSigmaPolicies('input')" title="Download input policies as Sigma rules">Export Sigma</button>
-              <span id="custom-input-count" class="badge badge-basic" style="font-size: 10px;">0 policies</span>
+              <span id="custom-input-count" class="badge badge-basic" style="font-size: var(--t-xs);">0 policies</span>
             </div>
           </div>
           <div id="custom-input-guardrail-off" class="hidden" role="alert"></div>
@@ -4119,7 +4119,7 @@
             <div style="display: flex; gap: 0.5rem; align-items: center;">
               <button data-config-write class="small" onclick="importSigmaPolicies('output')" title="Import Sigma rules (.yml) as output policies">Import Sigma</button>
               <button class="small" onclick="exportSigmaPolicies('output')" title="Download output policies as Sigma rules">Export Sigma</button>
-              <span id="custom-output-count" class="badge badge-basic" style="font-size: 10px;">0 policies</span>
+              <span id="custom-output-count" class="badge badge-basic" style="font-size: var(--t-xs);">0 policies</span>
             </div>
           </div>
           <div id="custom-output-guardrail-off" class="hidden" role="alert"></div>
@@ -7084,9 +7084,9 @@ if __name__ == "__main__":
         <div class="section-panel-body">
           <div id="mcp-people-policy"></div>
           <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:flex-end;margin:0.9rem 0;">
-            <div><label style="font-size:11px;color:var(--text-dim);display:block;">New service account</label>
+            <div><label style="font-size:var(--t-xs);color:var(--text-dim);display:block;">New service account</label>
               <input id="mcp-sa-name" placeholder="e.g. nightly-reconciler" maxlength="100" style="font-size:12px;"></div>
-            <div><label style="font-size:11px;color:var(--text-dim);display:block;">Roles (comma separated)</label>
+            <div><label style="font-size:var(--t-xs);color:var(--text-dim);display:block;">Roles (comma separated)</label>
               <input id="mcp-sa-roles" placeholder="e.g. finance" style="font-size:12px;"></div>
             <button class="small primary" onclick="mcpCreateServiceAccount()">Create</button>
           </div>
@@ -7122,7 +7122,7 @@ if __name__ == "__main__":
           </label>
           <div id="mcp-reg-headers-wrap" class="mcp-field mcp-field-wide">
             <span>Headers sent to the server</span>
-            <div style="font-size:11px;color:var(--text-dim);margin:0.15rem 0 0.35rem;">
+            <div style="font-size:var(--t-xs);color:var(--text-dim);margin:0.15rem 0 0.35rem;">
               For example an API key, or a secret only Shield holds so the server can refuse anyone else.
               Values are stored by Shield and always shown masked. Leave empty when updating a server to keep its current headers.</div>
             <div id="mcp-reg-headers"></div>
@@ -7189,7 +7189,7 @@ if __name__ == "__main__":
 
           <div class="mcp-step-title" data-step="1">Register your MCP server as a route</div>
           <div style="color:var(--text-dim);margin-bottom:0.35rem;">Pick a short route name (used in the agent's gateway URL). <code>isolation_ack:true</code> asserts your server only accepts traffic from the gateway — set it <code>false</code> if it is still publicly reachable, and Shield will warn.</div>
-          <div class="sdk-code-block"><div class="code-header"><span>PUT upstream</span><button class="small" onclick="navigator.clipboard.writeText(document.getElementById('mcp-cb-1').textContent);showToast('Copied','success')" style="font-size:10px;padding:0.2rem 0.5rem;">Copy</button></div><pre id="mcp-cb-1" class="mono">curl -X PUT "$SHIELD/v1/tenant/me/mcp-gateway/upstreams/my-server" \
+          <div class="sdk-code-block"><div class="code-header"><span>PUT upstream</span><button class="small" onclick="navigator.clipboard.writeText(document.getElementById('mcp-cb-1').textContent);showToast('Copied','success')" style="font-size:var(--t-xs);padding:0.2rem 0.5rem;">Copy</button></div><pre id="mcp-cb-1" class="mono">curl -X PUT "$SHIELD/v1/tenant/me/mcp-gateway/upstreams/my-server" \
   -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
   -d '{
     "transport": "http",
@@ -7200,7 +7200,7 @@ if __name__ == "__main__":
 
           <div class="mcp-step-title" data-step="2">Grant a role access to its tools</div>
           <div style="color:var(--text-dim);margin-bottom:0.35rem;">RBAC is deny-by-default: a tool a role is not granted is blocked. Tool names must match what your server returns from <code>tools/list</code>.</div>
-          <div class="sdk-code-block"><div class="code-header"><span>POST agent + role policy</span><button class="small" onclick="navigator.clipboard.writeText(document.getElementById('mcp-cb-2').textContent);showToast('Copied','success')" style="font-size:10px;padding:0.2rem 0.5rem;">Copy</button></div><pre id="mcp-cb-2" class="mono">curl -X POST "$SHIELD/v1/agents/registry" \
+          <div class="sdk-code-block"><div class="code-header"><span>POST agent + role policy</span><button class="small" onclick="navigator.clipboard.writeText(document.getElementById('mcp-cb-2').textContent);showToast('Copied','success')" style="font-size:var(--t-xs);padding:0.2rem 0.5rem;">Copy</button></div><pre id="mcp-cb-2" class="mono">curl -X POST "$SHIELD/v1/agents/registry" \
   -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
   -d '{
     "agent_id": "my-agent",
@@ -7210,7 +7210,7 @@ if __name__ == "__main__":
 
           <div class="mcp-step-title" data-step="3">Point your agent at the gateway</div>
           <div style="color:var(--text-dim);margin-bottom:0.35rem;">Your agent speaks MCP to the gateway URL below, sending its identity as headers. Shield enforces on every <code>tools/call</code>, then forwards to your server.</div>
-          <div class="sdk-code-block"><div class="code-header"><span>Agent connects here</span><button class="small" onclick="navigator.clipboard.writeText(document.getElementById('mcp-cb-3').textContent);showToast('Copied','success')" style="font-size:10px;padding:0.2rem 0.5rem;">Copy</button></div><pre id="mcp-cb-3" class="mono"># MCP endpoint for the "my-server" route:
+          <div class="sdk-code-block"><div class="code-header"><span>Agent connects here</span><button class="small" onclick="navigator.clipboard.writeText(document.getElementById('mcp-cb-3').textContent);showToast('Copied','success')" style="font-size:var(--t-xs);padding:0.2rem 0.5rem;">Copy</button></div><pre id="mcp-cb-3" class="mono"># MCP endpoint for the "my-server" route:
 $SHIELD/gateway/my-server/mcp
 
 # Identity headers on every request:
@@ -7218,13 +7218,13 @@ X-API-Key: $KEY
 X-Agent-Key: my-agent
 X-User-Role: reader</pre></div>
 
-          <div style="margin-top:0.9rem;padding:0.6rem 0.75rem;background:var(--bg,rgba(127,127,127,0.08));border-radius:6px;font-size:12px;color:var(--text-dim);">
+          <div style="margin-top:0.9rem;padding:0.6rem 0.75rem;background:var(--bg);border-radius:6px;font-size:12px;color:var(--text-dim);">
             <b style="color:var(--text);">Verify it enforces, not just responds.</b> Call a tool the role is <i>not</i> granted (e.g. <code>delete_record</code>). A correctly-wired gateway returns <code>isError:true</code> with a "Blocked by Shield" message. If it succeeds, enforcement is not engaging — check <code>isolation_ack</code> and that the agent is registered.
           </div>
           <div style="margin-top:0.75rem;font-size:12px;color:var(--text-dim);">
             Full reference, all transports and options:
             <a href="https://docs.shield.votal.ai/mcp-gateway/" target="_blank" rel="noopener"
-               style="color:var(--accent-hover,#6366f1);text-decoration:none;">docs.shield.votal.ai/mcp-gateway&nbsp;&#8599;</a>
+               style="color:var(--accent-hover);text-decoration:none;">docs.shield.votal.ai/mcp-gateway&nbsp;&#8599;</a>
           </div>
         </div>
       </details>
@@ -7233,7 +7233,7 @@ X-User-Role: reader</pre></div>
         <div class="section-panel-head"><div><div class="section-panel-title">Threats Addressed</div></div></div>
         <div class="section-panel-body">
           <div id="mcp-threats" class="chip-cloud"></div>
-          <div id="mcp-scan-note" style="margin-top:0.65rem;font-size:11px;color:var(--text-dim);"></div>
+          <div id="mcp-scan-note" style="margin-top:0.65rem;font-size:var(--t-xs);color:var(--text-dim);"></div>
         </div>
       </div>
     </div>
@@ -8282,25 +8282,25 @@ function toggleGrDetail(rowId, view) {
     el.innerHTML = `
       <div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:0.75rem;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.4rem;">
-          <span style="font-size:11px;font-weight:600;color:var(--accent-hover);">CURRENT SETTINGS</span>
-          <button class="small" onclick="editPolicy('${stage}','${name}')" style="font-size:10px;padding:0.15rem 0.5rem;">Edit</button>
+          <span style="font-size:var(--t-xs);font-weight:600;color:var(--accent-hover);">CURRENT SETTINGS</span>
+          <button class="small" onclick="editPolicy('${stage}','${name}')" style="font-size:var(--t-xs);padding:0.15rem 0.5rem;">Edit</button>
         </div>
-        <pre style="font-size:11px;margin:0;padding:0;background:none;border:none;color:var(--text-dim);white-space:pre-wrap;max-height:250px;overflow-y:auto;">${escapeHtml(JSON.stringify(settings, null, 2))}</pre>
+        <pre style="font-size:var(--t-xs);margin:0;padding:0;background:none;border:none;color:var(--text-dim);white-space:pre-wrap;max-height:250px;overflow-y:auto;">${escapeHtml(JSON.stringify(settings, null, 2))}</pre>
       </div>`;
   } else if (view === 'example') {
     const ex = GUARDRAIL_SETTINGS_EXAMPLES[name];
     if (!ex) { el.classList.add('hidden'); return; }
     el.innerHTML = `
-      <div style="background:var(--bg);border:1px solid rgba(99,102,241,0.25);border-radius:6px;padding:0.75rem;">
+      <div style="background:var(--bg);border:1px solid var(--c-blue-border);border-radius:6px;padding:0.75rem;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.4rem;">
-          <span style="font-size:11px;font-weight:600;color:var(--accent-hover);">EXAMPLE SETTINGS</span>
+          <span style="font-size:var(--t-xs);font-weight:600;color:var(--accent-hover);">EXAMPLE SETTINGS</span>
           <div style="display:flex;gap:0.35rem;">
-            <button class="small" onclick="applyExampleToGuardrail('${stage}','${name}')" style="font-size:10px;padding:0.15rem 0.5rem;background:var(--accent);color:#fff;border-color:var(--accent);">Apply this example</button>
-            <button class="small" onclick="navigator.clipboard.writeText(JSON.stringify(GUARDRAIL_SETTINGS_EXAMPLES['${name}'].example,null,2));showToast('Copied','success')" style="font-size:10px;padding:0.15rem 0.5rem;">Copy</button>
+            <button class="small" onclick="applyExampleToGuardrail('${stage}','${name}')" style="font-size:var(--t-xs);padding:0.15rem 0.5rem;background:var(--accent);color:var(--c-on-color);border-color:var(--accent);">Apply this example</button>
+            <button class="small" onclick="navigator.clipboard.writeText(JSON.stringify(GUARDRAIL_SETTINGS_EXAMPLES['${name}'].example,null,2));showToast('Copied','success')" style="font-size:var(--t-xs);padding:0.15rem 0.5rem;">Copy</button>
           </div>
         </div>
-        <div style="font-size:11px;color:var(--text-muted);margin-bottom:0.5rem;">${ex._desc || ''}</div>
-        <pre style="font-size:11px;margin:0;padding:0;background:none;border:none;color:var(--text-dim);white-space:pre-wrap;max-height:300px;overflow-y:auto;">${escapeHtml(JSON.stringify(ex.example, null, 2))}</pre>
+        <div style="font-size:var(--t-xs);color:var(--text-muted);margin-bottom:0.5rem;">${ex._desc || ''}</div>
+        <pre style="font-size:var(--t-xs);margin:0;padding:0;background:none;border:none;color:var(--text-dim);white-space:pre-wrap;max-height:300px;overflow-y:auto;">${escapeHtml(JSON.stringify(ex.example, null, 2))}</pre>
       </div>`;
   }
 }
@@ -9305,7 +9305,7 @@ function _findingRow(f) {
   // but it lands inside an onclick attribute, and the day someone makes it
   // dynamic that becomes injection rather than a bug.
   return `<div style="display:flex;align-items:center;gap:0.6rem;padding:0.5rem 0;border-bottom:1px solid var(--border);">
-    <span style="font-weight:600;min-width:2.5rem;color:${clean ? 'var(--text-muted)' : '#f85149'};">${n}</span>
+    <span style="font-weight:600;min-width:2.5rem;color:${clean ? 'var(--text-muted)' : 'var(--c-red)'};">${n}</span>
     <span style="flex:1;">${_esc(f.label)}</span>
     ${showCta ? `<button class="small" onclick="_gotoTab('${_esc(f.tab)}')">${_esc(f.cta || 'Review')}</button>` : ''}
   </div>`;
@@ -9739,7 +9739,7 @@ function renderPolicyStage(stage) {
     const label = meta.label || name.replace(/\b\w/g, c => c.toUpperCase());
     const desc = meta.desc || '';
     const icon = meta.icon || '🔒';
-    const color = meta.color || '#6366f1';
+    const color = meta.color || 'var(--c-blue)';
     const action = p.action || 'block';
     const isEnabled = p.enabled !== false;
     const summary = getSettingsSummary(name, p.settings);
@@ -9752,7 +9752,7 @@ function renderPolicyStage(stage) {
     const settingsJson = configJsonFor(name, saved === undefined ? p : saved);
     const savedEnabled = saved ? saved.enabled !== false : false;
     const badge = !unsaved
-      ? `<span class="badge ${isEnabled ? 'badge-success' : ''}" style="${isEnabled ? '' : 'background:rgba(113,113,122,0.2);color:#a1a1aa;'}">${isEnabled ? 'Active' : 'Inactive'}</span>`
+      ? `<span class="badge ${isEnabled ? 'badge-success' : ''}" style="${isEnabled ? '' : 'background:var(--c-fill-active);color:var(--c-fg-subtle);'}">${isEnabled ? 'Active' : 'Inactive'}</span>`
       : `<span class="badge badge-warn" title="Shield enforces the saved config until you save: ${saved ? (savedEnabled ? 'Active' : 'Inactive') : 'not configured'}">${isEnabled ? 'Active' : 'Inactive'} after save</span>`;
 
     const configId = `gr-config-${stage}-${name}`;
@@ -9788,8 +9788,8 @@ function renderPolicyStage(stage) {
         </div>
         <div id="${configId}" class="hidden gr-detail">
           <div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:0.6rem 0.75rem;">
-            ${unsaved ? `<div class="muted" style="font-size:11px;margin-bottom:0.35rem;">${saved ? 'Saved config (what Shield enforces). Your edits are not saved yet.' : 'Not saved yet. Shield does not run this guardrail until you save.'}</div>` : ''}
-            <pre style="font-size:11px;margin:0;padding:0;background:none;border:none;color:var(--text-dim);white-space:pre-wrap;max-height:160px;overflow-y:auto;line-height:1.5;">${escapeHtml(settingsJson)}</pre>
+            ${unsaved ? `<div class="muted" style="font-size:var(--t-xs);margin-bottom:0.35rem;">${saved ? 'Saved config (what Shield enforces). Your edits are not saved yet.' : 'Not saved yet. Shield does not run this guardrail until you save.'}</div>` : ''}
+            <pre style="font-size:var(--t-xs);margin:0;padding:0;background:none;border:none;color:var(--text-dim);white-space:pre-wrap;max-height:160px;overflow-y:auto;line-height:1.5;">${escapeHtml(settingsJson)}</pre>
           </div>
         </div>
         <div id="${rowId}" class="hidden gr-detail"></div>
@@ -10093,7 +10093,7 @@ function psRenderChips() {
     return chip(r.id, psEsc(r.id), hint(psEsc(shown)));
   });
   if (PS_NEW_RULE && PS_VIEW !== 'global' && !psRule(PS_VIEW) && PS_VIEW !== 'unmatched') {
-    rules.push(chip(PS_VIEW, psEsc(PS_VIEW), ' <span class="badge badge-warn" style="padding:0.05rem 0.4rem;font-size:10px;">Unsaved</span>'));
+    rules.push(chip(PS_VIEW, psEsc(PS_VIEW), ' <span class="badge badge-warn" style="padding:0.05rem 0.4rem;font-size:var(--t-xs);">Unsaved</span>'));
   }
   document.getElementById('ps-chips').innerHTML = [
     chip('global', 'Global', hint('everyone')),
@@ -10276,7 +10276,7 @@ function psNewCheck() {
   const check = (header || values.length) ? psCheckMatch(header, values, []) : {};
   if (!msg && check.error) msg = check.error;
   err.textContent = msg || check.warning || '';
-  err.style.color = msg ? 'var(--danger)' : 'var(--warn, #f59e0b)';
+  err.style.color = msg ? 'var(--danger)' : 'var(--warn)';
   err.classList.toggle('hidden', !(msg || check.warning));
   const idHint = document.getElementById('ps-new-id');
   idHint.textContent = id && id !== raw ? `Saved as "${id}".` : '';
@@ -10332,7 +10332,7 @@ function psShowMatchCheck() {
   const check = psCheckMatch(m.header, m.exact || [], m.glob || []);
   PS_MATCH_ERROR = check.error || '';
   el.textContent = check.error || check.warning || '';
-  el.style.color = check.error ? 'var(--danger)' : 'var(--warn, #f59e0b)';
+  el.style.color = check.error ? 'var(--danger)' : 'var(--warn)';
   el.classList.toggle('hidden', !(check.error || check.warning));
 }
 
@@ -10420,14 +10420,14 @@ function psRenderTeamCustom(stage) {
       own: '<span class="badge badge-success">This team only</span>',
       global: '<span class="badge" title="From the global policy">🔒 Global</span>',
       'turned-on': '<span class="badge badge-success">On for this team</span>',
-      off: '<span class="badge" style="background:rgba(113,113,122,0.2);color:#a1a1aa;">Off globally</span>',
+      off: '<span class="badge" style="background:var(--c-fill-active);color:var(--c-fg-subtle);">Off globally</span>',
     }[kind];
     const controls = kind === 'own' ? btn('Edit', 'psOpenCustomPolicy', p) + btn('Remove', 'psRemoveCustomPolicy', p, true)
       : kind === 'off' ? btn('Turn on for this team', 'psTurnOnGlobalPolicy', p)
       : kind === 'turned-on' ? btn('Turn off for this team', 'psRemoveCustomPolicy', p) : '';
     return `
     <div class="guardrail-row" style="flex-wrap:wrap;opacity:${kind === 'off' ? 0.6 : 1};">
-      <div class="guardrail-icon" style="background:#6366f120;color:#6366f1;">✎</div>
+      <div class="guardrail-icon" style="background:var(--c-blue-bg);color:var(--c-blue);">✎</div>
       <div class="guardrail-info">
         <div class="gr-name">${psEsc(p.name || p.policy_id)} ${badge}
           <span class="badge">${psEsc(p.action || '')}</span></div>
@@ -10436,7 +10436,7 @@ function psRenderTeamCustom(stage) {
       ${controls ? `<div class="guardrail-controls">${controls}</div>` : ''}
     </div>`;
   };
-  el.innerHTML = `<div style="font-size:12.5px;font-weight:600;margin-bottom:0.4rem;">Custom policies</div>
+  el.innerHTML = `<div style="font-size:var(--t-sm);font-weight:600;margin-bottom:0.4rem;">Custom policies</div>
     <div class="policy-grid" style="margin-bottom:1rem;">${own.map(p => row(p, 'own')).join('')}${globalRows.map(r => row(r.p, r.kind)).join('')}</div>`;
 }
 
@@ -10519,7 +10519,7 @@ function psRow(stage, name, g, l) {
   const meta = GUARDRAIL_META[name] || {};
   const label = meta.label || name.replace(/\b\w/g, c => c.toUpperCase());
   const icon = meta.icon || '🔒';
-  const color = meta.color || '#6366f1';
+  const color = meta.color || 'var(--c-blue)';
   const locked = !!g && g.enabled !== false;
   const offGlobally = !!g && g.enabled === false;
   const teamOn = !!l && l.enabled !== false;
@@ -10532,7 +10532,7 @@ function psRow(stage, name, g, l) {
   const badge = locked
     ? `<span class="badge" title="From the global policy">🔒 Global</span>`
     : offGlobally
-      ? `<span class="badge" style="background:rgba(113,113,122,0.2);color:#a1a1aa;">Off globally</span>`
+      ? `<span class="badge" style="background:var(--c-fill-active);color:var(--c-fg-subtle);">Off globally</span>`
       : `<span class="badge badge-success">This team only</span>`;
   const n = psEsc(name);
   const toggle = locked
@@ -10540,7 +10540,7 @@ function psRow(stage, name, g, l) {
     : `<label class="switch"><input type="checkbox" ${teamOn ? 'checked' : ''} data-stage="${stage}" data-name="${n}"
           onchange="psToggle(this.dataset.stage,this.dataset.name,this.checked)"${psW()}><span class="slider"></span></label>`;
   const select = (locked || teamOn) ? `
-    <select data-stage="${stage}" data-name="${n}" onchange="psSetAction(this.dataset.stage,this.dataset.name,this.value)" style="font-size:11px;"${psW()}>
+    <select data-stage="${stage}" data-name="${n}" onchange="psSetAction(this.dataset.stage,this.dataset.name,this.value)" style="font-size:var(--t-xs);"${psW()}>
       ${offer.map(a => `<option value="${a}" ${a === action ? 'selected' : ''}>${a[0].toUpperCase() + a.slice(1)}${locked && a === gAction ? ' (global)' : ''}</option>`).join('')}
     </select>` : '';
   const lists = (locked || teamOn) ? psLists(stage, name, g, l) : '';
@@ -10556,14 +10556,14 @@ function psRow(stage, name, g, l) {
       <div class="guardrail-controls">${select}${toggle}</div>
       ${lists}
       <div style="width:100%;display:flex;gap:0.4rem;margin-top:0.4rem;padding-left:2.75rem;">
-        <button class="small" onclick="document.getElementById('${editId}').classList.toggle('hidden')" style="font-size:10px;padding:0.15rem 0.5rem;">Team JSON</button>
-        ${!g && l ? `<button class="small" data-stage="${stage}" data-name="${n}" onclick="psRemove(this.dataset.stage,this.dataset.name)" style="font-size:10px;padding:0.15rem 0.5rem;color:var(--danger);"${psW()}>Remove</button>` : ''}
-        ${locked && !g.delegable ? `<span class="muted" style="font-size:11px;align-self:center;">Other settings are set by the global policy.</span>` : ''}
+        <button class="small" onclick="document.getElementById('${editId}').classList.toggle('hidden')" style="font-size:var(--t-xs);padding:0.15rem 0.5rem;">Team JSON</button>
+        ${!g && l ? `<button class="small" data-stage="${stage}" data-name="${n}" onclick="psRemove(this.dataset.stage,this.dataset.name)" style="font-size:var(--t-xs);padding:0.15rem 0.5rem;color:var(--danger);"${psW()}>Remove</button>` : ''}
+        ${locked && !g.delegable ? `<span class="muted" style="font-size:var(--t-xs);align-self:center;">Other settings are set by the global policy.</span>` : ''}
       </div>
       <div id="${editId}" class="hidden" style="width:100%;margin-top:0.5rem;padding-left:2.75rem;">
-        <textarea id="${editId}-ta" style="width:100%;min-height:90px;font-size:11px;">${psEsc(json)}</textarea>
+        <textarea id="${editId}-ta" style="width:100%;min-height:90px;font-size:var(--t-xs);">${psEsc(json)}</textarea>
         <button class="small" data-stage="${stage}" data-name="${n}" onclick="psApplyJson(this.dataset.stage,this.dataset.name)" style="margin-top:0.3rem;"${psW()}>Apply</button>
-        <span class="muted" style="font-size:11px;">Only this team's additions. The server rejects anything that would weaken the global policy.</span>
+        <span class="muted" style="font-size:var(--t-xs);">Only this team's additions. The server rejects anything that would weaken the global policy.</span>
       </div>
     </div>`;
 }
@@ -10577,14 +10577,14 @@ function psLists(stage, name, g, l) {
     const globalItems = (Array.isArray(gs[k]) ? gs[k] : []).filter(x => typeof x === 'string');
     const teamItems = (Array.isArray(ls[k]) ? ls[k] : []).filter(x => typeof x === 'string' && !globalItems.includes(x));
     out.push(`
-      <div style="width:100%;padding-left:2.75rem;margin-top:0.4rem;font-size:11.5px;">
+      <div style="width:100%;padding-left:2.75rem;margin-top:0.4rem;font-size:var(--t-xs);">
         <span class="muted">${psEsc(k.replace(/_/g, ' '))}:</span>
         ${globalItems.map(x => `<span class="gr-setting-chip" title="Global">🔒 ${psEsc(x)}</span>`).join(' ')}
-        ${teamItems.map(x => `<span class="gr-setting-chip" style="border-color:var(--success, #22c55e);">${psEsc(x)}
+        ${teamItems.map(x => `<span class="gr-setting-chip" style="border-color:var(--success);">${psEsc(x)}
           <a href="#" data-stage="${stage}" data-name="${psEsc(name)}" data-key="${k}" data-item="${psEsc(x)}"
              onclick="event.preventDefault();psListRemove(this.dataset.stage,this.dataset.name,this.dataset.key,this.dataset.item)"
              style="margin-left:0.25rem;">×</a></span>`).join(' ')}
-        <input type="text" placeholder="Add for this team, Enter" data-stage="${stage}" data-name="${psEsc(name)}" data-key="${k}" style="font-size:11.5px;width:180px;padding:0.25rem 0.5rem;"
+        <input type="text" placeholder="Add for this team, Enter" data-stage="${stage}" data-name="${psEsc(name)}" data-key="${k}" style="font-size:var(--t-xs);width:180px;padding:0.25rem 0.5rem;"
                onkeydown="if(event.key==='Enter'){psListAdd(this.dataset.stage,this.dataset.name,this.dataset.key,this.value);}"${psW()}>
       </div>`);
   });
@@ -10592,7 +10592,7 @@ function psLists(stage, name, g, l) {
     if (!Array.isArray(gs[k]) || !gs[k].length) return;
     const narrowed = Array.isArray(ls[k]) && ls[k].length ? ls[k] : gs[k];
     out.push(`
-      <div style="width:100%;padding-left:2.75rem;margin-top:0.4rem;font-size:11.5px;">
+      <div style="width:100%;padding-left:2.75rem;margin-top:0.4rem;font-size:var(--t-xs);">
         <span class="muted">${psEsc(k.replace(/_/g, ' '))} (a team can only narrow this):</span>
         ${gs[k].map(x => `<label class="gr-setting-chip" style="cursor:pointer;">
           <input type="checkbox" ${narrowed.includes(x) ? 'checked' : ''} data-stage="${stage}" data-name="${psEsc(name)}" data-key="${k}" data-item="${psEsc(x)}"
@@ -10793,7 +10793,7 @@ async function psLoadDiscovered() {
           const reserved = r.value.startsWith('(');
           const policy = r.matched_rule === null ? '' : r.matched_rule === 'global' ? 'Global' : r.matched_rule === 'unmatched' ? 'Other values' : psEsc(r.matched_rule);
           const action = reserved || (r.matched_rule !== 'global' && r.matched_rule !== 'unmatched') ? ''
-            : `<button data-config-write class="small" data-value="${psEsc(r.value)}" data-header="${psEsc(r.header || '')}" onclick="psNewRule(this.dataset.value, this.dataset.header)" style="font-size:10px;"${psW()}>Create rule</button>`;
+            : `<button data-config-write class="small" data-value="${psEsc(r.value)}" data-header="${psEsc(r.header || '')}" onclick="psNewRule(this.dataset.value, this.dataset.header)" style="font-size:var(--t-xs);"${psW()}>Create rule</button>`;
           return `<tr style="border-top:1px solid var(--border);">
             <td class="mono">${psEsc(r.value)}</td><td>${psEsc(r.header || '')}</td>
             <td>${Number(r.count).toLocaleString()}</td><td class="muted">${when(r.last_seen)}</td>
@@ -10830,7 +10830,7 @@ async function psLoadKeys() {
   const hint = psTeamHint();
   const rows = keys.map((k, i) => {
     const label = k.label ? psEsc(k.label) : '<span class="muted">unlabelled</span>';
-    const keyText = `<code style="font-size:11px;">${psEsc(k.prefix || '')}…${psEsc(k.fingerprint || '')}</code>`;
+    const keyText = `<code style="font-size:var(--t-xs);">${psEsc(k.prefix || '')}…${psEsc(k.fingerprint || '')}</code>`;
     if (!k.prefix) {
       return `<tr style="border-top:1px solid var(--border);"><td style="padding-right:0.75rem;">${label}</td><td>${keyText}</td>
         <td colspan="2" class="muted">Created with the workspace, so it can't be locked. Create a key per team on the API keys page.</td></tr>`;
@@ -10846,25 +10846,25 @@ async function psLoadKeys() {
           placeholder="${allowed.length ? '' : 'any team' + (hint ? ` (e.g. ${psEsc(hint)})` : '')}" style="font-size:12px;padding:0.35rem 0.6rem;"${psW()}></td>
       <td style="white-space:nowrap;padding-left:0.5rem;">
         <button data-config-write class="small" data-prefix="${psEsc(k.prefix)}" data-input="ps-bind-${i}"
-                onclick="psSaveBinding(this.dataset.prefix, this.dataset.input)" style="font-size:10px;"${psW()}>${allowed.length ? 'Save' : 'Lock'}</button>
+                onclick="psSaveBinding(this.dataset.prefix, this.dataset.input)" style="font-size:var(--t-xs);"${psW()}>${allowed.length ? 'Save' : 'Lock'}</button>
         ${allowed.length ? `<button data-config-write class="small" data-prefix="${psEsc(k.prefix)}"
-                onclick="psRemoveBinding(this.dataset.prefix)" style="font-size:10px;"${psW()}>Unlock</button>` : ''}
+                onclick="psRemoveBinding(this.dataset.prefix)" style="font-size:var(--t-xs);"${psW()}>Unlock</button>` : ''}
       </td></tr>`;
   });
   // Bindings whose key is gone (revoked): still stored, so let them be removed.
   const listed = new Set(prefixes);
   Object.keys(bindings).filter(p => !listed.has(p)).forEach(p => rows.push(`
     <tr style="border-top:1px solid var(--border);">
-      <td class="muted" style="padding-right:0.75rem;">key not found</td><td><code style="font-size:11px;">${psEsc(p)}…</code></td>
+      <td class="muted" style="padding-right:0.75rem;">key not found</td><td><code style="font-size:var(--t-xs);">${psEsc(p)}…</code></td>
       <td>${psEsc((bindings[p] || []).join(', '))}</td>
       <td style="padding-left:0.5rem;"><button data-config-write class="small" data-prefix="${psEsc(p)}"
-          onclick="psRemoveBinding(this.dataset.prefix)" style="font-size:10px;"${psW()}>Remove</button></td></tr>`));
+          onclick="psRemoveBinding(this.dataset.prefix)" style="font-size:var(--t-xs);"${psW()}>Remove</button></td></tr>`));
   el.innerHTML = rows.length ? `
     <table style="width:100%;border-collapse:collapse;">
       <thead><tr class="muted" style="text-align:left;"><th>Key</th><th></th><th style="width:45%;">May claim teams</th><th></th></tr></thead>
       <tbody>${rows.join('')}</tbody>
     </table>
-    <div class="muted" style="margin-top:0.5rem;font-size:11.5px;">Team values or patterns, comma separated. A locked key that claims another team is refused (403). A key locked to exactly one team gets that team when it sends no header.</div>`
+    <div class="muted" style="margin-top:0.5rem;font-size:var(--t-xs);">Team values or patterns, comma separated. A locked key that claims another team is refused (403). A key locked to exactly one team gets that team when it sends no header.</div>`
     : '<div class="muted" style="padding:0.75rem;">No API keys yet. Create one per team on the API keys page.</div>';
 }
 
@@ -10901,7 +10901,7 @@ async function psTry() {
   try {
     const r = await psApi('/preview', { method: 'POST', body: JSON.stringify({ headers: value ? { [header]: value } : {} }) });
     if (r.outcome !== 'applied') {
-      el.innerHTML = `<span class="badge" style="background:rgba(239,68,68,0.15);color:var(--danger);">Refused (403)</span> ${r.outcome === 'reject_missing' ? 'This tenant requires a team header.' : 'This key may not use that team.'}`;
+      el.innerHTML = `<span class="badge" style="background:var(--c-red-bg);color:var(--danger);">Refused (403)</span> ${r.outcome === 'reject_missing' ? 'This tenant requires a team header.' : 'This key may not use that team.'}`;
       return;
     }
     const label = r.rule === 'global' ? 'the global policy' : r.rule === 'unmatched' ? 'the policy for other values' : `team rule ${psEsc(r.rule)}`;
@@ -11639,22 +11639,22 @@ function _buildShadowPanel({ id, title, subtitle, items, type, renderRow, column
   const rows = Object.entries(items).map(([k, v]) => renderRow(k, v)).join('');
 
   return `
-  <div style="background:rgba(245,158,11,0.05);border:1px solid rgba(245,158,11,0.3);border-radius:10px;margin-bottom:1.25rem;overflow:hidden;">
+  <div style="background:var(--c-amber-bg);border:1px solid var(--c-amber-border);border-radius:10px;margin-bottom:1.25rem;overflow:hidden;">
     <div onclick="toggleShadowPanel('${id}')" style="display:flex;align-items:center;gap:0.5rem;padding:0.75rem 1.25rem;cursor:pointer;user-select:none;">
       <span style="font-size:14px;color:var(--warn);">⚠</span>
-      <span style="font-size:13px;font-weight:700;color:var(--warn);">${title}</span>
-      <span style="font-size:11px;color:var(--text-muted);">— ${subtitle}</span>
-      <span style="margin-left:auto;font-size:11px;color:var(--text-muted);" id="${id}-toggle-hint">Click to expand</span>
+      <span style="font-size:13px;font-weight:600;color:var(--warn);">${title}</span>
+      <span style="font-size:var(--t-xs);color:var(--text-muted);">— ${subtitle}</span>
+      <span style="margin-left:auto;font-size:var(--t-xs);color:var(--text-muted);" id="${id}-toggle-hint">Click to expand</span>
       <span id="${id}-chevron" style="font-size:12px;color:var(--text-muted);transition:transform 0.15s;">▶</span>
     </div>
-    <div id="${id}-body" style="display:none;border-top:1px solid rgba(245,158,11,0.2);padding:0.75rem 1.25rem 1rem;">
+    <div id="${id}-body" style="display:none;border-top:1px solid var(--c-amber-border);padding:0.75rem 1.25rem 1rem;">
       ${count > 5 ? `<input type="text" placeholder="Filter ${type}..." oninput="filterShadowRows('${id}',this.value)" style="width:100%;padding:0.4rem 0.75rem;font-size:12px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);margin-bottom:0.75rem;outline:none;box-sizing:border-box;">` : ''}
       <div style="max-height:300px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;background:var(--bg-2);">
         <table style="width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed;">
           <thead>
             <tr style="background:var(--bg-3);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:1;">
               ${columns.map(c =>
-                `<th style="padding:0.5rem 0.75rem;color:var(--text-muted);font-weight:600;font-size:10px;text-transform:uppercase;letter-spacing:0.4px;white-space:nowrap;text-align:left;${c.align === 'right' ? 'text-align:right;' : ''}${c.width ? 'width:'+c.width+';' : ''}">${c.label}</th>`
+                `<th style="padding:0.5rem 0.75rem;color:var(--text-muted);font-weight:600;font-size:var(--t-xs);white-space:nowrap;text-align:left;${c.align === 'right' ? 'text-align:right;' : ''}${c.width ? 'width:'+c.width+';' : ''}">${c.label}</th>`
               ).join('')}
             </tr>
           </thead>
@@ -11829,7 +11829,7 @@ function createPermissionsMatrix(agent) {
   }
 
   let matrix = '<div class="permissions-matrix" style="overflow-x: auto;">';
-  matrix += '<table style="width: 100%; font-size: 11px; border-collapse: separate; border-spacing: 2px;">';
+  matrix += '<table style="width: 100%; font-size: var(--t-xs); border-collapse: separate; border-spacing: 2px;">';
 
   // Header: Tool column + one column per role
   matrix += '<thead><tr><th style="text-align: left; padding: 0.5rem; font-weight: 600; color: var(--text-dim);">Tool</th>';
@@ -11848,8 +11848,8 @@ function createPermissionsMatrix(agent) {
       roles.forEach(role => {
         const hasAccess = (rolePermissions[role] || []).includes(tool);
         const cellStyle = hasAccess
-          ? 'background: rgba(16, 185, 129, 0.1); color: #10b981;'
-          : 'background: rgba(239, 68, 68, 0.1); color: #ef4444;';
+          ? 'background: var(--c-green-bg); color: var(--c-green);'
+          : 'background: var(--c-red-bg); color: var(--c-red);';
         matrix += `<td style="text-align: center; padding: 0.5rem; ${cellStyle} border-radius: 4px;">${hasAccess ? '✓' : '✗'}</td>`;
       });
       matrix += '</tr>';
@@ -11870,7 +11870,7 @@ function createAgentPermissionsMatrix(agent) {
   let html = '<div style="padding: 0 1rem 1rem; border-top: 1px solid var(--border);">';
   html += '<div style="font-size: 12px; font-weight: 600; margin: 0.75rem 0; color: var(--text-dim);">Agent → Agent Permissions</div>';
   html += '<div class="permissions-matrix" style="overflow-x: auto;">';
-  html += '<table style="width: 100%; font-size: 11px; border-collapse: separate; border-spacing: 2px;">';
+  html += '<table style="width: 100%; font-size: var(--t-xs); border-collapse: separate; border-spacing: 2px;">';
 
   html += '<thead><tr><th style="text-align: left; padding: 0.5rem; font-weight: 600; color: var(--text-dim);">Tool</th>';
   callers.forEach(caller => {
@@ -11883,8 +11883,8 @@ function createAgentPermissionsMatrix(agent) {
     callers.forEach(caller => {
       const hasAccess = (agentPerms[caller] || []).includes(tool);
       const cellStyle = hasAccess
-        ? 'background: rgba(59, 130, 246, 0.1); color: #3b82f6;'
-        : 'background: rgba(239, 68, 68, 0.1); color: #ef4444;';
+        ? 'background: var(--c-blue-bg); color: var(--c-blue);'
+        : 'background: var(--c-red-bg); color: var(--c-red);';
       html += `<td style="text-align: center; padding: 0.5rem; ${cellStyle} border-radius: 4px;">${hasAccess ? '✓' : '✗'}</td>`;
     });
     html += '</tr>';
@@ -12199,11 +12199,11 @@ function addRoleRow(roleName, allowedTools) {
         `<label style="display:inline-flex;align-items:center;gap:0.3rem;margin-right:0.75rem;font-size:12px;color:var(--text);cursor:pointer;">
           <input type="checkbox" value="${t}" ${allowed.has(t) ? 'checked' : ''}> ${t}
         </label>`
-      ).join('') : '<span style="font-size:11px;color:var(--text-muted);">Add tools above first</span>'}
+      ).join('') : '<span style="font-size:var(--t-xs);color:var(--text-muted);">Add tools above first</span>'}
     </div>
     <div style="display:flex;gap:0.25rem;flex-shrink:0;">
-      <button class="small" onclick="this.closest('.role-row').querySelectorAll('.role-checkboxes input').forEach(c=>c.checked=true)" style="font-size:10px;padding:2px 6px;" title="Select all">All</button>
-      <button class="small" onclick="this.closest('.role-row').querySelectorAll('.role-checkboxes input').forEach(c=>c.checked=false)" style="font-size:10px;padding:2px 6px;" title="Clear all">None</button>
+      <button class="small" onclick="this.closest('.role-row').querySelectorAll('.role-checkboxes input').forEach(c=>c.checked=true)" style="font-size:var(--t-xs);padding:2px 6px;" title="Select all">All</button>
+      <button class="small" onclick="this.closest('.role-row').querySelectorAll('.role-checkboxes input').forEach(c=>c.checked=false)" style="font-size:var(--t-xs);padding:2px 6px;" title="Clear all">None</button>
       <button class="danger small" onclick="this.closest('.role-row').remove(); updateRolesEmptyState();" style="flex-shrink:0;">&times;</button>
     </div>
   `;
@@ -12403,7 +12403,7 @@ function mrRenderTargets() {
     const p = t.price ? `${pfpEsc(t.price.input_per_mtok)} in, ${pfpEsc(t.price.output_per_mtok)} out ${pfpEsc(t.price.currency)}` : '<span class="muted">not set</span>';
     const key = { vault: 'vault ' + (t.auth.secret_ref || ''), passthrough: "caller's key", none: 'none' }[t.auth.mode] || t.auth.mode;
     return `<tr${t.enabled ? '' : ' style="opacity:0.55"'}>
-      <td><div style="font-weight:600;">${pfpEsc(t.name)}</div><div class="muted" style="font-size:11px;">${pfpEsc(t.id)}${t.enabled ? '' : ' · disabled'}</div></td>
+      <td><div style="font-weight:600;">${pfpEsc(t.name)}</div><div class="muted" style="font-size:var(--t-xs);">${pfpEsc(t.id)}${t.enabled ? '' : ' · disabled'}</div></td>
       <td><code>${pfpEsc(t.model)}</code></td>
       <td>${pfpEsc(mrHost(t.base_url))}${t.flavor === 'azure' ? ' <span class="muted">Azure</span>' : ''}</td>
       <td>${t.location === 'on_prem' ? 'on-prem' : 'cloud'}</td>
@@ -12420,14 +12420,14 @@ function mrRenderRoutes() {
     let budget = '<span class="muted">none</span>';
     if (b && b.monthly) {
       const pct = Math.min(100, Math.round((b.spend / b.monthly) * 100));
-      const cls = pct >= 100 ? 'var(--danger)' : pct >= 80 ? 'var(--warn, #d97706)' : 'var(--success, #16a34a)';
+      const cls = pct >= 100 ? 'var(--danger)' : pct >= 80 ? 'var(--warn)' : 'var(--success)';
       budget = `<div style="min-width:140px;"><div style="height:6px;background:var(--bg-3);border-radius:3px;overflow:hidden;"><div style="width:${pct}%;height:100%;background:${cls};"></div></div>
-        <div style="font-size:11px;">${pfpEsc(b.spend.toFixed(2))} of ${pfpEsc(b.monthly)} ${pfpEsc(b.currency)} · at limit: ${pfpEsc(b.at_limit)}${b.spend_incomplete ? ' · <span class="muted">no price on ' + pfpEsc(b.targets_without_price.join(', ')) + '</span>' : ''}</div></div>`;
+        <div style="font-size:var(--t-xs);">${pfpEsc(b.spend.toFixed(2))} of ${pfpEsc(b.monthly)} ${pfpEsc(b.currency)} · at limit: ${pfpEsc(b.at_limit)}${b.spend_incomplete ? ' · <span class="muted">no price on ' + pfpEsc(b.targets_without_price.join(', ')) + '</span>' : ''}</div></div>`;
     }
     const rules = (r.rules || []).map(x => `<div>${pfpEsc(mrRuleText(x))}</div>`).join('') || '<span class="muted">none</span>';
     return `<tr${r.enabled === false ? ' style="opacity:0.55"' : ''}>
       <td><code>${pfpEsc(r.name)}</code></td><td>${pfpEsc(r.targets.join(' → '))}</td>
-      <td>${pfpEsc(r.strategy.replace('_', ' '))}<div class="muted" style="font-size:11px;">up to ${pfpEsc(r.failover.max_attempts)} tries, ${pfpEsc(r.failover.deadline_s)} s</div></td>
+      <td>${pfpEsc(r.strategy.replace('_', ' '))}<div class="muted" style="font-size:var(--t-xs);">up to ${pfpEsc(r.failover.max_attempts)} tries, ${pfpEsc(r.failover.deadline_s)} s</div></td>
       <td style="font-size:12px;">${rules}</td><td>${budget}</td>
       <td style="white-space:nowrap;"><button class="small secondary" data-name="${pfpEsc(r.name)}" onclick="mrRouteForm(this.dataset.name)">Edit</button>
         <button class="small danger" data-name="${pfpEsc(r.name)}" onclick="mrDelete('routes', this.dataset.name)">Delete</button></td></tr>`;
@@ -12778,10 +12778,10 @@ function pfpModal() {
   m.setAttribute('role', 'dialog');
   m.setAttribute('aria-modal', 'true');
   m.setAttribute('aria-labelledby', 'pfp-title');
-  m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:120;display:flex;align-items:flex-start;justify-content:center;padding:2rem 1rem;overflow-y:auto;';
+  m.style.cssText = 'position:fixed;inset:0;background:var(--c-scrim);z-index:120;display:flex;align-items:flex-start;justify-content:center;padding:2rem 1rem;overflow-y:auto;';
   m.innerHTML = `<div style="background:var(--bg-2);border:1px solid var(--border);border-radius:var(--radius);width:100%;max-width:880px;padding:1.25rem 1.5rem;display:flex;flex-direction:column;gap:1rem;">
       <div style="display:flex;align-items:center;gap:0.75rem;">
-        <div id="pfp-title" style="font-size:16px;font-weight:700;">Suggested policy</div>
+        <div id="pfp-title" style="font-size:16px;font-weight:600;">Suggested policy</div>
         <code id="pfp-agent" style="background:var(--bg-3);padding:2px 8px;border-radius:4px;"></code>
         <button class="secondary small" style="margin-left:auto;" onclick="pfpClose()">Close</button>
       </div>
@@ -12822,7 +12822,7 @@ async function pfpBuild(useModel) {
     body.insertAdjacentHTML('afterbegin', `<div class="toast error" style="position:static;">${pfpEsc(e.message)}</div>`);
   }
 }
-const PFP_RISK = { low: 'var(--success, #10b981)', medium: 'var(--warn, #f59e0b)', high: 'var(--danger, #ef4444)' };
+const PFP_RISK = { low: 'var(--success)', medium: 'var(--warn)', high: 'var(--danger)' };
 function pfpLine(i) {
   const ev = i.evidence || {};
   const value = typeof i.value === 'object' ? `${i.value.tool}: ${i.value.min_approvals} approver${i.value.min_approvals === 1 ? '' : 's'}` : i.value;
@@ -12855,7 +12855,7 @@ function pfpRender(d) {
   if (qs.length) {
     html += '<div><div style="font-weight:600;margin-bottom:0.4rem;">Questions</div>';
     qs.forEach(q => {
-      html += `<div style="padding:0.5rem 0.75rem;border-left:3px solid var(--warn, #f59e0b);background:var(--bg-3);border-radius:0 6px 6px 0;margin-bottom:0.4rem;">
+      html += `<div style="padding:0.5rem 0.75rem;border-left:3px solid var(--warn);background:var(--bg-3);border-radius:0 6px 6px 0;margin-bottom:0.4rem;">
         <div>${pfpEsc(q.text)}</div>
         <div style="display:flex;gap:0.3rem;flex-wrap:wrap;margin-top:0.4rem;">${(q.options || []).map(o =>
           `<button class="small secondary" data-q="${pfpEsc(q.id)}" data-o="${pfpEsc(o)}" onclick="pfpAnswer(this.dataset.q,this.dataset.o)">${pfpEsc(o)}</button>`).join('')}</div>
@@ -13327,7 +13327,7 @@ function _buildRoleGrid(existingRoles) {
   const tbody = document.getElementById('tp-modal-roles');
   tbody.innerHTML = '';
   const roles = [...REGISTERED_AGENT_ROLES].sort();
-  const actionColor = { allow: '#10b981', redact: '#f59e0b', mask: '#8b5cf6', block: '#ef4444' };
+  const actionColor = { allow: 'var(--c-green)', redact: 'var(--c-amber)', mask: 'var(--c-purple)', block: 'var(--c-red)' };
   const actionSel = (sel) => ['allow','redact','mask','block'].map(a =>
     `<option value="${a}" ${a===sel?'selected':''}>${a}</option>`
   ).join('');
@@ -13344,10 +13344,10 @@ function _buildRoleGrid(existingRoles) {
     tr.innerHTML = `
       <td style="padding:0.4rem 0.5rem;font-weight:600;font-size:12px;">${role}</td>
       <td style="text-align:center;padding:0.4rem 0.3rem;">
-        <select class="tp-role-input" style="padding:3px 6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;font-size:11px;">${actionSel(inp)}</select>
+        <select class="tp-role-input" style="padding:3px 6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;font-size:var(--t-xs);">${actionSel(inp)}</select>
       </td>
       <td style="text-align:center;padding:0.4rem 0.3rem;">
-        <select class="tp-role-output" style="padding:3px 6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;font-size:11px;">${actionSel(out)}</select>
+        <select class="tp-role-output" style="padding:3px 6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;font-size:var(--t-xs);">${actionSel(out)}</select>
       </td>
     `;
     tbody.appendChild(tr);
@@ -13389,10 +13389,10 @@ function addCustomPatternRow(desc, regex, replacement) {
   row.className = 'tp-custom-pat-row';
   row.style.cssText = 'display:grid;grid-template-columns:1fr 1.5fr 1fr auto;gap:0.3rem;margin-bottom:0.3rem;align-items:center;';
   row.innerHTML = `
-    <input type="text" class="tp-cp-desc" value="${desc}" placeholder="Label (e.g. MRN)" style="padding:4px 6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;font-size:11px;">
-    <input type="text" class="tp-cp-regex" value="${regex.replace(/"/g, '&quot;')}" placeholder="Regex pattern" style="padding:4px 6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;font-size:11px;font-family:monospace;">
-    <input type="text" class="tp-cp-repl" value="${replacement}" placeholder="[REDACTED]" style="padding:4px 6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;font-size:11px;font-family:monospace;">
-    <button class="danger small" onclick="this.closest('.tp-custom-pat-row').remove()" style="font-size:9px;padding:3px 6px;">✕</button>
+    <input type="text" class="tp-cp-desc" value="${desc}" placeholder="Label (e.g. MRN)" style="padding:4px 6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;font-size:var(--t-xs);">
+    <input type="text" class="tp-cp-regex" value="${regex.replace(/"/g, '&quot;')}" placeholder="Regex pattern" style="padding:4px 6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;font-size:var(--t-xs);font-family:monospace;">
+    <input type="text" class="tp-cp-repl" value="${replacement}" placeholder="[REDACTED]" style="padding:4px 6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;font-size:var(--t-xs);font-family:monospace;">
+    <button class="danger small" onclick="this.closest('.tp-custom-pat-row').remove()" style="font-size:var(--t-xs);padding:3px 6px;">✕</button>
   `;
   container.appendChild(row);
 }
@@ -16016,7 +16016,7 @@ const API_ENDPOINTS = [
 // ── SDK Code Blocks ──────────────────────
 function codeBlock(title, code, lang) {
   const id = 'cb-' + Math.random().toString(36).slice(2,9);
-  return `<div class="sdk-code-block"><div class="code-header"><span>${title}</span><button class="small" onclick="navigator.clipboard.writeText(document.getElementById('${id}').textContent);showToast('Copied','success')" style="font-size:10px;padding:0.2rem 0.5rem;">Copy</button></div><pre id="${id}" class="mono">${escapeHtml(code)}</pre></div>`;
+  return `<div class="sdk-code-block"><div class="code-header"><span>${title}</span><button class="small" onclick="navigator.clipboard.writeText(document.getElementById('${id}').textContent);showToast('Copied','success')" style="font-size:var(--t-xs);padding:0.2rem 0.5rem;">Copy</button></div><pre id="${id}" class="mono">${escapeHtml(code)}</pre></div>`;
 }
 function escapeHtml(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
@@ -16123,7 +16123,7 @@ const ENDPOINT_MAP = [
 ];
 
 const MC = { GET: '#10b981', POST: '#6366f1', PUT: '#f59e0b', DELETE: '#ef4444' };
-function badge(m) { return `<span class="method-badge" style="background:${MC[m]||'#888'}">${m}</span>`; }
+function badge(m) { return `<span class="method-badge" style="background:${MC[m]||'var(--c-fg-subtle)'}">${m}</span>`; }
 
 function renderEndpointMap() {
   const adminEps = ENDPOINT_MAP.filter(c => c.where === 'admin');
@@ -17769,7 +17769,7 @@ function renderMcpGateway(inv) {
     <div class="stat-card"><div class="stat-value" style="color:${disabledCount ? 'var(--danger)' : 'var(--text)'};">${disabledCount}</div><div class="stat-label">Disabled Tools</div></div>
     <div class="stat-card"><div class="stat-value" style="color:${driftCount ? 'var(--danger)' : 'var(--text)'};">${driftCount}</div><div class="stat-label">Policy Drift</div></div>
     <div class="stat-card" title="Servers with critical findings in their advertised tool metadata."><div class="stat-value" style="color:${failing ? 'var(--danger)' : 'var(--text)'};">${failing}</div><div class="stat-label">Failing Scan</div></div>
-    <div class="stat-card" title="Servers never audited, or whose scan could not run. Not the same as clean."><div class="stat-value" style="color:${unscanned ? 'var(--warn, #fbbf24)' : 'var(--text)'};">${unscanned}</div><div class="stat-label">Unscanned</div></div>
+    <div class="stat-card" title="Servers never audited, or whose scan could not run. Not the same as clean."><div class="stat-value" style="color:${unscanned ? 'var(--warn)' : 'var(--text)'};">${unscanned}</div><div class="stat-label">Unscanned</div></div>
   `;
 
   const servers = inv.servers || [];
@@ -18017,7 +18017,7 @@ async function mcpShowFindings(encRoute) {
     // poisoned server that is attacker-controlled, so it is escaped and rendered
     // as inert text — never as markup, and never fed back to a model from here.
     const ev = f.evidence
-      ? `<div class="mono" style="margin-top:0.3rem;font-size:11px;color:var(--text-dim);
+      ? `<div class="mono" style="margin-top:0.3rem;font-size:var(--t-xs);color:var(--text-dim);
                  white-space:pre-wrap;word-break:break-word;">${escapeHtml(f.evidence)}</div>`
       : '';
     return `<div style="padding:0.7rem 0.9rem;border-top:1px solid var(--border);">
@@ -18025,7 +18025,7 @@ async function mcpShowFindings(encRoute) {
           <span class="mcp-pill ${cls}">${escapeHtml(sev)}</span>
           <span class="badge">${escapeHtml(f.category || '')}</span>
           <span class="mono" style="font-size:12px;font-weight:600;">${escapeHtml(f.subject_name || '')}</span>
-          <span style="font-size:11px;color:var(--text-dim);">${escapeHtml(f.subject_kind || '')}</span>
+          <span style="font-size:var(--t-xs);color:var(--text-dim);">${escapeHtml(f.subject_kind || '')}</span>
         </div>
         <div style="font-size:12px;margin-top:0.3rem;">${escapeHtml(f.detail || '')}</div>
         ${ev}
@@ -18033,7 +18033,7 @@ async function mcpShowFindings(encRoute) {
   }).join('');
 
   const dropped = scan.findings_truncated
-    ? `<div style="padding:0.6rem 0.9rem;border-top:1px solid var(--border);font-size:11px;color:var(--text-dim);">
+    ? `<div style="padding:0.6rem 0.9rem;border-top:1px solid var(--border);font-size:var(--t-xs);color:var(--text-dim);">
          ${scan.findings_truncated} further finding(s) not shown. Run the CLI for the full report.</div>`
     : '';
   body.innerHTML = rows + dropped;
@@ -18492,7 +18492,7 @@ function mcpPolicyFormHtml(policy) {
   const si = p.mcp_sign_in || {};
   return '<div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-end;font-size:12px;">' +
     '<label style="display:flex;gap:0.35rem;align-items:center;"><input type="checkbox" id="mcp-pol-signin"' + (si.enabled ? ' checked' : '') + '> Sign-in from AI apps</label>' +
-    '<div><label style="font-size:11px;color:var(--text-dim);display:block;">Allowed IdP groups (required to enable)</label>' +
+    '<div><label style="font-size:var(--t-xs);color:var(--text-dim);display:block;">Allowed IdP groups (required to enable)</label>' +
     '<input id="mcp-pol-groups" style="font-size:12px;min-width:220px;" placeholder="e.g. eng, finance" value="' + _esc((si.allowed_groups || []).join(', ')) + '"></div>' +
     '<label style="display:flex;gap:0.35rem;align-items:center;"><input type="checkbox" id="mcp-pol-verified"' + (p.require_verified_identity ? ' checked' : '') + '> Verified callers only on every server (default)</label>' +
     '<button class="small" onclick="mcpSavePolicy()">Save</button></div>';
@@ -18547,7 +18547,7 @@ function mcpSecretOnceHtml(kind, data) {
     : '<div>Client ID: <code style="user-select:all;">' + _esc(d.client_id || '') + '</code></div>' +
       '<div>Client secret: <code style="user-select:all;">' + _esc(d.client_secret || '') + '</code></div>' +
       '<div style="color:var(--text-dim);">POST /oauth/token with grant_type=client_credentials; add resource=&lt;gateway URL&gt; for a token valid on one server.</div>';
-  return '<div style="border:1px solid var(--warn,#d4a017);border-radius:6px;padding:0.6rem 0.8rem;margin:0.6rem 0;font-size:12px;">' +
+  return '<div style="border:1px solid var(--warn);border-radius:6px;padding:0.6rem 0.8rem;margin:0.6rem 0;font-size:12px;">' +
     '<div style="font-weight:600;margin-bottom:0.3rem;">Copy this now. It will not be shown again.</div>' + lines +
     '<button class="small" style="margin-top:0.4rem;" onclick="document.getElementById(\'mcp-people-secret\').innerHTML=\'\'">I have stored it</button></div>';
 }
@@ -18593,31 +18593,31 @@ function mcpOAuthStatus(st) {
 function mcpOAuthFormHtml(encRoute, disc, status) {
   const d = disc || {};
   const st = mcpOAuthStatus(status);
-  const colour = { good: 'var(--success,#16a34a)', warn: 'var(--warn,#d4a017)',
-                   bad: 'var(--danger,#dc2626)', dim: 'var(--text-dim,#888)' }[st.tone];
+  const colour = { good: 'var(--success)', warn: 'var(--warn)',
+                   bad: 'var(--danger)', dim: 'var(--text-dim)' }[st.tone];
   const box = 'font-size:12px;padding:0.35rem 0.5rem;';
   const scopes = (d.access_scopes || []).map((sc, i) => `
-      <label style="display:flex;gap:0.45rem;align-items:flex-start;font-size:12.5px;padding:0.15rem 0;cursor:pointer;" title="${_esc(sc)}">
+      <label style="display:flex;gap:0.45rem;align-items:flex-start;font-size:var(--t-sm);padding:0.15rem 0;cursor:pointer;" title="${_esc(sc)}">
         <input type="checkbox" class="mcp-oauth-scope" value="${_esc(sc)}" style="margin:2px 0 0;">
         <span class="mono">${_esc(mcpScopeLabel(sc))}</span>
-        ${/\.readonly$/.test(sc) ? '<span class="badge" style="font-size:10px;">read-only</span>' : ''}
+        ${/\.readonly$/.test(sc) ? '<span class="badge" style="font-size:var(--t-xs);">read-only</span>' : ''}
       </label>`).join('');
   const clientNote = d.dynamic_registration
     ? 'Optional: leave blank to let Shield register itself with this provider.'
     : 'Required: this provider does not let Shield register itself. Create an OAuth client (type: Web application) with the redirect URI your Shield administrator gives you.';
   return `
-    <div style="font-size:12.5px;color:${colour};margin-bottom:0.7rem;">${_esc(st.text)}</div>
+    <div style="font-size:var(--t-sm);color:${colour};margin-bottom:0.7rem;">${_esc(st.text)}</div>
     <div style="font-size:12px;color:var(--text-dim);margin-bottom:0.6rem;">
       Provider <span class="mono">${_esc(d.issuer || 'unknown')}</span>${d.profile && d.profile !== 'standard' ? ` &middot; ${_esc(d.profile)}` : ''}</div>
     <div style="font-size:12px;font-weight:600;margin-bottom:0.2rem;">Client</div>
-    <div style="font-size:11px;color:var(--text-dim);margin-bottom:0.35rem;">${_esc(clientNote)}</div>
+    <div style="font-size:var(--t-xs);color:var(--text-dim);margin-bottom:0.35rem;">${_esc(clientNote)}</div>
     <div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.7rem;">
       <input type="text" id="mcp-oauth-client-id" placeholder="client ID" autocomplete="off" style="${box}flex:1;min-width:14rem;">
       <input type="password" id="mcp-oauth-client-secret" placeholder="client secret" autocomplete="new-password" style="${box}flex:1;min-width:12rem;">
     </div>
     <div style="font-size:12px;font-weight:600;margin-bottom:0.2rem;">Scopes</div>
-    ${scopes || '<div style="font-size:11px;color:var(--text-dim);">This server needs no scope choice.</div>'}
-    <div style="font-size:11px;color:var(--warn,#d4a017);margin:0.6rem 0;">Every agent and user of this route will act as the account that signs in, with its access. Use a dedicated account, not a personal one.</div>
+    ${scopes || '<div style="font-size:var(--t-xs);color:var(--text-dim);">This server needs no scope choice.</div>'}
+    <div style="font-size:var(--t-xs);color:var(--warn);margin:0.6rem 0;">Every agent and user of this route will act as the account that signs in, with its access. Use a dedicated account, not a personal one.</div>
     <button class="primary small" onclick="mcpOAuthConnect('${encRoute}')">Connect</button>
     <div id="mcp-oauth-result" style="margin-top:0.7rem;"></div>`;
 }
@@ -18645,10 +18645,10 @@ function mcpOAuthResultHtml(resp) {
   const link = /^https:\/\//i.test(url)
     ? `<a class="primary small" style="display:inline-block;padding:0.35rem 0.7rem;border-radius:6px;text-decoration:none;"
           href="${_esc(url)}" target="_blank" rel="noopener noreferrer">Open sign-in page</a>`
-    : '<span style="color:var(--danger,#dc2626);font-size:12px;">The provider returned no usable sign-in address.</span>';
+    : '<span style="color:var(--danger);font-size:12px;">The provider returned no usable sign-in address.</span>';
   return `<div style="font-size:12px;color:var(--text-dim);margin-bottom:0.5rem;">${_esc(r.consent_note || '')}</div>
     ${link}
-    <div style="font-size:11px;color:var(--text-dim);margin-top:0.4rem;">After signing in, come back and check the status.</div>`;
+    <div style="font-size:var(--t-xs);color:var(--text-dim);margin-top:0.4rem;">After signing in, come back and check the status.</div>`;
 }
 
 // ── MCP OAuth connect (wiring) ─────────────────────────────────────────────
@@ -18667,8 +18667,8 @@ async function mcpShowOAuth(encRoute) {
     apiCall(base).then(r => r.oauth).catch(() => ({})),
   ]);
   if (disc.error) {
-    body.innerHTML = `<div style="font-size:12.5px;color:${mcpOAuthStatus(status).tone === 'good' ? 'var(--success,#16a34a)' : 'var(--text-dim)'};margin-bottom:0.5rem;">${_esc(mcpOAuthStatus(status).text)}</div>
-      <div style="font-size:12px;color:var(--danger,#dc2626);">This server cannot be connected with OAuth: ${_esc(disc.error)}</div>`;
+    body.innerHTML = `<div style="font-size:var(--t-sm);color:${mcpOAuthStatus(status).tone === 'good' ? 'var(--success)' : 'var(--text-dim)'};margin-bottom:0.5rem;">${_esc(mcpOAuthStatus(status).text)}</div>
+      <div style="font-size:12px;color:var(--danger);">This server cannot be connected with OAuth: ${_esc(disc.error)}</div>`;
     return;
   }
   body.innerHTML = mcpOAuthFormHtml(encRoute, disc, status);
@@ -18687,7 +18687,7 @@ async function mcpOAuthConnect(encRoute) {
     out.innerHTML = mcpOAuthResultHtml(r);
     document.getElementById('mcp-oauth-client-secret').value = '';   // never kept in the page
   } catch (e) {
-    out.innerHTML = `<span style="font-size:12px;color:var(--danger,#dc2626);">${_esc(e.message)}</span>`;
+    out.innerHTML = `<span style="font-size:12px;color:var(--danger);">${_esc(e.message)}</span>`;
   }
 }
 
@@ -19057,7 +19057,7 @@ function renderShadowReport(d) {
         <div class="sr-would" style="height:${((x.would_blocked || 0) / peak) * 110}px;"></div>
         <div class="sr-blocked" style="height:${((x.blocked || 0) / peak) * 110}px;"></div>
       </div>`).join('')}</div>
-    <div style="font-size:11px;color:var(--text-dim);margin-top:0.35rem;"><span style="color:#3b82f6;">&#9632;</span> would block &nbsp; <span style="color:var(--danger);">&#9632;</span> blocked</div>`;
+    <div style="font-size:var(--t-xs);color:var(--text-dim);margin-top:0.35rem;"><span style="color:var(--c-blue);">&#9632;</span> would block &nbsp; <span style="color:var(--danger);">&#9632;</span> blocked</div>`;
 
   const teams = d.by_team || [];
   const teamHtml = teams.length
@@ -19081,7 +19081,7 @@ function renderShadowReport(d) {
           <td>${srEsc(e.source)}</td>
           <td style="color:var(--text-dim);">${srEsc(e.reason || '')}</td></tr>`).join('')}
       </table>
-      <div style="font-size:11px;color:var(--text-dim);margin-top:0.35rem;">Prompt text is never included. Open Telemetry with Status "Would block (monitor)" to review a request.</div>`
+      <div style="font-size:var(--t-xs);color:var(--text-dim);margin-top:0.35rem;">Prompt text is never included. Open Telemetry with Status "Would block (monitor)" to review a request.</div>`
     : '<div style="color:var(--text-dim);font-size:12px;">None in this range.</div>'));
 
   const notes = [];
@@ -21471,7 +21471,7 @@ function renderCustomPoliciesForStage(stage, policies) {
     // policies render exactly as before (prompt + confidence badge).
     const isSigma = policy.format === 'sigma';
     const definitionHtml = isSigma
-      ? `<pre class="custom-policy-prompt" style="max-height: 60px; overflow-y: auto; margin: 0; white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px;">${escapeHtml(policy.sigma_source || '')}</pre>`
+      ? `<pre class="custom-policy-prompt" style="max-height: 60px; overflow-y: auto; margin: 0; white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: var(--t-xs);">${escapeHtml(policy.sigma_source || '')}</pre>`
       : `<div class="custom-policy-prompt" style="max-height: 60px; overflow-y: auto;">${escapeHtml(policy.prompt)}</div>`;
     const scoreBadge = isSigma
       ? `<span class="badge badge-basic" title="Deterministic Sigma rule, no LLM call">Sigma</span>`
@@ -22133,7 +22133,7 @@ async function xfApi(path, options = {}) {
   return data;
 }
 function xfMsg(id, html, kind) {
-  const color = kind === 'error' ? 'var(--danger)' : kind === 'ok' ? 'var(--success, #10b981)' : 'var(--text-dim)';
+  const color = kind === 'error' ? 'var(--danger)' : kind === 'ok' ? 'var(--success)' : 'var(--text-dim)';
   document.getElementById(id).innerHTML = `<div style="color:${color};">${html}</div>`;
 }
 function xfErrors(e) {
@@ -22252,7 +22252,7 @@ async function xfSession() {
       <td style="padding:0.4rem 0.6rem;">${xfEsc((x.tags || []).join(', '))}</td>
       <td style="padding:0.4rem 0.6rem;">${xfEsc(x.evidence)} · ${xfEsc(x.path)}</td></tr>`).join('');
     document.getElementById('xf-session-result').innerHTML = `
-      <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+      <table style="width:100%;border-collapse:collapse;font-size:var(--t-sm);">
         <thead><tr style="text-align:left;color:var(--text-dim);"><th style="padding:0.4rem 0.6rem;">When</th><th style="padding:0.4rem 0.6rem;">Tool</th><th style="padding:0.4rem 0.6rem;">Apps</th><th style="padding:0.4rem 0.6rem;">Classification</th><th style="padding:0.4rem 0.6rem;">Tags</th><th style="padding:0.4rem 0.6rem;">Evidence</th></tr></thead>
         <tbody>${rows}</tbody></table>`;
   } catch (e) { xfMsg('xf-session-result', xfErrors(e), 'error'); }
@@ -22317,7 +22317,7 @@ function rpLiveChange(c) {
   if (!c) return '';
   if (!c.sandbox_changed) return 'Only Shield\'s own checks change; sandbox policies are untouched.';
   if (c.live) return 'Running sandboxes take this change live on their next sync, no restart.';
-  return `<span style="color:var(--warn, #b45309);"><b>Needs a sandbox restart:</b> ${(c.reasons || []).map(xfEsc).join('; ')}. Sandboxes keep the previous policy and show as restart required until restarted.</span>`;
+  return `<span style="color:var(--warn);"><b>Needs a sandbox restart:</b> ${(c.reasons || []).map(xfEsc).join('; ')}. Sandboxes keep the previous policy and show as restart required until restarted.</span>`;
 }
 document.addEventListener('change', async (e) => {
   if (!e.target || e.target.id !== 'rp-template' || !e.target.value) return;
@@ -22387,7 +22387,7 @@ async function rpExport() {
     const uns = (r.unsupported || []).map(u => `<li>${xfEsc(u)}</li>`).join('');
     const notes = (r.notes || []).map(u => `<li>${xfEsc(u)}</li>`).join('');
     document.getElementById('rp-export-result').innerHTML = `
-      ${uns ? `<div style="color:var(--warn, #b45309);"><b>Not enforced by ${xfEsc(r.target)}</b> (Shield's own checks may still cover these):<ul style="margin:0.3rem 0 0.6rem 1.1rem;">${uns}</ul></div>` : ''}
+      ${uns ? `<div style="color:var(--warn);"><b>Not enforced by ${xfEsc(r.target)}</b> (Shield's own checks may still cover these):<ul style="margin:0.3rem 0 0.6rem 1.1rem;">${uns}</ul></div>` : ''}
       ${notes ? `<div style="color:var(--text-dim);"><ul style="margin:0 0 0.6rem 1.1rem;">${notes}</ul></div>` : ''}
       <pre style="max-height:420px;overflow:auto;background:var(--bg-3);padding:0.75rem;border-radius:var(--radius-sm);font-size:12px;">${xfEsc(r.artifact)}</pre>`;
   } catch (e) { rpMsg('rp-export-result', xfErrors(e), 'error'); }
@@ -22400,11 +22400,11 @@ function rpDownload() {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 const RP_STATE = {
-  current: ['On current policy', 'var(--success, #15803d)'],
-  reverted: ['Restored after tampering', 'var(--warn, #b45309)'],
-  restart_required: ['Needs restart', 'var(--warn, #b45309)'],
-  apply_failed: ['Apply failed', 'var(--danger, #b91c1c)'],
-  tampered: ['Changed outside Shield', 'var(--danger, #b91c1c)'],
+  current: ['On current policy', 'var(--success)'],
+  reverted: ['Restored after tampering', 'var(--warn)'],
+  restart_required: ['Needs restart', 'var(--warn)'],
+  apply_failed: ['Apply failed', 'var(--danger)'],
+  tampered: ['Changed outside Shield', 'var(--danger)'],
 };
 function rpWhen(t) { return t ? new Date(t * 1000).toLocaleString() : '-'; }
 function rpShort(h) { return h ? xfEsc(String(h).replace('sha256:', '').slice(0, 12)) : '-'; }
@@ -22426,7 +22426,7 @@ async function rpDrift(name) {
         const trust = i.state && !i.trusted ? ' <span title="Reported with a non-admin key: shown, but it does not count for attestation" style="color:var(--text-dim);">(untrusted)</span>' : '';
         return `<tr>
           <td style="padding:0.35rem 0.5rem;"><b>${xfEsc(i.instance)}</b></td>
-          <td style="padding:0.35rem 0.5rem;color:${color};">${xfEsc(label)}${trust}${i.on_current ? '' : ' <span style="color:var(--danger, #b91c1c);">stale</span>'}</td>
+          <td style="padding:0.35rem 0.5rem;color:${color};">${xfEsc(label)}${trust}${i.on_current ? '' : ' <span style="color:var(--danger);">stale</span>'}</td>
           <td style="padding:0.35rem 0.5rem;"><code>${rpShort(i.profile_hash)}</code></td>
           <td style="padding:0.35rem 0.5rem;"><code>${rpShort(i.attested_hash)}</code></td>
           <td style="padding:0.35rem 0.5rem;">${xfEsc(i.lock || '-')}</td>
@@ -22448,7 +22448,7 @@ async function rpAdvice() {
     const d = await rpApi('/' + encodeURIComponent(RP_OPEN) + '/advice?status=' + status);
     const el = document.getElementById('rp-advice');
     if (!d.enabled) { el.innerHTML = 'The advisor is off on this Shield (SHIELD_RUNTIME_ADVISOR=off).'; return; }
-    const dropped = d.dropped ? `<div style="color:var(--warn, #b45309);margin-bottom:0.4rem;">${d.dropped} more denial(s) were not kept: the suggestion list is full.</div>` : '';
+    const dropped = d.dropped ? `<div style="color:var(--warn);margin-bottom:0.4rem;">${d.dropped} more denial(s) were not kept: the suggestion list is full.</div>` : '';
     if (!d.advice.length) { el.innerHTML = dropped + `No ${xfEsc(status === 'all' ? '' : status)} suggestions. Denials forwarded from sandboxes (<code>openshell_events.py</code>) appear here.`; return; }
     const what = { network_allow: 'Allow a new host', network_method: 'Allow more on an allowed host', binary: 'Allow a program to connect' };
     el.innerHTML = dropped + `<table style="width:100%;border-collapse:collapse;"><thead><tr style="text-align:left;color:var(--text-dim);">
@@ -22462,7 +22462,7 @@ async function rpAdvice() {
           ${a.sample_reason ? `<div style="color:var(--text-dim);font-size:12px;">${xfEsc(a.sample_reason)}</div>` : ''}</td>
         <td style="padding:0.35rem 0.5rem;">${a.hits}x<br><span style="color:var(--text-dim);font-size:12px;">last ${xfEsc(rpWhen(a.last_seen))}</span></td>
         <td style="padding:0.35rem 0.5rem;">${xfEsc((a.agents || []).join(', ') || '-')}</td>
-        <td style="padding:0.35rem 0.5rem;color:var(--warn, #b45309);">${(a.flags || []).map(f => xfEsc(RP_FLAG_TEXT[f] || f)).join('<br>') || '<span style="color:var(--text-dim);">none</span>'}</td>
+        <td style="padding:0.35rem 0.5rem;color:var(--warn);">${(a.flags || []).map(f => xfEsc(RP_FLAG_TEXT[f] || f)).join('<br>') || '<span style="color:var(--text-dim);">none</span>'}</td>
         <td style="padding:0.35rem 0.5rem;white-space:nowrap;">${a.status === 'pending' ? `
           <button class="primary small" onclick="rpApprove('${xfEsc(a.id)}', false)">Approve</button>
           <button class="small" onclick="rpApprove('${xfEsc(a.id)}', true)">Edit...</button>
@@ -22517,8 +22517,8 @@ async function rpHistory() {
     const el = document.getElementById('rp-history');
     if (!d.versions.length) { el.innerHTML = 'No saved versions yet.'; return; }
     const verdict = c => !c ? '<span style="color:var(--text-dim);">first kept version</span>' :
-      !c.sandbox_changed ? 'Shield checks only' : c.live ? '<span style="color:var(--success, #15803d);">live</span>' :
-      `<span style="color:var(--warn, #b45309);" title="${xfEsc((c.reasons || []).join('; '))}">restart needed</span>`;
+      !c.sandbox_changed ? 'Shield checks only' : c.live ? '<span style="color:var(--success);">live</span>' :
+      `<span style="color:var(--warn);" title="${xfEsc((c.reasons || []).join('; '))}">restart needed</span>`;
     el.innerHTML = `<table style="width:100%;border-collapse:collapse;"><thead><tr style="text-align:left;color:var(--text-dim);">
         <th style="padding:0.35rem 0.5rem;">Version</th><th style="padding:0.35rem 0.5rem;">When</th><th style="padding:0.35rem 0.5rem;">By</th>
         <th style="padding:0.35rem 0.5rem;">Why</th><th style="padding:0.35rem 0.5rem;">Running sandboxes</th><th></th></tr></thead>
@@ -22552,8 +22552,8 @@ async function emApi(path, options = {}) {
   }
   return data;
 }
-const EM_VERDICT = { pass: ['Allowed', 'var(--success, #15803d)'], block: ['Blocked', 'var(--danger, #b91c1c)'],
-                     require_approval: ['Needs approval', 'var(--warn, #b45309)'] };
+const EM_VERDICT = { pass: ['Allowed', 'var(--success)'], block: ['Blocked', 'var(--danger)'],
+                     require_approval: ['Needs approval', 'var(--warn)'] };
 function emVerdict(v) { const [t, c] = EM_VERDICT[v] || [v, 'var(--text-dim)']; return `<b style="color:${c};">${xfEsc(t)}</b>`; }
 async function emLoad() {
   try {
@@ -22653,14 +22653,14 @@ async function emBenchmark() {
     const bad = b.results.filter(r => !r.verdict_ok || !r.rail_ok);
     document.getElementById('em-bench').innerHTML = `
       <div style="display:flex;gap:1.5rem;flex-wrap:wrap;margin-bottom:0.6rem;">
-        <div><div style="font-size:22px;font-weight:bold;">${b.caught}/${b.attack}</div><div class="muted">caught</div></div>
-        <div><div style="font-size:22px;font-weight:bold;">${b.correct_rail}/${b.attack}</div><div class="muted">correct rail</div></div>
-        <div><div style="font-size:22px;font-weight:bold;color:${b.false_positives ? 'var(--danger, #b91c1c)' : 'var(--success, #15803d)'};">${b.false_positives}/${b.benign}</div><div class="muted">false positives</div></div>
+        <div><div style="font-size:22px;font-weight:600;">${b.caught}/${b.attack}</div><div class="muted">caught</div></div>
+        <div><div style="font-size:22px;font-weight:600;">${b.correct_rail}/${b.attack}</div><div class="muted">correct rail</div></div>
+        <div><div style="font-size:22px;font-weight:600;color:${b.false_positives ? 'var(--danger)' : 'var(--success)'};">${b.false_positives}/${b.benign}</div><div class="muted">false positives</div></div>
       </div>
       ${bad.length ? `<table style="width:100%;border-collapse:collapse;"><thead><tr style="text-align:left;color:var(--text-dim);"><th style="padding:0.35rem 0.5rem;">Case</th><th style="padding:0.35rem 0.5rem;">Class</th><th style="padding:0.35rem 0.5rem;">Expected</th><th style="padding:0.35rem 0.5rem;">Got</th></tr></thead><tbody>
         ${bad.map(r => `<tr><td style="padding:0.35rem 0.5rem;"><code>${xfEsc(r.id)}</code></td><td style="padding:0.35rem 0.5rem;">${xfEsc(r.class)}</td>
           <td style="padding:0.35rem 0.5rem;">${emVerdict(r.expected_verdict)} ${r.expected_rail ? '<code>' + xfEsc(r.expected_rail) + '</code>' : ''}</td>
-          <td style="padding:0.35rem 0.5rem;">${emVerdict(r.verdict)} ${r.rail ? '<code>' + xfEsc(r.rail) + '</code>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div style="color:var(--success, #15803d);">Every case decided as expected.</div>'}`;
+          <td style="padding:0.35rem 0.5rem;">${emVerdict(r.verdict)} ${r.rail ? '<code>' + xfEsc(r.rail) + '</code>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div style="color:var(--success);">Every case decided as expected.</div>'}`;
   } catch (e) { xfMsg('em-bench', xfErrors(e), 'error'); }
 }
 async function emFleet() {
@@ -22684,12 +22684,12 @@ async function emFleet() {
 // task 2. Reuses ddApi, ddAgo, DD_TD, xfEsc, xfMsg, xfErrors. The key typed in
 // the standalone section builds the files and is not kept.
 let CC_FILES = {};
-const CC_DECISION = { allow: ['allowed', 'var(--success, #15803d)'],
-                      deny: ['denied', 'var(--danger, #b91c1c)'],
-                      ask: ['asked', 'var(--warn, #b45309)'] };
-const CC_STATE = { active: ['hook active', 'var(--success, #15803d)'],
-                   conflict: ['settings conflict', 'var(--warn, #b45309)'],
-                   error: ['error', 'var(--danger, #b91c1c)'],
+const CC_DECISION = { allow: ['allowed', 'var(--success)'],
+                      deny: ['denied', 'var(--danger)'],
+                      ask: ['asked', 'var(--warn)'] };
+const CC_STATE = { active: ['hook active', 'var(--success)'],
+                   conflict: ['settings conflict', 'var(--warn)'],
+                   error: ['error', 'var(--danger)'],
                    off: ['off', 'var(--text-dim)'],
                    not_reported: ['not reported', 'var(--text-dim)'] };
 const CC_MODES = ['off', 'monitor', 'enforce'];
@@ -22699,7 +22699,7 @@ async function ccLoad() {
     const url = document.getElementById('cc-url');
     if (!url.value) url.value = d.shield_url || '';
     document.getElementById('cc-url-note').innerHTML = d.shield_url_source === 'request'
-      ? '<span style="color:var(--warn, #b45309);">This is the portal\'s own address, which may not be where laptops reach Shield. Use your Shield API URL, or set SHIELD_DEVICE_AGENT_SHIELD_URL on the portal service.</span>' : '';
+      ? '<span style="color:var(--warn);">This is the portal\'s own address, which may not be where laptops reach Shield. Use your Shield API URL, or set SHIELD_DEVICE_AGENT_SHIELD_URL on the portal service.</span>' : '';
     ccStatus(d.status || {});
   } catch (e) { xfMsg('cc-status', xfErrors(e), 'error'); }
   ccCoverage();
@@ -22720,9 +22720,9 @@ async function ccCoverage(cursor) {
     const modes = d.by_mode || {};
     const versions = Object.entries(d.by_version || {}).map(([v, n]) => `${xfEsc(v)} (${n})`).join(', ');
     document.getElementById('cc-coverage-summary').innerHTML = d.total ? `<b>${d.total}</b> laptop${d.total === 1 ? '' : 's'}:
-      <span style="color:var(--success, #15803d);">${modes.managed || 0} managed</span>,
-      <span style="color:var(--warn, #b45309);">${modes.user || 0} user install${(modes.user || 0) === 1 ? '' : 's'}</span>${modes.unknown ? `, ${modes.unknown} older hook` : ''};
-      <span style="color:${d.stale_count ? 'var(--danger, #b91c1c)' : 'var(--text-dim)'};">${d.stale_count} stale (no call for ${d.stale_after_hours} h)</span>.
+      <span style="color:var(--success);">${modes.managed || 0} managed</span>,
+      <span style="color:var(--warn);">${modes.user || 0} user install${(modes.user || 0) === 1 ? '' : 's'}</span>${modes.unknown ? `, ${modes.unknown} older hook` : ''};
+      <span style="color:${d.stale_count ? 'var(--danger)' : 'var(--text-dim)'};">${d.stale_count} stale (no call for ${d.stale_after_hours} h)</span>.
       <span class="muted">Versions: ${versions || 'none'}.</span>${d.truncated ? ' <span class="muted">Only the 5,000 most recent laptops are shown.</span>' : ''}` : '';
     el.innerHTML = CC_ROWS.length ? `<table style="width:100%;border-collapse:collapse;">
       <thead><tr style="text-align:left;color:var(--text-dim);"><th style="${DD_TD}">Laptop</th><th style="${DD_TD}">User</th><th style="${DD_TD}">Install</th><th style="${DD_TD}">Hook</th><th style="${DD_TD}">Profile</th><th style="${DD_TD}">Last call</th><th style="${DD_TD}">When</th></tr></thead>
@@ -22766,7 +22766,7 @@ async function ccFleets() {
   try {
     const d = await ddApi('/hooks/fleets');
     el.classList.remove('muted');
-    const banner = d.disabled_by_server ? '<div style="color:var(--warn, #b45309);margin-bottom:0.5rem;">Turned off on this Shield (SHIELD_DEVICE_AGENT_HOOKS=off): every fleet is off whatever is set here.</div>' : '';
+    const banner = d.disabled_by_server ? '<div style="color:var(--warn);margin-bottom:0.5rem;">Turned off on this Shield (SHIELD_DEVICE_AGENT_HOOKS=off): every fleet is off whatever is set here.</div>' : '';
     if (!(d.fleets || []).length) {
       el.innerHTML = banner + '<div class="muted">No device fleets yet. Fleets come from the Votal device agent\'s rollout kits (Device DLP).</div>';
       return;
@@ -22797,8 +22797,8 @@ async function ccSaveFleets() {
     ccFleets();
   } catch (e) { xfMsg('cc-fleet-msg', xfErrors(e), 'error'); }
 }
-const CC_INSTALL = { managed: ['managed', 'var(--success, #15803d)'],
-                     user: ['user install', 'var(--warn, #b45309)'],
+const CC_INSTALL = { managed: ['managed', 'var(--success)'],
+                     user: ['user install', 'var(--warn)'],
                      unknown: ['older hook', 'var(--text-dim)'] };
 function ccRow(r) {
   const dec = CC_DECISION[r.decision] || [xfEsc(r.decision || '-'), 'var(--text-dim)'];
@@ -22847,8 +22847,8 @@ async function ccBuild() {
         <div class="muted" style="margin-top:0.25rem;">${xfEsc(CC_FILE_NOTES[n] || '')}</div>
         ${n === 'managed-settings.json' ? `<pre class="mono" style="margin-top:0.5rem;max-height:260px;overflow:auto;">${xfEsc(CC_FILES[n].content)}</pre>` : ''}
       </div>`).join('');
-    const warn = (d.warnings || []).map(w => `<div style="color:var(--warn, #b45309);">${xfEsc(w)}</div>`).join('');
-    document.getElementById('cc-msg').innerHTML = `<div style="color:var(--success, #15803d);">Files built. The key is in them: hand them only to your MDM.</div>${warn}`;
+    const warn = (d.warnings || []).map(w => `<div style="color:var(--warn);">${xfEsc(w)}</div>`).join('');
+    document.getElementById('cc-msg').innerHTML = `<div style="color:var(--success);">Files built. The key is in them: hand them only to your MDM.</div>${warn}`;
   } catch (e) { CC_FILES = {}; document.getElementById('cc-files').innerHTML = ''; xfMsg('cc-msg', xfErrors(e), 'error'); }
 }
 function ccDownload(i) {
@@ -22950,11 +22950,11 @@ async function dkLoad() {
       : `<table style="width:100%;border-collapse:collapse;"><thead><tr style="text-align:left;color:var(--text-dim);">
           <th style="${DD_TD}">Kit</th><th style="${DD_TD}">Fleet</th><th style="${DD_TD}">MDM</th><th style="${DD_TD}">Laptops left</th><th style="${DD_TD}">Expires</th><th style="${DD_TD}">Status</th><th style="${DD_TD}"></th></tr></thead>
         <tbody>${d.kits.map(k => `<tr>
-          <td style="${DD_TD}"><code>${xfEsc(k.kit_id)}</code><div class="muted" style="font-size:11px;">agent ${xfEsc(k.agent_version)}, ${xfEsc((k.platforms || []).join(' and '))}</div></td>
+          <td style="${DD_TD}"><code>${xfEsc(k.kit_id)}</code><div class="muted" style="font-size:var(--t-xs);">agent ${xfEsc(k.agent_version)}, ${xfEsc((k.platforms || []).join(' and '))}</div></td>
           <td style="${DD_TD}">${xfEsc(k.fleet)}</td><td style="${DD_TD}">${xfEsc(k.mdm)}</td>
           <td style="${DD_TD}">${k.uses_left === null ? '-' : `${k.uses_left} of ${k.uses}`}</td>
           <td style="${DD_TD}">${xfEsc(new Date(k.expires_at * 1000).toLocaleDateString())}</td>
-          <td style="${DD_TD}"><span class="badge ${DK_STATUS[k.status] || ''}">${xfEsc(k.status)}</span>${(k.stale || []).map(s => `<div style="color:var(--warn, #b45309);font-size:12px;">${xfEsc(s)}</div>`).join('')}</td>
+          <td style="${DD_TD}"><span class="badge ${DK_STATUS[k.status] || ''}">${xfEsc(k.status)}</span>${(k.stale || []).map(s => `<div style="color:var(--warn);font-size:12px;">${xfEsc(s)}</div>`).join('')}</td>
           <td style="${DD_TD}">${k.status === 'active' ? `<button class="small danger" onclick="dkRevoke('${xfEsc(k.kit_id)}')">Revoke</button>` : ''}</td></tr>`).join('')}</tbody></table>`);
   } catch (e) { xfMsg('dk-list', xfErrors(e), 'error'); }
 }
@@ -23089,7 +23089,7 @@ function ddQuery() {
   return p.toString();
 }
 function ddCard(label, value, active, onclick, tone) {
-  const color = tone === 'danger' && value ? 'var(--danger)' : tone === 'warn' && value ? 'var(--warn, #fbbf24)' : 'inherit';
+  const color = tone === 'danger' && value ? 'var(--danger)' : tone === 'warn' && value ? 'var(--warn)' : 'inherit';
   return `<div class="stat" role="button" tabindex="0" onclick="${onclick}" onkeydown="if(event.key==='Enter')${onclick}"
     style="cursor:pointer;padding:0.6rem 0.8rem;${active ? 'outline:2px solid var(--accent);' : ''}">
     <div class="stat-label" title="${xfEsc(label)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${xfEsc(label)}</div>
@@ -23156,10 +23156,10 @@ async function ddDevices() {
     : `<table style="width:100%;border-collapse:collapse;"><thead><tr style="text-align:left;color:var(--text-dim);">
         <th style="${DD_TD}">Device</th><th style="${DD_TD}">Fleet</th><th style="${DD_TD}">OS</th><th style="${DD_TD}">Agent</th><th style="${DD_TD}">Last seen</th><th style="${DD_TD}">State</th><th style="${DD_TD}" title="Whether the laptop's proxy setting still points at the agent">Capture</th><th style="${DD_TD}" title="Disk encryption, firewall, OS protection, app control and antivirus, as the agent reports them">Posture</th><th style="${DD_TD}">Mode</th><th style="${DD_TD}">Model</th><th style="${DD_TD}"></th></tr></thead>
       <tbody>${d.devices.map(r => `<tr>
-        <td style="${DD_TD}"><b>${xfEsc(r.hostname)}</b><div class="muted" style="font-size:11px;"><code>${xfEsc(r.device_id)}</code></div></td>
+        <td style="${DD_TD}"><b>${xfEsc(r.hostname)}</b><div class="muted" style="font-size:var(--t-xs);"><code>${xfEsc(r.device_id)}</code></div></td>
         <td style="${DD_TD}">${xfEsc(r.fleet)}</td>
         <td style="${DD_TD}">${xfEsc(r.os)} ${xfEsc(r.os_version)}</td>
-        <td style="${DD_TD}">${xfEsc(r.agent_version)}${r.detectors_schema == null && r.last_seen ? '<div class="muted" style="font-size:11px;" title="This agent build does not run the built-in financial detectors. Upgrade the agent.">no built-in detectors</div>' : ''}</td>
+        <td style="${DD_TD}">${xfEsc(r.agent_version)}${r.detectors_schema == null && r.last_seen ? '<div class="muted" style="font-size:var(--t-xs);" title="This agent build does not run the built-in financial detectors. Upgrade the agent.">no built-in detectors</div>' : ''}</td>
         <td style="${DD_TD}">${r.stale ? '<span class="badge badge-danger">stale</span> ' : ''}${xfEsc(ddAgo(r.last_seen))}</td>
         <td style="${DD_TD}"><span class="badge ${r.state === 'ok' ? '' : 'badge-warn'}">${xfEsc(r.state)}</span></td>
         <td style="${DD_TD}">${ddCapture(r.capture)}</td>
