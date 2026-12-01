@@ -161,6 +161,31 @@ def wait_for_settings(os_name: str, p: Paths, stop: threading.Event, *,
             return False
 
 
+def ensure_local_model(agent, binary: str, p: Paths, holder: dict, lock: threading.Lock,
+                       supervisor_cls) -> bool:
+    """Start the agent's own Ollama and its model only when the policy keeps the
+    model on the laptop. With model.source: shield it never starts
+    (docs/specs/device-remote-model.md); a later switch back to local starts it
+    on the next bundle. Returns whether a local model is being served."""
+    if agent.engine.uses_shield() or not Path(binary).exists():
+        return False
+    with lock:
+        if holder.get("supervisor") is None:
+            p.log_dir.mkdir(parents=True, exist_ok=True)
+            sup = supervisor_cls(binary, p.ollama_models, log_path=p.log_dir / "ollama.log")
+            sup.start()
+            sup.wait_ready()
+            holder["supervisor"] = sup
+        sup = holder["supervisor"]
+    m = agent.engine.policy.get("model") or {}
+    if m.get("name"):
+        print(f"votal-device-agent: model {sup.ensure_model(m['name'], m.get('digest', ''))}",
+              flush=True)
+    agent.check_model()
+    agent.warm_up()
+    return True
+
+
 def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event] = None) -> int:
     """The service: its own Ollama, enrollment, model, capture, sync, until `stop`
     is set (the Windows service) or a signal arrives (launchd)."""
@@ -178,24 +203,21 @@ def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event]
         return 0
     agent, token = build_agent(os_name, p)
     binary = os.environ.get("VOTAL_OLLAMA_BIN") or str(p.install_dir / OLLAMA_BIN.get(os_name, ""))
-    supervisor = None
-    if Path(binary).exists():
-        p.log_dir.mkdir(parents=True, exist_ok=True)
-        supervisor = OllamaSupervisor(binary, p.ollama_models, log_path=p.log_dir / "ollama.log")
-        supervisor.start()
-        supervisor.wait_ready()
+    holder: dict = {"supervisor": None}
+    lock = threading.Lock()
+
+    def ensure() -> None:
+        ensure_local_model(agent, binary, p, holder, lock, OllamaSupervisor)
+
     if token and agent.creds is None:
         try:
             agent.enroll_if_needed(token)
         except sync.SyncError as e:
             print(f"votal-device-agent: enrollment failed: {e}", flush=True)
     agent.sync_once()
-    m = agent.engine.policy.get("model") or {}
-    if supervisor and m.get("name"):
-        print(f"votal-device-agent: model {supervisor.ensure_model(m['name'], m.get('digest', ''))}",
-              flush=True)
-    agent.check_model()
-    agent.warm_up()
+    ensure()
+    agent.on_policy_loaded = lambda: threading.Thread(
+        target=ensure, name="ensure-local-model", daemon=True).start()
     port = agent.start()
     print(f"votal-device-agent: running, loopback API 127.0.0.1:{port}, state {agent.state()}",
           flush=True)
@@ -206,8 +228,8 @@ def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event]
         # on a clean stop so new terminals go direct (terminals fail open).
         terminal.remove(p, os_name)
     agent.stop()
-    if supervisor:
-        supervisor.stop()
+    if holder["supervisor"]:
+        holder["supervisor"].stop()
     return 0
 
 

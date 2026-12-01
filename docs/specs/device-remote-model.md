@@ -297,3 +297,30 @@ prompts: 25 everyday, 15 that disclose prices or margins, 10 other sensitive.
 4. **Prompt-exception memory** (`core/prompt_exceptions.remember_block`)
    already stores only the prompt's hash; unchanged.
 
+## 13. Amendments from task 3 (agent 0.5.0)
+
+1. **Client.** `votal_device_agent.model.ShieldModel` posts to
+   `<ShieldURL>/guardrails/input` with the device key, the agent's TLS context
+   (agent 0.4.1) and the headers of §4. Failure states, recorded in the
+   decision's `model_state`: `shield_timeout` (slower than the wait; a second
+   call without the wait records what Shield would have done, as
+   `shield_after_send` with verdict `monitor`), `shield_unreachable` (network,
+   5xx, 429), `shield_refused` (401/403, not retried for 10 minutes),
+   `shield_skipped_rate`, `shield_not_enrolled`. Success: `shield_ok`, or
+   `shield_ok_truncated` when the turn was cut at 8,000 characters.
+2. **Verdicts.** A Shield block adds the guardrail names to `rule_ids` (so the
+   portal shows `custom_policy_input`), and the user's notice quotes Shield's
+   reason. `log`, `redact` and unknown actions are read as pass unless
+   `safe` is false.
+3. **Ollama.** The installed service starts Ollama only when the policy keeps
+   the model on the laptop, checked after the first sync and after every new
+   bundle; a switch from Shield back to local starts it then. A switch to
+   Shield leaves a running Ollama idle until the next restart.
+4. **Reporting.** With Shield the device state is not `model_unavailable`;
+   the heartbeat adds an optional `shield_model` key (`state`, `p95_ms`) that
+   older servers ignore; `votal-device-agent status` shows the model source.
+5. **Live check** (before tasks 1 and 3 are deployed, with the tenant key in
+   place of a device key): the client got `block` from
+   `custom_policy_input` for the margin sentence of §1 in 1.7 s, and `pass` for
+   an everyday email in 1.5 s.
+
