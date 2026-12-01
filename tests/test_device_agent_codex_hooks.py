@@ -71,7 +71,10 @@ def test_windows_codex_uses_the_windows_key_and_powershell(tmp_path):
     assert "managed_dir" not in req["hooks"]
     assert Path(req["hooks"]["windows_managed_dir"]) == h.codex_dir
     cmd = json.loads((h.codex_dir / "hooks.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
-    assert cmd.startswith("powershell.exe ") and "-Target codex" in cmd
+    assert cmd.startswith("powershell.exe ") and cmd.endswith("-Target codex")
+    # Codex runs it through Windows PowerShell 5.1, which cannot parse "||".
+    assert "||" not in cmd
+    assert h.hook_command("claude-code").endswith(" || exit 2")     # Git Bash for Claude Code
 
 
 def test_a_requirements_path_with_quotes_and_backslashes_stays_valid_toml(tmp_path):
