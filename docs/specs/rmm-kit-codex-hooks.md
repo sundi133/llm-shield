@@ -1,88 +1,116 @@
 ---
-title: "Spec: One-file Windows install for RMM tools (Kaseya), and Codex hooks from the device agent"
+title: "Spec: One MSI for Windows (Kaseya and other RMM tools), with Codex hooks and prompt checks from the device agent"
 layout: default
 nav_exclude: true
 permalink: /specs/rmm-kit-codex-hooks/
-description: A rollout kit for Kaseya and other RMM tools whose single install.ps1 puts the device agent, browser extension, Firefox policy and proxy on a Windows laptop and checks the result; and Codex coding-agent hooks installed by the device agent from the same fleet switch as Claude Code.
+description: The device agent MSI also sets the browser extension, Firefox and proxy policies from install properties, so an RMM such as Kaseya deploys one file with one command line; the device agent installs Codex hooks next to Claude Code's, and both check prompts as well as tool calls.
 ---
 
-# Spec: One-file Windows install for RMM tools, and Codex hooks from the device agent
+# Spec: One MSI for Windows, with Codex hooks and prompt checks from the device agent
 
-> Status: **DRAFT 2026-12-01**, awaiting approval.
+> Status: **DRAFT rev 2, 2026-12-01**, awaiting approval.
+> Rev 2: one MSI instead of an MSI plus `install.ps1`; prompt check
+> (UserPromptSubmit) added for Claude Code and Codex.
 > Builds on: `docs/specs/device-rollout-kit.md` (the kit),
 > `docs/specs/device-kit-firefox-terminal.md` (Firefox and terminals),
 > `docs/specs/claude-code-fleet-rollout.md` (the `agent_hooks` fleet switch),
-> `docs/specs/agent-hooks-tool-policies.md` (the Codex hook route and shapes).
+> `docs/specs/agent-hooks-tool-policies.md` (Codex hook route and shapes),
+> `docs/specs/agent-hooks-prompt-check.md` (the server's UserPromptSubmit check).
 
 ## 1. Problem and outcome
 
-A customer manages its Windows laptops with Kaseya, not Intune. They asked for
-**one package** that installs everything Votal puts on a laptop: the device
-agent, the browser extension, and the hooks for Claude Code and Codex.
+A customer manages Windows laptops with Kaseya, not Intune. They asked for
+**one package** with everything Votal puts on a laptop: the device agent, the
+browser extension, and the hooks for Claude Code and Codex.
 
-Today:
+Today on Windows:
 
-- The rollout kit offers Jamf, Kandji and Intune only. A Windows kit is an
-  `.msi` plus an arguments line plus up to three platform scripts
-  (`set-pac.ps1`, `browser-extensions.ps1`, `firefox-policy.ps1`) and a
-  detection script, each uploaded to Intune separately.
-- The browser extension (Chrome, Edge, Firefox) is already part of the kit.
-- Claude Code hooks need no file at all: the device agent writes Claude Code's
-  managed settings when the fleet switch is on (`agent_hooks`).
-- **Codex is not covered by the device agent.** The hook route refuses device
-  callers for Codex (`api/routes_hooks.py`, "the Votal device agent does not
-  install Codex hooks yet"), and both hook scripts refuse Codex in local mode.
+- **The device agent** is an `.msi` (`packages/votal-device-agent/packaging/windows/`).
+- **The proxy (PAC), Firefox policy and Chrome/Edge extension policy** are
+  three PowerShell scripts (`set-pac.ps1`, `firefox-policy.ps1`,
+  `browser-extensions.ps1`) that Intune runs separately.
+- **Claude Code hooks** need no file: the device agent writes Claude Code's
+  managed settings when the fleet switch is on. It installs **PreToolUse
+  only**, so prompts are never checked on device-managed laptops.
+- **Codex** is not covered by the device agent. The hook route refuses device
+  callers for Codex (`api/routes_hooks.py`), and both hook scripts refuse
+  Codex in local mode.
+- The rollout kit offers Jamf, Kandji and Intune only.
 
 Outcome:
 
-1. **RMM kit.** In the portal, choose **Kaseya / other RMM (Windows)** under
-   Rollout kits. The kit has one `install.ps1` that an RMM runs as SYSTEM. It
-   installs the agent `.msi`, sets the proxy, Firefox and extension policies,
-   waits for enrollment, runs `verify`, and exits with a code the RMM reports.
-   The kit also has `detect.ps1` (a monitor) and `uninstall.ps1`. Success: on a
-   clean Windows 11 laptop, one RMM job leaves the laptop under **Devices**
-   with `verify` passing.
-2. **Codex from the fleet switch.** In the portal's coding-agent hooks card,
-   turn on Codex next to Claude Code. Device agents in that fleet write Codex's
-   managed hook configuration and answer Codex's hook calls through the
-   device's key, as they do for Claude Code. Success: on an enrolled laptop
-   with Codex installed, a tool call blocked by the runtime profile is blocked
-   in an interactive Codex session, with no per-user trust prompt.
+1. **One MSI.** The agent MSI takes new properties:
+   - `INCLUDEPROXY`, `INCLUDEFIREFOX` and `EXTENSIONUPDATEURL`;
+   - the existing `EXTENSIONIDS`, which now also forces the extension in
+     Chrome and Edge.
 
-Together, the Kaseya job is the one package. Claude Code and Codex hooks
-follow from the fleet switch without another file.
+   Its install step writes those policies. Uninstalling the MSI removes them.
+   Kaseya, or any RMM or software deployment tool, deploys one file with one
+   command line. **Success:** on a clean Windows 11 laptop, one `msiexec`
+   leaves the agent enrolled under **Devices**, with `verify` passing for the
+   agent, proxy, Firefox and extension checks.
+2. **RMM kit.** Under Rollout kits, a new **Kaseya / other RMM (Windows)**
+   choice gives the command line, `get-installer.ps1`, a `detect.ps1` monitor
+   and RMM steps.
+3. **Codex from the fleet switch.** Turn Codex on next to Claude Code in the
+   portal. Device agents write Codex's managed hook configuration and answer
+   its hook calls with the device's key. No user approval is needed, and no
+   tenant key is on the laptop.
+4. **Prompt check on device-managed laptops.** For both Claude Code and Codex,
+   the device agent also installs a UserPromptSubmit hook. The server's
+   existing prompt check (input custom policies, on when the agent's runtime
+   profile sets `tool_policies.before_prompt`) then refuses a blocked prompt
+   before the coding agent sees it. **Success:** with an input policy "Block
+   requests to encrypt files", "encrypt ~/Downloads/a.txt" is refused in both
+   Claude Code and Codex on an enrolled laptop, and no tool runs.
+
+This replaces the Codex plugin for enforcement. The plugin needs per-user
+install, per-user hook trust, a tenant key in the user's environment and
+`python3`. It stays an optional developer install for its MCP tools and
+skill.
 
 **Non-goals**
 
-- macOS through an RMM. Kaseya can run scripts on Macs, but a Mac needs a
-  configuration profile from an MDM for the root certificate, proxy and login
-  item. Mac customers keep Jamf, Kandji or Intune.
-- A packaged installer that employees double-click. This is IT-run only.
-- Codex PostToolUse (result redaction) from the device agent. The device agent
-  installs PreToolUse only, as it does for Claude Code today. Post stays
-  available through the self-install hook kit.
-- Copilot hooks (`docs/specs/` Copilot spec, separate).
-- Kaseya-specific integrations (its API, custom fields, ticketing).
-- Signing the agent release. That needs Votal's signing secrets (see §6).
+- **macOS through an RMM.** A Mac needs an MDM configuration profile for the
+  root certificate, proxy and login item. Mac customers keep Jamf, Kandji or
+  Intune.
+- **A double-click installer for employees.** This is IT-run only.
+- **Codex PostToolUse (result redaction) from the device agent.** Claude Code
+  stays PreToolUse plus UserPromptSubmit too. Post remains available through
+  the self-install hook kit.
+- **Installing the Codex or Claude Code plugins by MSI.** Plugins are
+  registered per user and their hooks need per-user trust. Managed hooks do
+  the same job machine-wide.
+- **Copilot hooks** (separate spec).
+- **Kaseya-specific integrations** (its API, custom fields, ticketing).
+- **Signing the agent release.** That needs Votal's signing secrets (§6).
+- **Removing the Intune scripts.** Existing kits keep working (§5).
 
 ## 2. Plane and latency contract
 
 - **Admin plane:** kit building (`core/dlp/rollout_kit.py`, `core/dlp/kits.py`,
   `api/routes_devices.py`) and the portal. No new module is imported by
   `admin_app.py`.
-- **Data plane:** the hook route `POST /v1/shield/hooks/codex` gains the device
-  caller branch Claude Code already has. It does the same work: one cached
-  `agent_hooks.setting_for()` lookup (30 s cache), then the existing runtime
-  profile check. **No added latency** on that route, and no change to the guard
-  path (`/guardrails/*`, `cap/mint`, `tools/call`).
-- **Device agent:** a new local endpoint and a new settings writer, on the
+- **Data plane:** `POST /v1/shield/hooks/codex` gains the device caller branch
+  Claude Code already has: one cached `agent_hooks.setting_for()` lookup
+  (30 s cache), then the existing checks. UserPromptSubmit uses the existing
+  `_user_prompt_submit`. **No added latency** on those routes. **No change to
+  the guard path** (`/guardrails/*`, `cap/mint`, `tools/call`).
+- **Prompt check cost:** one hook call per prompt on laptops where the
+  switch is on.
+  - It returns `{}` at once unless the agent's runtime profile sets
+    `before_prompt`.
+  - When it is set, the check runs the tenant's input policies, a model call
+    of a few seconds. That is inside the hook timeout (30 s) and is the
+    operator's choice.
+- **Device agent:** the MSI's install step and new hook entries, on the
   laptop.
 
 ## 3. Data model
 
 No new Redis keys.
 
-- `device_kit:{tenant}:{kit_id}` (existing): `mdm` may now be `"rmm"`, with
+- `device_kit:{tenant}:{kit_id}` (existing): `mdm` may be `"rmm"`, with
   `platforms` `["windows"]`.
 - The device DLP policy's `agent_hooks` block (existing) accepts `codex` in
   `agents`:
@@ -95,256 +123,311 @@ No new Redis keys.
   }
   ```
 
-  `DEFAULT_AGENTS` stays `{"claude_code": "claude-code"}`, so a tenant's
-  policy hash and its bundles change only when it turns Codex on. Mode and
-  `on_unreachable` are per fleet and apply to every covered coding agent, as
-  today.
-- Device heartbeat `agent_hooks` report: `{"claude_code": {...}, "codex": {...}}`
-  (same per-agent shape: `state`, `hook_version`, `settings_hash`, `reason`).
-- On the laptop: `state/agent_hooks.json` gains a `codex` entry with the
-  checksum of what the agent wrote (same conflict rule as Claude Code).
+  `DEFAULT_AGENTS` stays `{"claude_code": "claude-code"}`, so a tenant that
+  never turns on Codex keeps its policy hash and bundles.
+- **Heartbeat** `agent_hooks` report: `{"claude_code": {...}, "codex": {...}}`.
+  Each entry has the same shape as today (`state`, `hook_version`,
+  `settings_hash`, `reason`). `HOOK_VERSION` goes to `"2"` because the
+  settings now hold two events.
+- **MSI policy keys:** `HKLM\SOFTWARE\Policies\Votal\DeviceAgent` gains
+  `IncludeProxy`, `IncludeFirefox` and `ExtensionUpdateURL`, beside the
+  existing values.
+- **On the laptop:**
+  - `state\machine_policies.json` records exactly which policy values the
+    install step wrote, for uninstall.
+  - `state\agent_hooks.json` gains a `codex` entry: the checksum of what was
+    written, with the same conflict rule as Claude Code.
 
 ## 4. API and interface
 
-### 4.1 Kit
+### 4.1 The MSI
 
-- `POST /v1/tenant/me/devices/kits` (existing): `mdm: "rmm"` accepted;
-  `platforms` must be `["windows"]` or omitted. Same auth and write-scope
-  checks as today. The portal adds the option **Kaseya / other RMM (Windows)**.
-- Kit contents for `rmm` (zip folder `votal-rollout-kit-{fleet}-rmm/`):
+New properties (all optional):
 
-  | File | What it is | Token? |
-  |---|---|---|
-  | `windows/install.ps1` | The one script (§4.2) | **Yes** |
-  | `windows/detect.ps1` | Existing detection script, used as an RMM monitor | No |
-  | `windows/uninstall.ps1` | Removes the agent and every policy the install set | No |
-  | `windows/get-installer.ps1` | Existing: download and check the `.msi` once, to attach it to the RMM job instead of each laptop downloading it | No |
-  | `README.md`, `SECURITY.txt`, `kit.json` | As today; README has an RMM section (§4.3) | No |
+| Property | Effect |
+|---|---|
+| `INCLUDEPROXY=1` | The machine PAC: `ProxySettingsPerUser=0` under the Internet Settings policy key, and `AutoConfigURL` set to the agent's PAC URL (as `set-pac.ps1`) |
+| `INCLUDEFIREFOX=1` | The Firefox policy: `ImportEnterpriseRoots`, HTTP/3 locked off, plus the Firefox proxy when `INCLUDEPROXY=1` (as `firefox-policy.ps1`) |
+| `EXTENSIONIDS=a,b` (existing) | Still registers the native messaging host. **New:** also adds each id to Chrome's and Edge's `ExtensionInstallForcelist`, keeping entries from other tools (as `browser-extensions.ps1`) |
+| `EXTENSIONUPDATEURL=...` | Where the browsers fetch the extension; default Votal's hosted `update.xml` |
 
-  `TOKEN_FILES` gains `windows/install.ps1`. `install-command.txt` and the
-  separate platform scripts are left out of RMM kits: their content is inside
-  `install.ps1`.
+How it works:
 
-### 4.2 `install.ps1`
+- The existing deferred custom action `install-hooks` (runs as SYSTEM)
+  writes these policies through a new module,
+  `votal_device_agent/machine_policies.py`. It is ported from the three
+  scripts, so it can be tested in pytest.
+- `uninstall-hooks` removes only the values recorded in
+  `machine_policies.json`, and only if they still hold what was written.
+- **Repair and upgrade** run the action again. A property removed at upgrade
+  removes its policy.
+- **Old kits:** without the new properties, nothing new is written, so their
+  scripts keep working unchanged.
 
-Runs as SYSTEM (or an administrator), with no user interaction. In order:
+The `PolicySettings` component writes the new registry values. That way
+`verify` and the agent can tell what the install asked for. `verify` gains
+"proxy set by install", "Firefox policy" and "extension forced" lines.
 
-1. **64-bit relaunch.** Many RMM agents run 32-bit PowerShell, which writes
-   policies to `WOW6432Node` and sees `Program Files (x86)`. If
-   `$env:PROCESSOR_ARCHITEW6432` is `AMD64`, it reruns itself with
-   `%WINDIR%\sysnative\WindowsPowerShell\v1.0\powershell.exe` and passes the
-   exit code through.
-2. **Preflight.** Administrator rights, Windows 10 or 11, x64, and about 1.5 GB
-   free on the system drive. If any check fails, it exits 4 and says which.
-3. **Installer.**
-   - It uses `votal-device-agent-{version}.msi` next to the script if the RMM
-     attached it.
-   - Otherwise it downloads the installer from the release.
-   - Either way, it checks the SHA-256 against the release's `SHA256SUMS` and
-     the Authenticode signer. This is the same logic as `get-installer.ps1`.
-   - `-AllowUnsigned` skips only the signature check, for pilots on an unsigned
-     pre-release. A refusal exits 2.
-4. **Install.** If the same version is already installed, it skips this step;
-   an older version is upgraded. It runs `msiexec /i ... /qn /norestart` with
-   the kit's properties (`SHIELDURL`, `TENANTID`, `FLEET`, `PINNEDPUBLICKEY`,
-   `ENROLLMENTTOKEN`, `EXTENSIONIDS`, and `TERMINALCOVERAGE` when chosen). It
-   logs to `%ProgramData%\Votal\DeviceAgent\logs\install.log`. An msiexec
-   failure exits 3 with msiexec's code. Exit 3010 (reboot needed) counts as
-   success and is printed.
-5. **Policies.** The bodies of today's `set-pac.ps1`, `firefox-policy.ps1` and
-   `browser-extensions.ps1`, as the kit's options choose, rendered from the
-   same Python helpers so the two kit types cannot drift.
-6. **Check.** It waits up to `-WaitSeconds` (default 120) for the agent to
-   enroll, then runs `votal-device-agent.exe verify`.
-   - Exit 0: `verify` passed.
-   - Exit 1: installed, but some checks are failing. The failing lines are
-     printed. This is normal while the local model downloads; the RMM monitor
-     (`detect.ps1`) shows when it clears.
-7. **Output.** It prints one summary line first for the RMM's log, for example
-   `Votal: installed 0.4.0, enrolled, verify ok`. It never prints the token.
+### 4.2 RMM kit
 
-Exit codes: 0 ok, 1 installed with failing checks, 2 installer refused,
-3 msiexec failed, 4 preflight failed.
+`POST /v1/tenant/me/devices/kits` (existing) accepts `mdm: "rmm"`.
+`platforms` must be `["windows"]` or omitted. Auth and write-scope checks are
+as today. The portal adds **Kaseya / other RMM (Windows)**.
 
-It is safe to run again. A second run repairs policies, skips the install if
-the version is current, and uses no extra enrollment, because an enrolled
-laptop does not spend a token use.
+Kit contents (zip folder `votal-rollout-kit-{fleet}-rmm/`):
+
+| File | What it is | Token? |
+|---|---|---|
+| `windows/install-command.txt` | The one `msiexec /i ... /qn /norestart` line with every property | **Yes** |
+| `windows/get-installer.ps1` | Existing: downloads the `.msi` and checks its checksum and signature, to attach to the RMM job | No |
+| `windows/detect.ps1` | Existing detection script, used as an RMM monitor (exit 0 when `verify` passes) | No |
+| `README.md`, `SECURITY.txt`, `kit.json` | As today. README has an RMM section (§4.3) | No |
+
+Intune kits keep their current files. When Intune is chosen, the kit's
+arguments line also gains the new properties and the README drops the
+script step. Kits record the version they were built for, so an old
+downloaded kit is unchanged.
 
 ### 4.3 README for RMM
 
-The README has generic steps that fit any RMM that runs PowerShell as SYSTEM:
+Generic steps for any tool that can run `msiexec` as System:
 
-- **Option 1:** attach the `.msi` from `get-installer.ps1`.
-- **Option 2:** let each laptop download it.
-- Then add `install.ps1` as a script or procedure that runs as System, with a
-  timeout of at least 15 minutes, and add `detect.ps1` as a monitor.
+1. Run `get-installer.ps1` once. Attach the `.msi` to the job.
+2. Run the line from `install-command.txt` as System, with a timeout of 15
+   minutes or more. Exit 0 or 3010 (reboot needed) counts as success.
+3. Add `detect.ps1` as a monitor. It stays failing until the laptop has
+   enrolled and its local model has downloaded, which normally takes minutes.
 
-It gives a named example for Kaseya VSA, using only steps checked in task 0.
-It does not describe Kaseya screens that nobody checked.
+A named Kaseya VSA example uses only steps checked in task 0.
 
-### 4.4 Codex hooks
+### 4.4 Codex hooks and prompt checks
 
-- **Server, `core/dlp/agent_hooks.py`:** `CODING_AGENTS = ("claude_code", "codex")`.
-- **Route, `api/routes_hooks.py`:** for a device caller with target `codex`,
-  the 400 is replaced. The route takes `setting_for(tenant, fleet, "codex")`,
-  answers `{}` when off, and otherwise behaves as for Claude Code, in Codex's
-  response shape (`decision: block` and `reason` for a deny; no `ask`, which
-  the route already turns into a deny for Codex).
-- **Device agent:**
-  - `AgentHooks` becomes per coding agent. For Codex it writes Codex's managed
-    requirements file. The path for each OS comes from task 0; the expected
-    path on macOS and Linux is `/etc/codex/requirements.toml`, and Windows is
-    unverified. The file has `[features] hooks = true`,
-    `allow_managed_hooks_only = true`, and a `PreToolUse` command hook that
-    runs the hook script with `-Target codex` / `--target codex`.
-  - The conflict rule is the same as for Claude Code. A file the agent did not
-    write is never overwritten: it is reported as `conflict`, and the portal
-    shows the block to merge. When Codex is turned off after being on, the
-    file is rewritten to an empty but valid file rather than deleted.
-- **Local API:** `POST /v1/local/codex/hook` (loopback, local secret, as
-  `/v1/local/claude-code/hook`). The agent forwards to
-  `/v1/shield/hooks/codex` with the device key. With no valid answer, it
-  applies the fleet's `on_unreachable` in Codex's shape.
-- **Scripts** (`core/runtime_policy/hook_scripts/claude_code_hook.{sh,ps1}`,
-  embedded in the agent by `packaging/sync_hook_scripts.py`): local mode
-  accepts `codex` and posts to `/v1/local/codex/hook`.
-- **Portal:** the coding-agent hooks card shows a Codex row next to Claude
-  Code, with an on/off switch and the registered agent id (default `codex`).
-  It shows the per-agent laptop states from the heartbeat. It uses the
-  existing `/v1/tenant/me/hooks/enable` (`coding_agent: "codex"`).
+**Server:**
+- `core/dlp/agent_hooks.py`: `CODING_AGENTS = ("claude_code", "codex")`.
+- `api/routes_hooks.py`: the device branch replaces the Codex 400 with
+  `setting_for(tenant, fleet, "codex")` and the existing handling, in Codex's
+  shapes.
+- UserPromptSubmit for device callers already goes to `_user_prompt_submit`.
+  No route change is needed for prompts.
+
+**Device agent:**
+- `AgentHooks` becomes per coding agent.
+- Claude Code's managed settings gain a `UserPromptSubmit` entry (no matcher)
+  that runs the same script.
+- **Codex:** the agent writes Codex's managed requirements file. The path for
+  each OS comes from task 0: `/etc/codex/requirements.toml` is expected on
+  macOS and Linux, and Windows is unverified. The file holds:
+  - `[features] hooks = true`;
+  - `allow_managed_hooks_only = true`;
+  - `PreToolUse` and `UserPromptSubmit` command hooks running the script with
+    `-Target codex` / `--target codex`.
+- **Conflict rule** as today: never overwrite a file the agent did not write.
+  Report `conflict`, and the portal shows the block to merge. When the switch
+  goes from on to off, the file is rewritten to empty but valid, not deleted.
+
+**Local API:**
+- `POST /v1/local/claude-code/hook` (existing) and a new
+  `POST /v1/local/codex/hook`. Both are loopback with the local secret, and
+  forward to `/v1/shield/hooks/{target}` with the device key.
+- **Fix:** the forwarder accepts only `{}` or a `hookSpecificOutput` answer
+  today. It would treat a prompt block (`{"decision": "block", "reason"}`) as
+  "Shield unreachable" and, under the default `on_unreachable: allow`, let
+  the prompt through. It must accept each event's valid shapes:
+
+  | Event | Valid answers |
+  |---|---|
+  | PreToolUse | Claude Code `hookSpecificOutput`; Codex `decision` |
+  | UserPromptSubmit | `decision: block`; Claude Code `hookSpecificOutput.additionalContext` |
+
+  Its `on_unreachable: deny` reply must match the event too:
+  - PreToolUse: `permissionDecision: deny` for Claude Code, `decision: block`
+    for Codex;
+  - UserPromptSubmit: `decision: block`.
+
+**Scripts** (`core/runtime_policy/hook_scripts/claude_code_hook.{sh,ps1}`,
+embedded in the agent by `packaging/sync_hook_scripts.py`):
+- They already handle UserPromptSubmit.
+- Local mode now accepts `codex` and posts to `/v1/local/codex/hook`.
+
+**Portal:**
+- The coding-agent hooks card shows a Codex row next to Claude Code, with an
+  on/off switch, the registered agent id (default `codex`) and per-agent
+  laptop states. It uses the existing `/v1/tenant/me/hooks/enable`
+  (`coding_agent: "codex"`).
+- The card says prompts are checked when the agent's runtime profile has
+  **Check prompts** (`before_prompt`) on, and links to it.
 
 ## 5. Security and backward compatibility
 
-- **Additive only.**
-  - Existing kits, MDM choices and their files are unchanged.
-  - A tenant that does not turn Codex on gets byte-identical bundles, so
-    Codex is opt-in per tenant.
-  - Claude Code behaviour is unchanged.
-- **Token in `install.ps1`.** It is stored in the RMM's script library, so RMM
-  administrators can read it. This is the same exposure as Intune's arguments
-  line today. The same limits apply: kit uses and expiry, the serial-number
-  inventory, and **Revoke** on the kit. SECURITY.txt names the file.
-- **Installer integrity.** Every laptop checks the checksum and signer before
-  `msiexec`. `-AllowUnsigned` must be passed explicitly and prints a warning.
+- **Additive only:**
+  - The new MSI properties default to off, so existing kits, Intune scripts
+    and laptops are unchanged.
+  - A tenant that does not turn on Codex keeps byte-identical bundles.
+  - Claude Code laptops get a UserPromptSubmit hook after the 0.4.0 upgrade.
+    Until the runtime profile sets `before_prompt`, it answers `{}`, so
+    behaviour is unchanged.
+- **Policy ownership:** uninstall removes only values the install wrote and
+  that still hold the written value. A company's own PAC or forcelist entries
+  are never removed.
+- **Token in the command line:**
+  - It is stored in the RMM's job, which is the same exposure as Intune's
+    arguments line.
+  - `ENROLLMENTTOKEN` is already `Hidden="yes"`, so MSI logs do not record it.
+  - The usual limits apply: kit uses and expiry, the serial-number inventory,
+    and **Revoke** on the kit.
+  - SECURITY.txt names the file.
+- **Installer integrity:** `get-installer.ps1` checks the checksum and the
+  Authenticode signer before the `.msi` is attached. Deploying an unsigned
+  pre-release needs its `-AllowUnsigned` switch and prints a warning.
 - **`allow_managed_hooks_only` for Codex** turns off developers' own Codex
   hooks on laptops where the switch is on. This matches Claude Code's
-  `allowManagedHooksOnly`. It is stated on the switch and in the guide.
-- **Codex on Windows.** Exit code 2 may not block (spec agent-hooks-tool-policies
+  `allowManagedHooksOnly`, and it is stated on the switch and in the guide.
+- **Codex on Windows:** exit code 2 may not block (spec agent-hooks-tool-policies
   §7, #48183). The script answers with JSON decisions only.
-- **Escape hatches (existing).**
-  - `SHIELD_DEVICE_AGENT_HOOKS=off` switches every fleet's hooks off,
-    including Codex.
-  - The kit has no flag: not choosing `rmm` is the opt-out.
+- **Escape hatches (existing):**
+  - `SHIELD_DEVICE_AGENT_HOOKS=off` switches every fleet's hooks off.
+  - The prompt check is off unless the runtime profile sets `before_prompt`.
+  - Omitting the new MSI properties keeps today's install.
 
 ## 6. Packaging and deploy
 
-- No new pip dependency and no new admin import. `Dockerfile.admin` is
-  unchanged: it copies the whole `core/dlp/` folder (`COPY core/dlp/ core/dlp/`),
-  so new templates under `core/dlp/kit_templates/windows/` are included.
-- **Device agent release 0.4.0** (Codex writer, local endpoint, scripts).
-  Kits pin the agent version (`DEFAULT_AGENT_VERSION` in `core/dlp/kits.py`).
-- **Existing gap to fix first.** Kits pin `0.3.0`, but the only release is
-  `device-agent-v0.2.0` (an unsigned pre-release). Today a downloaded kit's
-  `get-installer` cannot find its installer unless prod sets
-  `SHIELD_DEVICE_AGENT_VERSION=0.2.0`. The 0.4.0 release fixes this.
-  **Signing:** without Votal's Authenticode secrets, the release is unsigned
-  and every RMM install needs `-AllowUnsigned`. Signing is an ops step outside
-  this spec, and is needed before a production rollout.
+- **No new pip dependency and no new admin import.** `Dockerfile.admin`
+  copies all of `core/dlp/` (`COPY core/dlp/ core/dlp/`), so new kit
+  templates are included.
+- **Device agent** (`packages/votal-device-agent`):
+  - new module `machine_policies.py`;
+  - `.wxs` properties and registry values;
+  - `verify` lines;
+  - per-agent hooks;
+  - version **0.4.0**.
+
+  The frozen binary must include the new module. The PR and release
+  workflows' check of the bundled hook scripts is extended to it.
+- **Existing gap, fixed by the release.** Kits pin `0.3.0`
+  (`DEFAULT_AGENT_VERSION` in `core/dlp/kits.py`), but the only release is
+  `device-agent-v0.2.0`, an unsigned pre-release. A kit downloaded today
+  cannot find its installer unless prod sets
+  `SHIELD_DEVICE_AGENT_VERSION=0.2.0`. Task 6 publishes 0.4.0 and pins it.
+- **Signing:** without Votal's Authenticode secrets, the release is unsigned.
+  Signing is an ops step outside this spec, needed before a production
+  rollout.
 - **Images:**
-  - The admin image (kits and portal) and the data-plane image (hook route)
-    each need a rebuild.
-  - The device agent ships as a new release; laptops get it through a new kit
-    or the RMM job.
+  - The admin image (kits and portal) and the data-plane image (Codex device
+    branch) each need a rebuild.
+  - Laptops get 0.4.0 through the RMM or Intune job, as an MSI upgrade.
 
 ## 7. Failure modes and edge cases
 
 | Condition | Behaviour |
 |---|---|
-| RMM runs 32-bit PowerShell | Relaunch in 64-bit (§4.2 step 1); a test checks the relaunch block is present and first |
-| No internet to the release host from laptops | Attach the `.msi` and `SHA256SUMS` (both from `get-installer.ps1`) to the job; the script checks against the attached sums. Without sums it relies on the Authenticode signer alone, and refuses if `-AllowUnsigned` is also set (nothing would be checked) |
-| Release missing or version wrong | Exit 2, naming the release page |
-| Unsigned release, no `-AllowUnsigned` | Exit 2, saying why |
-| msiexec 1618 (another install running) | Exit 3 with the code; the RMM retries on its schedule |
-| Reboot pending, msiexec 3010 | Success, printed |
-| Laptop already enrolled, script run again | No token use; policies repaired; exit by `verify` |
-| Kit token expired or used up | `verify` shows "enrolled" failing with the reason; exit 1 |
-| Serial not in company inventory | Same, with the inventory reason |
-| An existing company PAC or proxy | Kit built without the proxy: `install.ps1` skips the PAC, and README gives the lines to merge (as today) |
-| Another tool set Chrome/Edge forcelist entries | Kept; only Votal's entry is added or replaced (existing logic) |
-| Codex not installed on the laptop | The agent still writes the managed file (harmless); report `active` |
-| Codex requirements file owned by the company | `conflict` with reason; nothing overwritten; portal shows the block to merge |
-| Codex version without managed hooks | Task 0 finds the minimum version; the guide states it; hooks do nothing on older versions (no false blocking) |
-| Device agent down during a Codex call | The script's own `ON_UNREACHABLE` (hook.conf), as for Claude Code |
-| Shield unreachable from the agent | Fleet `on_unreachable`, in Codex's shape |
-| Codex turned off after being on | Managed file rewritten empty-but-valid, not deleted, so running sessions follow |
+| Old kit or Intune scripts, no new properties | Nothing new written; today's behaviour |
+| Same policy from the MSI and an old Intune script | Same values; the install records them as its own only when it changed them; uninstall leaves values it did not write |
+| Company PAC already set, `INCLUDEPROXY` omitted | PAC untouched; README gives the lines to merge (as today) |
+| `INCLUDEPROXY=1` over a company PAC | Overwritten as `set-pac.ps1` does today; the old value is recorded and restored on uninstall |
+| Other tools' forcelist entries | Kept; Votal's added or replaced (existing logic, ported) |
+| Property removed at upgrade | That policy removed if it still holds the written value |
+| Custom action fails (registry denied) | MSI continues (`Return="ignore"`, as today); `verify` names the missing policy; `detect.ps1` reports it |
+| msiexec 1618 (another install running) | RMM sees the code and retries |
+| msiexec 3010 | Success; documented |
+| Laptop already enrolled, MSI run again | Repair: no token use; policies re-applied |
+| Kit token expired or used up, or serial not in inventory | `verify` "enrolled" fails with the reason; the monitor shows it |
+| Codex not installed | Managed file still written (harmless); report `active` |
+| Codex requirements file owned by the company | `conflict`; nothing overwritten; portal shows the block to merge |
+| Codex version without managed hooks | Task 0 finds the minimum; guide states it; hooks do nothing there (no false blocking) |
+| Prompt check model slow | Server's fail setting decides (existing); hook timeout 30 s |
+| Prompt block answer through the local forwarder | Passed through (the §4.4 fix); a test guards it |
+| Device agent down during a hook call | The script's `ON_UNREACHABLE` (hook.conf) |
+| Shield unreachable from the agent | Fleet `on_unreachable`, in the event's and agent's shape |
+| Switch on to off | Managed files rewritten empty but valid, so running sessions follow |
 
-Fail modes: the installer is **fail-closed** on integrity (no install without
-a matching checksum). Hooks follow the fleet's `on_unreachable` (operator's
-choice; default allow), unchanged from Claude Code.
+Fail modes:
+- **Installer integrity is fail-closed** (`get-installer.ps1`).
+- **Policy writing is best effort and visible:** the install goes on, and
+  `verify` and the monitor report what is missing.
+- **Hooks follow the fleet's `on_unreachable`** (default allow), unchanged.
 
 ## 8. Test plan (Definition of Done)
 
-- **Kit (unit):**
-  - `rmm` validation, including that Mac is refused.
-  - The file list matches §4.1, and the token appears only in `install.ps1`.
-    This extends the existing `TOKEN_FILES` test, which checks every file in
-    every kit type.
-  - `install.ps1` holds the same policy bodies as the Intune scripts for the
-    same options (no drift).
-  - The 64-bit relaunch comes first.
-  - Exit codes are documented in the script header.
-  - No `{{` is left after rendering.
-  - Options on and off (proxy, Firefox, extension, terminal).
-- **PowerShell parse check:** every rendered `.ps1` passes
-  `[System.Management.Automation.Language.Parser]::ParseInput` on the existing
-  Windows CI job (`hook script (windows)`), for each kit option combination.
-- **Install e2e on CI Windows:** a kit is rendered against a local stub release
-  (a tiny test `.msi` is not needed: the script runs with
-  `-InstallerPath` to a stub that records its arguments). Checks:
-  - the arguments line;
-  - the registry policies written: HKLM PAC, Firefox, Chrome and Edge
-    forcelist, all in the 64-bit view;
-  - that a second run is idempotent;
-  - the exit codes for a checksum mismatch and for a non-admin run.
+- **`machine_policies` (pytest, fake registry):**
+  - each property on and off;
+  - forcelist merge, replace and keep;
+  - the PAC with no prior value and with a recorded prior value;
+  - Firefox with and without the proxy;
+  - uninstall removes only written, unchanged values;
+  - upgrade with a property removed;
+  - idempotent rerun.
+- **Parity with the Intune scripts:** for the same options, the values are
+  identical to what `set-pac.ps1`, `firefox-policy.ps1` and
+  `browser-extensions.ps1` write. One test renders both and compares, so the
+  two cannot drift.
+- **`.wxs`:**
+  - every new property is `Secure`;
+  - `ENROLLMENTTOKEN` stays `Hidden`;
+  - each new registry value maps to its property;
+  - the custom action is unchanged in order and impersonation.
+- **Kit:**
+  - `rmm` validation, including that Mac is refused;
+  - the file list matches §4.2;
+  - the token appears only in `install-command.txt` (the existing
+    `TOKEN_FILES` test, over every kit type);
+  - the command line carries the properties for each option combination;
+  - an Intune kit's README drops the script step when properties are used.
+- **Windows CI** (existing `hook script (windows)` job):
+  - `machine_policies` against the real registry under a test key root;
+  - every rendered `.ps1` parses.
 - **Codex server:**
-  - `CODING_AGENTS` validation.
-  - A device caller on `/hooks/codex`:
+  - `CODING_AGENTS` validation;
+  - a device caller on `/hooks/codex`:
     - off → `{}`;
-    - monitor → recorded with `{}`;
-    - enforce deny → `{"decision": "block", "reason": ...}`.
-  - A tenant without Codex in `agents` → `{}`.
-  - The bundle hash is unchanged for a tenant that never turns Codex on.
+    - monitor → recorded, `{}`;
+    - enforce deny → `decision: block`;
+  - a UserPromptSubmit through a device caller, for both targets;
+  - a tenant that never turns on Codex keeps the same bundle hash.
 - **Device agent:**
-  - The Codex writer: active, conflict, off after on, and the checksum rule.
-  - The local endpoint, including:
-    - forwarding with the device key;
-    - `on_unreachable` in Codex's shape;
-    - wrong secret refused.
-  - The heartbeat report has both agents.
-  - The frozen binary carries the Codex-capable scripts (the existing workflow
-    check).
-- **Scripts:** local mode with `codex` posts to `/v1/local/codex/hook`, for
-  both sh and ps1 (existing script test harness).
-- **Task 0 (live, before task 3 merges):** see §9.
-- **Full suite:** green in a clean venv, and the CI `pytest` gate passes.
+  - managed settings for both agents with both events;
+  - Codex writer: active, conflict, off after on;
+  - the local forwarder passes `decision: block` and `additionalContext`
+    answers (a regression test for the bug in §4.4);
+  - `on_unreachable` shapes for each event and agent;
+  - the Codex local endpoint and its secret check;
+  - the heartbeat carries both agents.
+- **Scripts:** local mode with `codex`, PreToolUse and UserPromptSubmit, in sh
+  and ps1 (existing harness).
+- **Task 0:** live checks (§9) before task 4 merges.
+- **Full suite:** green in a clean venv; the CI `pytest` gate passes.
 
 ## 9. Tasks
 
 One branch (`spec/rmm-kit-codex-hooks`), one commit per task, one PR.
 
+**Task 0: live checks**, recorded in this spec. Plane n/a; not on the guard
+path.
+- (a) **Codex:** its managed requirements file path on Windows and macOS, and
+  the minimum version. Check that managed PreToolUse and UserPromptSubmit
+  command hooks fire in an **interactive** session with no trust prompt.
+  Earlier, project hooks fired in 0.155.1, but `exec` did not fire
+  UserPromptSubmit.
+- (b) **The MSI:** with the new properties, on a clean Windows 11 VM, as
+  SYSTEM (`psexec -s msiexec ...`), then uninstall.
+- (c) **Kaseya:** with the customer or a Kaseya trial if available, one VSA
+  procedure that deploys the MSI with arguments.
+
+**Tasks 1 to 6:**
+
 | # | Task | Plane | Guard path |
 |---|---|---|---|
-| 0 | Live checks, recorded in this spec: (a) Codex's managed requirements file path on Windows and macOS, the minimum version, and that a managed PreToolUse command hook fires in an **interactive** session with no trust prompt (earlier: project hooks fired in 0.155.1; `exec` did not fire UserPromptSubmit); (b) `install.ps1` from a kit on a clean Windows 11 VM as SYSTEM (`psexec -s`), then from 32-bit PowerShell; (c) with the customer or a Kaseya trial, if available: one VSA agent procedure running it, its script size limit and timeout | n/a | No |
-| 1 | RMM kit: `mdm: "rmm"`, `install.ps1` / `uninstall.ps1` templates sharing the policy bodies, README-rmm, SECURITY token list, portal option, tests and Windows parse/e2e CI | Admin | No |
-| 2 | Codex on the server: `CODING_AGENTS`, device branch on `/hooks/codex`, portal Codex row in the hooks card, tests | Data + admin | No (hook route, same work as Claude Code's) |
-| 3 | Codex in the device agent: per-agent `AgentHooks`, Codex writer, `/v1/local/codex/hook`, scripts' local Codex mode, heartbeat, version 0.4.0, tests | Device | No |
-| 4 | Docs: `device-dlp-agent.md` RMM section with the Kaseya example from task 0; Codex in the coding-agent guide; this spec's status | n/a | No |
-| 5 | Release `device-agent-v0.4.0` (signed if the secrets exist, else an unsigned pre-release, said plainly in the README) and set `DEFAULT_AGENT_VERSION` to it | Ops | No |
+| 1 | MSI policies: `machine_policies.py`, `.wxs` properties and registry values, install and uninstall custom actions, `verify` lines, parity and Windows CI tests | Device | No |
+| 2 | RMM kit: `mdm: "rmm"`, the command line with the new properties (Intune too), README-rmm, SECURITY token list, portal option, tests | Admin | No |
+| 3 | Codex on the server: `CODING_AGENTS`, device branch on `/hooks/codex`, portal Codex row and prompt-check note, tests | Data + admin | No (hook route; same work as Claude Code's) |
+| 4 | Device agent hooks: per-agent `AgentHooks`, UserPromptSubmit for both, Codex writer, `/v1/local/codex/hook`, forwarder shape fix, scripts' local Codex mode, heartbeat, `HOOK_VERSION` 2, tests | Device | No |
+| 5 | Docs: `device-dlp-agent.md` (one-MSI install, RMM section with the Kaseya example from task 0), Codex and prompt checks in the coding-agent guide, the Codex plugin README pointing IT to the device agent, this spec's status | n/a | No |
+| 6 | Release `device-agent-v0.4.0` (signed if the secrets exist, else an unsigned pre-release, said plainly) and pin `DEFAULT_AGENT_VERSION` to it | Ops | No |
 
-Task 1 does not depend on Codex and can ship alone. Today it works with
-`-AllowUnsigned` against a published release; until task 5, a kit needs
-`SHIELD_DEVICE_AGENT_VERSION` set to a version that exists.
+Tasks 1 and 2 do not depend on Codex and can ship first. They give the
+customer one MSI for the agent, proxy, Firefox and extension, with Claude
+Code tool-call hooks from the fleet switch. Tasks 3 and 4 add Codex and
+prompt checks through the same MSI.
 
-Vendor docs for Codex and Kaseya were not read while writing this spec. The
-Codex path and Kaseya behaviour are therefore task 0 checks, not assumptions
-the code relies on.
+Vendor docs for Codex and Kaseya were not read while writing this spec, so
+the Codex managed path and Kaseya behaviour are task 0 checks, not
+assumptions the code relies on.
