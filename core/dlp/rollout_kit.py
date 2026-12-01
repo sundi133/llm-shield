@@ -192,6 +192,10 @@ def _values(req: KitRequest) -> dict:
         "release_page": req.release_page or req.release_base.rstrip("/").rsplit("/download", 1)[0],
         "apple_team_id": req.apple_team_id, "windows_signer": req.windows_signer,
         "extension_ids_csv": ",".join(ids),
+        # Only with a value: msiexec reads "EXTENSIONIDS= INCLUDEPROXY=1" as
+        # EXTENSIONIDS="INCLUDEPROXY=1", so an empty property swallowed the next
+        # one and the agent refused its settings (found on a win-test kit).
+        "extension_ids_property": f" EXTENSIONIDS={','.join(ids)}" if ids else "",
         "extension_ids_ps": ", ".join(f"'{i}'" for i in ids),
         "extension_update_url": req.extension_update_url,
         "pac_url": PAC_URL, "proxy_port": PROXY_PORT, "local_port": LOCAL_PORT,

@@ -11,7 +11,10 @@ $Base = "{{release_base}}/device-agent-v$Version"
 $Msi = Join-Path (Get-Location) "votal-device-agent-$Version.msi"
 try {
   Invoke-WebRequest -UseBasicParsing -Uri "$Base/votal-device-agent-$Version.msi" -OutFile $Msi
-  $Sums = (Invoke-WebRequest -UseBasicParsing -Uri "$Base/SHA256SUMS").Content
+  $Resp = Invoke-WebRequest -UseBasicParsing -Uri "$Base/SHA256SUMS"
+  # GitHub serves release files as application/octet-stream, which Windows
+  # PowerShell 5.1 hands back as bytes, not text.
+  $Sums = if ($Resp.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($Resp.Content) } else { [string]$Resp.Content }
 } catch {
   Write-Error "Could not download the release device-agent-v$Version. Check that it exists: {{release_page}}"
   exit 1
