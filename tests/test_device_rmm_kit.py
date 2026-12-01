@@ -106,3 +106,18 @@ def test_the_version_gate():
 def test_the_portal_offers_the_rmm_kit():
     html = (Path(ROOT) / "static" / "tenant.html").read_text()
     assert '<option value="rmm">Kaseya / other RMM (Windows)</option>' in html
+
+
+def test_the_portal_asks_for_windows_for_an_rmm_kit():
+    """The kit button sent ['macos'] for every MDM but Intune, so an RMM kit was
+    refused ("rmm manages windows here, not macos") and the portal showed only
+    "invalid rollout kit request"."""
+    html = (Path(ROOT) / "static" / "tenant.html").read_text()
+    start = html.index("async function dkCreate()")
+    body = html[start:html.index("\n}\n", start)]
+    platforms = body[body.index("const platforms"):body.index("const body")]
+    assert "mdm === 'rmm' ? ['windows']" in platforms
+    # Every MDM the kit builder accepts gets platforms it manages.
+    assert set(rk.PLATFORMS) == {"jamf", "kandji", "intune", "rmm"}
+    assert rk.PLATFORMS["rmm"] == ("windows",)
+    assert set(rk.PLATFORMS["jamf"]) == set(rk.PLATFORMS["kandji"]) == {"macos"}
