@@ -12,6 +12,12 @@ name: Device agent release
 #   macOS    APPLE_APP_CERT_P12, APPLE_INSTALLER_CERT_P12 (base64 .p12),
 #            APPLE_CERT_PASSWORD, NOTARY_KEY_ID, NOTARY_ISSUER, NOTARY_KEY_P8
 #   Windows  WINDOWS_SIGN_CERT_PFX (base64 .pfx), WINDOWS_SIGN_PASSWORD
+#
+# Windows only: when no macOS runner is available (the macOS job queues and is
+# cancelled), run this workflow by hand with windows_only=true. The release
+# then has the .msi alone and its notes say macOS is not included; macOS kits
+# for that version fail until a later release carries the .pkg.
+# Steps: docs/device-dlp-agent.md, "Releasing the agent".
 on:
   push:
     tags: ["device-agent-v*"]
@@ -20,6 +26,10 @@ on:
       tag:
         description: "device-agent-v<version>, matching votal_device_agent/_version.py"
         required: true
+      windows_only:
+        description: "Publish the Windows .msi without the macOS .pkg (no macOS runner)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -37,6 +47,9 @@ jobs:
       tag: ${{ steps.v.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A hand run starts from main: build the tagged commit, not main.
+          ref: ${{ inputs.tag || github.ref }}
       - id: v
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
@@ -51,6 +64,7 @@ jobs:
   macos:
     name: macOS pkg
     needs: version
+    if: ${{ !inputs.windows_only }}
     runs-on: macos-15
     outputs:
       signed: ${{ steps.sign.outputs.signed || 'false' }}
@@ -58,6 +72,9 @@ jobs:
       HAS_SIGNING: ${{ secrets.APPLE_APP_CERT_P12 != '' && secrets.APPLE_INSTALLER_CERT_P12 != '' && secrets.NOTARY_KEY_P8 != '' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A hand run starts from main: build the tagged commit, not main.
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -141,6 +158,9 @@ jobs:
       HAS_SIGNING: ${{ secrets.WINDOWS_SIGN_CERT_PFX != '' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A hand run starts from main: build the tagged commit, not main.
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -192,9 +212,17 @@ jobs:
   release:
     name: Publish
     needs: [version, macos, windows]
+    # The macOS job is skipped only for a hand-run windows_only release; any
+    # other skip, failure or cancel still stops the release.
+    if: >-
+      ${{ always() && needs.version.result == 'success' && needs.windows.result == 'success'
+          && (needs.macos.result == 'success' || (inputs.windows_only && needs.macos.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A hand run starts from main: build the tagged commit, not main.
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -202,7 +230,9 @@ jobs:
       - name: SHA256SUMS
         working-directory: dist
         # Bare file names: the kits' get-installer scripts match them exactly.
-        run: sha256sum -- *.pkg *.msi > SHA256SUMS && cat SHA256SUMS
+        run: |
+          shopt -s nullglob
+          sha256sum -- *.pkg *.msi > SHA256SUMS && cat SHA256SUMS
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -210,9 +240,13 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           MAC_SIGNED: ${{ needs.macos.outputs.signed }}
           WIN_SIGNED: ${{ needs.windows.outputs.signed }}
+          WINDOWS_ONLY: ${{ inputs.windows_only && 'true' || 'false' }}
         run: |
           OLLAMA=$(jq -r .version packages/votal-device-agent/packaging/ollama.lock)
-          if [ "$MAC_SIGNED" = "true" ] && [ "$WIN_SIGNED" = "true" ]; then
+          if [ "$WINDOWS_ONLY" = "true" ]; then
+            TITLE="Votal device agent $VERSION, Windows only (UNSIGNED PRE-RELEASE)"; PRE="--prerelease"
+            STATUS="WINDOWS ONLY: no macOS .pkg in this release, so macOS kits for $VERSION fail. UNSIGNED: for pilots only (Windows signed: $WIN_SIGNED). The kits' get-installer scripts refuse it unless run with -AllowUnsigned."
+          elif [ "$MAC_SIGNED" = "true" ] && [ "$WIN_SIGNED" = "true" ]; then
             TITLE="Votal device agent $VERSION"; PRE=""
             STATUS="Signed and notarized (macOS), Authenticode-signed (Windows)."
           else
