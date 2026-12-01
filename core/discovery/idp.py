@@ -388,9 +388,200 @@ class Entra:
         return self.now
 
 
+# ── Okta ──────────────────────────────────────────────────────────────
+
+OKTA_SCOPES = ("okta.apps.read", "okta.users.read", "okta.logs.read")
+SSO_EVENTS = 200_000
+_NOT_SSO = ("", "BOOKMARK")
+
+
+def _okta_key(secret: str):
+    """The service app's private key: PEM, or the JWK JSON Okta can download."""
+    s = (secret or "").strip()
+    if s.startswith("{"):
+        from jwt.algorithms import RSAAlgorithm
+        try:
+            return RSAAlgorithm.from_jwk(s)
+        except Exception:
+            raise IdpError("credential", "the private key is not a valid RSA JWK")
+    return s
+
+
+def _okta_hosts(app: dict) -> list:
+    """Every URL an Okta app integration names: OIDC redirect and login URIs,
+    SAML endpoints, and URL-looking app settings."""
+    st = app.get("settings") if isinstance(app.get("settings"), dict) else {}
+    out = []
+    oc = st.get("oauthClient") if isinstance(st.get("oauthClient"), dict) else {}
+    out += [u for u in oc.get("redirect_uris") or [] if isinstance(u, str)]
+    out += [oc.get(k) for k in ("initiate_login_uri", "client_uri") if isinstance(oc.get(k), str)]
+    so = st.get("signOn") if isinstance(st.get("signOn"), dict) else {}
+    out += [so.get(k) for k in ("ssoAcsUrl", "recipient", "destination", "audience", "defaultRelayState")
+            if isinstance(so.get(k), str)]
+    sa = st.get("app") if isinstance(st.get("app"), dict) else {}
+    out += [v for v in sa.values() if isinstance(v, str) and v.startswith(("https://", "http://"))]
+    return [u for u in out if u][:20]
+
+
+class Okta:
+    idp = "okta"
+
+    def __init__(self, source: dict, secret: str, http: Http, matcher: Matcher, now: int):
+        self.s, self.secret, self.http, self.m, self.now = source, secret, http, matcher, now
+        self.origin = source["org_url"].rstrip("/")
+        self.token = ""
+        self.granted: list[str] = []
+        self.notes: list[str] = []
+
+    def _auth(self) -> dict:
+        return {"Authorization": f"Bearer {self.token}", "Accept": "application/json"}
+
+    def get_token(self) -> None:
+        import jwt
+        token_url = f"{self.origin}/oauth2/v1/token"
+        cid = self.s["client_id"]
+        now = int(time.time())
+        try:
+            assertion = jwt.encode({"iss": cid, "sub": cid, "aud": token_url, "iat": now, "exp": now + 300,
+                                    "jti": uuid.uuid4().hex}, _okta_key(self.secret), algorithm="RS256",
+                                   headers={"kid": self.s["key_id"]} if self.s.get("key_id") else None)
+        except IdpError:
+            raise
+        except Exception:
+            raise IdpError("credential", "the private key could not sign: paste the service app's RSA private key")
+        try:
+            body, _ = self.http.json("POST", token_url, data={
+                "grant_type": "client_credentials", "scope": " ".join(OKTA_SCOPES),
+                "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+                "client_assertion": assertion})
+        except IdpError as e:
+            if "dpop" in e.detail.lower():
+                raise IdpError("token", "this service app requires DPoP: turn off 'Require Demonstrating "
+                                        "Proof of Possession' in its Okta settings")
+            if e.code == "config" and e.detail.startswith("HTTP 4"):     # the token endpoint said no
+                raise IdpError("token", e.detail)
+            raise
+        tok = body.get("access_token") if isinstance(body, dict) else None
+        if not tok:
+            raise IdpError("token", "no access token in the reply")
+        self.token = tok
+        self.granted = sorted(str(body.get("scope") or "").split())
+
+    def pages(self, path: str, cap: int, *, params: Optional[dict] = None, optional: bool = False):
+        """Rows from an Okta list, following `Link: rel="next"` on the same org."""
+        url, n = f"{self.origin}{path}", 0
+        while url and n < cap:
+            body, resp = self.http.json("GET", url, headers=self._auth(), params=params, optional=optional)
+            params = None                       # the next link carries them
+            rows = body if isinstance(body, list) else []
+            if not rows:
+                return
+            for row in rows:
+                if isinstance(row, dict):
+                    n += 1
+                    yield row
+                    if n >= cap:
+                        return
+            nxt = (resp.links.get("next") or {}).get("url")
+            url = nxt if isinstance(nxt, str) and nxt.startswith(self.origin + "/") else None
+
+    def test(self) -> dict:
+        self.get_token()
+        list(self.pages("/api/v1/apps", 1, params={"limit": 1}))
+        return {"scopes": self.granted}
+
+    def collect(self, cursor: int) -> tuple[list[dict], int, dict]:
+        self.get_token()
+        matched: dict[str, dict] = {}
+        apps = 0
+        for a in self.pages("/api/v1/apps", APPS_MAX, params={"limit": 200}):
+            apps += 1
+            if a.get("status") not in (None, "ACTIVE"):
+                continue
+            o = _probe("okta", a.get("id"), a.get("label") or a.get("name"), _okta_hosts(a),
+                       oin_name=str(a.get("name") or "")[:100], source_id=self.s["source_id"])
+            if a.get("id") and self.m.match(o):
+                o["_sso"] = str(a.get("signOnMode") or "") not in _NOT_SSO
+                matched[str(a["id"])] = o
+        self._assigned(matched)
+        self._app_grants(matched)
+        new_cursor = cursor
+        if self.s.get("signins", True) and matched:
+            new_cursor = self._sso_events(matched, cursor)
+        obs = []
+        for o in matched.values():
+            scopes = sorted(o.pop("_scopes", set()))
+            users = sorted(o.pop("_users", set()))[:USERS_PER_APP_MAX]
+            o["users"] = users
+            o["grant"] = {"consent": "admin" if scopes else "none", "scopes": scopes,
+                          "users_assigned": o.pop("_assigned_n", 0), "sso": o.pop("_sso", False)}
+            obs.append(o)
+        return obs, new_cursor, {"apps": apps, "matched": len(matched), "agents": 0,
+                                 "grants": sum(1 for o in obs if o["grant"]["consent"] != "none"),
+                                 "users": len({u for o in obs for u in o["users"]})}
+
+    def _assigned(self, matched: dict) -> None:
+        for app_id, o in matched.items():
+            try:
+                n = 0
+                for u in self.pages(f"/api/v1/apps/{quote(app_id, safe='')}/users", USERS_PER_APP_MAX,
+                                    params={"limit": 500}, optional=True):
+                    n += 1
+                    cred = u.get("credentials") if isinstance(u.get("credentials"), dict) else {}
+                    prof = u.get("profile") if isinstance(u.get("profile"), dict) else {}
+                    login = cred.get("userName") or prof.get("email")
+                    if isinstance(login, str) and login.strip():
+                        o.setdefault("_users", set()).add(login.strip().lower()[:200])
+                o["_assigned_n"] = n
+            except Skipped:
+                self.notes.append("assignments: grant okta.apps.read and okta.users.read to read them")
+                return
+
+    def _app_grants(self, matched: dict) -> None:
+        """Okta API scopes an AI app was granted on this org (an agent that can
+        read the directory, for example). Needs okta.appGrants.read."""
+        for app_id, o in matched.items():
+            try:
+                for g in self.pages(f"/api/v1/apps/{quote(app_id, safe='')}/grants", 200, optional=True):
+                    if g.get("status", "ACTIVE") == "ACTIVE" and g.get("scopeId"):
+                        o.setdefault("_scopes", set()).add(str(g["scopeId"])[:100])
+            except Skipped:
+                self.notes.append("Okta API grants: add okta.appGrants.read to see them")
+                return
+
+    def _sso_events(self, matched: dict, cursor: int) -> int:
+        """Who signed in to each matched app, from the System Log, oldest first,
+        so the watermark can stop exactly where a capped poll stopped."""
+        since = max(int(cursor or 0), self.now - SIGNIN_LOOKBACK_S)
+        params = {"since": _iso(since), "until": _iso(self.now), "limit": 1000, "sortOrder": "ASCENDING",
+                  "filter": 'eventType eq "user.authentication.sso"'}
+        last, n = since, 0
+        try:
+            for ev in self.pages("/api/v1/logs", SSO_EVENTS, params=params, optional=True):
+                n += 1
+                at = _epoch(ev.get("published"))
+                last = max(last, at)
+                actor = ev.get("actor") if isinstance(ev.get("actor"), dict) else {}
+                login = str(actor.get("alternateId") or "").strip().lower()
+                for t in ev.get("target") or []:
+                    if not isinstance(t, dict) or t.get("type") != "AppInstance":
+                        continue
+                    o = matched.get(str(t.get("id") or ""))
+                    if o is not None and login and at:
+                        si = o.setdefault("signins", {})
+                        si[login] = max(si.get(login, 0), at)
+        except Skipped:
+            self.notes.append("sign-ins: grant okta.logs.read to read them")
+            return cursor
+        for o in matched.values():
+            if o.get("signins"):
+                o["signins"] = dict(sorted(o["signins"].items(), key=lambda kv: -kv[1])[:USERS_PER_APP_MAX])
+        return last if n >= SSO_EVENTS else self.now
+
+
 # ── running a source ─────────────────────────────────────────────────
 
-CONNECTORS = {"entra": Entra}
+CONNECTORS = {"entra": Entra, "okta": Okta}
 
 
 def _connector(source: dict, secret: str, http: Http, tenant_id: str, now: int):

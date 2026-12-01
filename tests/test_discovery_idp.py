@@ -562,3 +562,221 @@ def test_deleting_the_last_source_drops_the_tenant_from_the_poll_set(vault):
     assert src.tenants() == [T]
     assert src.delete_source(T, "entra-main") is True
     assert src.tenants() == []
+
+
+# ── task 3: Okta connector ────────────────────────────────────────────
+
+ORG = "https://acme.okta.com"
+
+
+@pytest.fixture(scope="module")
+def rsa_pem():
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                            serialization.NoEncryption()).decode()
+    return pem, key.public_key()
+
+
+class FakeOkta:
+    def __init__(self, public_key):
+        self.pub = public_key
+        self.apps = [
+            {"id": "0oa-chat", "name": "openai_chatgpt", "label": "ChatGPT Enterprise", "status": "ACTIVE",
+             "signOnMode": "SAML_2_0", "settings": {"signOn": {"ssoAcsUrl": "https://auth0.openai.com/login/callback",
+                                                               "audience": "https://chatgpt.com"}}},
+            {"id": "0oa-hr", "name": "workday", "label": "Workday", "status": "ACTIVE", "signOnMode": "SAML_2_0",
+             "settings": {"signOn": {"ssoAcsUrl": "https://wd5.myworkday.com/acme/login-saml.htmld"}}},
+            {"id": "0oa-agent", "name": "oidc_client", "label": "Claims agent", "status": "ACTIVE",
+             "signOnMode": "OPENID_CONNECT",
+             "settings": {"oauthClient": {"redirect_uris": ["https://claims.glean.com/cb"]}}},
+            {"id": "0oa-old", "name": "x", "label": "Old Glean", "status": "INACTIVE",
+             "settings": {"oauthClient": {"redirect_uris": ["https://old.glean.com/cb"]}}},
+        ]
+        self.users = {"0oa-chat": [{"credentials": {"userName": "JDoe@acme.com"}},
+                                   {"profile": {"email": "amy@acme.com"}}]}
+        self.grants = {"0oa-agent": [{"scopeId": "okta.users.read", "status": "ACTIVE"},
+                                     {"scopeId": "okta.groups.manage", "status": "REVOKED"}]}
+        self.logs = [
+            {"published": "2026-11-29T09:00:00.000Z", "actor": {"alternateId": "carl@acme.com"},
+             "target": [{"type": "AppInstance", "id": "0oa-chat"}]},
+            {"published": "2026-11-29T10:00:00.000Z", "actor": {"alternateId": "dan@acme.com"},
+             "target": [{"type": "AppInstance", "id": "0oa-hr"}]},
+        ]
+        self.status: dict = {}
+        self.token_error = None
+        self.granted = " ".join(idp.OKTA_SCOPES)
+        self.assertions: list = []
+        self.calls: list = []
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        import jwt
+        path = req.url.path
+        self.calls.append(str(req.url))
+        for k, code in self.status.items():
+            if path.endswith(k):
+                return httpx.Response(code, json={"errorCode": f"E{code}"})
+        if path == "/oauth2/v1/token":
+            form = parse_qs(req.content.decode())
+            if self.token_error:
+                return httpx.Response(400, json={"error": self.token_error})
+            claims = jwt.decode(form["client_assertion"][0], self.pub, algorithms=["RS256"],
+                                audience=f"{ORG}/oauth2/v1/token")
+            self.assertions.append((claims, jwt.get_unverified_header(form["client_assertion"][0])))
+            assert form["client_assertion_type"] == ["urn:ietf:params:oauth:client-assertion-type:jwt-bearer"]
+            assert form["grant_type"] == ["client_credentials"]
+            return httpx.Response(200, json={"access_token": "otok", "scope": self.granted})
+        assert req.headers["authorization"] == "Bearer otok"
+        q = parse_qs(req.url.query.decode())
+        if path == "/api/v1/apps":
+            after = q.get("after", ["0"])[0]
+            i = int(after)
+            body = self.apps[i:i + 2]
+            headers = {}
+            if i + 2 < len(self.apps):
+                headers["Link"] = f'<{ORG}/api/v1/apps?after={i + 2}&limit=2>; rel="next"'
+            return httpx.Response(200, json=body, headers=headers)
+        if path.endswith("/users"):
+            return httpx.Response(200, json=self.users.get(path.split("/")[4], []))
+        if path.endswith("/grants"):
+            return httpx.Response(200, json=self.grants.get(path.split("/")[4], []))
+        if path == "/api/v1/logs":
+            assert q["filter"] == ['eventType eq "user.authentication.sso"'] and q["sortOrder"] == ["ASCENDING"]
+            return httpx.Response(200, json=self.logs if "after" not in q else [])
+        return httpx.Response(404, json={"errorCode": "E0000007"})
+
+
+def okta_source(pem, tenant=T, sid="okta-prod", **kw):
+    from storage import vault_store
+    rec = src.validate_new({"idp": "okta", "source_id": sid, "client_id": "0oa-svc", "org_url": ORG,
+                            "key_id": "kid-1", **kw}, src.list_sources(tenant))
+    rec["created_at"] = NOW
+    src.put_source(tenant, rec)
+    vault_store.create_vault_entry(tenant, rec["secret_ref"], pem, [src.credential_binding(rec)])
+    return rec
+
+
+@pytest.fixture
+def okta(vault, rsa_pem, store):
+    pem, pub = rsa_pem
+    okta_source(pem)
+    return FakeOkta(pub)
+
+
+def opoll(fake, now=NOW):
+    return idp.poll_source(T, "okta-prod", transport=httpx.MockTransport(fake), now=now, sleep=lambda s: None)
+
+
+def test_okta_poll_records_sso_apps_users_grants_and_sign_ins(okta):
+    r = opoll(okta)
+    assert r["ok"], r
+    assert r["counts"] == {"apps": 4, "matched": 2, "agents": 0, "grants": 1, "users": 2}
+    assert {e["id"] for e in inv.all_entries(T)} == {"catalog:chatgpt", "catalog:glean"}
+    [g] = inv.grants(T, "catalog:chatgpt", now=NOW)
+    assert g["idp"] == "okta" and g["sso"] is True and g["users_assigned"] == 2 and g["consent"] == "none"
+    assert g["app_name"] == "ChatGPT Enterprise"
+    assert set(inv.subjects(T, "catalog:chatgpt")) == {
+        "user:jdoe@acme.com", "user:amy@acme.com", "user:carl@acme.com"}
+    [a] = inv.grants(T, "catalog:glean", now=NOW)
+    assert a["consent"] == "admin" and a["scopes"] == ["okta.users.read"]
+    assert a["resource_hints"] == ["directory"]
+    assert not [u for u in okta.calls if "0oa-hr/" in u or "0oa-old" in u]
+    assert src.get_cursor(T, "okta-prod") == NOW
+
+
+def test_okta_client_assertion_is_short_lived_and_bound_to_the_token_endpoint(okta):
+    opoll(okta)
+    claims, header = okta.assertions[0]
+    assert claims["iss"] == claims["sub"] == "0oa-svc"
+    assert claims["aud"] == f"{ORG}/oauth2/v1/token"
+    assert 0 < claims["exp"] - claims["iat"] <= 300 and claims["jti"]
+    assert header["kid"] == "kid-1" and header["alg"] == "RS256"
+
+
+def test_okta_accepts_a_jwk_private_key(vault, rsa_pem, store):
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+    from jwt.algorithms import RSAAlgorithm
+    pem, pub = rsa_pem
+    jwk = RSAAlgorithm.to_jwk(load_pem_private_key(pem.encode(), None))
+    okta_source(jwk)
+    assert opoll(FakeOkta(pub))["ok"]
+
+
+def test_okta_bad_key_is_a_credential_error(vault, rsa_pem, store):
+    okta_source("not a key")
+    r = opoll(FakeOkta(rsa_pem[1]))
+    assert r["error"] == "credential" and "private key" in r["detail"]
+
+
+def test_okta_dpop_required_says_how_to_fix_it(okta):
+    okta.token_error = "invalid_dpop_proof"
+    r = opoll(okta)
+    assert r["error"] == "token" and "DPoP" in r["detail"]
+
+
+@pytest.mark.parametrize("path,note", [
+    ("/users", "okta.users.read"), ("/grants", "okta.appGrants.read"), ("/api/v1/logs", "okta.logs.read")])
+def test_okta_missing_scope_skips_one_read(okta, path, note):
+    okta.status[path] = 403
+    r = opoll(okta)
+    assert r["ok"] and any(note in n for n in r["notes"])
+
+
+def test_okta_sign_ins_start_at_the_cursor(okta):
+    src.set_cursor(T, "okta-prod", NOW - 600)
+    opoll(okta)
+    q = [u for u in okta.calls if "/api/v1/logs" in u][0]
+    assert parse_qs(urlsplit(q).query)["since"] == [idp._iso(NOW - 600)]
+
+
+def test_okta_test_connection_reports_granted_scopes(rsa_pem):
+    pem, pub = rsa_pem
+    fake = FakeOkta(pub)
+    fake.granted = "okta.apps.read okta.users.manage"
+    rec = src.validate_new({"idp": "okta", "source_id": "o", "client_id": "0oa-svc", "org_url": ORG}, [])
+    out = idp.test_connection(T, rec, pem, transport=httpx.MockTransport(fake))
+    assert out["scopes"] == ["okta.apps.read", "okta.users.manage"]
+
+
+def test_okta_next_link_to_another_org_is_not_followed(okta):
+    real = okta.__call__
+
+    def evil(req):
+        resp = real(req)
+        if req.url.path == "/api/v1/apps":
+            return httpx.Response(200, json=resp.json(), headers={"Link": '<https://evil.okta.com/api/v1/apps>; rel="next"'})
+        return resp
+    opoll(evil)
+    assert not [u for u in okta.calls if "evil" in u]
+
+
+@pytest.mark.parametrize("url", [
+    "http://acme.okta.com", "https://acme.okta.com/oauth2", "https://evil.example.com",
+    "https://169.254.169.254", "https://user:pw@acme.okta.com", "https://acme.okta.com:8443",
+    "https://acme.okta.com.evil.example", ""])
+def test_okta_org_url_must_be_an_okta_origin(url):
+    with pytest.raises(src.SourceError):
+        src.okta_origin(url)
+
+
+def test_okta_custom_domain_needs_the_operator_list(monkeypatch):
+    with pytest.raises(src.SourceError):
+        src.okta_origin("https://login.acme.com")
+    monkeypatch.setenv("SHIELD_DISCOVERY_IDP_OKTA_HOSTS", "login.acme.com")
+    assert src.okta_origin("https://login.acme.com/") == "https://login.acme.com"
+
+
+def test_okta_host_is_checked_for_a_public_address_before_the_first_call(vault, rsa_pem, store, monkeypatch):
+    from core.url_safety import UnsafeURLError
+    okta_source(rsa_pem[0])
+    seen = []
+
+    def fake_validate(url, **kw):
+        seen.append((url, kw.get("resolve_dns")))
+        if kw.get("resolve_dns"):
+            raise UnsafeURLError("private")
+        return url
+    monkeypatch.setattr("core.url_safety.validate_outbound_url", fake_validate)
+    r = idp.poll_source(T, "okta-prod", now=NOW, sleep=lambda s: None)      # no transport: real DNS rule
+    assert r["error"] == "config" and seen[-1] == ("https://acme.okta.com/", True)
