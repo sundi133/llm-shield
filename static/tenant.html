@@ -22970,8 +22970,10 @@ async function dkLoad() {
 }
 async function dkCreate() {
   const mdm = document.getElementById('dk-mdm').value;
-  const platforms = mdm !== 'intune' ? ['macos'] :
-    [document.getElementById('dk-win').checked && 'windows', document.getElementById('dk-mac').checked && 'macos'].filter(Boolean);
+  // Intune: the boxes. Kaseya and other RMM tools: Windows. Jamf, Kandji: Mac.
+  const platforms = mdm === 'intune'
+    ? [document.getElementById('dk-win').checked && 'windows', document.getElementById('dk-mac').checked && 'macos'].filter(Boolean)
+    : mdm === 'rmm' ? ['windows'] : ['macos'];
   const body = {
     fleet: document.getElementById('dk-fleet').value.trim(), mdm, platforms,
     include_proxy: document.getElementById('dk-proxy').checked,
