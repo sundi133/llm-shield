@@ -22732,28 +22732,36 @@ async function ccCoverage(cursor) {
       ? `<button class="small" onclick="ccCoverage('${xfEsc(d.next_cursor)}')">Show more</button>` : '';
   } catch (e) { xfMsg('cc-laptops', xfErrors(e), 'error'); }
 }
+// docs/specs/rmm-kit-codex-hooks.md: Codex rides the same fleet switch.
+const CC_AGENTS = [['claude_code', 'Claude Code', 'claude-code'], ['codex', 'Codex', 'codex']];
 function ccStatus(st) {
-  const c = st.claude_code || {};
   const el = document.getElementById('cc-status');
   el.classList.remove('muted');
-  if (c.covered && c.profile) {
-    el.innerHTML = `Claude Code is checked as agent <b>${xfEsc(c.agent)}</b> against runtime profile <b>${xfEsc(c.profile)}</b>. Set each fleet's mode below.`;
-    return;
-  }
-  el.innerHTML = `<div>Claude Code is not set up yet. Turning it on creates the <b>coding-agent-baseline</b> profile (or keeps yours), binds it to agent <b>${xfEsc(c.agent || 'claude-code')}</b>, and covers Claude Code on your fleets. Every fleet stays off until you set its mode.</div>
-    <div style="margin-top:0.6rem;"><button class="primary small" onclick="ccEnable()">Turn on for Claude Code</button></div>`;
+  const lines = CC_AGENTS.map(([ca, label, dflt]) => {
+    const c = st[ca] || {};
+    if (c.covered && c.profile) {
+      return `<div style="margin-bottom:0.4rem;">${label} is checked as agent <b>${xfEsc(c.agent)}</b> against runtime profile <b>${xfEsc(c.profile)}</b>.</div>`;
+    }
+    const codexNote = ca === 'codex' ? ' Codex then runs only these managed hooks: developers\' own Codex hooks are turned off on those laptops, as for Claude Code.' : '';
+    // ca, label and codexNote are this page's own constants, not data.
+    return '<div style="margin-bottom:0.4rem;">' + label + ' is not set up yet. Turning it on creates the <b>coding-agent-baseline</b> profile (or keeps yours), binds it to agent <b>' + xfEsc(c.agent || dflt) + '</b>, and covers ' + label + ' on your fleets.' + codexNote
+      + ' <button class="primary small" style="margin-left:0.4rem;" onclick="ccEnable(null, \'' + ca + '\')">Turn on for ' + label + '</button></div>';
+  });
+  el.innerHTML = lines.join('') + `<div class="muted" style="font-size:12px;">Each fleet's mode below applies to every coding agent that is on. Tool calls are checked before they run; prompts are checked too when the agent's runtime profile has <b>Check prompts</b> on.</div>`;
 }
-async function ccEnable(profile) {
+async function ccEnable(profile, ca) {
+  ca = ca || 'claude_code';
+  const label = (CC_AGENTS.find(a => a[0] === ca) || [ca, ca])[1];
   try {
     await ddApi('/hooks/enable', { method: 'POST', body: JSON.stringify(
-      profile ? { coding_agent: 'claude_code', profile } : { coding_agent: 'claude_code' }) });
-    xfMsg('cc-fleet-msg', 'Turned on. Now set a mode for each fleet.', 'ok');
+      profile ? { coding_agent: ca, profile } : { coding_agent: ca }) });
+    xfMsg('cc-fleet-msg', `${label} turned on. Now set a mode for each fleet.`, 'ok');
     ccLoad();
   } catch (e) {
     const current = e.detail && e.detail.current_profile;
     if (current) {
       document.getElementById('cc-status').innerHTML = `<div>${xfEsc(e.message)} Keep it, or move the agent to <b>coding-agent-baseline</b> in the Agent Registry.</div>
-        <div style="margin-top:0.6rem;"><button class="primary small" onclick="ccEnable('${xfEsc(current)}')">Turn on with ${xfEsc(current)}</button></div>`;
+        <div style="margin-top:0.6rem;"><button class="primary small" onclick="ccEnable('${xfEsc(current)}', '${xfEsc(ca)}')">Turn on with ${xfEsc(current)}</button></div>`;
     } else { xfMsg('cc-status', xfErrors(e), 'error'); }
   }
 }
@@ -22773,7 +22781,7 @@ async function ccFleets() {
       return;
     }
     el.innerHTML = banner + `<table style="width:100%;border-collapse:collapse;">
-      <thead><tr style="text-align:left;color:var(--text-dim);"><th style="${DD_TD}">Fleet</th><th style="${DD_TD}">Laptops</th><th style="${DD_TD}">Mode</th><th style="${DD_TD}">If Shield can't be reached</th><th style="${DD_TD}">Claude Code hook</th></tr></thead>
+      <thead><tr style="text-align:left;color:var(--text-dim);"><th style="${DD_TD}">Fleet</th><th style="${DD_TD}">Laptops</th><th style="${DD_TD}">Mode</th><th style="${DD_TD}">If Shield can't be reached</th><th style="${DD_TD}">Claude Code hook</th><th style="${DD_TD}">Codex hook</th></tr></thead>
       <tbody>${d.fleets.map(ccFleetRow).join('')}</tbody></table>`;
   } catch (e) { xfMsg('cc-fleets', xfErrors(e), 'error'); }
 }
@@ -22784,7 +22792,8 @@ function ccFleetRow(f) {
     <td style="${DD_TD}">${Number(f.laptops) || 0}</td>
     <td style="${DD_TD}"><select class="cc-mode" style="min-width:120px;">${CC_MODES.map(m => opt(m, f.mode, m)).join('')}</select></td>
     <td style="${DD_TD}"><select class="cc-unreach" style="min-width:100px;">${opt('allow', f.on_unreachable, 'allow')}${opt('deny', f.on_unreachable, 'deny')}</select></td>
-    <td style="${DD_TD}">${ccStates((f.states || {}).claude_code)}</td></tr>`;
+    <td style="${DD_TD}">${ccStates((f.states || {}).claude_code)}</td>
+    <td style="${DD_TD}">${ccStates((f.states || {}).codex)}</td></tr>`;
 }
 async function ccSaveFleets() {
   const fleets = {};
