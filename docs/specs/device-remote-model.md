@@ -9,7 +9,8 @@ description: The Votal device agent sends the prompts its laptop rules do not se
 # Spec: Device agent uses Shield's model instead of a model on the laptop
 
 > Status: **APPROVED 2026-12-01** (user: "approved, start with task 0 and the
-> 0.4.1 fix"), with the decisions in §10. Task 0 done (§11).
+> 0.4.1 fix"), with the decisions in §10. Tasks 0 to 5 done (§11 to §13);
+> release 0.5.0 after merge.
 > Planes: **data** (device keys may call `/guardrails/input`; device calls log
 > no prompt text), **admin** (the portal switch), and the **device agent**
 > package. Related: [device DLP agent](/specs/device-dlp-agent/) (§3.2 local

@@ -64,6 +64,9 @@ Run as administrator) in the kit's `windows` folder.
 
    For an unsigned pre-release (pilots only), add `-AllowUnsigned`.
 
+   A kit for a tenant that uses Shield's model (Device DLP, Policy, Model)
+   downloads the smaller `-lite` installer, without the local model.
+
 2. Run the `msiexec` line from `install-command.txt`, exactly as written. This
    is the same line an RMM tool (Kaseya, Datto, NinjaOne) runs as System.
    Exit code `0`, or `3010` (restart pending), means it installed.
@@ -79,6 +82,7 @@ Wait a few minutes for the laptop to enroll and its local model to download.
 | Chrome and Edge policy | `chrome://policy` and `edge://policy`, then **Reload policies** | `ExtensionInstallForcelist` lists the Votal extension. |
 | Extension | `chrome://extensions` and `edge://extensions` | The Votal extension, installed by your organization. See the note in step 1 for unmanaged VMs. |
 | Browser guardrail | Paste a test value your policy blocks into chatgpt.com | It is blocked (enforce) or recorded (monitor). |
+| Shield's model (if chosen) | Type a message one of your custom input policies blocks, for example prices and margins | It is blocked (enforce), with that policy's reason. |
 | Firefox | `about:policies` | Votal's proxy and certificate policies are active. |
 | Claude Code | Type a prompt your policy blocks | Claude Code refuses it with the Votal reason. Claude Code on Windows needs Git for Windows. |
 | Codex CLI | `codex`, then type a prompt your policy blocks; `/hooks` lists the Votal hooks | Codex refuses it with the Votal reason. |
