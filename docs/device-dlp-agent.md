@@ -90,6 +90,12 @@ The kit's `README.md` has the exact steps for your MDM. In short:
 To try a Windows rollout first, including from a Mac with no Windows laptop,
 follow [Test the device agent on Windows](/device-agent-windows-test/).
 
+To try a Mac kit on one Mac without MDM, install the `.pkg` with
+`sudo installer` and double-click
+`macos/Votal-Device-Agent-test-without-MDM.mobileconfig` (from agent 0.4.1
+kits). It is the MDM profile without the managed login item, which macOS
+accepts only from an MDM server; the kit's `README.md` has the steps.
+
 The kit's `get-installer` script downloads the installer and checks that it is
 the release's and signed by Votal before you upload it. The Mac profile holds
 everything a Mac needs: the agent's settings, the root certificate, the proxy

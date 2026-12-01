@@ -39,8 +39,14 @@ class OllamaSupervisor:
         return f"http://127.0.0.1:{self.port}"
 
     def env(self) -> dict:
-        return {**os.environ, "OLLAMA_HOST": f"127.0.0.1:{self.port}",
-                "OLLAMA_MODELS": self.models_dir, "OLLAMA_KEEP_ALIVE": self.keep_alive}
+        env = {**os.environ, "OLLAMA_HOST": f"127.0.0.1:{self.port}",
+               "OLLAMA_MODELS": self.models_dir, "OLLAMA_KEEP_ALIVE": self.keep_alive}
+        # A LaunchDaemon (and some service managers) start without HOME, and
+        # Ollama refuses to run without one ("$HOME is not defined"). Give it
+        # the agent's own data folder, never a user's home.
+        if not env.get("HOME"):
+            env["HOME"] = str(Path(self.models_dir).parent)
+        return env
 
     def _spawn(self):
         Path(self.models_dir).mkdir(parents=True, exist_ok=True)

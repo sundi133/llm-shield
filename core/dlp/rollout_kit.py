@@ -46,6 +46,10 @@ CRX_UPDATE_URL = "https://clients2.google.com/service/update2/crx"
 VOTAL_EXTENSION_ID = "gcbcablddjeicimnfipalnckffoiihnb"
 VOTAL_EXTENSION_UPDATE_URL = "https://storage.googleapis.com/votal-public/extension/update.xml"
 PROFILE_NAME = "Votal-Device-Agent.mobileconfig"
+#: The same profile without the managed login item, which macOS accepts only
+#: from an MDM server. For trying a kit on one Mac by hand (double-click,
+#: approve in System Settings) before rolling it out through MDM.
+TEST_PROFILE_NAME = "Votal-Device-Agent-test-without-MDM.mobileconfig"
 _NS = uuid.UUID("0b6f1e62-3a0f-4c1e-8e51-6a8c2f4d9b17")
 
 _PATTERNS = {
@@ -313,7 +317,7 @@ def _uuid(*parts: str) -> str:
     return str(uuid.uuid5(_NS, "|".join(parts))).upper()
 
 
-def mac_profile(req: KitRequest) -> bytes:
+def mac_profile(req: KitRequest, login_item: bool = True) -> bytes:
     """One profile with every payload. Its identifier is stable per tenant and
     fleet, so uploading a newer kit's profile replaces the older one instead of
     installing a second (two proxy payloads on one Mac would conflict)."""
@@ -361,15 +365,23 @@ def mac_profile(req: KitRequest) -> bytes:
             "Comment": "Votal device agent: keep it running, no background-item prompt"}
     if req.apple_team_id:
         rule["TeamIdentifier"] = req.apple_team_id
-    content.append(payload("com.apple.servicemanagement", "login-items", {
-        "_display": "Votal device agent: managed login item", "Rules": [rule]}))
+    if login_item:
+        content.append(payload("com.apple.servicemanagement", "login-items", {
+            "_display": "Votal device agent: managed login item", "Rules": [rule]}))
+    # The test profile keeps the identifier, so installing the MDM profile later
+    # replaces it instead of adding a second proxy payload.
     return plistlib.dumps({
         "PayloadType": "Configuration", "PayloadVersion": 1, "PayloadScope": "System",
-        "PayloadIdentifier": ident, "PayloadUUID": _uuid(req.kit_id, "profile"),
-        "PayloadDisplayName": f"Votal device agent ({req.fleet})",
-        "PayloadDescription": "Settings, root certificate, AI proxy, browser extension and "
-                              "login item for the Votal device agent. From rollout kit "
-                              f"{req.kit_id}.",
+        "PayloadIdentifier": ident,
+        "PayloadUUID": _uuid(req.kit_id, "profile" if login_item else "profile-test"),
+        "PayloadDisplayName": f"Votal device agent ({req.fleet})" + (
+            "" if login_item else ", test without MDM"),
+        "PayloadDescription": ("Settings, root certificate, AI proxy, browser extension and "
+                               "login item for the Votal device agent. From rollout kit "
+                               f"{req.kit_id}." if login_item else
+                               "Settings, root certificate, AI proxy and browser extension "
+                               "for trying the Votal device agent on one Mac without MDM. "
+                               f"From rollout kit {req.kit_id}."),
         "PayloadOrganization": "Votal AI", "PayloadRemovalDisallowed": True,
         "PayloadContent": content})
 
@@ -379,7 +391,8 @@ def mac_profile(req: KitRequest) -> bytes:
 MAC_HEALTH = {"jamf": "jamf-extension-attribute.sh", "kandji": "kandji-audit.sh",
               "intune": "intune-macos-attribute.sh"}
 #: Files that carry the enrollment token. Nothing else may.
-TOKEN_FILES = (f"macos/{PROFILE_NAME}", "windows/install-command.txt")
+TOKEN_FILES = (f"macos/{PROFILE_NAME}", f"macos/{TEST_PROFILE_NAME}",
+               "windows/install-command.txt")
 
 
 def files(req: KitRequest) -> dict[str, bytes]:
@@ -390,6 +403,7 @@ def files(req: KitRequest) -> dict[str, bytes]:
     out: dict[str, bytes] = {}
     if "macos" in plats:
         out[f"macos/{PROFILE_NAME}"] = mac_profile(req)
+        out[f"macos/{TEST_PROFILE_NAME}"] = mac_profile(req, login_item=False)
         out["macos/get-installer.sh"] = render("macos/get-installer.sh", v).encode()
         health = MAC_HEALTH[req.mdm]
         out[f"macos/{health}"] = render(f"macos/{health}", v).encode()
@@ -420,6 +434,7 @@ def readme(req: KitRequest, v: dict) -> str:
     parts = [render("common/README-head.md", v)]
     if "macos" in plats:
         parts.append(render(f"macos/README-{req.mdm}.md", v))
+        parts.append(render("macos/README-test-without-mdm.md", v))
     if "windows" in plats:
         parts.append(render("windows/README-intune.md" if req.mdm == "intune"
                             else "windows/README-rmm.md", v))
