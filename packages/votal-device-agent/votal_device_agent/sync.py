@@ -20,6 +20,7 @@ from typing import Callable, Optional
 
 from votal_device_agent._deps import BundleError
 from votal_device_agent.audit import AuditLog, to_event
+from votal_device_agent import tls
 from votal_device_agent.trust import TrustStore
 
 Http = Callable[[str, str, dict, Optional[bytes]], tuple]
@@ -29,7 +30,7 @@ from votal_device_agent._version import __version__ as AGENT_VERSION  # noqa: E4
 def _urllib(method: str, url: str, headers: dict, body: Optional[bytes]) -> tuple:
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with urllib.request.urlopen(req, timeout=20, context=tls.context()) as r:
             return r.status, dict(r.headers), r.read()
     except urllib.error.HTTPError as e:
         try:

@@ -213,11 +213,14 @@ def kit_req(root, **over) -> rk.KitRequest:
 
 
 EXPECTED = {
-    ("jamf", ()): {"macos/Votal-Device-Agent.mobileconfig", "macos/get-installer.sh",
+    ("jamf", ()): {"macos/Votal-Device-Agent.mobileconfig",
+                   "macos/Votal-Device-Agent-test-without-MDM.mobileconfig", "macos/get-installer.sh",
                    "macos/jamf-extension-attribute.sh"},
-    ("kandji", ()): {"macos/Votal-Device-Agent.mobileconfig", "macos/get-installer.sh",
+    ("kandji", ()): {"macos/Votal-Device-Agent.mobileconfig",
+                   "macos/Votal-Device-Agent-test-without-MDM.mobileconfig", "macos/get-installer.sh",
                      "macos/kandji-audit.sh"},
-    ("intune", ("macos",)): {"macos/Votal-Device-Agent.mobileconfig", "macos/get-installer.sh",
+    ("intune", ("macos",)): {"macos/Votal-Device-Agent.mobileconfig",
+                   "macos/Votal-Device-Agent-test-without-MDM.mobileconfig", "macos/get-installer.sh",
                              "macos/intune-macos-attribute.sh"},
     ("intune", ("windows",)): {"windows/install-command.txt", "windows/get-installer.ps1",
                                "windows/detect.ps1", "windows/set-pac.ps1",

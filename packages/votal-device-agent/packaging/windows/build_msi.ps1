@@ -40,6 +40,7 @@ python -m PyInstaller --noconfirm --clean --onedir --name votal-device-agent `
   --paths "$PkgRoot" --paths "$Repo" --paths "$Repo\packages\shield-mavlink" `
   --collect-submodules votal_device_agent --collect-submodules icap `
   --collect-submodules shield_mavlink --collect-all mitmproxy `
+  --collect-data certifi `
   --hidden-import win32timezone "$Here\..\entry.py"
 $Dist = "$Work\dist\votal-device-agent"
 

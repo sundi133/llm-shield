@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from votal_device_agent import capture_check, upstream_trust
+from votal_device_agent import capture_check, tls, upstream_trust
 from votal_device_agent import model as model_mod
 from votal_device_agent._deps import DETECTORS_SCHEMA
 from votal_device_agent import sync
@@ -85,7 +85,8 @@ def _hook_urllib(method: str, url: str, headers: dict, body) -> tuple:
     from votal_device_agent.agent_hooks import SCRIPT_TIMEOUT_S
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=SCRIPT_TIMEOUT_S - 1) as r:
+        with urllib.request.urlopen(req, timeout=SCRIPT_TIMEOUT_S - 1,
+                                    context=tls.context()) as r:
             return r.status, dict(r.headers), r.read()
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers or {}), b""
@@ -341,6 +342,9 @@ class Agent:
                                               ca_path=self.cfg.upstream_ca)
         if note:
             print(f"votal-device-agent: {note}", flush=True)
+        # The same VPN that re-signs AI hosts re-signs Shield: trust its roots
+        # on the agent's own calls too.
+        tls.add_cafile(upstream)
         self.proxy = LocalProxy(self.engine, port=self.cfg.proxy_port, confdir=self.ca_dir,
                                 justify_base=base, intercept_ok=self.ca_valid,
                                 upstream_ca=upstream)

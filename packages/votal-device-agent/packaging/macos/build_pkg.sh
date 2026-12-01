@@ -27,6 +27,7 @@ python3 -m PyInstaller --noconfirm --clean --onedir --name votal-device-agent \
   --paths "$PKG_ROOT" --paths "$REPO" --paths "$REPO/packages/shield-mavlink" \
   --collect-submodules votal_device_agent --collect-submodules icap \
   --collect-submodules shield_mavlink --collect-all mitmproxy \
+  --collect-data certifi \
   "$HERE/../entry.py"
 
 BASE="$WORK/root/Library/Application Support/Votal/DeviceAgent"
