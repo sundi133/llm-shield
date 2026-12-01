@@ -1,6 +1,6 @@
 # Spec: AI inventory, identity-provider source (Okta and Microsoft Entra ID)
 
-Status: DRAFT 2026-11-30, awaiting approval. No code written.
+Status: APPROVED 2026-11-30. Built on spec/idp-discovery-source (tasks 1 to 6). Task 0 not run: see Amendment 1.
 Builds on `docs/specs/ai-discovery.md` (the `idp` source it left for later),
 `docs/specs/discovery-running-mcp-graph-posture.md` (resource hints) and
 `docs/specs/discovery-user-on-device.md`. Supersedes the discovery part (task 2,
@@ -306,3 +306,38 @@ never a live call in CI.
 | Dependencies | None new (`httpx`, `PyJWT[crypto]` already declared). |
 | Secure by default, non-breaking | Off until a source is connected. `SHIELD_DISCOVERY_IDP=off` kill switch. No default changes. |
 | Self-contained PRs | Each task carries its own tests and any Dockerfile line it needs. |
+
+## Amendment 1 (2026-11-30, during the build)
+
+**Task 0 did not run.** No Okta org or Entra tenant was available, and the
+build machine's egress policy blocks learn.microsoft.com and developer.okta.com,
+so the endpoint and permission names in section 4 were not checked against the
+vendors' documentation either. The connectors use them as written. What limits
+the risk:
+
+- every IdP-specific name is in `core/discovery/idp.py`;
+- connecting a source fetches a token and makes one read before anything is
+  saved, so a wrong name fails at setup with the IdP's error code;
+- every read after the app listing is optional: a 400, 403 or 404 skips it and
+  leaves a note on the source naming the permission to grant.
+
+The first real connection to each IdP is the verification. Least certain:
+the Entra Agent ID listing (`/beta/servicePrincipals/microsoft.graph.agentIdentity`),
+`DelegatedPermissionGrant.Read.All` as the least-privileged permission for
+consents, and Okta's app grants listing. `idp_app_ids` stays empty on built-in
+catalog entries until the ids are confirmed; matching uses hosts until then.
+
+**Changes from the approved text.**
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 4 | `grant_list` on `GET /inventory/{entry_id}` | `GET /v1/tenant/me/discovery/grants?entry_id=` in the new route file | Keeps `api/routes_discovery.py` unchanged |
+| 4 | Entra permissions listed three | Adds `User.Read.All` | Consent and assignment records carry user object ids; names need it. Without it the counts stay and the names do not |
+| 4 | Okta `/apps/{id}/grants` as "scope consents" | Okta API scopes granted to an AI app on the org (`okta.appGrants.read`) | Okta is not the consent hub for third-party data the way Entra is; its grants are org API scopes |
+| 3 | Sign-ins read since the cursor | Entra: one query per matched app, filtered on the server. Okta: System Log, oldest first | A busy tenant's other sign-ins are never read; Okta's order lets a capped poll resume exactly |
+| 5 | Vault needs `SECRET_VAULT_KEK` | Also `SECRET_VAULT_ENABLED=true` | The vault is opt-in |
+| 3 | Grant record fields | Adds `writes` (any scope that changes or sends) and `agent` | Shown as "can write" in Details |
+| 4 | Graph | Grants add `granted` edges app to resource in `graph.edges()` | Same vocabulary as MCP hints |
+
+**Not done.** Updating the customer discovery handout waits until this is
+deployed, so it does not promise what prod does not run yet.
