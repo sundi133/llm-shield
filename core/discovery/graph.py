@@ -63,6 +63,40 @@ def resource_hints(mcp: Optional[dict]) -> list[str]:
     return sorted({_KEYWORDS[t] for t in toks if t in _KEYWORDS})[:HINTS_MAX]
 
 
+#: OAuth scope prefix (Microsoft Graph or Okta, lower-cased) -> resource hint, for
+#: access an identity provider granted to an AI app (docs/specs/discovery-idp-source.md).
+#: Sign-in scopes (openid, profile, email, User.Read) reach nothing and map to none.
+_SCOPE_HINTS: tuple = (
+    ("mail.", "mail"), ("calendars.", "calendar"), ("files.", "files"), ("sites.", "sites"),
+    ("contacts.", "contacts"), ("chat.", "chat"), ("channelmessage.", "chat"),
+    ("teamwork", "chat"), ("onlinemeeting", "meetings"), ("callrecords.", "meetings"),
+    ("notes.", "notes"), ("tasks.", "tasks"), ("directory.", "directory"),
+    ("user.read.all", "directory"), ("user.readbasic.all", "directory"),
+    ("user.readwrite.all", "directory"), ("group.", "directory"), ("groupmember.", "directory"),
+    ("auditlog.", "audit_logs"), ("offline_access", "offline_access"),
+    ("okta.users.", "directory"), ("okta.groups.", "directory"), ("okta.apps.", "directory"),
+    ("okta.logs.", "audit_logs"),
+)
+_WRITE_MARKS = ("readwrite", ".send", ".manage", ".write", "fullcontrol")
+
+
+def scope_hints(scopes) -> list[str]:
+    """What a set of granted OAuth scopes reaches, as resource hints."""
+    out = set()
+    for sc in scopes or []:
+        s = str(sc or "").strip().lower()
+        for prefix, hint in _SCOPE_HINTS:
+            if s.startswith(prefix):
+                out.add(hint)
+                break
+    return sorted(out)[:HINTS_MAX]
+
+
+def scopes_write(scopes) -> bool:
+    """Whether any scope lets the app change or send, not only read."""
+    return any(m in str(sc or "").lower() for sc in scopes or [] for m in _WRITE_MARKS)
+
+
 def client_node(client: str) -> str:
     c = str(client or "").strip().lower()
     return f"catalog:{CLIENT_TO_CATALOG[c]}" if c in CLIENT_TO_CATALOG else f"client:{c}"
@@ -98,6 +132,15 @@ def edges(entries: list[dict], *, resource: str = "", client: str = "") -> dict:
         devices = int((e.get("subjects") or {}).get("device") or 0)
         rows.append((devices, e, clients, hints))
     rows.sort(key=lambda r: (-r[0], r[1].get("name") or r[1]["id"]))
+    # Access an identity provider granted to an AI app: app -> resource.
+    granted = []
+    if not want_client:
+        for e in entries:
+            hints = ((e.get("signals") or {}).get("idp") or {}).get("resource_hints") or []
+            hints = [h for h in hints if not resource or _resource_matches(h, resource)]
+            if hints:
+                granted.append((e, hints))
+        granted.sort(key=lambda r: r[0].get("name") or r[0]["id"])
 
     out, nodes, truncated = [], {}, False
 
@@ -126,5 +169,16 @@ def edges(entries: list[dict], *, resource: str = "", client: str = "") -> dict:
         node(e["id"])
         for x in add:
             node(x["from"])
+            node(x["to"])
+    for e, hints in granted:
+        if truncated:
+            break
+        add = [{"from": e["id"], "to": f"resource:{h}", "relation": "granted"} for h in hints]
+        if len(out) + len(add) > EDGES_MAX:
+            truncated = True
+            break
+        out.extend(add)
+        node(e["id"])
+        for x in add:
             node(x["to"])
     return {"edges": out, "nodes": nodes, "truncated": truncated}
