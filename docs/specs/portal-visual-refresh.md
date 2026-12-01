@@ -1,6 +1,6 @@
 # Spec: Tenant portal visual refresh (chatcn-style tokens, light and dark)
 
-Status: **approved 2026-11-30.** Tasks 0 to 5 built on `feat/portal-visual-refresh` (first PR); tasks 6 to 8 follow.
+Status: **approved 2026-11-30.** Tasks 0 to 5 merged in #585; task 6 on `feat/portal-visual-refresh-runtime`; tasks 7 and 8 follow.
 
 One line: restyle every page of the tenant portal (`static/tenant.html`) after
 chatcn.dev/pro, with one set of design tokens and components, in light and dark,
@@ -225,7 +225,7 @@ Full suite `python -m pytest tests -q` green in a clean venv before the PR.
 | 3 | Shared patterns | One underline style for the five tab families (`.subtab-row` on their rows; buttons keep their classes, lose inline styles; JS toggles only `.active`, and `exTab` now sets it). `.filter-bar` on the five filter rows above tables, `.empty-state` on empty table cells. The CSS that was injected from JS at runtime (Tool Registry cards, SDK code blocks, endpoint table) moves into the style block with tokens. Summary tiles reuse `.stat` (no new `.kpi`). The `.wf-hero` leftovers were already fixed in task 1. |
 | 4 | Pages: Overview + AI Assets | Overview, AI Inventory, Agent Registry, Tool Registry (with the policy editor and its modals), AI Bill of Materials. Also: `.callout` for the "controls live here" notes, AI Inventory summary on `.stat` tiles, and the portal-wide `showToast` becomes a neutral card with a status edge. |
 | 5 | Pages: Identity & Access + sign-in + shared modals | Agent Identities, Authentication & Permissions, People, login screen, modals. |
-| 6 | Pages: Runtime Protection | Input & Output Guardrails, MCP Gateway, Model Routing, Runtime Profiles, Endpoint DLP, Cross-App Flows, Robotics Guardrails. |
+| 6 | Pages: Runtime Protection | Input & Output Guardrails (with team policies, custom policies and the shadow-mode report), MCP Gateway, Model Routing, Runtime Profiles (with Claude Code coverage), Endpoint DLP (with the device kit), Cross-App Flows, Robotics Guardrails. Also the stragglers from tasks 4 and 5 the id scan missed: policy-from-purpose, agent permission matrices and the Overview finding row. |
 | 7 | Pages: Security Operations | Operations Center, Activity Log, Telemetry, Traces, Analytics, Guardrail Metrics, AI Agent Detection (`agent-detection-ui.js`), Kill Switch. |
 | 8 | Pages: Governance, Developer Tools, Platform | Governance, Exception Requests, Board Report, APIs, Webhooks, Inbound Webhooks (`inbox-ui.js`), SIEM, Usage, System Health. Ceilings to 0; delete superseded old-layer rules. |
 
