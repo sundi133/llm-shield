@@ -122,6 +122,7 @@ DETECTOR_ACTIONS = ("off", "monitor", "redact", "block")
 DEFAULT_BUILTIN_DETECTORS = {**{d: "monitor" for d in BUILTIN_DETECTOR_IDS},
                              "decode": True, "ignore_test_values": False}
 
+MODEL_SOURCES = ("local", "shield")
 _HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 _FLEET = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
@@ -402,7 +403,15 @@ def validate_policy(raw: Any) -> dict:
     if not isinstance(m, dict):
         errors.append("model: an object")
         m = {}
-    _unknown(m, ("name", "digest", "min_ollama"), "model.", errors)
+    _unknown(m, ("name", "digest", "min_ollama", "source"), "model.", errors)
+    # Where prompts the rules did not settle are judged (docs/specs/
+    # device-remote-model.md): "local" (Tev1 on the laptop's own Ollama, the
+    # default) or "shield" (the tenant's /guardrails/input). Written to the
+    # bundle only when "shield", so every existing tenant's bundle is unchanged;
+    # agents before 0.5.0 ignore it and keep their local model.
+    source = m.get("source", "local")
+    if source not in MODEL_SOURCES:
+        errors.append("model.source: local or shield")
     name = m.get("name")
     if not isinstance(name, str) or not _MODEL_NAME.match(name):
         errors.append("model.name: an Ollama model name such as tev1:0.8b")
@@ -413,6 +422,8 @@ def validate_policy(raw: Any) -> dict:
     if not isinstance(min_ollama, str) or not _VERSION.match(min_ollama):
         errors.append("model.min_ollama: a version such as 0.35.0")
     p["model"] = {"name": name, "digest": digest, "min_ollama": min_ollama}
+    if source == "shield":
+        p["model"]["source"] = "shield"
 
     p["questions"] = _questions(p["questions"], errors)
     asked = set((p["questions"].get("category") or {}).get("criteria", {})) - {"none"}
@@ -456,7 +467,9 @@ def validate_policy(raw: Any) -> dict:
     p["enforcement"] = dict(sorted(enf.items()))
 
     _one_of(p["fail_mode"], FAIL_MODES, "fail_mode", errors)
-    p["model_timeout_ms"] = _int(p["model_timeout_ms"], 100, 10000, "model_timeout_ms", errors)
+    # Up to 30 s: Shield's model answers over the network (spec task 0 measured
+    # p95 2.9 s); the local model's own gate keeps it inline only when fast.
+    p["model_timeout_ms"] = _int(p["model_timeout_ms"], 100, 30000, "model_timeout_ms", errors)
     p["grace_s"] = _int(p["grace_s"], 0, 30 * 86400, "grace_s", errors)
 
     priv = p["privacy"]
