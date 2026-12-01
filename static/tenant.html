@@ -12579,8 +12579,8 @@ async function aiInvDevices() {
 }
 function aiInvDeviceLink(name) {
   const ids = (AI_INV_DEVICES || {})[name] || [];
-  const sub = ids.length === 1 && ids[0] !== name ? `<div style="font-size:10px;"><code>${pfpEsc(ids[0])}</code></div>`
-    : ids.length > 1 ? `<div style="font-size:10px;">${pfpEsc(ids.length)} devices share this name</div>` : '';
+  const sub = ids.length === 1 && ids[0] !== name ? `<div style="font-size:var(--t-xs);"><code>${pfpEsc(ids[0])}</code></div>`
+    : ids.length > 1 ? `<div style="font-size:var(--t-xs);">${pfpEsc(ids.length)} devices share this name</div>` : '';
   return `<div><a href="#" data-device="${pfpEsc(name)}" onclick="aiInvByDevice(this.dataset.device); return false;" title="Everything seen or running on this laptop">${pfpEsc(name)}</a>${sub}</div>`;
 }
 function aiInvWhereCell(e) {
