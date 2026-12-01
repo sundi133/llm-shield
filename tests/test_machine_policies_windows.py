@@ -21,8 +21,11 @@ URL = "https://storage.googleapis.com/votal-public/extension/update.xml"
 
 
 def _module():
-    spec = importlib.util.spec_from_file_location("machine_policies_under_test", SRC)
+    name = "machine_policies_under_test"
+    spec = importlib.util.spec_from_file_location(name, SRC)
     mod = importlib.util.module_from_spec(spec)
+    # @dataclass looks its module up in sys.modules while the class is made.
+    sys.modules[name] = mod
     spec.loader.exec_module(mod)
     return mod
 
