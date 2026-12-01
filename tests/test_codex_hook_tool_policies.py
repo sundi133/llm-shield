@@ -88,12 +88,26 @@ def test_secret_patterns_apply_for_codex_without_the_model(app, guards):
     assert guards.results == []
 
 
-def test_the_device_agent_is_not_accepted_on_the_codex_route(app, monkeypatch):
-    import core.dlp.devices as dv
-    monkeypatch.setattr(dv, "caller_device_cached", lambda request: ("t", "dev-1", {"fleet": ""}))
+def test_the_device_agent_is_accepted_on_the_codex_route(monkeypatch):
+    """Since docs/specs/rmm-kit-codex-hooks.md task 3 the fleet switch covers
+    Codex: a device caller gets the fleet's setting for codex (off -> {})
+    instead of the old 400."""
+    from fastapi import FastAPI
     from starlette.testclient import TestClient
-    r = TestClient(app).post("/v1/shield/hooks/codex", json=_pre("Bash", {"command": "ls"}))
-    assert r.status_code == 400 and "Codex" in r.json()["detail"]
+    from api import routes_hooks
+    from core.dlp import agent_hooks
+    from core.dlp import devices as dv
+    seen = []
+    monkeypatch.setattr(dv, "caller_device_cached",
+                        lambda request: ("acme", "dev_1", {"fleet": "eng"}))
+    monkeypatch.setattr(agent_hooks, "setting_for", lambda t, f, ca, now=None: (
+        seen.append(ca) or {"agent": "", "mode": "off", "on_unreachable": "allow"}))
+    app = FastAPI()
+    app.include_router(routes_hooks.router)
+    r = TestClient(app).post("/v1/shield/hooks/codex",
+                             json={"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                   "tool_input": {"command": "ls"}})
+    assert r.status_code == 200 and r.json() == {} and seen == ["codex"]
 
 
 # ── part 2: the script ───────────────────────────────────────────────────

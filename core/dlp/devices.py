@@ -56,7 +56,7 @@ MAX_TOKEN_DAYS = 90
 # still revocable, and every kit mints its own (docs/specs/device-rollout-kit.md §3).
 KIT_MAX_USES = 100_000
 KIT_MAX_DAYS = 365
-KIT_MDMS = ("jamf", "kandji", "intune")
+KIT_MDMS = ("jamf", "kandji", "intune", "rmm")      # = rollout_kit.MDMS (a test checks)
 _KIT_ID = re.compile(r"^kit_[0-9a-f]{16}$")
 MAX_COUNTERS = 20
 

@@ -213,37 +213,63 @@ class Agent:
         except Exception:
             pass
 
-    # ── coding-agent hook calls (local_api: POST /v1/local/claude-code/hook) ──
+    # ── coding-agent hook calls (local_api: POST /v1/local/{claude-code,codex}/hook) ──
 
     def _hook_setting(self) -> dict:
         s = self.engine.policy.get("agent_hooks") or {}
         return s if isinstance(s, dict) else {}
 
+    #: The coding agent -> Shield's hook route for it.
+    HOOK_ROUTES = {"claude_code": "claude-code", "codex": "codex"}
+
+    @staticmethod
+    def _hook_answer_ok(event: str, answer) -> bool:
+        """Whether Shield's answer is one the coding agent understands for this
+        event. Anything else is treated as no answer (on_unreachable)."""
+        if not isinstance(answer, dict):
+            return False
+        if answer == {} or isinstance(answer.get("hookSpecificOutput"), dict):
+            return True
+        # A refused prompt (docs/specs/agent-hooks-prompt-check.md); before
+        # this was accepted, a prompt block read as "Shield unreachable".
+        return event == "UserPromptSubmit" and answer.get("decision") == "block"
+
     def claude_code_hook(self, body: dict, user: str = "") -> dict:
-        """Ask Shield about one Claude Code tool call, with this device's key.
-        No answer, or an answer that is not Claude Code's format, gets the
-        fleet's on_unreachable decision."""
+        return self.coding_agent_hook("claude_code", body, user)
+
+    def coding_agent_hook(self, coding_agent: str, body: dict, user: str = "") -> dict:
+        """Ask Shield about one Claude Code or Codex hook call (a tool call or
+        a prompt), with this device's key. No answer, or an answer that is not
+        the coding agent's format for that event, gets the fleet's
+        on_unreachable decision."""
         s = self._hook_setting()
-        if s.get("mode") not in ("monitor", "enforce") or "claude_code" not in (s.get("agents") or {}):
+        route = self.HOOK_ROUTES.get(coding_agent)
+        if route is None or s.get("mode") not in ("monitor", "enforce") \
+                or coding_agent not in (s.get("agents") or {}):
             return {}
+        event = body.get("hook_event_name") if isinstance(body, dict) else None
+        event = event if isinstance(event, str) and event else "PreToolUse"
         if self.creds is not None and not self.revoked:
             try:
                 status, _h, raw = self.hook_http(
-                    "POST", f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/claude-code",
+                    "POST", f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/{route}",
                     {"X-API-Key": self.creds.api_key, "Content-Type": "application/json",
                      "X-Shield-User": user[:200]}, json.dumps(body).encode())
                 if status == 200:
                     answer = json.loads(raw or b"{}")
-                    if isinstance(answer, dict) and (answer == {} or "hookSpecificOutput" in answer):
+                    if self._hook_answer_ok(event, answer):
                         return answer
             except (OSError, ValueError):
                 pass
         self.engine.counters["hook_unreachable"] = self.engine.counters.get("hook_unreachable", 0) + 1
         if s.get("on_unreachable") == "deny":
+            reason = ("Blocked by Votal Shield: Shield could not be reached, so this action is "
+                      "not allowed")
+            if event == "UserPromptSubmit":
+                return {"decision": "block", "reason": reason}
             return {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
-                "permissionDecisionReason": "Blocked by Votal Shield: Shield could not be reached, "
-                                            "so this action is not allowed"}}
+                "permissionDecisionReason": reason}}
         return {}
 
     def ca_valid(self) -> bool:

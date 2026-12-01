@@ -49,12 +49,12 @@ def _status(tenant_id: str) -> dict:
     """What is set up: for each supported coding agent, the agent it maps to,
     that agent's runtime profile, and whether laptops are covered."""
     from api.routes_agents_registry import get_redis_data
-    from core.dlp.agent_hooks import CODING_AGENTS, DEFAULT_AGENTS
+    from core.dlp.agent_hooks import CODING_AGENTS, DEFAULT_AGENTS, DEFAULT_AGENT_IDS
     block = _hooks_block(tenant_id) or {}
     agents = get_redis_data(f"agents:{tenant_id}") or {}
     out = {}
     for ca in CODING_AGENTS:
-        agent_id = (block.get("agents") or {}).get(ca) or DEFAULT_AGENTS[ca]
+        agent_id = (block.get("agents") or {}).get(ca) or DEFAULT_AGENT_IDS[ca]
         rec = agents.get(agent_id) or {}
         out[ca] = {"agent": agent_id, "agent_exists": bool(rec),
                    "profile": rec.get("runtime_profile") or "",
@@ -238,7 +238,7 @@ async def enable(request: Request, body: dict = Body(default={})):
     require_registry_write(request, tenant_id, "turn on coding-agent guardrails")
     coding_agent = str(body.get("coding_agent") or "claude_code")
     profile = str(body.get("profile") or TEMPLATE)
-    agent_id = str(body.get("agent") or agent_hooks.DEFAULT_AGENTS.get(coding_agent, "")).strip()
+    agent_id = str(body.get("agent") or agent_hooks.DEFAULT_AGENT_IDS.get(coding_agent, "")).strip()
     replace = body.get("replace_binding") is True
     errors = []
     if coding_agent not in agent_hooks.CODING_AGENTS:

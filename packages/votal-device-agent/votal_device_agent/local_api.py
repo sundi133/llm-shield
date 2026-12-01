@@ -2,7 +2,8 @@
 
   POST /v1/local/check    {text, destination, app?, last_user?}  -> decision
   POST /v1/local/justify  {prompt_sha256, destination, reason}   -> {granted}
-  POST /v1/local/claude-code/hook  Claude Code's PreToolUse input  -> its answer
+  POST /v1/local/claude-code/hook  Claude Code's hook input (tool call or prompt) -> its answer
+  POST /v1/local/codex/hook        Codex's hook input (tool call or prompt) -> its answer
                           (asked of Shield with the device key; agent_hooks.py)
   GET  /v1/local/status                                         -> agent state
   GET  /proxy.pac                                               -> the PAC file (no secret)
@@ -44,6 +45,8 @@ from urllib.parse import parse_qs
 MAX_BODY = 1 << 20
 #: A Write's hook input carries the whole file; Shield accepts 4 MB.
 MAX_HOOK_BODY = 4 << 20
+#: Loopback hook routes -> the coding agent (docs/specs/rmm-kit-codex-hooks.md).
+HOOK_PATHS = {"/v1/local/claude-code/hook": "claude_code", "/v1/local/codex/hook": "codex"}
 SECRET_FILE = "local_secret"
 
 
@@ -213,13 +216,13 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                     return self._justify_submit(self.path[len("/justify/"):])
                 if not self._allowed():
                     return
-                hook = self.path == "/v1/local/claude-code/hook"
+                hook = HOOK_PATHS.get(self.path)
                 body = self._body(MAX_HOOK_BODY if hook else MAX_BODY)
                 if body is None:
                     return
                 if hook:
-                    return self._send(200, api.agent.claude_code_hook(
-                        body, user=str(self.headers.get("X-Shield-User") or "")))
+                    return self._send(200, api.agent.coding_agent_hook(
+                        hook, body, user=str(self.headers.get("X-Shield-User") or "")))
                 if self.path == "/v1/local/check":
                     text, dest = body.get("text"), body.get("destination")
                     if not isinstance(text, str) or not isinstance(dest, str) or not dest:

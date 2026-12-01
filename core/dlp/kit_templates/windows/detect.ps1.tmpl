@@ -1,5 +1,6 @@
-# Intune remediation, detection script (run as system, 64-bit): compliant when
-# the Votal device agent's own checks pass; otherwise the failing checks.
+# Health check (run as system, 64-bit): an Intune remediation's detection
+# script, or an RMM monitor. Exit 0 when the Votal device agent's own checks
+# pass; otherwise exit 1 and print the failing checks.
 $Exe = Join-Path $env:ProgramFiles "Votal\DeviceAgent\votal-device-agent.exe"
 if (-not (Test-Path $Exe)) {
   Write-Output "not installed"

@@ -19,6 +19,9 @@ Keys (the same names on both):
   TerminalCoverage  optional  true: CLIs and SDKs through the agent (terminal.py)
   UpstreamTrust     optional  system: the proxy trusts the OS roots upstream (TLS-inspecting VPN)
   UpstreamCA        optional  path to a PEM added to the proxy's upstream roots
+  IncludeProxy      optional  Windows installer: set the machine PAC (machine_policies.py)
+  IncludeFirefox    optional  Windows installer: set the Firefox policy
+  ExtensionUpdateURL optional Windows installer: force ExtensionIDs in Chrome and Edge from it
 
 The pinned key arrives here and nowhere else: never from the network.
 """
@@ -38,7 +41,7 @@ MAC_PLIST = Path("/Library/Managed Preferences/ai.votal.device-agent.plist")
 WIN_KEY = r"SOFTWARE\Policies\Votal\DeviceAgent"
 KEYS = ("ShieldURL", "TenantID", "Fleet", "PinnedPublicKey", "EnrollmentToken", "ExtensionIDs",
         "Capture", "ModelInline", "FallbackRulesPath", "CAMode", "TerminalCoverage",
-        "UpstreamTrust", "UpstreamCA")
+        "UpstreamTrust", "UpstreamCA", "IncludeProxy", "IncludeFirefox", "ExtensionUpdateURL")
 #: macOS trusts a certificate silently only through MDM, so Macs use the tenant
 #: root (in the MDM profile) with a 7-day intermediate per laptop; Windows
 #: trusts the laptop's own CA silently.
@@ -122,6 +125,12 @@ def validate(m: dict) -> dict:
     tc = terminal_coverage(m)
     if tc is None:
         errors.append("TerminalCoverage: true or false")
+    for k in ("IncludeProxy", "IncludeFirefox"):
+        if flag(m, k) is None:
+            errors.append(f"{k}: true or false")
+    upd = str(m.get("ExtensionUpdateURL") or "")
+    if upd and not upd.startswith("https://"):
+        errors.append("ExtensionUpdateURL: must be https")
     if m.get("UpstreamTrust", "") not in ("", "system"):
         errors.append("UpstreamTrust: system or empty")
     if m.get("UpstreamCA") and not os.path.isabs(str(m["UpstreamCA"])):
@@ -137,7 +146,12 @@ def validate(m: dict) -> dict:
 def terminal_coverage(m: dict) -> Optional[bool]:
     """The TerminalCoverage setting as a bool (absent is False): a plist boolean
     on macOS, the MSI property's string on Windows. None when unreadable."""
-    v = m.get("TerminalCoverage", False)
+    return flag(m, "TerminalCoverage")
+
+
+def flag(m: dict, key: str) -> Optional[bool]:
+    """A boolean setting (absent is False); None when unreadable."""
+    v = m.get(key, False)
     if isinstance(v, bool):
         return v
     if isinstance(v, int) and v in (0, 1):
