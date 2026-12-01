@@ -780,3 +780,204 @@ def test_okta_host_is_checked_for_a_public_address_before_the_first_call(vault, 
     monkeypatch.setattr("core.url_safety.validate_outbound_url", fake_validate)
     r = idp.poll_source(T, "okta-prod", now=NOW, sleep=lambda s: None)      # no transport: real DNS rule
     assert r["error"] == "config" and seen[-1] == ("https://acme.okta.com/", True)
+
+
+# ── task 4: routes ────────────────────────────────────────────────────
+
+from fastapi import FastAPI, Request  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+import api.routes_discovery_sources as routes  # noqa: E402
+
+BASE = "/v1/tenant/me/discovery"
+
+
+@pytest.fixture
+def api(vault, monkeypatch):
+    """A client per tenant, the real test_connection against a fake Graph or
+    Okta, and a record of every config-write check."""
+    fakes = {"entra": FakeGraph(), "okta": None}
+    real_test = idp.test_connection
+
+    def test_conn(tenant_id, rec, cred, transport=None):
+        fake = fakes[rec["idp"]]
+        return real_test(tenant_id, rec, cred, transport=httpx.MockTransport(fake))
+    monkeypatch.setattr(idp, "test_connection", test_conn)
+    writes = []
+    monkeypatch.setattr(routes, "require_config_write", lambda req, t, action: writes.append((t, action)))
+    polls = []
+    monkeypatch.setattr(idp, "poll_source", lambda t, s: polls.append((t, s)))
+
+    def client(tenant=T):
+        app = FastAPI()
+
+        @app.middleware("http")
+        async def tenant_mw(request: Request, call_next):
+            request.state.tenant_id = tenant
+            return await call_next(request)
+        app.include_router(routes.router)
+        return TestClient(app)
+    client.fakes, client.writes, client.polls = fakes, writes, polls
+    return client
+
+
+ENTRA_BODY = {"idp": "entra", "source_id": "entra-main", "client_id": "client-1",
+              "entra_tenant": "contoso.onmicrosoft.com", "secret": SECRET}
+
+
+def test_connect_entra_tests_the_credential_seals_it_and_lists_the_source(api):
+    from storage import vault_store
+    c = api()
+    r = c.post(f"{BASE}/sources", json=ENTRA_BODY)
+    assert r.status_code == 201, r.text
+    assert SECRET not in r.text and "secret_ref" not in r.json()
+    [v] = vault_store.list_vault_entries(T)
+    assert v["ref"] == "idp:entra-main" and v["bindings"] == ["login.microsoftonline.com"]
+    assert vault_store.resolve_secret_value(T, "idp:entra-main") == SECRET
+    body = c.get(f"{BASE}/sources").json()
+    assert body["enabled"] and body["vault_ready"] and [s["source_id"] for s in body["sources"]] == ["entra-main"]
+    assert SECRET not in json.dumps(body)
+    assert api.writes == [(T, "connect an identity provider to the AI inventory")]
+    assert src.tenants() == [T]
+
+
+def test_a_credential_that_fails_its_test_stores_nothing(api):
+    from storage import vault_store
+    api.fakes["entra"].status["/oauth2/v2.0/token"] = 401
+    r = api().post(f"{BASE}/sources", json=ENTRA_BODY)
+    assert r.status_code == 400 and r.json()["detail"]["error"] == "token"
+    assert SECRET not in r.text
+    assert src.list_sources(T) == [] and vault_store.list_vault_entries(T) == []
+
+
+@pytest.mark.parametrize("change,status", [
+    ({"idp": "google"}, 400), ({"source_id": "Bad Id"}, 400), ({"client_id": ""}, 400),
+    ({"entra_tenant": "bad tenant/x"}, 400), ({"secret": ""}, 400), ({"secret": "x" * 9000}, 400),
+    ({"poll_interval_s": 60}, 400)])
+def test_bad_input_is_refused(api, change, status):
+    r = api().post(f"{BASE}/sources", json={**ENTRA_BODY, **change})
+    assert r.status_code == status
+    assert src.list_sources(T) == []
+
+
+def test_a_duplicate_id_and_a_sixth_source_are_refused(api):
+    c = api()
+    assert c.post(f"{BASE}/sources", json=ENTRA_BODY).status_code == 201
+    assert c.post(f"{BASE}/sources", json=ENTRA_BODY).status_code == 409
+    for i in range(4):
+        assert c.post(f"{BASE}/sources", json={**ENTRA_BODY, "source_id": f"s{i}"}).status_code == 201
+    r = c.post(f"{BASE}/sources", json={**ENTRA_BODY, "source_id": "s9"})
+    assert r.status_code == 400 and "at most 5" in r.text
+
+
+def test_connect_okta_refuses_a_non_okta_host_and_warns_on_write_scopes(api, rsa_pem):
+    pem, pub = rsa_pem
+    api.fakes["okta"] = FakeOkta(pub)
+    api.fakes["okta"].granted = "okta.apps.read okta.users.manage"
+    c = api()
+    body = {"idp": "okta", "source_id": "okta-prod", "client_id": "0oa-svc", "private_key": pem}
+    assert c.post(f"{BASE}/sources", json={**body, "org_url": "https://evil.example.com"}).status_code == 400
+    r = c.post(f"{BASE}/sources", json={**body, "org_url": ORG})
+    assert r.status_code == 201, r.text
+    assert "okta.users.manage" in r.json()["warning"] and "PRIVATE KEY" not in r.text
+
+
+def test_vault_not_configured_is_503(api, monkeypatch):
+    monkeypatch.setenv("SECRET_VAULT_ENABLED", "false")
+    r = api().post(f"{BASE}/sources", json=ENTRA_BODY)
+    assert r.status_code == 503 and "secret vault" in r.text
+    assert api().get(f"{BASE}/sources").json()["vault_ready"] is False
+
+
+def test_kill_switch_refuses_connect_and_poll(api, monkeypatch):
+    c = api()
+    assert c.post(f"{BASE}/sources", json=ENTRA_BODY).status_code == 201
+    monkeypatch.setenv("SHIELD_DISCOVERY_IDP", "off")
+    assert c.post(f"{BASE}/sources", json={**ENTRA_BODY, "source_id": "two"}).status_code == 503
+    assert c.post(f"{BASE}/sources/entra-main/poll").status_code == 503
+    assert c.get(f"{BASE}/sources").json()["enabled"] is False
+    assert [s["source_id"] for s in src.list_sources(T)] == ["entra-main"]     # kept
+
+
+def test_patch_changes_settings_and_retests_a_new_credential(api):
+    from storage import vault_store
+    c = api()
+    c.post(f"{BASE}/sources", json=ENTRA_BODY)
+    r = c.patch(f"{BASE}/sources/entra-main", json={"enabled": False, "poll_interval_s": 7200, "signins": False})
+    assert r.status_code == 200 and r.json()["enabled"] is False and r.json()["poll_interval_s"] == 7200
+    assert c.patch(f"{BASE}/sources/entra-main", json={"poll_interval_s": 10}).status_code == 400
+    api.fakes["entra"].status["/oauth2/v2.0/token"] = 401
+    assert c.patch(f"{BASE}/sources/entra-main", json={"secret": "new-one"}).status_code == 400
+    assert vault_store.resolve_secret_value(T, "idp:entra-main") == SECRET
+    api.fakes["entra"].status.clear()
+    fake_secret = SECRET  # the fake token endpoint only accepts SECRET
+    assert c.patch(f"{BASE}/sources/entra-main", json={"secret": fake_secret}).status_code == 200
+
+
+def test_delete_removes_the_source_and_its_credential(api):
+    from storage import vault_store
+    c = api()
+    c.post(f"{BASE}/sources", json=ENTRA_BODY)
+    assert c.delete(f"{BASE}/sources/entra-main").status_code == 204
+    assert src.list_sources(T) == [] and vault_store.list_vault_entries(T) == []
+    assert c.delete(f"{BASE}/sources/entra-main").status_code == 404
+
+
+def test_poll_now_runs_once_a_minute(api):
+    c = api()
+    c.post(f"{BASE}/sources", json=ENTRA_BODY)
+    assert c.post(f"{BASE}/sources/entra-main/poll").status_code == 202
+    assert c.post(f"{BASE}/sources/entra-main/poll").status_code == 429
+    assert c.post(f"{BASE}/sources/nope/poll").status_code == 404
+    for _ in range(50):
+        if api.polls:
+            break
+        time.sleep(0.01)
+    assert api.polls == [(T, "entra-main")]
+
+
+def test_another_tenant_cannot_see_change_delete_or_poll_a_source(api):
+    api().post(f"{BASE}/sources", json=ENTRA_BODY)
+    b = api(OTHER)
+    assert b.get(f"{BASE}/sources").json()["sources"] == []
+    assert b.patch(f"{BASE}/sources/entra-main", json={"enabled": False}).status_code == 404
+    assert b.delete(f"{BASE}/sources/entra-main").status_code == 404
+    assert b.post(f"{BASE}/sources/entra-main/poll").status_code == 404
+    assert src.get_source(T, "entra-main")["enabled"] is True
+
+
+def test_every_write_checks_config_write_rights(api):
+    c = api()
+    c.post(f"{BASE}/sources", json=ENTRA_BODY)
+    c.patch(f"{BASE}/sources/entra-main", json={"enabled": True})
+    c.post(f"{BASE}/sources/entra-main/poll")
+    c.delete(f"{BASE}/sources/entra-main")
+    assert [t for t, _ in api.writes] == [T] * 4
+
+
+def test_a_refused_write_stores_nothing(api, monkeypatch):
+    from fastapi import HTTPException
+
+    def refuse(req, t, action):
+        raise HTTPException(403, "read-only key")
+    monkeypatch.setattr(routes, "require_config_write", refuse)
+    assert api().post(f"{BASE}/sources", json=ENTRA_BODY).status_code == 403
+    assert src.list_sources(T) == []
+
+
+def test_grants_route_is_tenant_scoped(api):
+    inv.record(T, "idp", [app(grant={"consent": "admin", "scopes": ["Mail.Read"]})])
+    r = api().get(f"{BASE}/grants", params={"entry_id": "catalog:chatgpt"})
+    assert r.status_code == 200 and r.json()["total"] == 1
+    assert r.json()["grants"][0]["scopes"] == ["Mail.Read"]
+    assert api(OTHER).get(f"{BASE}/grants", params={"entry_id": "catalog:chatgpt"}).status_code == 404
+    assert api().get(f"{BASE}/grants", params={"entry_id": "catalog:nope"}).status_code == 404
+
+
+def test_admin_app_mounts_the_routes_and_the_data_plane_does_not_import_them():
+    import pathlib
+    admin = pathlib.Path("admin_app.py").read_text()
+    assert "from api.routes_discovery_sources import router" in admin
+    assert "COPY api/routes_discovery_sources.py api/" in pathlib.Path("Dockerfile.admin").read_text()
+    data_plane = pathlib.Path("core/app.py").read_text()
+    assert "routes_discovery_sources" not in data_plane and "discovery import idp" not in data_plane
