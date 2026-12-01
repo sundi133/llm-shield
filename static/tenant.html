@@ -799,7 +799,7 @@
     margin-bottom: 1rem;
   }
   .telemetry-table-wrap {
-    overflow: hidden;
+    overflow-x: auto;
     border: 1px solid var(--border);
     border-radius: 14px;
     background: var(--bg-2);
@@ -830,7 +830,8 @@
     border-bottom: none;
   }
   .telemetry-row-message {
-    max-width: 520px;
+    max-width: none;
+    min-width: 180px;
     color: var(--text);
     font-weight: 500;
     line-height: 1.5;
@@ -3150,6 +3151,13 @@
 
   /* Page batch 4 (Overview + AI Assets) */
   #ai-inv-summary { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 1rem; }
+
+  /* Telemetry rows open on click */
+  .telemetry-table tr.telemetry-row { cursor: pointer; }
+  /* The message column takes whatever width is left and truncates, so the
+     table fits its card and the Details column stays in view. */
+  .telemetry-table td:has(> .telemetry-row-message) { width: 100%; max-width: 1px; }
+  .telemetry-table tr.telemetry-detail-row > td { padding: 0; }
 
   /* Empty states inside tables and cards */
   .empty-state { padding: 1.5rem 1rem; text-align: center; color: var(--c-fg-subtle); font-size: var(--t-sm); }
@@ -11154,7 +11162,7 @@ function renderTelemetryEntries(entries) {
         </thead>
         <tbody>
           ${entries.map((entry, index) => `
-            <tr>
+            <tr class="telemetry-row" onclick="telemetryRowClick(event, ${index})">
               <td><div class="telemetry-row-sub">${escapeHtml(new Date(entry.timestamp).toLocaleString())}</div></td>
               <td>${telemetrySourceBadge(entry)}</td>
               <td>
@@ -11208,6 +11216,14 @@ function renderTelemetryEntries(entries) {
       </table>
     </div>
   `;
+}
+
+// A click anywhere on a telemetry row opens its Details, like the button in
+// the last column (which a narrow window could push out of view).
+function telemetryRowClick(event, index) {
+  if (event.target.closest('button, a, input, select, textarea, label')) return;
+  if (String(window.getSelection && window.getSelection()).trim()) return;
+  toggleTelemetryDetail(index);
 }
 
 function toggleTelemetryDetail(index) {
