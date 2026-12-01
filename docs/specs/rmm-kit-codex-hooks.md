@@ -447,3 +447,21 @@ assumptions the code relies on.
 3. **Where it lives:** `votal_device_agent/platform/machine_policies.py`, next
    to the other OS integrations. The Windows CI job tests it against the real
    registry under a throwaway HKCU key (`tests/test_machine_policies_windows.py`).
+4. **Codex deny shape** (task 3). The route answers a denied Codex tool call
+   with `hookSpecificOutput.permissionDecision: deny`, the same as Claude
+   Code, not `decision: block`. Prompt blocks are `decision: block` for both.
+   The device agent's forwarder (task 4) accepts both shapes per event.
+5. **Codex managed hooks, read from the Codex 0.155.1 binary** (task 0, part
+   (a), partly done on 2026-12-01; vendor docs were not reachable). Managed
+   requirements are read from `/etc/codex/requirements.toml` on macOS and
+   Linux (plus an MDM layer on macOS and the legacy
+   `/etc/codex/managed_config.toml`). Requirements accept
+   `allow_managed_hooks_only` and `hooks.managed_dir` /
+   `hooks.windows_managed_dir`, a folder holding a `hooks.json` in the same
+   shape as `~/.codex/hooks.json`. Task 4 therefore writes
+   `requirements.toml` pointing at a folder the agent owns, with `hooks.json`
+   inside, instead of putting the hooks in the TOML. Still to check on a real
+   machine: the Windows location of `requirements.toml`, and that managed
+   hooks fire in an interactive session without a trust prompt.
+6. **Version.** Agent and kits move to 0.4.0 with task 1 (the installer
+   behaves differently), not task 4.
