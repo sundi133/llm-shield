@@ -1,0 +1,25 @@
+## Windows, with Kaseya or another RMM tool (3 steps)
+
+Kaseya VSA, Datto RMM, NinjaOne and other RMM or software deployment tools
+can all do this: run one installer as System with arguments, and run a
+PowerShell monitor.
+
+1. **The installer.** Run `windows/get-installer.ps1` once. It downloads
+   version {{version}}, checks its checksum and signature, and prints the
+   `.msi`. Attach it to a job or procedure that runs this, as System, with a
+   timeout of 15 minutes or more:
+
+   the `msiexec` line in `windows/install-command.txt`
+
+   Exit code 0 or 3010 (a restart is pending) means it installed. Running it
+   again repairs the install and uses no extra enrollment.
+{{windows_scripts_step}}
+3. **The health check.** Add `windows/detect.ps1` as a monitor (PowerShell,
+   as System, 64-bit). It exits 0 when the agent's own checks pass and
+   otherwise prints the failing checks. Right after install it fails until
+   the laptop has enrolled and its local model has downloaded, which normally
+   takes a few minutes.
+
+To remove it, uninstall "Votal Device Agent" with your tool (or
+`msiexec /x`). From agent 0.4.0, the proxy, Firefox and extension policies
+the installer set are removed with it.

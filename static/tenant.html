@@ -6128,13 +6128,14 @@ if __name__ == "__main__":
       <div id="dd-sub-enrollment" class="dd-subtab-pane" style="display:none;">
       <div class="card">
         <div class="card-header"><div><div class="card-title">Rollout kits</div>
-          <div class="card-desc">One download per fleet and MDM with everything filled in: upload its files to Jamf, Kandji or Intune and scope them to a group. The zip contains a new enrollment token and is its only copy; treat it like a password and delete it once uploaded.</div></div></div>
+          <div class="card-desc">One download per fleet and MDM with everything filled in: upload its files to Jamf, Kandji or Intune, or run its installer from Kaseya or another RMM tool, and scope them to a group. The zip contains a new enrollment token and is its only copy; treat it like a password and delete it once uploaded.</div></div></div>
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
           <input id="dk-fleet" type="text" placeholder="fleet, e.g. sales" style="flex:1;min-width:140px;">
           <select id="dk-mdm" onchange="dkPlatforms()">
             <option value="jamf">Jamf Pro (Mac)</option>
             <option value="kandji">Kandji (Mac)</option>
             <option value="intune">Intune (Windows and Mac)</option>
+            <option value="rmm">Kaseya / other RMM (Windows)</option>
           </select>
           <span id="dk-plats" style="font-size:13px;display:none;">
             <label><input type="checkbox" id="dk-win" checked> Windows</label>

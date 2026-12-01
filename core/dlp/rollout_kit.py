@@ -26,9 +26,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 TEMPLATES = Path(__file__).resolve().parent / "kit_templates"
-MDMS = ("jamf", "kandji", "intune")
-PLATFORMS = {"jamf": ("macos",), "kandji": ("macos",), "intune": ("windows", "macos")}
-DEFAULT_PLATFORMS = {"jamf": ("macos",), "kandji": ("macos",), "intune": ("windows", "macos")}
+#: rmm: Kaseya and other RMM or software deployment tools, Windows only (a Mac
+#: needs an MDM profile). docs/specs/rmm-kit-codex-hooks.md
+MDMS = ("jamf", "kandji", "intune", "rmm")
+PLATFORMS = {"jamf": ("macos",), "kandji": ("macos",), "intune": ("windows", "macos"),
+             "rmm": ("windows",)}
+DEFAULT_PLATFORMS = {"jamf": ("macos",), "kandji": ("macos",), "intune": ("windows", "macos"),
+                     "rmm": ("windows",)}
+#: From this agent version the Windows installer sets the proxy, Firefox and
+#: extension policies itself (MSI properties), so kits need no scripts for them.
+MSI_POLICIES_SINCE = (0, 4, 0)
 LOCAL_PORT, PROXY_PORT = 47823, 47824
 PAC_URL = f"http://127.0.0.1:{LOCAL_PORT}/proxy.pac"
 AGENT_LABEL = "ai.votal.device-agent"
@@ -95,6 +102,31 @@ class KitRequest:
 
     def resolved_platforms(self) -> tuple:
         return tuple(self.platforms) or DEFAULT_PLATFORMS.get(self.mdm, ())
+
+
+def _version_tuple(v: str) -> tuple:
+    try:
+        return tuple(int(x) for x in str(v).split("-")[0].split(".")[:3])
+    except ValueError:
+        return ()
+
+
+def msi_policies(req: KitRequest) -> bool:
+    """Whether this kit's Windows installer sets the policies from properties."""
+    return _version_tuple(req.agent_version) >= MSI_POLICIES_SINCE
+
+
+def _msi_policy_properties(req: KitRequest) -> str:
+    if not msi_policies(req):
+        return ""
+    props = []
+    if req.include_proxy:
+        props.append("INCLUDEPROXY=1")
+    if req.include_firefox:
+        props.append("INCLUDEFIREFOX=1")
+    if req.extension_ids:
+        props.append(f"EXTENSIONUPDATEURL={req.extension_update_url}")
+    return "".join(" " + p for p in props)
 
 
 def validate(req: KitRequest) -> KitRequest:
@@ -167,6 +199,13 @@ def _values(req: KitRequest) -> dict:
         "windows_scripts_step": _windows_scripts_step(req),
         "firefox_policy_ps": _firefox_policy_ps(req),
         "terminal_property": " TERMINALCOVERAGE=1" if req.terminal_coverage else "",
+        "policy_properties": _msi_policy_properties(req),
+        # An RMM job must not restart a laptop someone is working on.
+        "msiexec_flags": "/qn /norestart" if req.mdm == "rmm" else "/qn",
+        "install_command_intro": (
+            "Intune (Apps > Windows > Line-of-business app), \"Command-line arguments\":"
+            if req.mdm == "intune" else
+            "Your RMM or deployment tool's arguments for the .msi, if it asks for them alone:"),
     }
 
 
@@ -191,6 +230,10 @@ def _profile_contents(req: KitRequest) -> str:
 
 def _windows_scripts_step(req: KitRequest) -> str:
     """Step 2 of the Windows README, naming only the scripts this kit has."""
+    if msi_policies(req):
+        return ("2. **The scripts.** None needed: the installer sets the proxy, Firefox and "
+                "browser extension policies from its arguments, and removes them when it is "
+                "uninstalled.")
     scripts, does = [], []
     if req.include_proxy:
         scripts.append("`windows/set-pac.ps1`")
@@ -204,6 +247,11 @@ def _windows_scripts_step(req: KitRequest) -> str:
     if not scripts:
         return ("2. **The scripts.** None needed: this kit leaves out the proxy setting "
                 "and the browser extension.")
+    if req.mdm == "rmm":
+        return (f"2. **The scripts.** After the installer, run {_join(scripts)} as System in "
+                f"64-bit PowerShell. {'It' if len(scripts) == 1 else 'They'} {_join(does)}. "
+                f"(Agent {req.agent_version} predates installer policies; 0.4.0 and later need "
+                f"no scripts.)")
     noun = "a platform script" if len(scripts) == 1 else "platform scripts"
     return (f"2. **The scripts.** Add {_join(scripts)} as {noun} (Devices, Scripts and "
             f"remediations, Platform scripts; run as system, 64-bit). "
@@ -349,13 +397,15 @@ def files(req: KitRequest) -> dict[str, bytes]:
         out["windows/install-command.txt"] = render("windows/install-command.txt", v).encode()
         out["windows/get-installer.ps1"] = render("windows/get-installer.ps1", v).encode()
         out["windows/detect.ps1"] = render("windows/detect.ps1", v).encode()
-        if req.include_proxy:
+        if msi_policies(req):
+            pass          # the installer sets the policies from its arguments
+        elif req.include_proxy:
             out["windows/set-pac.ps1"] = render("windows/set-pac.ps1", v).encode()
         elif req.include_firefox:
             # No set-pac.ps1 to carry it (the customer has their own PAC), so
             # Firefox's trust in the device CA gets a script of its own.
             out["windows/firefox-policy.ps1"] = render("windows/firefox-policy.ps1", v).encode()
-        if req.extension_ids:
+        if req.extension_ids and not msi_policies(req):
             out["windows/browser-extensions.ps1"] = render("windows/browser-extensions.ps1",
                                                            v).encode()
     out["README.md"] = readme(req, v).encode()
@@ -371,7 +421,8 @@ def readme(req: KitRequest, v: dict) -> str:
     if "macos" in plats:
         parts.append(render(f"macos/README-{req.mdm}.md", v))
     if "windows" in plats:
-        parts.append(render("windows/README-intune.md", v))
+        parts.append(render("windows/README-intune.md" if req.mdm == "intune"
+                            else "windows/README-rmm.md", v))
     if not req.include_proxy:
         parts.append(render("common/README-own-pac.md", v))
         if req.include_firefox:
