@@ -33,7 +33,7 @@ from typing import Optional
 from mitmproxy import http, options, tls
 from mitmproxy.tools.dump import DumpMaster
 
-from votal_device_agent.capture import rewrite_body, screen_http
+from votal_device_agent.capture import rewrite_body, screen_http, screen_url
 from votal_device_agent.engine import shorten
 from votal_device_agent.ws import screen_ws_message
 
@@ -49,13 +49,21 @@ POLICY_CLOSE_CODE = 4403
 
 
 class DeviceProxyAddon:
-    def __init__(self, engine, *, justify_base: str = "", clock=time.time, intercept_ok=None):
+    def __init__(self, engine, *, justify_base: str = "", clock=time.time, intercept_ok=None,
+                 covers=None):
         self.engine, self.justify_base, self.clock = engine, justify_base, clock
         # False when the laptop's CA has expired (tenant mode, offline too long):
         # intercepting would break every AI app, so under fail_mode allow the
         # traffic is tunnelled uninspected, and that is recorded.
         self.intercept_ok = intercept_ok or (lambda: True)
+        # Whether the laptop's CA may sign for a host. A host the policy added
+        # after the tenant root was issued is not covered until the new MDM
+        # profile is on the Mac: a certificate for it would be rejected and the
+        # site would break, so it is tunnelled uninspected instead
+        # (docs/specs/device-agent-google-ai-mode.md, task 1).
+        self.covers = covers or (lambda host: True)
         self._noted_expired = 0.0
+        self._noted_uncovered: dict[str, float] = {}
         self._passthrough: dict[str, float] = {}      # host -> until (pinned, allow_and_log)
         self._drops: dict[str, list] = {}              # host -> times of dropped handshakes
         self._last_ok: dict[str, float] = {}           # host -> last intercepted handshake
@@ -87,6 +95,15 @@ class DeviceProxyAddon:
         host = (data.client_hello.sni or "").lower()
         if not self.engine.is_ai_host(host) or self._tunnel(host):
             data.ignore_connection = True
+            return
+        if not self.covers(host):
+            data.ignore_connection = True
+            last = self._noted_uncovered.get(host)
+            if last is None or self.clock() - last > 3600:
+                self._noted_uncovered[host] = self.clock()
+                self.engine.note(host, "monitor", "not inspected: this laptop's CA does not cover "
+                                                  "this host yet (reissue the tenant root and "
+                                                  "update the MDM profile)")
             return
         if not self.intercept_ok() and self.engine.policy.get("fail_mode") != "block":
             data.ignore_connection = True
@@ -138,9 +155,18 @@ class DeviceProxyAddon:
         if self.engine.is_blocked_host(req.pretty_host):        # plain HTTP
             flow.response = self._blocked_response(req.pretty_host)
             return
+        host = req.pretty_host
+        if self.engine.reads_urls(host):
+            # Google AI Mode: only its GETs are read, never a body of any
+            # Google request (docs/specs/device-agent-google-ai-mode.md).
+            out = await asyncio.to_thread(
+                screen_url, self.engine, method=req.method, host=host, path=req.path,
+                app=(req.headers.get("user-agent") or "")[:100], justify_base=self.justify_base)
+            if out.kind == "block":
+                flow.response = http.Response.make(out.status, out.body, out.headers)
+            return
         if req.method.upper() not in ("POST", "PUT", "PATCH"):
             return
-        host = req.pretty_host
         if not self.engine.is_ai_host(host):
             return
         out = await asyncio.to_thread(
@@ -168,7 +194,7 @@ class DeviceProxyAddon:
         if not message.from_client:
             return
         host = flow.request.pretty_host
-        if not self.engine.is_ai_host(host):
+        if not self.engine.is_ai_host(host) or self.engine.reads_urls(host):
             return
         d = await asyncio.to_thread(screen_ws_message, self.engine, host=host,
                                     path=flow.request.path, content=message.content)
@@ -191,8 +217,9 @@ class LocalProxy:
     """mitmproxy in a background thread, bound to 127.0.0.1."""
 
     def __init__(self, engine, *, port: int, confdir: str | Path, justify_base: str = "",
-                 upstream_ca: Optional[str] = None, intercept_ok=None):
-        self.addon = DeviceProxyAddon(engine, justify_base=justify_base, intercept_ok=intercept_ok)
+                 upstream_ca: Optional[str] = None, intercept_ok=None, covers=None):
+        self.addon = DeviceProxyAddon(engine, justify_base=justify_base, intercept_ok=intercept_ok,
+                                      covers=covers)
         self.port, self.confdir, self.upstream_ca = port, str(confdir), upstream_ca
         self.master: Optional[DumpMaster] = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None

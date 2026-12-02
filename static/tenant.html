@@ -6206,6 +6206,7 @@ if __name__ == "__main__":
           <div class="card-desc">What every laptop enforces, signed into its bundle. <code>mode</code> is monitor or enforce, per fleet in <code>fleet_modes</code>. Rules come from your Data Policies; what the rules do not settle is checked by your Shield guardrails.</div></div></div>
         <div id="dd-model" style="margin-bottom:0.75rem;"></div>
         <div id="dd-detectors" style="margin-bottom:0.75rem;"></div>
+        <div id="dd-google" style="margin-bottom:0.75rem;"></div>
         <textarea id="dd-policy" spellcheck="false" style="width:100%;min-height:320px;"></textarea>
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.75rem;">
           <button class="small" onclick="ddValidate()">Validate</button>
@@ -23012,7 +23013,7 @@ async function ddRoot() {
   const el = document.getElementById('dd-root');
   try {
     const r = await ddApi('/devices/root-ca');
-    const warn = r.covers_policy ? '' : `<div style="color:var(--danger);margin:0.4rem 0;">The policy has AI hosts this root does not cover: ${xfEsc(r.missing_hosts.join(', '))}. Reissue it and upload the new profile; until then those hosts are not inspected on Macs.</div>
+    const warn = r.covers_policy ? '' : `<div style="color:var(--danger);margin:0.4rem 0;">The policy has AI hosts this root does not cover: ${xfEsc(r.missing_hosts.join(', '))}. Reissue it and upload the new profile; until then those hosts are not inspected on Macs (agent 0.5.7 or later; older agents route them and the sites fail to load).</div>
       <button class="small" onclick="ddReissueRoot()">Reissue root</button> `;
     el.innerHTML = `<div><b>Root certificate for Macs</b> <span class="muted">(upload to Jamf or Kandji as a profile; Windows does not need it)</span></div>
       <div class="muted" style="margin:0.3rem 0;">SHA-256 <code>${xfEsc(r.fingerprint_sha256.slice(0, 32))}...</code>, limited to ${r.hosts.length} AI hosts</div>
@@ -23162,6 +23163,7 @@ async function ddPolicy() {
     document.getElementById('dd-policy').value = JSON.stringify(p.policy, null, 2);
     ddRenderModel();
     ddRenderDetectors();
+    ddRenderGoogle();
     xfMsg('dd-msg', p.stored ? `Saved policy ${xfEsc(p.hash.slice(0, 12))}, updated by ${xfEsc(p.updated_by || '?')}.`
                              : 'Defaults (nothing saved yet).');
   } catch (e) { xfMsg('dd-msg', xfErrors(e), 'error'); }
@@ -23234,8 +23236,14 @@ function ddCapture(c) {
   // agent in the idle window (24 h unless the policy's capture.idle_after_h says otherwise).
   if (c.state === 'idle') tips.push('Proxy set, no AI traffic seen in 24 h. Restart browsers and AI apps if this laptop is in use.');
   if (c.last_intercept_at) tips.push(`AI traffic last inspected ${new Date(c.last_intercept_at * 1000).toLocaleString()}`);
-  const label = c.state === 'idle' ? 'idle: no AI traffic' : c.state;
-  return `<span class="badge ${cls}" title="${xfEsc(tips.join('\n'))}">${xfEsc(label)}</span>`;
+  // Agent 0.5.7+: AI hosts this laptop's CA does not cover are left alone (not
+  // inspected) until the reissued root's MDM profile is on the laptop.
+  const uncovered = c.uncovered_hosts || [];
+  if (uncovered.length) tips.push(`Not inspected, the laptop's CA does not cover them yet: ${uncovered.join(', ')}. Reissue the device root CA (Enrollment) and upload the new profile to your MDM.`);
+  const label = (c.state === 'idle' ? 'idle: no AI traffic' : c.state)
+    + (uncovered.length ? `, ${uncovered.length} not inspected` : '');
+  const badge = uncovered.length && !cls ? 'badge-warn' : cls;
+  return `<span class="badge ${badge}" title="${xfEsc(tips.join('\n'))}">${xfEsc(label)}</span>`;
 }
 function ddRenderControls(s) {
   const any = ddView.fleet || ddView.state || ddView.capture || ddView.stale || ddView.q;
@@ -23399,6 +23407,44 @@ function ddSetDetector(key, value) {
   document.getElementById('dd-policy').value = JSON.stringify(pol, null, 2);
   xfMsg('dd-msg', 'Changed built-in detectors. Save the policy to apply it.');
 }
+// Google Search AI Mode (docs/specs/device-agent-google-ai-mode.md): the
+// optional google_ai_mode switch. Off writes nothing (Shield drops false), so
+// an untouched policy keeps its hash.
+const DD_GOOGLE_HOST = 'www.google.com';
+function ddGoogleWarning(on, root) {
+  const parts = [];
+  if (on && root && (root.missing_hosts || []).includes(DD_GOOGLE_HOST)) {
+    parts.push(`<div style="color:var(--danger);">The root certificate for Macs does not cover ${DD_GOOGLE_HOST} yet. Reissue it (Enrollment, or download a new kit) and upload the new profile to your MDM; until then Google keeps working on Macs but AI Mode is not inspected there.</div>`);
+  }
+  if (on && root === null) {
+    parts.push('<div class="muted">Could not check the root certificate for Macs; see Enrollment.</div>');
+  }
+  return parts.join('');
+}
+async function ddRenderGoogle() {
+  const pol = ddPolicyJson();
+  const box = document.getElementById('dd-google');
+  if (!pol) { box.innerHTML = ''; return; }
+  const on = pol.google_ai_mode === true;
+  box.innerHTML = '<div style="border:1px solid var(--border);border-radius:8px;padding:0.75rem;">'
+    + '<div style="font-weight:600;margin-bottom:0.25rem;">Google Search AI Mode</div>'
+    + `<label style="font-size:13px;"><input type="checkbox" data-config-write ${on ? 'checked' : ''} onchange="ddSetGoogle(this.checked)"> Screen prompts typed into Google AI Mode (${DD_GOOGLE_HOST}, AI Mode only)</label>`
+    + '<div class="muted" style="font-size:12px;margin-top:0.4rem;">Agent 0.5.7 or later. Laptops send all www.google.com traffic through the agent, which decrypts it on the laptop and reads only AI Mode prompts; normal searches are not read or sent anywhere. A redact verdict blocks, since a prompt in the address cannot be rewritten. Each laptop\'s certificate can then sign for www.google.com while it is valid (at most 7 days). If pinned_host_action blocks by default, set www.google.com to allow_and_log so apps that refuse the laptop certificate keep Google.</div>'
+    + '<div id="dd-google-warn" style="font-size:12px;margin-top:0.4rem;"></div></div>';
+  if (!on) return;
+  let root = null;
+  try { root = await ddApi('/devices/root-ca'); } catch (e) { root = null; }
+  const warn = document.getElementById('dd-google-warn');
+  if (warn) warn.innerHTML = ddGoogleWarning(on, root);
+}
+function ddSetGoogle(on) {
+  const pol = ddPolicyJson();
+  if (!pol) return xfMsg('dd-msg', 'Fix the policy JSON first.', 'error');
+  if (on) pol.google_ai_mode = true; else delete pol.google_ai_mode;
+  document.getElementById('dd-policy').value = JSON.stringify(pol, null, 2);
+  xfMsg('dd-msg', (on ? 'Turned on Google AI Mode.' : 'Turned off Google AI Mode.') + ' Save the policy to apply it.');
+  ddRenderGoogle();
+}
 function ddEditor() {
   try { return JSON.parse(document.getElementById('dd-policy').value); }
   catch (e) { throw Object.assign(new Error('Policy is not valid JSON: ' + e.message), { errors: [] }); }
@@ -23419,6 +23465,7 @@ async function ddSave() {
     document.getElementById('dd-policy').value = JSON.stringify(r.policy, null, 2);
     ddRenderModel();
     ddRenderDetectors();
+    ddRenderGoogle();
     xfMsg('dd-msg', `Saved (${xfEsc(r.hash.slice(0, 12))}). Laptops pick it up on their next bundle poll.`, 'ok');
   } catch (e) { xfMsg('dd-msg', xfErrors(e), 'error'); }
 }

@@ -169,7 +169,10 @@ The decision model is your Shield's `/guardrails/input`. A laptop reports
    proxy pick it up within minutes.
 2. **For Macs, download a new kit.** It reissues the root certificate to cover
    the host. Upload its profile. Until the new profile arrives, that host is
-   not inspected on Macs.
+   not inspected on Macs: agent 0.5.7 and later leave it alone, so the site
+   keeps working, and the Devices page shows "N not inspected" in the Capture
+   column. Older agents route it anyway and the site fails to load on those
+   Macs until the profile arrives.
 
 ## Upgrade the agent
 
@@ -253,6 +256,44 @@ what `capture_excerpt` says.
 - **Turning it off:** new rows store nothing (or 200 characters with
   `capture_excerpt`). Rows already stored stay until telemetry retention
   removes them.
+
+## Google Search AI Mode (`google_ai_mode`)
+
+Prompts typed into Google Search AI Mode (`www.google.com/search?udm=50`) are
+screened like any other AI prompt when the policy has `google_ai_mode: true`
+(Device DLP > Policy > Google Search AI Mode). Laptops need agent 0.5.7 or
+later; older agents ignore the switch.
+
+1. **Turn it on** in the portal and save the policy. Do not add
+   `www.google.com` to `ai_hosts` by hand: Shield moves it into the switch.
+2. **For Macs, reissue the root.** Download a new kit (it reissues the root),
+   or use Reissue root under Enrollment, and upload the new profile to your
+   MDM. Until it arrives, Google keeps working on Macs and AI Mode is not
+   inspected there. Windows laptops pick it up on the next policy sync.
+3. **Check one laptop.** Type a prompt your rules block into AI Mode: the page
+   says "Not sent to Google AI Mode". `agent.log` shows
+   `shield: www.google.com ...`, and Telemetry shows the row with destination
+   `www.google.com`. A normal search with the same words is not touched.
+
+What to know:
+
+- **All `www.google.com` traffic goes through the agent** on the laptop and
+  is decrypted there. Only AI Mode prompts are read; normal searches, Images,
+  News and Google's own page requests are not read, logged or sent anywhere.
+  Other Google services (`mail.google.com`, `docs.google.com`,
+  `accounts.google.com`) do not go through the agent.
+- **Redact blocks.** A prompt in the address cannot be rewritten, so a redact
+  rule blocks the AI Mode prompt instead.
+- **Each laptop's certificate can sign for `www.google.com`** while it is valid
+  (at most 7 days), as for every other AI host.
+- **Pinned apps.** If `pinned_host_action` blocks by default, set
+  `pinned_host_action.hosts["www.google.com"]` to `allow_and_log`, so apps
+  that refuse the laptop certificate keep Google.
+- **`fail_mode: block`** blocks AI Mode prompts while Shield is unreachable,
+  as for every AI host. Normal searches are never affected.
+- **Turning it off:** clear the checkbox and save. Laptops stop sending
+  Google to the agent on their next policy sync. The root keeps covering
+  `www.google.com` until it is next reissued.
 
 ## Remove the agent from a fleet
 

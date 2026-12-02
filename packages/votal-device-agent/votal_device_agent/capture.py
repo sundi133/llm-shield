@@ -14,10 +14,12 @@ body exactly as the gateway does.
 
 from __future__ import annotations
 
+import html
 import json
 import time
 from dataclasses import dataclass, field
 from typing import Optional
+from urllib.parse import parse_qs, urlsplit
 
 from votal_device_agent._deps import decode, extract, redact
 from votal_device_agent.blocks import block_response
@@ -25,6 +27,13 @@ from votal_device_agent.engine import RULES_BUDGET_S, Decision, Engine, _newest_
 
 BODY_METHODS = ("POST", "PUT", "PATCH")
 MAX_BODY = 1 << 20          # as the ICAP adapter: larger is an upload, not a prompt
+#: Google Search AI Mode (docs/specs/device-agent-google-ai-mode.md): the first
+#: prompt is a page load of /search, a follow-up an in-page /async/folif; both
+#: GETs with udm=50 and the prompt in q.
+AI_MODE_PAGE, AI_MODE_FOLLOW_UP = "/search", "/async/folif"
+MAX_URL_PROMPT = 8000       # the full-capture cap
+URL_REDACT_NOTICE = ("Blocked by your company's AI data policy: sensitive values cannot be "
+                     "removed from a prompt already in the address.")
 
 
 @dataclass
@@ -84,6 +93,8 @@ def rewrite_body(engine: Engine, body: bytes, applied: str, content_encoding: st
 def screen_http(engine: Engine, *, method: str, host: str, path: str, headers: dict,
                 raw_body: bytes, app: str = "", justify_base: str = "") -> Outcome:
     h = {k.lower(): v for k, v in (headers or {}).items()}
+    if engine.reads_urls(host):
+        return Outcome("pass")              # screen_url's: Google bodies are never read
     if method.upper() not in BODY_METHODS or not engine.is_ai_host(host) or not raw_body:
         return Outcome("pass")
     if len(raw_body) > MAX_BODY:
@@ -111,3 +122,66 @@ def screen_http(engine: Engine, *, method: str, host: str, path: str, headers: d
                    if d.action == "justify" and d.justify_token and justify_base else None)
     status, hdrs, out = block_response(host, d.notice, justify_url=justify_url)
     return Outcome("block", d, status, hdrs, out)
+
+
+# ── Google Search AI Mode: the prompt is in the URL ─────────────────────
+
+
+def ai_mode_prompt(path: str) -> Optional[str]:
+    """The prompt of an AI Mode request, "" when it has none, or None when the
+    request is not AI Mode (a normal search, any other page). Exactly one udm,
+    equal to 50, as the extension's isAiModeUrl."""
+    try:
+        parts = urlsplit(path or "")
+    except ValueError:
+        return None
+    if parts.path not in (AI_MODE_PAGE, AI_MODE_FOLLOW_UP):
+        return None
+    qs = parse_qs(parts.query, keep_blank_values=True, errors="replace")
+    if qs.get("udm") != ["50"]:
+        return None
+    return (qs.get("q") or [""])[0].strip()
+
+
+def _block_page(notice: str, justify_url: Optional[str]) -> tuple[int, dict, bytes]:
+    """A page for a blocked /search load: the browser shows it in the tab."""
+    link = (f'<p><a href="{html.escape(justify_url, quote=True)}">Give a reason</a> '
+            f"if this prompt is needed for your work.</p>" if justify_url else "")
+    body = ("<!doctype html><html><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width\">"
+            "<title>Blocked by your company's AI policy</title></head>"
+            "<body style=\"font-family:Arial,sans-serif;max-width:40rem;margin:4rem auto;"
+            "padding:0 1rem;line-height:1.5\"><h1 style=\"font-size:1.4rem\">"
+            "Not sent to Google AI Mode</h1>"
+            f"<p>{html.escape(notice)}</p>{link}</body></html>")
+    return 403, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
+                 "X-Votal-DLP": "justify" if justify_url else "block"}, body.encode("utf-8")
+
+
+def screen_url(engine: Engine, *, method: str, host: str, path: str, app: str = "",
+               justify_base: str = "") -> Outcome:
+    """Screen a Google AI Mode prompt (docs/specs/device-agent-google-ai-mode.md).
+
+    Everything that is not an AI Mode GET passes at once: normal searches and
+    Google's own POSTs are never read, logged, counted or sent to Shield. A
+    prompt in a URL cannot be redacted, so redact blocks."""
+    if method.upper() != "GET" or not engine.reads_urls(host):
+        return Outcome("pass")
+    prompt = ai_mode_prompt(path)
+    if not prompt:
+        return Outcome("pass", reason="not an AI Mode prompt")
+    if len(prompt) > MAX_URL_PROMPT:
+        engine._count("url_prompt_truncated")
+        prompt = prompt[:MAX_URL_PROMPT]
+    d = engine.check(prompt, host, app=app, source="proxy", last_user=prompt)
+    if d.action == "allow":
+        return Outcome("pass", d)
+    notice = URL_REDACT_NOTICE if d.action == "redact" else d.notice
+    justify_url = (f"{justify_base.rstrip('/')}/justify/{d.justify_token}"
+                   if d.action == "justify" and d.justify_token and justify_base else None)
+    if urlsplit(path).path == AI_MODE_PAGE:
+        status, hdrs, out = _block_page(notice, justify_url)
+    else:
+        status, hdrs, out = block_response(host, notice, justify_url=justify_url)
+    return Outcome("block", d, status, hdrs, out,
+                   reason="redaction cannot apply to a URL" if d.action == "redact" else "")
