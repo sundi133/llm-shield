@@ -23,6 +23,7 @@ def _req(version: str, mdm: str = "rmm") -> rk.KitRequest:
     ("0.5.0", "lite", "-lite"),     # 0.5.0 to 0.5.2: the installer without Ollama, whatever the policy
     ("0.5.2", "lite", "-lite"),
     ("0.5.3", "single", ""),        # one installer, no Ollama, no suffix
+    ("0.5.4", "single", ""),
     ("0.7.3", "single", ""),
 ])
 def test_kits_always_take_the_installer_without_a_local_model(version, kind, suffix):

@@ -45,7 +45,8 @@ def conn(reg):
 
 
 def test_version():
-    assert __version__ == "0.5.3"
+    # 0.5.4 cuts Shield's block reason cleanly (tests/test_device_block_notice.py).
+    assert tuple(int(x) for x in __version__.split(".")) >= (0, 5, 3)
     from core.dlp import kits
     assert kits.DEFAULT_AGENT_VERSION == __version__
 

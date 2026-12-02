@@ -34,6 +34,7 @@ from mitmproxy import http, options, tls
 from mitmproxy.tools.dump import DumpMaster
 
 from votal_device_agent.capture import rewrite_body, screen_http
+from votal_device_agent.engine import shorten
 from votal_device_agent.ws import screen_ws_message
 
 PINNED_PASSTHROUGH_S = 3600
@@ -181,7 +182,8 @@ class DeviceProxyAddon:
             # dropped and the socket closed with a policy code the app shows.
             message.drop()
             ws.close_code = POLICY_CLOSE_CODE
-            ws.close_reason = (d.notice or "Blocked by your company's AI data policy")[:120]
+            # A close reason is at most 123 bytes (RFC 6455).
+            ws.close_reason = shorten(d.notice or "Blocked by your company's AI data policy", 123)
             flow.kill()
 
 
