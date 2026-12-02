@@ -77,7 +77,7 @@ def _agent(tmp_path, http=None):
     c = vsync.AgentConfig(shield_url="https://s.invalid", tenant_id="acme", fleet="sales",
                           pinned_public_key="a" * 64, state_dir=str(tmp_path / "a"))
     offline = lambda *a, **k: (_ for _ in ()).throw(OSError("offline"))  # noqa: E731
-    agent = Agent(c, http=http or offline, model_http=offline)
+    agent = Agent(c, http=http or offline, shield_http=offline)
     agent.proxy_reader = lambda: {"pac_enabled": True, "pac_url": OWN}
     return agent
 
@@ -304,10 +304,14 @@ def test_status_cli_not_running(monkeypatch, capsys):
 def test_pkg_scripts_never_run_the_uninstall_cleanup():
     """A PKG upgrade runs preinstall and postinstall again (there is no
     uninstall step), so nothing in them may delete the device key: the
-    keychain item, the state folder, or the uninstall cleanup that does both."""
+    keychain item, the state folder, or the uninstall cleanup that does both.
+    The one removal allowed is the local model an install before 0.5.3 left
+    (docs/specs/device-agent-no-local-model.md), which is not the state folder."""
+    legacy = 'rm -rf "$BASE/ollama" "$BASE/models"'
     for name in ("preinstall", "postinstall"):
         text = (PACKAGING / "macos" / "scripts" / name).read_text()
-        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        code = "\n".join(line for line in text.splitlines()
+                         if not line.lstrip().startswith("#") and line.strip() != legacy)
         for forbidden in ("uninstall-hooks", "uninstall.sh", "delete-generic-password", "rm "):
             assert forbidden not in code, (name, forbidden)
 
