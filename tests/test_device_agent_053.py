@@ -287,7 +287,7 @@ TOKEN = "vde.acme." + "fake-token_" + "0" * 8
 
 
 @pytest.mark.parametrize("pasted", [TOKEN + "\x13", " " + TOKEN + "\r\n", TOKEN + "\u00a0",
-                                    "vde.ndml-poc.\u200bAb3_x-Yz09", "\t" + TOKEN])
+                                    TOKEN[:9] + "\u200b" + TOKEN[9:], "\t" + TOKEN])
 def test_invisible_characters_are_removed(pasted):
     assert managed.clean_token(pasted) == TOKEN
 
