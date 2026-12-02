@@ -101,3 +101,29 @@ def test_the_reserved_server_screen_flag_is_still_accepted():
     raw = dp.default_policy()
     raw["privacy"] = {"capture_excerpt": False, "server_screen": True}
     assert dp.validate_policy(raw)["privacy"]["server_screen"] is True
+
+
+# ── portal (static/tenant.html) ─────────────────────────────────────
+
+def _portal() -> str:
+    from pathlib import Path
+    return (Path(__file__).resolve().parent.parent / "static" / "tenant.html").read_text()
+
+
+def test_portal_has_no_local_model_choice():
+    html = _portal()
+    assert "ddSetModel(" not in html and "dd-model-src" not in html
+    assert "On the laptop (Tev1" not in html
+    assert "Tev1 0.8B through Ollama" not in html
+    assert "Prompts are never sent to Shield for inspection" not in html
+    assert "Model: Shield" in html
+
+
+def test_portal_says_when_a_policy_moved_and_saving_clears_the_note():
+    html = _portal()
+    assert "moved_from === 'local'" in html
+    assert "This policy used the local model, which agents no longer include." in html
+    save = html[html.index("async function ddSave()"):]
+    save = save[:save.index("\n}\n")]
+    assert "delete pol.model.moved_from" in save
+    assert save.index("delete pol.model.moved_from") < save.index("method: 'PUT'")
