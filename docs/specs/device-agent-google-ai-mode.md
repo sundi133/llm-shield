@@ -8,7 +8,7 @@ description: The laptop agent screens prompts typed into Google Search AI Mode (
 
 # Spec: Google Search AI Mode on the device agent
 
-> Status: **APPROVED** (2026-12-02, "approved, build task 1"). Tasks 1-3 built.
+> Status: **APPROVED** (2026-12-02, "approved, build task 1"). Tasks 1-4 built; release and manual Mac test after merge.
 > User: "google.com search
 > is not supported in ondevice, its supported in extension ... it works in
 > extension but can agent also do it? plan and spec".

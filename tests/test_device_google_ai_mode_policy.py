@@ -142,3 +142,86 @@ def test_a_mac_kit_made_after_switching_on_carries_a_root_that_covers_it(api):
     assert GOOGLE_AI_MODE_HOST in _nc(x509.load_der_x509_certificate(der))
     kit = api.get(KITS).json()
     assert "www.google.com" not in str(kit.get("stale", ""))
+
+
+# ── the portal checkbox (static/tenant.html, Device DLP > Policy) ────
+
+import json as _json  # noqa: E402
+import re as _re  # noqa: E402
+import shutil as _shutil  # noqa: E402
+import subprocess as _subprocess  # noqa: E402
+from pathlib import Path as _Path  # noqa: E402
+
+HTML = (_Path(__file__).resolve().parent.parent / "static" / "tenant.html").read_text()
+
+
+def _fn(name: str) -> str:
+    m = _re.search(rf"^(?:async )?function {name}\(", HTML, _re.M)
+    assert m, name
+    nxt = _re.search(r"^(?:async )?function \w+\(|^const |^let |^//", HTML[m.end():], _re.M)
+    return HTML[m.start():m.end() + (nxt.start() if nxt else len(HTML))]
+
+
+def _portal(scenario: str, root: dict | None) -> dict:
+    node = _shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    prelude = f"""
+        const els = {{}};
+        const document = {{ getElementById: id => els[id] || (els[id] = {{ id, innerHTML: '', value: '' }}) }};
+        const msgs = [];
+        const xfMsg = (id, m, kind) => msgs.push(m);
+        const xfEsc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+        const ROOT = {_json.dumps(root)};
+        const ddApi = async path => {{ if (!ROOT) throw new Error('down'); return ROOT; }};
+        const DD_GOOGLE_HOST = 'www.google.com';
+    """
+    fns = "\n".join(_fn(n) for n in ("ddPolicyJson", "ddGoogleWarning", "ddRenderGoogle",
+                                      "ddSetGoogle"))
+    r = _subprocess.run([node, "-e", prelude + fns + f"\n(async () => {{ {scenario} }})();"],
+                        capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr[:1500]
+    return _json.loads(r.stdout.strip().splitlines()[-1])
+
+
+TICK = "await new Promise(r => setTimeout(r, 0));"
+
+
+def test_the_checkbox_writes_and_removes_the_switch():
+    out = _portal(f"""
+        els['dd-policy'] = {{ value: JSON.stringify({{ ai_hosts: ['chatgpt.com'] }}) }};
+        await ddRenderGoogle(); const off = els['dd-google'].innerHTML;
+        ddSetGoogle(true); {TICK} const on = JSON.parse(els['dd-policy'].value);
+        const checked = els['dd-google'].innerHTML;
+        ddSetGoogle(false); {TICK} const again = JSON.parse(els['dd-policy'].value);
+        console.log(JSON.stringify({{ off, on, checked, again, msgs }}));
+    """, {"missing_hosts": [], "covers_policy": True})
+    assert "Google Search AI Mode" in out["off"] and " checked " not in out["off"]
+    assert out["on"]["google_ai_mode"] is True and "checked" in out["checked"]
+    assert "google_ai_mode" not in out["again"]
+    assert any("Save the policy" in m for m in out["msgs"])
+
+
+def test_the_reissue_warning_shows_while_the_root_misses_the_host():
+    out = _portal(f"""
+        els['dd-policy'] = {{ value: JSON.stringify({{ ai_hosts: ['chatgpt.com'], google_ai_mode: true }}) }};
+        await ddRenderGoogle(); {TICK}
+        console.log(JSON.stringify({{ warn: els['dd-google-warn'].innerHTML }}));
+    """, {"missing_hosts": ["www.google.com"], "covers_policy": False})
+    assert "does not cover www.google.com" in out["warn"] and "Reissue" in out["warn"]
+
+
+def test_no_warning_once_the_root_covers_it():
+    out = _portal(f"""
+        els['dd-policy'] = {{ value: JSON.stringify({{ ai_hosts: ['chatgpt.com'], google_ai_mode: true }}) }};
+        await ddRenderGoogle(); {TICK}
+        console.log(JSON.stringify({{ warn: els['dd-google-warn'].innerHTML }}));
+    """, {"missing_hosts": [], "covers_policy": True})
+    assert out["warn"] == ""
+
+
+def test_the_portal_renders_it_on_load_and_after_save():
+    load = _fn("ddPolicy")
+    assert "ddRenderGoogle()" in load
+    save = HTML[HTML.index("async function ddSave()"):]
+    assert "ddRenderGoogle()" in save[:save.index("\n}\n")]
