@@ -3225,6 +3225,18 @@
   html[data-theme="dark"] .theme-toggle .theme-icon-sun { display: inline; }
   html[data-theme="dark"] .theme-toggle .theme-icon-moon { display: none; }
   .theme-toggle-corner { position: fixed; top: 1rem; right: 1rem; z-index: 5; }
+
+  /* Until boot() has asked whether this browser is already signed in, show a
+     quiet loading line instead of the sign-in card, so a refresh of a signed-in
+     portal does not flash the login screen first. boot() clears the class on
+     every outcome; the head script also clears it after a few seconds so a
+     script error can never leave the page blank. */
+  html.portal-booting #login-screen { visibility: hidden; }
+  html.portal-booting body::before {
+    content: "Loading\2026"; position: fixed; inset: 0; display: flex;
+    align-items: center; justify-content: center;
+    color: var(--c-fg-subtle); font-size: var(--t-sm);
+  }
 </style>
 <script>
   // Saved light/dark choice, applied before first paint so the page never flashes
@@ -3236,6 +3248,10 @@
       if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t);
     } catch (e) { /* storage blocked: stay light */ }
   })();
+  // Hide the sign-in card until boot() knows whether a session exists (see the
+  // portal-booting CSS above). Failsafe: never hold it back for more than 8 s.
+  document.documentElement.classList.add('portal-booting');
+  setTimeout(function () { document.documentElement.classList.remove('portal-booting'); }, 8000);
 </script>
 </head>
 <body>
@@ -21457,26 +21473,36 @@ async function revokeCert() {
 // there is nothing in localStorage, so a key-only boot would drop the user on
 // the login screen holding a perfectly good session — the login would appear
 // to have failed at the last step.
+// Whatever the outcome, boot() ends by lifting the portal-booting class so the
+// sign-in card (or the app) becomes visible.
 (async function boot() {
   try {
-    const r = await fetch(`${BASE_URL}/v1/tenant/me`, {
-      credentials: 'same-origin',
-    });
-    if (r.status === 200) {
-      TENANT_INFO = await r.json();
-      showApp();
-      return;
-    }
-  } catch (e) { /* fall through to the key path */ }
+    try {
+      const r = await fetch(`${BASE_URL}/v1/tenant/me`, {
+        credentials: 'same-origin',
+      });
+      if (r.status === 200) {
+        TENANT_INFO = await r.json();
+        showApp();
+        return;
+      }
+    } catch (e) { /* fall through to the key path */ }
 
-  if (API_KEY) {
-    document.getElementById('api-key-input').value = API_KEY;
-    // Auto-login with stored key — skip captcha (already verified in prior session)
-    fetch(`${BASE_URL}/v1/tenant/me`, { headers: { 'X-API-Key': API_KEY } })
-      .then(r => r.status === 200
-        ? r.json().then(d => { TENANT_INFO = d; showApp(); })
-        : logout())
-      .catch(() => {});
+    if (API_KEY) {
+      document.getElementById('api-key-input').value = API_KEY;
+      // Auto-login with stored key — skip captcha (already verified in prior session)
+      try {
+        const r = await fetch(`${BASE_URL}/v1/tenant/me`, { headers: { 'X-API-Key': API_KEY } });
+        if (r.status === 200) {
+          TENANT_INFO = await r.json();
+          showApp();
+        } else {
+          logout();
+        }
+      } catch (e) { /* network error: leave the sign-in card up */ }
+    }
+  } finally {
+    document.documentElement.classList.remove('portal-booting');
   }
 })();
 
