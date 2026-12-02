@@ -11,11 +11,17 @@ disable it).
 | Claude | `claude.ai` |
 | ChatGPT | `chatgpt.com`, `chat.openai.com` |
 | Gemini | `gemini.google.com` |
+| Google Search AI Mode | `www.google.com/search?udm=50` only |
 | Microsoft Copilot | `copilot.microsoft.com` |
 
 Selectors are per-site (see `SITES` in `content.js`); adding another site is a
 few lines. Generic fallbacks are appended so a minor markup change still has a
-chance of working.
+chance of working (not on `www.google.com`, where they would catch the search box).
+
+Google AI Mode's first prompt leaves as a navigation from Chrome's New Tab page
+or address bar, where no extension can run, so `ai_mode.js` sends AI Mode
+navigations through `ai_mode_check.html` first (spec:
+`docs/specs/extension-google-ai-mode.md`). Normal searches are never touched.
 
 ## What it does
 - Intercepts the send action on each site (Enter key + send button).

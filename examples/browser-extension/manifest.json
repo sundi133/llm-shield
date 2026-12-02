@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "VotalAI Guardrails",
-  "version": "1.5.0",
-  "description": "Screens prompts and file attachments to Claude, ChatGPT, Gemini and Copilot through your organization's Votal Shield guardrails, or the Votal device agent on managed laptops.",
+  "version": "1.6.0",
+  "description": "Screens prompts and file attachments to Claude, ChatGPT, Gemini, Google AI Mode and Copilot through your organization's Votal Shield guardrails, or the Votal device agent on managed laptops.",
   "permissions": [
     "storage",
-    "nativeMessaging"
+    "nativeMessaging",
+    "declarativeNetRequestWithHostAccess"
   ],
   "storage": {
     "managed_schema": "managed_schema.json"
@@ -15,6 +16,7 @@
     "https://chatgpt.com/*",
     "https://chat.openai.com/*",
     "https://gemini.google.com/*",
+    "https://www.google.com/*",
     "https://copilot.microsoft.com/*",
     "https://api.guardrails.votal.ai/*",
     "http://127.0.0.1/*"
@@ -29,13 +31,25 @@
         "https://chatgpt.com/*",
         "https://chat.openai.com/*",
         "https://gemini.google.com/*",
+        "https://www.google.com/search*",
         "https://copilot.microsoft.com/*"
       ],
       "js": [
         "fail_policy.js",
+        "ai_mode.js",
         "content.js"
       ],
       "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "ai_mode_check.html"
+      ],
+      "matches": [
+        "https://www.google.com/*"
+      ]
     }
   ],
   "options_page": "options.html",
