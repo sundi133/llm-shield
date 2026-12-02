@@ -178,7 +178,7 @@ def _engine(mode="enforce", **actions):
     policy = {**for_fleet(validate_policy({"mode": mode}), "eng"), "rules": [], "blocklists": [],
               "detectors": det_bundle(**actions)}
     audit = _Audit()
-    return Engine(Trust("verified", policy, "", {"bundle_version": 7}), None, audit=audit), audit
+    return Engine(Trust("verified", policy, "", {"bundle_version": 7}), audit=audit), audit
 
 
 def test_engine_records_monitor_hits_without_acting():
