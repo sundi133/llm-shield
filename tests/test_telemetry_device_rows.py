@@ -148,7 +148,8 @@ def test_device_wording():
     assert "'Device agent'" in HTML or ">Device agent<" in HTML
     assert "Message (excerpt, first 200 characters)" in HTML
     assert "privacy.capture_excerpt: true" in HTML
-    assert "to keep the first 200 characters, sensitive values masked" in HTML
+    assert "privacy.capture_full: true" in HTML and "keeps all of it (up to 8,000 characters" in HTML
+    assert "Values your DLP rules mask on the laptop stay masked" in HTML
     assert "entry.device_hostname || entry.device_id" in HTML
 
 

@@ -142,10 +142,10 @@ _TEXT_FIELDS = ("message", "input_text", "output", "chain_of_thought", "memory_v
 
 
 def _device_capture(request: Request):
-    """'hash' or 'excerpt' for a laptop's device-key call (docs/specs/
-    device-remote-model.md section 3), None for everyone else. The agent sends
-    X-Shield-Capture: excerpt only when its tenant turned excerpts on. A prefix
-    test and a header read, no I/O."""
+    """'hash', 'excerpt' or 'full' for a laptop's device-key call (docs/specs/
+    device-remote-model.md section 3, device-full-prompt-capture.md), None for
+    everyone else. The agent sends X-Shield-Capture: excerpt or full only when
+    its tenant turned that on. A prefix test and a header read, no I/O."""
     try:
         from core.auth import _extract_api_key
         from storage.tenant_store import DEVICE_KEY_PREFIX
@@ -154,15 +154,16 @@ def _device_capture(request: Request):
     except Exception:
         return None
     capture = (request.headers.get("x-shield-capture") or "").strip().lower()
-    return "excerpt" if capture == "excerpt" else "hash"
+    return capture if capture in ("excerpt", "full") else "hash"
 
 
 def _scrub_for_device(mode: str, input_text: str, body: dict, response: dict = None):
-    """What telemetry may keep of a device's prompt: the first 200 characters
-    with excerpts on, else nothing but the SHA-256 and length. Guardrail
-    messages (a model can quote the prompt) go too, unless excerpts are on."""
+    """What telemetry may keep of a device's prompt: all of it (up to 8,000
+    characters) with the full prompt on, the first 200 with excerpts on, else
+    nothing but the SHA-256 and length. Guardrail messages (a model can quote
+    the prompt) go too, unless the tenant keeps text."""
     import hashlib
-    keep = 200 if mode == "excerpt" else 0
+    keep = {"full": 8000, "excerpt": 200}.get(mode, 0)
     body_in = body
     body = dict(body or {})
     for f in _TEXT_FIELDS:
@@ -171,7 +172,7 @@ def _scrub_for_device(mode: str, input_text: str, body: dict, response: dict = N
             body[f] = v[:keep]
             body[f + "_sha256"] = hashlib.sha256(v.encode("utf-8", "replace")).hexdigest()
             body[f + "_len"] = len(v)
-    if response is not None and mode != "excerpt":
+    if response is not None and mode not in ("excerpt", "full"):
         texts = [v for f in _TEXT_FIELDS for v in [(body_in or {}).get(f)]
                  if isinstance(v, str) and v]
         if input_text:

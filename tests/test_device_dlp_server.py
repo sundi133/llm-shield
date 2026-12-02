@@ -85,7 +85,7 @@ def test_defaults_are_what_task_1_measured():
     assert report["model"] == dp.DEFAULT_MODEL["name"]
     p = dp.validate_policy({})
     assert p["mode"] == "monitor" and p["fail_mode"] == "allow"
-    assert p["privacy"] == {"capture_excerpt": False, "server_screen": False}
+    assert p["privacy"] == {"capture_excerpt": False, "capture_full": False, "server_screen": False}
     # The categories Tev1 0.8B missed in task 1 cannot enforce by default.
     assert {k for k, v in p["enforcement"].items() if v == "monitor"} == \
         {"source_code", "financial", "exfil_intent"}

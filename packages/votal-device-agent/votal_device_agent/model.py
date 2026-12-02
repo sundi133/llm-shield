@@ -108,7 +108,7 @@ class ShieldModel:
             self._calls.append(now)
         headers = {"Content-Type": "application/json", "X-API-Key": key,
                    "X-Shield-Source": "device-agent", "X-Shield-Destination": destination,
-                   "X-Shield-Capture": "excerpt" if capture == "excerpt" else "hash"}
+                   "X-Shield-Capture": capture if capture in ("excerpt", "full") else "hash"}
         dev = self.device_id()
         if dev:
             headers["X-Device-Id"] = dev
