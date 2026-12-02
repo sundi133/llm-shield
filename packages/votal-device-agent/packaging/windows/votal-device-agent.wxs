@@ -17,11 +17,17 @@
       INCLUDEFIREFOX=1      the Firefox policy (and its proxy with INCLUDEPROXY)
       EXTENSIONUPDATEURL=https://...  force EXTENSIONIDS in Chrome and Edge
   Without them nothing new is written, as before.
+      UPGRADEKEEPSTATE=0    do not carry the device key over an upgrade from
+                            0.5.2 or older (the laptop then re-enrolls)
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Votal Device Agent" Manufacturer="Votal AI" Version="$(Version)"
            UpgradeCode="6f4b3d51-2c8e-4b8f-9a71-3e5d0c9a8b42" Scope="perMachine">
-    <MajorUpgrade DowngradeErrorMessage="A newer Votal Device Agent is already installed." />
+    <!-- afterInstallInitialize: the old version is removed inside this install's
+         transaction (a failed install rolls back to it), and BackupState can run
+         before it. docs/specs/device-agent-053-windows.md, fix 3. -->
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer Votal Device Agent is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Property Id="SHIELDURL" Secure="yes" />
@@ -36,6 +42,8 @@
     <Property Id="INCLUDEPROXY" Secure="yes" />
     <Property Id="INCLUDEFIREFOX" Secure="yes" />
     <Property Id="EXTENSIONUPDATEURL" Secure="yes" />
+    <!-- 0 turns off keeping the device key through an upgrade (escape hatch). -->
+    <Property Id="UPGRADEKEEPSTATE" Value="1" Secure="yes" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="VotalDir" Name="Votal">
@@ -94,9 +102,25 @@
                   Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="UninstallHooks" FileRef="AgentExe" ExeCommand="uninstall-hooks"
                   Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- Upgrades keep the laptop enrolled. Versions up to 0.5.2 run their
+         uninstall-hooks when an upgrade removes them, which deletes the device
+         key (the laptop re-enrolls and spends a token use): BackupState copies
+         the key before the old version is removed, and RestoreState puts it
+         back before the service starts. The agent executable cannot do the
+         backup (the old version's is about to go), so cmd.exe copies the file.
+         From this version on, an upgrade does not run uninstall-hooks at all. -->
+    <CustomAction Id="BackupState" Directory="INSTALLFOLDER"
+                  ExeCommand='"[System64Folder]cmd.exe" /c if exist "%ProgramData%\Votal\DeviceAgent\state\credentials.dpapi" (mkdir "%ProgramData%\Votal\DeviceAgent\state\upgrade_backup" 2>nul &amp; copy /y "%ProgramData%\Votal\DeviceAgent\state\credentials.dpapi" "%ProgramData%\Votal\DeviceAgent\state\upgrade_backup\credentials.dpapi")'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="RestoreState" FileRef="AgentExe" ExeCommand="upgrade-restore"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
+      <Custom Action="BackupState" Before="RemoveExistingProducts"
+              Condition='WIX_UPGRADE_DETECTED AND UPGRADEKEEPSTATE&lt;&gt;"0" AND NOT REMOVE' />
+      <Custom Action="RestoreState" Before="InstallHooks" Condition="NOT REMOVE" />
       <Custom Action="InstallHooks" Before="StartServices" Condition="NOT REMOVE" />
-      <Custom Action="UninstallHooks" After="StopServices" Condition='REMOVE="ALL"' />
+      <Custom Action="UninstallHooks" After="StopServices"
+              Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
     </InstallExecuteSequence>
   </Package>
 </Wix>

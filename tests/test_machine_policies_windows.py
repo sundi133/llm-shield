@@ -47,13 +47,13 @@ def test_real_registry_round_trip(reg, tmp_path):
     r.set(mp.FORCELISTS[0], "1", mp.SZ, "abcdefghijklmnopabcdefghijklmnop;https://corp/u.xml")
     settings = {"IncludeProxy": "1", "IncludeFirefox": "1", "ExtensionIDs": [EXT],
                 "ExtensionUpdateURL": URL}
-    assert mp.apply(settings, tmp_path, r)["set"] == 9
+    assert mp.apply(settings, tmp_path, r)["set"] == 10
     assert r.get(mp.INTERNET_MACHINE, "AutoConfigURL") == (mp.SZ, mp.PAC_URL)
     assert r.get(mp.INTERNET_POLICY, "ProxySettingsPerUser") == (mp.DWORD, 0)
     assert r.get(mp.FIREFOX, "Preferences") == (mp.MULTI_SZ, [mp.FIREFOX_PREFERENCES])
     assert r.values(mp.FORCELISTS[0])["2"] == (mp.SZ, f"{EXT};{URL}")
     assert all(ok for _, ok, _ in mp.status(settings, r))
-    assert mp.apply(settings, tmp_path, r) == {"set": 0, "kept": 9, "removed": 0}
+    assert mp.apply(settings, tmp_path, r) == {"set": 0, "kept": 10, "removed": 0}
     mp.remove(tmp_path, r)
     assert r.get(mp.INTERNET_MACHINE, "AutoConfigURL") == (mp.SZ, "http://corp/pac")
     assert set(r.values(mp.FORCELISTS[0])) == {"1"}

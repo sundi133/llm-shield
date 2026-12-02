@@ -392,7 +392,10 @@ def test_msi_source():
     token = [p for p in root.findall(".//w:Property", ns) if p.get("Id") == "ENROLLMENTTOKEN"][0]
     assert token.get("Hidden") == "yes"                                 # not written to MSI logs
     actions = {a.get("Id"): a.get("ExeCommand") for a in root.findall(".//w:CustomAction", ns)}
-    assert actions == {"InstallHooks": "install-hooks", "UninstallHooks": "uninstall-hooks"}
+    backup = actions.pop("BackupState")         # cmd.exe copy, before the old version goes (0.5.3)
+    assert backup.startswith('"[System64Folder]cmd.exe" /c ')
+    assert actions == {"InstallHooks": "install-hooks", "UninstallHooks": "uninstall-hooks",
+                       "RestoreState": "upgrade-restore"}
     cmd = (PACKAGING / "windows" / "votal-native-host.cmd").read_text()
     assert "native-host %*" in cmd
 
