@@ -48,6 +48,16 @@ KEYS = ("ShieldURL", "TenantID", "Fleet", "PinnedPublicKey", "EnrollmentToken", 
 DEFAULT_CA_MODE = {"macos": "tenant", "windows": "device"}
 _EXT_ID = re.compile(r"^[a-p]{32}$")
 _FLEET = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+#: Characters an enrollment token never contains. A token pasted from chat or
+#: email can carry invisible ones (U+0013, a no-break or zero-width space, a
+#: line break); Shield's edge answers those with an empty HTTP 400.
+_NOT_TOKEN = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def clean_token(token) -> str:
+    """The token without spaces, line breaks and control or invisible
+    characters (docs/specs/device-agent-053-windows.md, fix 4)."""
+    return _NOT_TOKEN.sub("", str(token or ""))
 
 
 class ManagedError(ValueError):
@@ -111,7 +121,9 @@ def validate(m: dict) -> dict:
     if key and not re.match(r"^[0-9a-f]{64}$", key):
         errors.append("PinnedPublicKey: 64 hex characters")
     token = m.get("EnrollmentToken")
-    if token and not str(token).startswith("vde."):
+    if token and not clean_token(token):
+        errors.append("EnrollmentToken: is empty after removing spaces and control characters")
+    elif token and not clean_token(token).startswith("vde."):
         errors.append("EnrollmentToken: starts with vde.")
     ids = m.get("ExtensionIDs") or []
     if not isinstance(ids, list) or not all(isinstance(i, str) and _EXT_ID.match(i) for i in ids):
@@ -188,6 +200,13 @@ def write_agent_json(m: dict, p: Paths, os_name: str = "") -> Path:
 
 
 def read(os_name: str, **kw) -> dict:
+    m = _read(os_name, **kw)
+    if isinstance(m, dict) and m.get("EnrollmentToken"):
+        m["EnrollmentToken"] = clean_token(m["EnrollmentToken"])
+    return m
+
+
+def _read(os_name: str, **kw) -> dict:
     if os_name == "macos":
         return read_mac(kw.get("plist_path", MAC_PLIST))
     if os_name == "windows":

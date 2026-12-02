@@ -4,6 +4,7 @@ Installed (the .pkg / .msi; settings come from MDM):
   votal-device-agent service            the LaunchDaemon / Windows service entry point
   votal-device-agent install-hooks      run by the installer: agent.json, browser host
   votal-device-agent uninstall-hooks    run by the uninstaller
+  votal-device-agent upgrade-restore    run by the installer: the device key kept through an upgrade
   votal-device-agent verify             one line per check; exit 1 if a critical one fails
   votal-device-agent status             the running agent's own view
   votal-device-agent native-host        started by Chrome or Edge (native messaging)
@@ -25,11 +26,26 @@ import threading
 from votal_device_agent._version import __version__ as VERSION  # noqa: E402
 
 
+NOT_ADMIN = ("Run this as Administrator (the agent's state is readable by SYSTEM and "
+             "Administrators only).")
+
+
 def main(argv=None) -> int:
+    try:
+        return _main(argv)
+    except PermissionError:
+        # verify and status read the state folder; without admin rights that
+        # used to end in a traceback (docs/specs/device-agent-053-windows.md, fix 6).
+        print(NOT_ADMIN, file=sys.stderr)
+        return 3
+
+
+def _main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="votal-device-agent")
     ap.add_argument("--config", help="agent.json (default: the installed location)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("service", "install-hooks", "uninstall-hooks", "verify", "version", "run",
+    for name in ("service", "install-hooks", "uninstall-hooks", "upgrade-restore", "verify",
+                 "version", "run",
                  "status", "sync", "verify-audit", "claude-code-hook"):
         sub.add_parser(name)
     sub.add_parser("native-host")
@@ -66,6 +82,10 @@ def main(argv=None) -> int:
     if args.cmd == "install-hooks":
         from votal_device_agent.installed import install_hooks
         print(json.dumps(install_hooks(), indent=2))
+        return 0
+    if args.cmd == "upgrade-restore":
+        from votal_device_agent.installed import upgrade_restore
+        print(upgrade_restore())
         return 0
     if args.cmd == "uninstall-hooks":
         from votal_device_agent.installed import uninstall_hooks

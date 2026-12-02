@@ -108,7 +108,27 @@ def read_windows(reader: Optional[Callable[[str], dict]] = None) -> Optional[dic
     manual = None
     if str(machine.get("ProxyEnable", 0)) == "1" and machine.get("ProxyServer"):
         manual = str(machine["ProxyServer"])
-    return {"pac_enabled": bool(pac), "pac_url": pac, "manual_proxy": manual, "per_user": per_user}
+    out = {"pac_enabled": bool(pac), "pac_url": pac, "manual_proxy": manual, "per_user": per_user}
+    # What WinINET, WinHTTP and Chromium use is the connection record: its
+    # "setup script" flag and URL. AutoConfigURL alone routes nothing (the
+    # 0.5.2 bug: the self-check said ok while every app went direct).
+    from votal_device_agent.platform import machine_policies as mp
+    try:
+        conn = (reader(WIN_INTERNET + r"\Connections") or {}).get("DefaultConnectionSettings")
+    except Exception:
+        conn = None
+    rec = mp.parse_connection(conn) if conn is not None else None
+    if conn is None:
+        out["record"] = "none"             # no record yet: WinINET builds it from the values
+    elif rec is None:
+        out["record"] = "unreadable"       # keep the AutoConfigURL reading
+    else:
+        on = bool(rec["flags"] & mp.FLAG_PAC)
+        url = (rec["pac_url"] or pac) if on else None
+        out.update(pac_enabled=bool(on and url), pac_url=url, record="ok")
+        if rec["flags"] & mp.FLAG_PROXY and rec["proxy"] and not manual:
+            out["manual_proxy"] = rec["proxy"]
+    return out
 
 
 def read_effective(os_name: str, *, run: Run = _run,

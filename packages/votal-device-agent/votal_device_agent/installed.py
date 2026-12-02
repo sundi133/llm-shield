@@ -14,6 +14,7 @@ import os
 import shutil
 import signal
 import threading
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -103,6 +104,35 @@ def uninstall_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
         trust_store.untrust(trust_store.sha1_thumbprint(cert), os_name=os_name, run=run)
     credentials.default_store(p.state_dir, os_name, run).clear()
     meta.unlink(missing_ok=True)
+
+
+UPGRADE_BACKUP = "upgrade_backup"
+CREDENTIALS_FILE = "credentials.dpapi"
+
+
+def upgrade_restore(*, p: Optional[Paths] = None, os_name: Optional[str] = None) -> str:
+    """Run by the installer before install-hooks: put back the device key the
+    installer copied aside before an old version (0.5.2 or older) was removed
+    and its uninstall deleted the key (docs/specs/device-agent-053-windows.md,
+    fix 3). A key already in place wins. The backup is removed either way."""
+    p = p or os_paths(os_name or system())
+    backup_dir = Path(p.state_dir) / UPGRADE_BACKUP
+    backup = backup_dir / CREDENTIALS_FILE
+    target = Path(p.state_dir) / CREDENTIALS_FILE
+    if not backup.exists():
+        return "no backup"
+    if target.exists():
+        result = "kept the current device key"
+    else:
+        os.replace(backup, target)
+        result = "restored the device key"
+    for f in backup_dir.glob("*"):
+        f.unlink(missing_ok=True)
+    try:
+        backup_dir.rmdir()
+    except OSError:
+        pass
+    return result
 
 
 def build_agent(os_name: Optional[str] = None, p: Optional[Paths] = None, *, run: Run = _run,
@@ -352,6 +382,13 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
     sc = cap.get("self_check") or {}
     add("capture", sc.get("state") == "ok",
         (sc.get("state") or "not reported") + (f" ({sc['effective']})" if sc.get("effective") else ""))
+    if status:
+        # Not critical: right after an install nothing has been seen until
+        # browsers and AI apps restart. It is the proof the proxy is in use.
+        seen = cap.get("last_intercept_at")
+        add("AI traffic seen", bool(seen),
+            f"{max(0, int(time.time() - seen)) // 60} min ago" if seen else
+            "none since the agent started: restart browsers and AI apps, then open an AI site")
     cert = p.state_dir / "ca" / "mitmproxy-ca-cert.pem"
     trusted = cert.exists() and trust_store.is_trusted(cert, os_name=os_name, run=run)
     add("device CA trusted", trusted, str(cert) if cert.exists() else "no CA yet")
