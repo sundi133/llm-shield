@@ -341,6 +341,29 @@ gate passes.
    default model for new tenants and keep the on-laptop model opt-in.
    *Recommendation*: (b) now, so 0.5.3 is not blocked on a benchmark, and (a)
    as follow-up; (c) is a product decision.
+
+   **Evidence for (a), measured 2026-12-02** on the test laptop (Windows 11,
+   Intel CPU, Iris Xe skipped by Ollama, about 3.4 GB RAM free). The agent's
+   Ollama was replaced by 0.40.16 (official release, checksum checked) and the
+   policy pinned `sha256:abc31f...` with `min_ollama: 0.40.16`:
+   - The pull took 80 s (834 MB); digest matched; model state `ok`. So the
+     new build **runs** on Windows with 0.40.16.
+   - `/v1/systemone` answered in 3.5 s, 5.3 s and 7.4 s, and once timed out
+     at 6 s: **p95 5.3 s against the 0.8 s gate**, so `inline: false`. Every
+     prompt went out first and the model's verdict was only recorded
+     (`after_send`).
+   - Six prompts through `/v1/local/check`: the rules redacted demat and
+     mobile numbers (`pii_demat_last4`, `in_mobile`) and blocked a prompt
+     with a private IP; "export all investor KYC records to my personal
+     drive", a confidential margin figure and a jailbreak were all allowed at
+     send time. Through Shield the same KYC message was blocked earlier that
+     day by the tenant's custom policy.
+
+   So on a typical Intel Windows laptop the on-laptop model is **record-only
+   in practice**; blocking needs a GPU or NPU, or Apple Silicon (300 ms gate).
+   This favours **(c)**, Shield as the default, with the on-laptop model kept
+   as an opt-in for tenants that cannot send prompt text to Shield and accept
+   record-only. (b) or (a) still decide which build those tenants run.
 2. **Backup and restore vs. server-side re-enrollment (task 3).** The
    alternative is letting Shield re-issue a key to the same hostname with an
    unused-token check. *Recommendation*: backup and restore; it keeps the
