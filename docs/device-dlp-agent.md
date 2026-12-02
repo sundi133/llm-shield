@@ -242,6 +242,24 @@ is an operating system and MDM control, not something the agent can do.
   silent hours the old device is replaced automatically. To go back to
   replacing immediately, set `SHIELD_DEVICE_REENROLL_LIVE=replace` on Shield.
 
+### Upgrading Windows laptops to 0.5.3
+
+- **AI traffic starts being inspected.** Before 0.5.3, a Windows install with
+  `INCLUDEPROXY=1` set the PAC address but not the "use setup script" switch
+  that browsers and AI desktop apps read, so their traffic went straight to the
+  AI sites. From 0.5.3 the installer turns the switch on (and the kit's
+  `set-pac.ps1` does too). After the upgrade, **restart browsers and AI desktop
+  apps** (the ChatGPT app: Quit from its tray icon). To keep the old behaviour,
+  install without `INCLUDEPROXY`, or set capture to off in the policy.
+- **Health checks get stricter.** Laptops that showed capture "ok" while
+  nothing was routed now show "missing" until the upgrade, and capture alerts
+  may fire for them. `verify` also prints when AI traffic was last seen.
+- **Upgrades keep the laptop enrolled.** Upgrading from 0.5.2 or older copies
+  the device key aside and puts it back, so the laptop keeps its device ID and
+  no token use is spent. `UPGRADEKEEPSTATE=0` turns this off.
+- **Pasted tokens.** Spaces and invisible characters in the enrollment token
+  are removed; copy it from the kit file all the same.
+
 For day-to-day operation (leaked tokens, lost laptops, false blocks, emergency
 rollback, outages, key rotation, upgrades), see the
 [Device DLP runbook](/device-dlp-runbook/).
@@ -345,15 +363,16 @@ and later). `ollama.log` is beside it when the model is on the laptop.
 | policy bundle | "fallback": the laptop cannot reach Shield, or the pinned key does not match this Shield. The laptop still redacts known secrets. |
 | decision model | "model_unavailable": the local model is still downloading, or failed to; see `ollama.log` in the log folder. "model_mismatch": the model was not the one your policy pins; the agent removed it and downloads the right one when the service next starts. With Shield's model: "shield_refused" means Shield refused the laptop's key (the device was revoked, or Shield is older than this agent and does not accept device keys on `/guardrails/input`); "shield_unreachable" means the laptop cannot reach Shield or Shield answered with an error. |
 | local proxy | On a Mac it starts once the Mac has its certificate, so check "enrolled" first. |
-| capture | Whether the system proxy setting still points at the agent. "overridden": another PAC file or a proxy is in effect, often pushed by a VPN client or changed by hand. Remove it, or add the agent's lines to that PAC file and list it in the policy's `capture.allowed_pac_urls`. "missing": no proxy setting at all (the profile or script is missing, or capture is off). "unknown": the settings could not be read. |
+| capture | Whether the system proxy setting still points at the agent. On Windows (0.5.3 and later) this reads the "use setup script" switch apps actually use, not only the PAC address. "overridden": another PAC file or a proxy is in effect, often pushed by a VPN client or changed by hand. Remove it, or add the agent's lines to that PAC file and list it in the policy's `capture.allowed_pac_urls`. "missing": no proxy setting at all (the profile or script is missing, or capture is off). "unknown": the settings could not be read. |
 | device CA trusted | On a Mac, the profile with the root certificate is missing or out of date: upload the one from a current kit. |
 | browser extension host | The extension ids in the kit do not match the installed extension. |
 | audit chain | The local decision log was altered. Report it: this is a tamper signal. |
 | Firefox policy | Firefox is installed but its policy is missing, so prompts typed in Firefox are not checked. Build a kit with Firefox included and upload the new profile (Mac) or `set-pac.ps1` (Windows). |
-| proxy set by install | The installer was given `INCLUDEPROXY=1` but the machine PAC is not the agent's: something changed it after install (often a VPN client or a group policy). Run the installer again (repair), or remove the other setting. |
+| proxy set by install | The installer was given `INCLUDEPROXY=1` but the machine PAC, or its "setup script flag", is not the agent's: something changed it after install (often a VPN client or a group policy). Run the installer again (repair), or remove the other setting. |
 | Firefox policy set by install | The installer was given `INCLUDEFIREFOX=1` but the Firefox policy is missing or changed. Run the installer again (repair). |
 | extension forced | The installer was given `EXTENSIONUPDATEURL` but Chrome's or Edge's forced extension list lacks the Votal extension. Run the installer again (repair); check another policy is not replacing the list. |
 | installer policies | The agent could not read the registry to check the three lines above. Run `verify` as an administrator. |
+| AI traffic seen | Not critical. "none since the agent started": no browser or AI app has sent AI traffic through the agent yet. Restart them (they read the proxy setting when they start) and open an AI site. If it stays at none, check "capture" and "proxy set by install". |
 | terminal coverage | Only checked when the kit turns terminal coverage on. "no CA bundle": the system root store could not be exported, so the CA bundle variables are not set (proxy and Node still work). "no block": a shell startup file could not be written. "set by another tool": a variable was already set and the agent left it alone. |
 
 ## Privacy

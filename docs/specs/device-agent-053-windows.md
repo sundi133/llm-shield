@@ -8,13 +8,18 @@ description: Fixes from the first real Windows test of device agent 0.5.2 with t
 
 # Spec: Device agent 0.5.3, Windows capture that works, upgrades that keep the laptop
 
-> Status: **DRAFT for approval** (CTO review). No code in this PR.
+> Status: **approved 2026-12-02** (CTO). Tasks 1 to 4 and the version bump
+> (part of task 7) are implemented with this spec, for the NDML Windows
+> installs: the setup script flag, the self-check that reads it (plus "AI
+> traffic seen" in `verify`; the portal `idle` label is left for later), the
+> upgrade backup and restore, token cleaning and `verify`/`status` without
+> admin. Tasks 5, 6 and 9 to 12 follow in their own PRs.
 > Planes: **device agent** package and its Windows installer (most of it),
 > **admin** (the default model pin in `core/dlp/device_policy.py`, one portal
 > hint). Nothing on the guard path. Priority: the NDML POC (tenant `ndml-poc`,
 > Windows laptops, Shield's model, `-lite` MSI). Every fix applies to all
 > tenants. Related: [device DLP agent](/specs/device-dlp-agent/),
-> [VPN validation and capture self-check](/specs/device-agent-vpn-validation/)
+> VPN validation and capture self-check (`docs/specs/device-agent-vpn-validation.md`)
 > (R5), [Shield's model](/specs/device-remote-model/),
 > [RMM kit and Codex hooks](/specs/rmm-kit-codex-hooks/).
 

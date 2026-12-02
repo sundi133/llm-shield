@@ -486,6 +486,14 @@ class Agent:
         t.join(timeout_s)
         return bool(done and done[0] == 204)
 
+    def last_intercept_at(self) -> Optional[int]:
+        """When the proxy last decrypted an AI site's connection (None: never
+        since the agent started). A proxy setting that is on while no app
+        restarted since the install shows here as None."""
+        addon = getattr(self.proxy, "addon", None)
+        seen = list(getattr(addon, "_last_ok", {}).values()) if addon is not None else []
+        return int(max(seen)) if seen else None
+
     def check_capture(self) -> dict:
         """Classify the effective system proxy; keep `since` across checks."""
         try:
@@ -659,5 +667,6 @@ class Agent:
                             "ca_mode": self.cfg.ca_mode, "ca_valid": self.ca_valid(),
                             "ca_not_after": self._ca_not_after(), "ca_error": self.ca_error,
                             "ai_hosts": list(self.engine.ai_hosts),
-                            "self_check": self.capture.current},
+                            "self_check": self.capture.current,
+                            "last_intercept_at": self.last_intercept_at()},
                 "audit": self.audit.verify().detail}

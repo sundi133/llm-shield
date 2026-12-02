@@ -23,6 +23,10 @@ URL = "https://storage.googleapis.com/votal-public/extension/update.xml"
 ALL = {"IncludeProxy": "1", "IncludeFirefox": "1", "ExtensionIDs": [EXT], "ExtensionUpdateURL": URL}
 
 
+def _dump(reg) -> str:
+    return json.dumps(reg.data, sort_keys=True, default=lambda b: bytes(b).hex())
+
+
 class NoRegistry:
     """Any registry access fails the test: nothing asked must touch nothing."""
 
@@ -90,7 +94,7 @@ def test_a_company_pac_is_restored_on_uninstall(tmp_path):
     reg = mp.FakeRegistry({mp.INTERNET_MACHINE: {"AutoConfigURL": ("sz", "http://corp/pac")}})
     mp.apply({"IncludeProxy": "1"}, tmp_path, reg)
     assert reg.get(mp.INTERNET_MACHINE, "AutoConfigURL") == ("sz", mp.PAC_URL)
-    assert mp.remove(tmp_path, reg) == 2
+    assert mp.remove(tmp_path, reg) == 3
     assert reg.get(mp.INTERNET_MACHINE, "AutoConfigURL") == ("sz", "http://corp/pac")
     assert reg.get(mp.INTERNET_POLICY, "ProxySettingsPerUser") is None
     assert not (tmp_path / mp.STATE_FILE).exists()
@@ -102,7 +106,7 @@ def test_values_that_already_held_ours_are_not_ours(tmp_path):
     mp.apply({"IncludeProxy": "1"}, tmp_path / "script", reg)       # stands in for set-pac.ps1
     (tmp_path / "script" / mp.STATE_FILE).unlink()
     counts = mp.apply({"IncludeProxy": "1"}, tmp_path, reg)
-    assert counts == {"set": 0, "kept": 2, "removed": 0}
+    assert counts == {"set": 0, "kept": 3, "removed": 0}
     assert mp.remove(tmp_path, reg) == 0
     assert reg.get(mp.INTERNET_MACHINE, "AutoConfigURL") == ("sz", mp.PAC_URL)
 
@@ -118,14 +122,14 @@ def test_a_value_changed_since_is_left_alone(tmp_path):
 def test_rerun_is_idempotent_and_upgrade_drops_what_is_no_longer_asked(tmp_path):
     reg = mp.FakeRegistry()
     first = mp.apply(ALL, tmp_path, reg)
-    snapshot = json.dumps(reg.data, sort_keys=True)
-    assert first["set"] == 9
-    assert mp.apply(ALL, tmp_path, reg) == {"set": 0, "kept": 9, "removed": 0}
-    assert json.dumps(reg.data, sort_keys=True) == snapshot
+    snapshot = _dump(reg)
+    assert first["set"] == 10
+    assert mp.apply(ALL, tmp_path, reg) == {"set": 0, "kept": 10, "removed": 0}
+    assert _dump(reg) == snapshot
     # Upgrade without Firefox: its policy goes; the rest stays and stays ours.
     counts = mp.apply({**ALL, "IncludeFirefox": "0"}, tmp_path, reg)
     assert counts["removed"] == 5 and not reg.values(mp.FIREFOX)
-    assert mp.remove(tmp_path, reg) == 4
+    assert mp.remove(tmp_path, reg) == 5
     assert all(not v for v in reg.data.values())
 
 
@@ -166,7 +170,11 @@ def test_the_same_values_as_the_kit_scripts():
     text = text.replace("$Firefox\\", "HKLM:\\" + mp.FIREFOX + "\\").replace(
         "-Path $Firefox ", f"-Path HKLM:\\{mp.FIREFOX} ")
     for e in mp.wanted(ALL):
-        if e.name:
+        if e.kind == mp.BINARY_PAC:      # the connection record: same flag, same URL
+            assert '$Conn = "$Machine\Connections"' in text
+            assert f'-Name "{e.name}"' in text and "-bor 4" in text
+            assert f'$PacUrl = "{e.value}"' in text
+        elif e.name:
             assert f"HKLM:\\{e.key}" in text, e.key
             assert f'-Name "{e.name}"' in text, e.name
             if e.kind == "sz" and e.key != mp.FIREFOX:
@@ -219,7 +227,7 @@ def test_install_and_uninstall_hooks_set_and_take_away_the_policies(tmp_path):
     reg = mp.FakeRegistry()
     out = installed.install_hooks(os_name="windows", p=p, settings={**SETTINGS, **ALL},
                                   run=Recorder(), registry=reg)
-    assert out["machine_policies"]["set"] == 9
+    assert out["machine_policies"]["set"] == 10
     assert reg.get(mp.INTERNET_MACHINE, "AutoConfigURL") == ("sz", mp.PAC_URL)
     installed.uninstall_hooks(os_name="windows", p=p, run=Recorder(), registry=reg)
     assert all(not v for v in reg.data.values())

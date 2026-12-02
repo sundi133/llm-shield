@@ -139,6 +139,11 @@ def enroll(cfg: AgentConfig, token: str, info: dict, *, http: Http = _urllib,
     this install is configured for, so Shield refuses a token for another
     fleet before spending a use or creating a device (older Shields ignore
     the two fields, and the check after the answer still catches it)."""
+    from votal_device_agent.platform.managed import clean_token
+    token = clean_token(token)
+    if not token.startswith("vde."):
+        raise SyncError("enrollment token is empty or malformed after removing spaces and "
+                        "control characters; copy it again from the rollout kit")
     status, _h, body = http("POST", f"{cfg.shield_url.rstrip('/')}/v1/devices/enroll",
                             {"X-Enrollment-Token": token, "Content-Type": "application/json"},
                             json.dumps({**info, "agent_version": info.get("agent_version")
@@ -151,6 +156,9 @@ def enroll(cfg: AgentConfig, token: str, info: dict, *, http: Http = _urllib,
         except (ValueError, AttributeError):
             detail = None
         why = detail if isinstance(detail, str) else repr(body[:200])
+        if status == 400 and not (body or b"").strip():
+            why = ("Shield's edge refused the request; check the enrollment token for "
+                   "stray characters (copy it from the kit file, not from chat or email)")
         raise SyncError(f"enrollment refused: HTTP {status}: {why[:400]}")
     out = json.loads(body)
     if out.get("pinned_public_key", "").lower() != cfg.pinned_public_key:
