@@ -649,7 +649,9 @@ OS_EVENT_COLLECTORS = ("osquery", "sysmon", "osquery+sysmon", "none")
 
 
 #: The capture self-check's report (docs/specs/device-agent-vpn-validation.md).
-CAPTURE_STATES = ("ok", "overridden", "missing", "unknown")
+#: `idle` (docs/specs/device-agent-053-windows.md, fix 2): the proxy setting is
+#: the agent's, but no AI traffic reached the agent within the idle window.
+CAPTURE_STATES = ("ok", "idle", "overridden", "missing", "unknown")
 CAPTURE_KINDS = ("pac", "manual_proxy", "none")
 #: What GET /v1/tenant/me/devices?capture= filters on: a state, or a device
 #: whose agent does not report one.
@@ -658,10 +660,10 @@ CAPTURE_FILTERS = CAPTURE_STATES + ("not_reported",)
 
 def _capture_state(v) -> dict:
     """The heartbeat's `capture` object: a known state and kind, `effective`
-    truncated, nothing else accepted."""
+    truncated, an optional `last_intercept_at`, nothing else accepted."""
     if not isinstance(v, dict) or v.get("state") not in CAPTURE_STATES:
         raise DeviceError(f"capture.state: one of {', '.join(CAPTURE_STATES)}")
-    extra = set(v) - {"state", "kind", "effective", "since"}
+    extra = set(v) - {"state", "kind", "effective", "since", "last_intercept_at"}
     if extra:
         raise DeviceError(f"capture: unknown field(s) {', '.join(sorted(extra))}")
     kind = v.get("kind", "none")
@@ -673,7 +675,13 @@ def _capture_state(v) -> dict:
     since = v.get("since", 0)
     if isinstance(since, bool) or not isinstance(since, int) or since < 0:
         raise DeviceError("capture.since: a non-negative integer")
-    return {"state": v["state"], "kind": kind, "effective": eff[:200], "since": since}
+    out = {"state": v["state"], "kind": kind, "effective": eff[:200], "since": since}
+    # When the agent's proxy last inspected an AI site (agent 0.5.3+). Optional;
+    # a bad value is dropped, never a reason to refuse the heartbeat.
+    seen = v.get("last_intercept_at")
+    if isinstance(seen, int) and not isinstance(seen, bool) and seen > 0:
+        out["last_intercept_at"] = seen
+    return out
 
 
 def capture_filter_value(row: dict) -> str:

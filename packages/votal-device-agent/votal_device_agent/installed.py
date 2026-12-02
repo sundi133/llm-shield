@@ -385,7 +385,8 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
     cap = status.get("capture") or {}
     add("local proxy", bool(cap.get("proxy_port")), f"127.0.0.1:{cap.get('proxy_port')}")
     sc = cap.get("self_check") or {}
-    add("capture", sc.get("state") == "ok",
+    # `idle`: the setting is right, no AI traffic for a day; the line below says so.
+    add("capture", sc.get("state") in ("ok", "idle"),
         (sc.get("state") or "not reported") + (f" ({sc['effective']})" if sc.get("effective") else ""))
     if status:
         # Not critical: right after an install nothing has been seen until
