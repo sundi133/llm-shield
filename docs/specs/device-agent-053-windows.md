@@ -44,6 +44,8 @@ on the same laptop; NDML coverage items AG-01, AG-02, AG-05 and AG-36 rely on it
 | 12 | **Laptop finds and Shield agents are not linked.** The laptop reports "Claude Code" and "Codex CLI" (catalog tools, "Not Governed"); Shield's hook traffic shows the agents `claude-code` and `codex` (governed) as separate rows. One tool, two rows, one of them wrongly ungoverned. | Map catalog coding agents to the agent keys the kits and hooks use (`claude-code`, `codex`, `cursor`), and merge their evidence into the catalog entry, so `governed` reflects the hook traffic. | Medium: the POC report would show governed tools as ungoverned. |
 | 13 | **Every browser-extension install is its own "agent" row.** 36 of the tenant's 50 inventory entries are `inst-<uuid>` rows from test installs. | Roll extension instances up into one "Votal browser extension" entry with a device and user count; keep instances in Details. | Medium: noise that hides real finds. |
 | 14 | **A policy that names a fleet with no devices is accepted silently.** After the fleet changed to `rk-desktop-v2`, `agent_hooks.fleets` still named `rk-desktop`, which turned the agent's Claude Code hook off for the laptop with no warning. | The Policy page warns when `fleet_modes` or `agent_hooks.fleets` names a fleet with no enrolled devices (a warning, not an error: kits may be made before laptops enroll). | Low, but it cost time in the test. |
+| 15 | **The AI Inventory cards ignore the filters.** With the device filter set to one laptop, the list showed 11 entries while the cards still said "In use 50", "Unreviewed 50": `listing()` in `core/discovery/inventory.py` computes `summary` from all entries before filtering. | Compute the cards from the filtered rows, or label them "across your organization" while a filter is on. Recommendation: filtered, with the organization total in small text. | Low, but it confused the first review. |
+| 16 | **AI websites reach the inventory only through Shield.** A site becomes an entry (as its catalog tool: chatgpt.com as ChatGPT) only when Shield guarded a prompt to it (`sync_shield`, guarded destinations). A prompt the laptop rules settled, or a site opened without a prompt, adds nothing, although the device agent's proxy saw the connection. | The device agent reports the `ai_hosts` it intercepted (host and day only, no paths or prompts) in the heartbeat's `ai_inventory` as `kind: domain`, so the inventory shows AI sites in use per laptop. Sites outside `ai_hosts` still need DNS, firewall or gateway imports (unchanged). | Medium: NDML items AG-01/02/05 ask which AI sites are used. |
 
 Plus a refreshed Windows test guide (fully quitting the ChatGPT app, the
 checks that catch problems 1 and 2) and 0.5.3 pinned in the kits.
@@ -282,6 +284,11 @@ Unit tests (new `tests/test_device_agent_053.py` unless noted):
 - **Inventory**: a `claude-code` hook agent and a device-reported Claude Code
   merge into one governed entry; 36 `inst-*` extension instances become one
   entry with counts; existing review status and owner survive the merge.
+- **Inventory cards**: `listing(device=...)` returns a summary of the
+  filtered rows plus the organization total.
+- **AI sites from the proxy**: an intercepted `gemini.google.com` handshake
+  adds `{"kind": "domain", "domain": "gemini.google.com"}` once per day; no
+  path, prompt or user agent in the observation.
 - **Portal**: the discovery switches round-trip the policy JSON; a
   `fleet_modes` key with no enrolled devices shows the warning and still
   saves.
@@ -321,7 +328,8 @@ gate passes.
 | 8 | ~~Investigation~~ done (no leak, see fix 8). Left: one paragraph in the device DLP guide on which client stores what. Folded into task 7. | Answered. |
 | 9 | Discovery on Windows (fixes 9 and 10): case-insensitive process match, `AppData\Local` and Store package scan, tests with real Windows paths. Device agent. | NDML discovery items; ships in 0.5.3 with task 7 if ready. |
 | 10 | Inventory (fixes 12 and 13): link coding-agent catalog tools to hook agent keys; roll up extension instances. Admin plane (`core/discovery/inventory.py`). | Cleaner POC inventory. |
-| 11 | Portal (fixes 11 and 14): discovery switches on the Policy page; warning for fleets with no devices. Admin plane (`static/tenant.html`). | POC admin experience. |
+| 11 | Portal (fixes 11, 14 and 15): discovery switches on the Policy page; warning for fleets with no devices; inventory cards follow the filters. Admin plane (`static/tenant.html`, `core/discovery/inventory.py`). | POC admin experience. |
+| 12 | AI sites seen by the proxy (fix 16): intercepted `ai_hosts` as `kind: domain` in `ai_inventory`. Device agent, plus a test that the heartbeat carries host and day only. | NDML discovery items. |
 
 ## 10. Decisions for the reviewer
 
