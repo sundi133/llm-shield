@@ -34,6 +34,15 @@
       composer: ['rich-textarea .ql-editor[contenteditable="true"]', 'div.ql-editor[contenteditable="true"]', 'div[contenteditable="true"]'],
       send: ['button[aria-label*="send" i]', "button.send-button"],
     },
+    // Google Search AI Mode follow-ups (ai_mode.js). Only the "Ask anything"
+    // box, never the search box or the feedback box, and only while the page
+    // is in AI Mode (aiModeOff). No generic fallbacks here: on google.com any
+    // textarea would include the search box.
+    "www.google.com": {
+      composer: ['textarea[aria-label="Ask anything"]'],
+      send: ['button[aria-label="Send"]'],
+      noGeneric: true,
+    },
     "copilot.microsoft.com": {
       composer: ['textarea#userInput', 'textarea[data-testid="composer-input"]', 'div[contenteditable="true"]', "textarea"],
       send: ['button[data-testid="submit-button"]', 'button[aria-label*="submit" i]', 'button[aria-label*="send" i]'],
@@ -47,8 +56,9 @@
     const cfg = key ? SITES[key] : {};
     return {
       name: key || host,
-      composer: [...(cfg.composer || []), ...GENERIC_COMPOSER],
-      send: [...(cfg.send || []), ...GENERIC_SEND],
+      composer: [...(cfg.composer || []), ...(cfg.noGeneric ? [] : GENERIC_COMPOSER)],
+      send: [...(cfg.send || []), ...(cfg.noGeneric ? [] : GENERIC_SEND)],
+      strict: !!cfg.noGeneric,
     };
   }
 
@@ -68,7 +78,24 @@
     return null;
   }
 
+  // On www.google.com only AI Mode is screened; checked per event because
+  // Google switches between search and AI Mode without a reload.
+  function aiModeOff() {
+    return CFG.name === "www.google.com" && !isAiModeUrl(location.href);
+  }
+
   function getComposer(from) {
+    if (aiModeOff()) return null;
+    if (CFG.strict && from && from.nodeType === 1) {
+      // A strict site: Enter counts only inside its own composer.
+      for (const sel of CFG.composer) {
+        try {
+          const el = from.closest(sel);
+          if (el) return el;
+        } catch (_) {}
+      }
+      if (!from.closest("button")) return null;
+    }
     if (from && from.closest) {
       for (const sel of CFG.composer) {
         try {
@@ -89,11 +116,13 @@
 
   function isSendButton(btn) {
     if (!btn) return false;
+    if (aiModeOff()) return false;
     for (const sel of CFG.send) {
       try {
         if (btn.matches(sel)) return true;
       } catch (_) {}
     }
+    if (CFG.strict) return false; // only the site's own send button
     const label = (btn.getAttribute("aria-label") || "").toLowerCase();
     if (label.includes("send") || label.includes("submit")) return true;
     return btn.type === "submit" && !!btn.closest("form");
@@ -263,6 +292,7 @@
   // 30 seconds. The background only calls Shield when this site has a request
   // waiting. (Sending the prompt again also asks, so nobody waits for this.)
   const pollExceptions = async () => {
+    if (aiModeOff()) return; // a normal Google search has no prompts to release
     const changes = await excSend({ type: "shield-exception-poll", origin: CFG.name });
     for (const c of changes || []) {
       if (c.status === "approved") {
@@ -554,6 +584,7 @@
     async (e) => {
       const input = e.target;
       if (!input || input.type !== "file" || !input.files || !input.files.length) return;
+      if (aiModeOff()) return; // google.com outside AI Mode (Lens, image search)
       if (replaying) return; // our approved replay
       e.stopImmediatePropagation(); // hold the site's handler until screened
       const { allow } = await guardFiles(input.files);
@@ -572,6 +603,7 @@
     async (e) => {
       const files = e.dataTransfer && e.dataTransfer.files;
       if (!files || !files.length) return; // text drags pass through
+      if (aiModeOff()) return;
       if (replaying) return; // our approved replay
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -595,6 +627,7 @@
     async (e) => {
       const files = e.clipboardData && e.clipboardData.files;
       if (!files || !files.length) return; // plain text paste passes through
+      if (aiModeOff()) return;
       if (replaying) return; // our approved replay
       e.preventDefault();
       e.stopImmediatePropagation();

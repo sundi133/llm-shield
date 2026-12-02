@@ -22,6 +22,8 @@ if (typeof importScripts === "function") {
   importScripts("site_access.js");
   // Image uploads: what counts as one and how long to wait (file_kind.js).
   importScripts("file_kind.js");
+  // Google Search AI Mode: which navigations to screen first (ai_mode.js).
+  importScripts("ai_mode.js");
 }
 
 const DEFAULTS = {
@@ -343,3 +345,26 @@ try {
   });
 } catch (_) {}
 refreshSiteAccess().catch(() => {});
+
+// Google Search AI Mode (ai_mode.js): the first prompt leaves as a navigation
+// where no content script runs, so it goes to ai_mode_check.html first.
+// Dynamic rules, because the check page's URL carries this install's ID.
+// Without declarativeNetRequest (an old browser) follow-ups are still
+// screened in the page; only the first prompt goes unchecked.
+async function installAiModeRules() {
+  try {
+    if (!chrome.declarativeNetRequest) return;
+    const rules = aiModeRules(chrome.runtime.getURL("ai_mode_check.html"));
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: rules.map((r) => r.id),
+      addRules: rules,
+    });
+  } catch (e) {
+    console.warn("[VotalAI Guardrails] AI Mode rules not installed:", String(e));
+  }
+}
+try {
+  chrome.runtime.onInstalled.addListener(() => { installAiModeRules(); });
+  chrome.runtime.onStartup.addListener(() => { installAiModeRules(); });
+} catch (_) {}
+installAiModeRules();
