@@ -658,12 +658,17 @@ CAPTURE_KINDS = ("pac", "manual_proxy", "none")
 CAPTURE_FILTERS = CAPTURE_STATES + ("not_reported",)
 
 
+_HOSTNAME = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+                       r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
+
+
 def _capture_state(v) -> dict:
     """The heartbeat's `capture` object: a known state and kind, `effective`
     truncated, an optional `last_intercept_at`, nothing else accepted."""
     if not isinstance(v, dict) or v.get("state") not in CAPTURE_STATES:
         raise DeviceError(f"capture.state: one of {', '.join(CAPTURE_STATES)}")
-    extra = set(v) - {"state", "kind", "effective", "since", "last_intercept_at"}
+    extra = set(v) - {"state", "kind", "effective", "since", "last_intercept_at",
+                      "uncovered_hosts"}
     if extra:
         raise DeviceError(f"capture: unknown field(s) {', '.join(sorted(extra))}")
     kind = v.get("kind", "none")
@@ -681,6 +686,15 @@ def _capture_state(v) -> dict:
     seen = v.get("last_intercept_at")
     if isinstance(seen, int) and not isinstance(seen, bool) and seen > 0:
         out["last_intercept_at"] = seen
+    # AI hosts the laptop's CA does not cover, so they are not inspected
+    # (agent 0.5.7+, docs/specs/device-agent-google-ai-mode.md task 1).
+    # Optional; anything that is not a short hostname is dropped.
+    hosts = v.get("uncovered_hosts")
+    if isinstance(hosts, list):
+        clean = sorted({h.lower() for h in hosts
+                        if isinstance(h, str) and _HOSTNAME.fullmatch(h.lower())})[:50]
+        if clean:
+            out["uncovered_hosts"] = clean
     return out
 
 

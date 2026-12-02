@@ -352,9 +352,49 @@ class Agent:
         tls.add_cafile(upstream)
         self.proxy = LocalProxy(self.engine, port=self.cfg.proxy_port, confdir=self.ca_dir,
                                 justify_base=base, intercept_ok=self.ca_valid,
-                                upstream_ca=upstream)
+                                upstream_ca=upstream, covers=self.host_covered)
         self.proxy_port = self.proxy.start()
         return self.proxy_port
+
+    # ── which AI hosts this laptop's CA covers (task 1 of
+    #    docs/specs/device-agent-google-ai-mode.md) ──────────────────────
+
+    def _permitted(self) -> tuple[str, ...]:
+        """The CA's name constraints, re-read only when its metadata changes
+        (this runs on every TLS handshake)."""
+        from votal_device_agent import ca
+        try:
+            stamp = (Path(self.ca_dir) / ca.META_FILE).stat().st_mtime_ns
+        except OSError:
+            stamp = None
+        cached = getattr(self, "_permitted_cache", None)
+        if cached is None or cached[0] != stamp:
+            cached = (stamp, ca.permitted(self.ca_dir) if stamp is not None else ())
+            self._permitted_cache = cached
+        return cached[1]
+
+    def host_covered(self, host: str) -> bool:
+        from votal_device_agent import ca
+        return ca.host_in(host, self._permitted())
+
+    def covered_ai_hosts(self) -> tuple[str, ...]:
+        """The policy's AI hosts this laptop's CA may sign for. Only these go
+        to the proxy: a certificate for any other would be rejected and break
+        the site (a host added after the tenant root was issued, until the new
+        MDM profile is on the Mac)."""
+        return tuple(h for h in self.engine.ai_hosts if self.host_covered(h))
+
+    def uncovered_hosts(self) -> list[str]:
+        if self.proxy_port is None:
+            return []
+        out = sorted(h for h in self.engine.ai_hosts if not self.host_covered(h))
+        if out != getattr(self, "_uncovered_said", []):
+            self._uncovered_said = out
+            if out:
+                print("votal-device-agent: not inspecting " + ", ".join(out[:10])
+                      + ": this laptop's CA does not cover them yet (reissue the tenant root "
+                      "and update the MDM profile)", flush=True)
+        return out
 
     def _ca_not_after(self) -> Optional[int]:
         from votal_device_agent import ca
@@ -364,8 +404,9 @@ class Agent:
         if self.proxy_port is None:
             return None
         from votal_device_agent.pac import render
-        # Blocked hosts go to the proxy too, which refuses them.
-        return render(tuple(self.engine.ai_hosts) + tuple(getattr(self.engine, "blocked_hosts", ())), self.proxy_port,
+        # Blocked hosts go to the proxy too, which refuses them. AI hosts only
+        # when the CA covers them (covered_ai_hosts).
+        return render(self.covered_ai_hosts() + tuple(getattr(self.engine, "blocked_hosts", ())), self.proxy_port,
                       fail_open=self.engine.policy.get("fail_mode") != "block")
 
     def sync_once(self) -> dict:
@@ -490,6 +531,9 @@ class Agent:
         seen = self.last_intercept_at()
         if seen:
             out["last_intercept_at"] = seen
+        uncovered = self.uncovered_hosts()
+        if uncovered:
+            out["uncovered_hosts"] = uncovered[:50]
         return capture_check.legacy(out) if self._capture_legacy else out
 
     def start(self, *, sync_every_s: float = 300.0, capture_every_s: float = 60.0) -> int:
@@ -638,6 +682,7 @@ class Agent:
                             "ca_mode": self.cfg.ca_mode, "ca_valid": self.ca_valid(),
                             "ca_not_after": self._ca_not_after(), "ca_error": self.ca_error,
                             "ai_hosts": list(self.engine.ai_hosts),
+                            "uncovered_hosts": self.uncovered_hosts(),
                             "self_check": self.capture.current,
                             "last_intercept_at": self.last_intercept_at()},
                 "audit": self.audit.verify().detail}

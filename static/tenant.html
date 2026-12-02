@@ -23012,7 +23012,7 @@ async function ddRoot() {
   const el = document.getElementById('dd-root');
   try {
     const r = await ddApi('/devices/root-ca');
-    const warn = r.covers_policy ? '' : `<div style="color:var(--danger);margin:0.4rem 0;">The policy has AI hosts this root does not cover: ${xfEsc(r.missing_hosts.join(', '))}. Reissue it and upload the new profile; until then those hosts are not inspected on Macs.</div>
+    const warn = r.covers_policy ? '' : `<div style="color:var(--danger);margin:0.4rem 0;">The policy has AI hosts this root does not cover: ${xfEsc(r.missing_hosts.join(', '))}. Reissue it and upload the new profile; until then those hosts are not inspected on Macs (agent 0.5.7 or later; older agents route them and the sites fail to load).</div>
       <button class="small" onclick="ddReissueRoot()">Reissue root</button> `;
     el.innerHTML = `<div><b>Root certificate for Macs</b> <span class="muted">(upload to Jamf or Kandji as a profile; Windows does not need it)</span></div>
       <div class="muted" style="margin:0.3rem 0;">SHA-256 <code>${xfEsc(r.fingerprint_sha256.slice(0, 32))}...</code>, limited to ${r.hosts.length} AI hosts</div>
@@ -23234,8 +23234,14 @@ function ddCapture(c) {
   // agent in the idle window (24 h unless the policy's capture.idle_after_h says otherwise).
   if (c.state === 'idle') tips.push('Proxy set, no AI traffic seen in 24 h. Restart browsers and AI apps if this laptop is in use.');
   if (c.last_intercept_at) tips.push(`AI traffic last inspected ${new Date(c.last_intercept_at * 1000).toLocaleString()}`);
-  const label = c.state === 'idle' ? 'idle: no AI traffic' : c.state;
-  return `<span class="badge ${cls}" title="${xfEsc(tips.join('\n'))}">${xfEsc(label)}</span>`;
+  // Agent 0.5.7+: AI hosts this laptop's CA does not cover are left alone (not
+  // inspected) until the reissued root's MDM profile is on the laptop.
+  const uncovered = c.uncovered_hosts || [];
+  if (uncovered.length) tips.push(`Not inspected, the laptop's CA does not cover them yet: ${uncovered.join(', ')}. Reissue the device root CA (Enrollment) and upload the new profile to your MDM.`);
+  const label = (c.state === 'idle' ? 'idle: no AI traffic' : c.state)
+    + (uncovered.length ? `, ${uncovered.length} not inspected` : '');
+  const badge = uncovered.length && !cls ? 'badge-warn' : cls;
+  return `<span class="badge ${badge}" title="${xfEsc(tips.join('\n'))}">${xfEsc(label)}</span>`;
 }
 function ddRenderControls(s) {
   const any = ddView.fleet || ddView.state || ddView.capture || ddView.stale || ddView.q;

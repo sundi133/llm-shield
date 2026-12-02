@@ -53,6 +53,23 @@ def covers(ca_dir: str | Path, hosts: Iterable[str]) -> bool:
     return all(h.lower() in allowed for h in hosts)
 
 
+def permitted(ca_dir: str | Path) -> tuple[str, ...]:
+    """The DNS subtrees the current CA may sign for (its name constraints, as
+    written in its metadata); () when there is no CA yet."""
+    try:
+        meta = json.loads((Path(ca_dir) / META_FILE).read_text())
+    except (OSError, ValueError):
+        return ()
+    return tuple(sorted({str(h).lower() for h in meta.get("hosts") or [] if h}))
+
+
+def host_in(host: str, subtrees: Iterable[str]) -> bool:
+    """X.509 DNS name-constraint semantics: a subtree covers itself and its
+    subdomains, never a suffix collision ("chase.com" is not "notchase.com")."""
+    h = (host or "").lower().rstrip(".")
+    return bool(h) and any(h == s or h.endswith("." + s) for s in subtrees)
+
+
 def ensure_ca(ca_dir: str | Path, hosts: Iterable[str], *, device_name: str = "") -> bool:
     """Create the CA if missing, or replace it if it does not cover `hosts`.
     Returns True when a new CA was written (it must then be trusted again)."""

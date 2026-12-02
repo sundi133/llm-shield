@@ -49,13 +49,21 @@ POLICY_CLOSE_CODE = 4403
 
 
 class DeviceProxyAddon:
-    def __init__(self, engine, *, justify_base: str = "", clock=time.time, intercept_ok=None):
+    def __init__(self, engine, *, justify_base: str = "", clock=time.time, intercept_ok=None,
+                 covers=None):
         self.engine, self.justify_base, self.clock = engine, justify_base, clock
         # False when the laptop's CA has expired (tenant mode, offline too long):
         # intercepting would break every AI app, so under fail_mode allow the
         # traffic is tunnelled uninspected, and that is recorded.
         self.intercept_ok = intercept_ok or (lambda: True)
+        # Whether the laptop's CA may sign for a host. A host the policy added
+        # after the tenant root was issued is not covered until the new MDM
+        # profile is on the Mac: a certificate for it would be rejected and the
+        # site would break, so it is tunnelled uninspected instead
+        # (docs/specs/device-agent-google-ai-mode.md, task 1).
+        self.covers = covers or (lambda host: True)
         self._noted_expired = 0.0
+        self._noted_uncovered: dict[str, float] = {}
         self._passthrough: dict[str, float] = {}      # host -> until (pinned, allow_and_log)
         self._drops: dict[str, list] = {}              # host -> times of dropped handshakes
         self._last_ok: dict[str, float] = {}           # host -> last intercepted handshake
@@ -87,6 +95,15 @@ class DeviceProxyAddon:
         host = (data.client_hello.sni or "").lower()
         if not self.engine.is_ai_host(host) or self._tunnel(host):
             data.ignore_connection = True
+            return
+        if not self.covers(host):
+            data.ignore_connection = True
+            last = self._noted_uncovered.get(host)
+            if last is None or self.clock() - last > 3600:
+                self._noted_uncovered[host] = self.clock()
+                self.engine.note(host, "monitor", "not inspected: this laptop's CA does not cover "
+                                                  "this host yet (reissue the tenant root and "
+                                                  "update the MDM profile)")
             return
         if not self.intercept_ok() and self.engine.policy.get("fail_mode") != "block":
             data.ignore_connection = True
@@ -191,8 +208,9 @@ class LocalProxy:
     """mitmproxy in a background thread, bound to 127.0.0.1."""
 
     def __init__(self, engine, *, port: int, confdir: str | Path, justify_base: str = "",
-                 upstream_ca: Optional[str] = None, intercept_ok=None):
-        self.addon = DeviceProxyAddon(engine, justify_base=justify_base, intercept_ok=intercept_ok)
+                 upstream_ca: Optional[str] = None, intercept_ok=None, covers=None):
+        self.addon = DeviceProxyAddon(engine, justify_base=justify_base, intercept_ok=intercept_ok,
+                                      covers=covers)
         self.port, self.confdir, self.upstream_ca = port, str(confdir), upstream_ca
         self.master: Optional[DumpMaster] = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None

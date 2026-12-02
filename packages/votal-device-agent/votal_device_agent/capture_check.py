@@ -93,8 +93,9 @@ def with_traffic(verdict: dict, last_intercept_at: Optional[float], started_at: 
 
 def legacy(capture: dict) -> dict:
     """The shape a Shield older than 0.5.3's admin plane accepts: no `idle`
-    state and no `last_intercept_at` (it refuses the whole heartbeat otherwise)."""
-    out = {k: v for k, v in capture.items() if k != "last_intercept_at"}
+    state, no `last_intercept_at` and no `uncovered_hosts` (it refuses the whole
+    heartbeat otherwise)."""
+    out = {k: v for k, v in capture.items() if k not in ("last_intercept_at", "uncovered_hosts")}
     if out.get("state") == "idle":
         out["state"] = "ok"
     return out
