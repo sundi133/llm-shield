@@ -259,3 +259,62 @@ def test_rules_still_block_a_secret_in_a_tool_result():
                       raw_body=_claude_code_body([
                           {"type": "tool_result", "tool_use_id": "t1", "content": "TOPSECRET plan"}]))
     assert out.decision.verdict == "block" and fake.calls == []
+
+
+# ── 0.5.6: a user message with nothing typed after the prompt ───────
+
+
+def _chatgpt_body(*messages):
+    return json.dumps({"action": "next", "model": "auto", "messages": list(messages)}).encode()
+
+
+def _user(content):
+    return {"id": "m", "author": {"role": "user"}, "content": content}
+
+
+def test_chatgpt_desktop_extra_user_message_does_not_hide_the_prompt():
+    # The ChatGPT desktop app sends the typed prompt, then a user message with
+    # nothing typed in it. 0.5.5 read only that last one and sent Shield nothing.
+    body = _chatgpt_body(
+        _user({"content_type": "text", "parts": [TYPED]}),
+        _user({"content_type": "multimodal_text",
+               "parts": [{"content_type": "image_asset_pointer", "asset_pointer": "file-service://x"}]}),
+        _user({"content_type": "user_editable_context", "user_profile": "", "user_instructions": ""}))
+    assert extract(body, "chatgpt.com", "/backend-api/f/conversation").typed == TYPED
+
+
+def test_the_agent_checks_the_desktop_prompt_with_shield():
+    from votal_device_agent.capture import screen_http
+    fake = FakeShield("block")
+    eng = _engine(fake, {"capture_full": True})
+    out = screen_http(eng, method="POST", host="chatgpt.com", path="/backend-api/f/conversation",
+                      headers={"content-type": "application/json"},
+                      raw_body=_chatgpt_body(_user({"content_type": "text", "parts": [TYPED]}),
+                                             _user({"content_type": "text", "parts": []})))
+    assert [c["body"]["message"] for c in fake.calls] == [TYPED]
+    assert out.decision.verdict == "block"
+
+
+def test_an_earlier_turn_is_not_sent_again():
+    body = json.dumps({"model": "gpt", "messages": [
+        {"role": "user", "content": "first thing I typed"},
+        {"role": "assistant", "content": "answer"},
+        {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:,"}}]},
+    ]}).encode()
+    assert extract(body, "api.openai.com", "/v1/chat/completions").typed == ""
+
+
+def test_a_tool_result_after_a_typed_user_message_is_still_a_tool_step():
+    body = json.dumps({"model": "claude", "messages": [
+        {"role": "user", "content": "run the tests"},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]},
+    ]}).encode()
+    assert extract(body, "api.anthropic.com", "/v1/messages").typed == ""
+
+
+def test_an_assistant_prefill_still_finds_the_prompt():
+    body = json.dumps({"model": "claude", "messages": [
+        {"role": "user", "content": TYPED},
+        {"role": "assistant", "content": "{"},
+    ]}).encode()
+    assert extract(body, "api.anthropic.com", "/v1/messages").typed == TYPED

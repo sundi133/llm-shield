@@ -125,6 +125,15 @@ message to Shield.
 - The agent's proxy and WebSocket paths ask Shield about `typed` when it is
   set, else `last_user` as before. A `""` turn is not sent
   (`model_state: shield_no_turn`).
+- **Fix in 0.5.6.** The newest *turn* is the run of user messages after the
+  last assistant message, and its newest message with typed text wins. The
+  ChatGPT desktop app (macOS) sends the typed prompt followed by a user
+  message with nothing typed; 0.5.5 read only that last message, logged
+  `shield_no_turn` and never sent the prompt to Shield, so the desktop app
+  stopped blocking (0.5.3 used `last_user` and did not have this problem). A
+  tool-result step still gives `""` without looking further back, and a turn
+  is never taken from before the last assistant message, so an earlier
+  prompt is not sent again.
 - **What does not change:** the laptop's rules still sweep the whole body
   (`Extracted.text`), so a secret in a tool result is still blocked or
   redacted locally. ICAP's Tier 2 keeps using `last_user`; the gateway is
