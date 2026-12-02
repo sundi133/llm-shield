@@ -43,7 +43,7 @@ class FakeModel:
 
     def __call__(self, method, url, headers, body, timeout):
         if url.endswith("/api/version"):
-            return 200, json.dumps({"version": "0.35.0"}).encode()
+            return 200, json.dumps({"version": "0.40.16"}).encode()
         if url.endswith("/api/tags"):
             return 200, json.dumps({"models": [{"name": "tev1:0.8b",
                                                 "digest": self.digest.removeprefix("sha256:")}]}).encode()

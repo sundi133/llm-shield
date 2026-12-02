@@ -49,6 +49,11 @@ _FIELD = {"app": "app_ids", "extension": "ide_extensions", "binary": "binaries",
 _OBS_KEY = {"app": "app_id", "extension": "extension", "binary": "binary", "port": "port",
             "package": "package"}
 
+#: Shield agent keys (what the kits' hooks send as X-Agent-Key) that are a
+#: catalog coding agent. Their hook traffic and the laptop's find are one tool:
+#: one entry, governed by the hook traffic (docs/specs/device-agent-053-windows.md, fix 12).
+AGENT_LINKS = {"claude-code": "claude-code", "codex": "codex"}
+
 _shield_sync: dict[str, float] = {}
 _sync_lock = threading.Lock()
 
@@ -420,6 +425,9 @@ def resolve(o: dict, catalog: list, by_id: dict) -> tuple:
         agent = str(o.get("name") or "").strip()[:128]
         if not agent:
             return None, None, None, None, None
+        linked = by_id.get(AGENT_LINKS.get(agent, ""))
+        if linked:
+            return f"catalog:{linked['id']}", linked["kind"], linked["name"], linked, {"agents": [agent]}
         return f"agent:{agent}", "agent", agent, None, {}
     return None, None, None, None, None
 
@@ -477,6 +485,10 @@ def record(tenant_id: str, source: str, observations: list, *, now: Optional[int
             doms = sig.setdefault("domains", [])
             if d not in doms and len(doms) < 10:
                 doms.append(d)
+        for ag in signals.get("agents") or []:
+            ags = sig.setdefault("agents", [])
+            if ag not in ags and len(ags) < 10:
+                ags.append(ag)
         if signals.get("mcp"):
             sig["mcp"] = {**(sig.get("mcp") or {}), **{k: v for k, v in signals["mcp"].items() if v}}
             # Every client seen using this server, and what it reaches
@@ -607,7 +619,42 @@ def sync_shield(tenant_id: str, *, force: bool = False) -> int:
     done = 0
     for i in range(0, len(obs), OBS_MAX):
         done += record(tenant_id, "shield", obs[i:i + OBS_MAX], ev=ev)["accepted"]
+    fold_linked_agents(tenant_id)
     return done
+
+
+def fold_linked_agents(tenant_id: str) -> int:
+    """Rows recorded before AGENT_LINKS (agent:claude-code, agent:codex) are
+    merged into their catalog entry: dates, sources and agent keys, and the
+    review (status, owner, note) when the catalog entry has none yet. Then
+    the old row goes. Returns how many were folded."""
+    folded = 0
+    for agent, cid in AGENT_LINKS.items():
+        old = get(tenant_id, f"agent:{agent}")
+        target = get(tenant_id, f"catalog:{cid}")
+        if old is None or target is None:
+            continue
+        target["first_seen"] = min(int(target.get("first_seen") or 0) or int(old.get("first_seen") or 0),
+                                   int(old.get("first_seen") or 0) or int(target.get("first_seen") or 0))
+        target["last_seen"] = max(int(target.get("last_seen") or 0), int(old.get("last_seen") or 0))
+        for src in old.get("sources") or []:
+            if src not in target.setdefault("sources", []):
+                target["sources"].append(src)
+        ags = target.setdefault("signals", {}).setdefault("agents", [])
+        if agent not in ags:
+            ags.append(agent)
+        if target.get("status", "unreviewed") == "unreviewed" and old.get("status") not in (None, "unreviewed"):
+            for k in ("status", "owner", "note", "reviewed_by", "reviewed_at"):
+                if old.get(k) is not None:
+                    target[k] = old[k]
+        elif not target.get("owner") and old.get("owner"):
+            target["owner"] = old["owner"]
+        _put(tenant_id, target)
+        _hdel(_key(tenant_id), f"agent:{agent}")
+        _event(tenant_id, {"type": "merged", "entry_id": target["id"], "from": f"agent:{agent}",
+                           "name": target["name"], "at": int(time.time())})
+        folded += 1
+    return folded
 
 
 # ── reads and review ──────────────────────────────────────────────────
@@ -617,18 +664,11 @@ def listing(tenant_id: str, *, kind: str = "", governed: str = "", status: str =
             source: str = "", q: str = "", cursor: int = 0, limit: int = 50,
             running: str = "", device: str = "") -> dict:
     rows = all_entries(tenant_id)
+    organization_entries = len(rows)
     device = (device or "").strip()[:200]
     on_device = device_entries(tenant_id, device) if device else None
     week = int(time.time()) - 7 * 86400
     ran_since = int(time.time()) - RUNNING_WINDOW_S
-    summary = {"entries": len(rows),
-               "by_kind": {k: sum(r["kind"] == k for r in rows) for k in cat.KINDS},
-               "governed": sum(r.get("governed") is True for r in rows),
-               "partial": sum(r.get("governed") == "partial" for r in rows),
-               "ungoverned": sum(r.get("governed") is False for r in rows),
-               "by_status": {s: sum(r.get("status") == s for r in rows) for s in STATUSES},
-               "new_this_week": sum(int(r.get("first_seen") or 0) >= week for r in rows),
-               "running_today": sum(int(r.get("last_running") or 0) >= ran_since for r in rows)}
     needle = (q or "").strip().lower()
 
     def keep(r: dict) -> bool:
@@ -649,6 +689,20 @@ def listing(tenant_id: str, *, kind: str = "", governed: str = "", status: str =
             return False
         return not needle or needle in f"{r['name']} {r.get('vendor', '')} {r['id']}".lower()
     rows = [r for r in rows if keep(r)]
+    # The cards describe what the filters show (fix 15: with one laptop
+    # selected they said "In use 50" over 11 rows); the organization total
+    # stays alongside for the small print.
+    filtered = any((kind, governed, status, source, needle, device,
+                    running in ("true", "yes", "1")))
+    summary = {"entries": len(rows),
+               "by_kind": {k: sum(r["kind"] == k for r in rows) for k in cat.KINDS},
+               "governed": sum(r.get("governed") is True for r in rows),
+               "partial": sum(r.get("governed") == "partial" for r in rows),
+               "ungoverned": sum(r.get("governed") is False for r in rows),
+               "by_status": {s: sum(r.get("status") == s for r in rows) for s in STATUSES},
+               "new_this_week": sum(int(r.get("first_seen") or 0) >= week for r in rows),
+               "running_today": sum(int(r.get("last_running") or 0) >= ran_since for r in rows),
+               "filtered": filtered, "organization_entries": organization_entries}
     rows.sort(key=lambda r: (r.get("governed") is True, r.get("status") != "unreviewed",
                              -int(r.get("last_seen") or 0), r["name"].lower()))
     limit = max(1, min(int(limit), 200))

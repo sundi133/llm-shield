@@ -94,6 +94,11 @@ def compute(entry: dict, ev: dict, catalog_entry: Optional[dict] = None) -> tupl
     elif kind == "agent":
         if ev.get("hooked") and (catalog_entry or {}).get("id") in ("claude-code", "codex"):
             by.append("agent_hook")
+        # Shield's hook traffic under a linked agent key (claude-code, codex):
+        # the same tool, so the catalog entry is governed by it.
+        for agent in (entry.get("signals") or {}).get("agents") or []:
+            if agent in ev["registered"] and agent in ev["seen_agents"] and "guard_path" not in by:
+                by.append("guard_path")
     elif kind == "mcp_server":
         route = _route_for((entry.get("signals") or {}).get("mcp") or {}, ev["routes"])
         if route and ("mcp_route", str(route.get("route"))) in ev["guarded"]:

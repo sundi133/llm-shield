@@ -486,6 +486,29 @@ class Agent:
         t.join(timeout_s)
         return bool(done and done[0] == 204)
 
+    def model_refused(self) -> Optional[dict]:
+        """Why the pinned model build was refused (digest, reason), if it was."""
+        from votal_device_agent.platform import ollama as _ollama
+        name = (self.engine.policy.get("model") or {}).get("name") or ""
+        row = _ollama.load_refused(Path(self.cfg.state_dir) / _ollama.REFUSED_FILE).get(name)
+        return row or None
+
+    def pinned_hosts(self) -> list:
+        """Hosts an app refused the device certificate for, most recent first."""
+        addon = getattr(self.proxy, "addon", None)
+        rows = [dict(r) for r in (getattr(addon, "pinned", None) or {}).values()]
+        return sorted(rows, key=lambda r: -int(r.get("last_at") or 0))[:20]
+
+    def ai_sites_today(self, now: float) -> list:
+        """AI hosts the proxy intercepted since the start of the UTC day, as
+        inventory observations: host only, no path, prompt or app
+        (docs/specs/device-agent-053-windows.md, fix 16). A daily set, so the
+        inventory digest changes a few times a day at most."""
+        addon = getattr(getattr(self, "proxy", None), "addon", None)
+        day = now - (now % 86400)
+        seen = getattr(addon, "_last_ok", None) or {}
+        return [{"kind": "domain", "domain": h} for h in sorted(seen) if seen[h] >= day][:200]
+
     def last_intercept_at(self) -> Optional[int]:
         """When the proxy last decrypted an AI site's connection (None: never
         since the agent started). A proxy setting that is on while no app
@@ -571,6 +594,14 @@ class Agent:
         # Optional top-level key: an older server ignores it (a new `state`
         # value would be refused and break the heartbeat).
         out["capture"] = dict(self.capture.current or self.check_capture())
+        # Optional top-level keys (an older Shield ignores them, while a new
+        # field inside `capture` would be refused): when the proxy last
+        # intercepted AI traffic, from which Shield shows "idle", and the
+        # hosts an app refused the device certificate for.
+        out["traffic"] = {"last_intercept_at": self.last_intercept_at()}
+        pinned = self.pinned_hosts()
+        if pinned:
+            out["pinned"] = pinned
         out.update(self.lifecycle())
         if self.hooks.report:
             out["agent_hooks"] = self.hooks.report
@@ -616,6 +647,7 @@ class Agent:
             if rs.due(now):
                 rs.add(discovery.running(catalog, os_name=plat.system()), now)
             obs = (list(obs) + rs.observations())[:discovery.OBS_MAX]
+        obs = (list(obs) + Agent.ai_sites_today(self, now))[:discovery.OBS_MAX]
         d = discovery.digest(obs)
         sent, sent_at = getattr(self, "_disc_sent", ("", 0))
         if d == sent and now - sent_at < self.DISCOVERY_RESEND_S:
@@ -661,12 +693,14 @@ class Agent:
                           if self.engine.uses_shield() else
                           {"source": "local", "state": self.model.state,
                            "inline": self.model.gate.inline(),
-                           "p95_ms": self.model.gate.p95(), "gate_ms": self.model.gate.gate_ms}),
+                           "p95_ms": self.model.gate.p95(), "gate_ms": self.model.gate.gate_ms,
+                           "refused": self.model_refused()}),
                 "counters": dict(self.engine.counters), "last_sync": self.last,
                 "capture": {"proxy_port": self.proxy_port, "ca_trust_pending": self.ca_trust_pending,
                             "ca_mode": self.cfg.ca_mode, "ca_valid": self.ca_valid(),
                             "ca_not_after": self._ca_not_after(), "ca_error": self.ca_error,
                             "ai_hosts": list(self.engine.ai_hosts),
                             "self_check": self.capture.current,
-                            "last_intercept_at": self.last_intercept_at()},
+                            "last_intercept_at": self.last_intercept_at(),
+                            "pinned": self.pinned_hosts()},
                 "audit": self.audit.verify().detail}

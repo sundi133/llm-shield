@@ -8,12 +8,17 @@ description: Fixes from the first real Windows test of device agent 0.5.2 with t
 
 # Spec: Device agent 0.5.3, Windows capture that works, upgrades that keep the laptop
 
-> Status: **approved 2026-12-02** (CTO). Tasks 1 to 4 and the version bump
-> (part of task 7) are implemented with this spec, for the NDML Windows
-> installs: the setup script flag, the self-check that reads it (plus "AI
-> traffic seen" in `verify`; the portal `idle` label is left for later), the
-> upgrade backup and restore, token cleaning and `verify`/`status` without
-> admin. Tasks 5, 6 and 9 to 12 follow in their own PRs.
+> Status: **approved 2026-12-02** (CTO). Implemented in two PRs: tasks 1 to 4
+> and the version bump in #601 (the NDML Windows installs); tasks 5, 6 and 9
+> to 12 and the `idle` label in the follow-up. Changes from the text below,
+> found while building: the traffic signal and pinned hosts travel as
+> top-level heartbeat fields (`traffic`, `pinned`), because Shield refuses
+> unknown fields inside `capture`, and Shield works out `idle` itself; fix 13
+> (rolling up browser-extension rows), fixes 11 and 14 (discovery switches
+> and the empty-fleet warning on the Policy page) and the portal display of
+> `idle` and pinned apps were left out at the reviewer's request; Shield still
+> stores `idle` and `pinned` on the device row (API only);
+> decision 1 took option (a): pin `sha256:abc31f...` with Ollama 0.40.16.
 > Planes: **device agent** package and its Windows installer (most of it),
 > **admin** (the default model pin in `core/dlp/device_policy.py`, one portal
 > hint). Nothing on the guard path. Priority: the NDML POC (tenant `ndml-poc`,

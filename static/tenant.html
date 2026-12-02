@@ -12626,9 +12626,12 @@ async function aiInvLoad(more) {
       ['In use', s.entries], ['Not governed', s.ungoverned], ['Partly governed', s.partial],
       ['Unreviewed', s.by_status.unreviewed], ['New this week', s.new_this_week],
       ['Ran in the last day', s.running_today || 0]]
-      .map(([k, v]) => `<div class="stat"><div class="stat-label">${pfpEsc(k)}</div><div class="stat-value">${pfpEsc(v)}</div></div>`).join('');
+      .map(([k, v]) => `<div class="stat"><div class="stat-label">${pfpEsc(k)}</div><div class="stat-value">${pfpEsc(v)}</div></div>`).join('')
+      // The cards count what the filters show; say so, with the organization total.
+      + (s.filtered ? `<div class="muted" style="font-size:var(--t-xs);align-self:end;">Filtered view. ${pfpEsc(s.organization_entries)} in your organization.</div>` : '');
     const badge = document.getElementById('nav-badge-ai-inventory');
-    if (badge) badge.textContent = s.ungoverned ? String(s.ungoverned) : '';
+    // The nav badge is organization-wide: only refresh it from an unfiltered view.
+    if (badge && !s.filtered) badge.textContent = s.ungoverned ? String(s.ungoverned) : '';
     const rows = d.entries.map(e => `<tr>
         <td><div style="font-weight:600;">${pfpEsc(e.name)}${aiInvRunning(e)}${aiInvHints(e)}</div><div class="muted" style="font-size:var(--t-xs);">${pfpEsc(e.vendor || '')}</div></td>
         <td>${pfpEsc(AI_INV_KIND[e.kind] || e.kind)}</td>

@@ -231,8 +231,10 @@ def ensure_local_model(agent, binary: str, p: Paths, holder: dict, lock: threadi
         sup = holder["supervisor"]
     m = agent.engine.policy.get("model") or {}
     if m.get("name"):
-        print(f"votal-device-agent: model {sup.ensure_model(m['name'], m.get('digest', ''))}",
-              flush=True)
+        from votal_device_agent.platform import ollama as _ollama
+        result = sup.ensure_model(m["name"], m.get("digest", ""),
+                                  refused_path=p.state_dir / _ollama.REFUSED_FILE)
+        print(f"votal-device-agent: model {result}", flush=True)
     agent.check_model()
     agent.warm_up()
     return True
@@ -380,8 +382,14 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
             f"Shield's model, {model.get('state', '?')}, p95 {model.get('p95_ms')} ms, "
             f"wait {model.get('wait_ms')} ms")
     else:
+        refused = model.get("refused") or {}
+        why = {"ollama_too_old": "the pinned model needs a newer Ollama than this agent bundles",
+               "digest_mismatch": f"the model downloaded ({refused.get('digest', '?')[:19]}) is not "
+                                  "the build the policy pins; not downloaded again until the pin changes"
+               }.get(refused.get("reason"), "")
         add("decision model", model.get("state") == "ok",
-            f"{model.get('state', '?')}, p95 {model.get('p95_ms')} ms, inline {model.get('inline')}")
+            f"{model.get('state', '?')}, p95 {model.get('p95_ms')} ms, inline {model.get('inline')}"
+            + (f": {why}" if why else ""))
     cap = status.get("capture") or {}
     add("local proxy", bool(cap.get("proxy_port")), f"127.0.0.1:{cap.get('proxy_port')}")
     sc = cap.get("self_check") or {}

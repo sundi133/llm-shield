@@ -67,17 +67,42 @@ def _apps_macos(app_dirs: Iterable[Path], wanted: set) -> set:
     return found
 
 
-def _apps_windows(roots: Iterable[Path], wanted: set) -> set:
-    """Executable names from the catalog, two folders deep under the program
-    folders (vendor/app/app.exe)."""
+def _apps_windows(roots: Iterable[Path], wanted: set, local_dirs: Iterable[Path] = (),
+                  store_dir: Optional[Path] = None) -> set:
+    r"""Catalog app ids found on a Windows laptop:
+
+    * executables two folders deep under the program folders (vendor/app/app.exe);
+    * per-user installs under AppData\Local: one folder deep, plus the
+      `app-<version>` folder Squirrel installers use (Claude desktop:
+      AppData\Local\AnthropicClaude\app-1.2.3\claude.exe);
+    * Microsoft Store apps by package name, from the WindowsApps folder names
+      (`OpenAI.Codex_1.0_x64__2p2nqsd0c76g0` is the ChatGPT app). Only the
+      names are read, never the packages' contents.
+
+    Matching is case-insensitive; the name reported is the one on disk."""
     found = set()
-    for root in roots:
+
+    def scan(root: Path, patterns) -> None:
         try:
-            for exe in list(root.glob("*/*.exe")) + list(root.glob("*/*/*.exe")):
-                if exe.name.lower() in wanted:
-                    found.add(exe.name)
+            for pattern in patterns:
+                for exe in root.glob(pattern):
+                    if exe.name.lower() in wanted:
+                        found.add(exe.name)
         except OSError:
-            continue
+            pass
+
+    for root in roots:
+        scan(root, ("*/*.exe", "*/*/*.exe"))
+    for root in local_dirs:
+        scan(root, ("*/*.exe", "*/app-*/*.exe"))
+    if store_dir is not None:
+        try:
+            for d in store_dir.iterdir():
+                package = d.name.split("_", 1)[0]
+                if package.lower() in wanted:
+                    found.add(package)
+        except OSError:
+            pass                      # WindowsApps cannot be listed: skipped
     return found
 
 
@@ -229,6 +254,7 @@ def _mcp_servers(homes: Iterable[Path], paths: list, os_name: str) -> list:
 
 def collect(catalog: dict, *, os_name: str, homes: Optional[list] = None,
             app_dirs: Optional[list] = None, program_dirs: Optional[list] = None,
+            local_dirs: Optional[list] = None, store_dir: Optional[Path] = None,
             which: Callable = shutil.which, port_open: Callable = _port_open) -> list[dict]:
     """Observations for the heartbeat's ai_inventory field. Never raises."""
     homes = homes if homes is not None else user_homes(os_name)
@@ -244,7 +270,11 @@ def collect(catalog: dict, *, os_name: str, homes: Optional[list] = None,
                 Path(os.environ.get("ProgramFiles", "C:/Program Files")),
                 Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)"))] + \
                 [h / "AppData" / "Local" / "Programs" for h in homes]
-            for exe in sorted(_apps_windows(pf, wanted_apps)):
+            local = [h / "AppData" / "Local" for h in homes] if program_dirs is None else []
+            store = (Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "WindowsApps"
+                     if program_dirs is None else None)
+            for exe in sorted(_apps_windows(pf, wanted_apps, local_dirs if local_dirs is not None
+                                            else local, store_dir if store_dir is not None else store)):
                 obs.append({"kind": "app", "app_id": exe})
         wanted_ext = {x.lower() for e in catalog.get("extensions") or [] for x in e.get("ids") or []}
         for ext in sorted(_extensions(homes, wanted_ext)):
@@ -347,6 +377,11 @@ def _tasklist_windows(run: Callable) -> Optional[list]:
     return res
 
 
+#: A desktop (Electron) app runs at least this many processes: main, GPU,
+#: renderer, utility. Claude desktop ran 19 on the Windows test laptop.
+ELECTRON_MIN_PROCS = 3
+
+
 def running(catalog: dict, *, os_name: str, run: Optional[Callable] = None) -> Optional[dict]:
     """{catalog process name: {OS users}} for catalog tools running now, or
     None when the process list could not be read. Never raises."""
@@ -373,11 +408,41 @@ def running(catalog: dict, *, os_name: str, run: Optional[Callable] = None) -> O
             return {}
         if procs is None:
             return None
+        # Windows process names do not keep the catalog's case: Claude desktop
+        # runs as claude.exe. Match without case there and report the
+        # catalog's own name, which is what Shield matches. When one folded
+        # name is two catalog tools (claude.exe: Claude desktop or the Claude
+        # Code CLI), the number of processes decides: a desktop (Electron) app
+        # always runs several, a CLI one or two.
+        folded: dict = {}
+        many: dict = {}
+        if os_name == "windows":
+            for n in names:
+                folded.setdefault(n.lower(), []).append(n)
+            for user, cands in procs:
+                for how, v in cands:
+                    if how == "name":
+                        k = (user, str(v).lower())
+                        many[k] = many.get(k, 0) + 1
+
+        def by_name(user, v):
+            exact = names.get(v)
+            if exact and exact != exact.lower():
+                return exact                  # Claude.exe as the catalog spells it: the app
+            options = folded.get(str(v).lower()) if folded else None
+            if not options:
+                return exact
+            if len(options) == 1:
+                return options[0]
+            desktop = [n for n in options if n != n.lower()] or options
+            cli = [n for n in options if n == n.lower()] or options
+            return (desktop if many.get((user, str(v).lower()), 0) >= ELECTRON_MIN_PROCS else cli)[0]
+
         found: dict = {}
         for user, cands in procs:
             hit = None
             for how, v in cands:
-                hit = names.get(v) if how == "name" else npm.get(v)
+                hit = by_name(user, v) if how == "name" else npm.get(v)
                 if hit:
                     break
             if hit:
