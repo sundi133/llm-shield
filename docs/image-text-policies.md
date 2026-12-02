@@ -38,7 +38,7 @@ in Images on, Shield:
    custom policies, prompt injection and the rest;
 4. returns one verdict that the extension acts on.
 
-If you also use [Identity Document Images](identity-document-images.md), both
+If you also use [Identity Document Images]({{ "/identity-document-images/" | relative_url }}), both
 checks run at the same time on each image, so turning both on costs one model
 round trip, not two.
 

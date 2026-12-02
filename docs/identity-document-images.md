@@ -165,7 +165,7 @@ keep the old behaviour while you review.
 
 To apply your text policies (PII, keywords, regex, custom policies) to the
 text inside images as well, see
-[Apply your policies to text in images](image-text-policies.md).
+[Apply your policies to text in images]({{ "/image-text-policies/" | relative_url }}).
 
 ## Accuracy
 
