@@ -11146,6 +11146,12 @@ function telemetryDeviceIsExcerpt(dp, entry) {
   return dp.capture === 'excerpt' && !!String(entry.message || '').trim();
 }
 
+// privacy.capture_full (docs/specs/device-full-prompt-capture.md): the whole
+// prompt the laptop sent, up to 8,000 characters. Shown like any other row.
+function telemetryDeviceIsFull(dp, entry) {
+  return dp.capture === 'full' && !!String(entry.message || '').trim();
+}
+
 function telemetryDeviceNotStored(dp) {
   const n = Number(dp.input_len);
   const size = Number.isFinite(n) && dp.input_len != null
@@ -11154,6 +11160,9 @@ function telemetryDeviceNotStored(dp) {
 }
 
 function telemetryDeviceMessageCell(entry, dp) {
+  if (telemetryDeviceIsFull(dp, entry)) {
+    return telemetryMessagePreview(entry.message);
+  }
   if (telemetryDeviceIsExcerpt(dp, entry)) {
     return `<span class="telemetry-row-more" title="First 200 characters only">Excerpt</span> ${telemetryMessagePreview(entry.message)}`;
   }
@@ -11165,6 +11174,14 @@ function telemetryDeviceMessageDetail(entry, dp) {
   const shaLine = sha
     ? `<div class="telemetry-device-hint" title="${escapeHtml(sha)}">SHA-256: <code>${escapeHtml(sha.slice(0, 12))}</code>${dp.input_len != null ? `, ${escapeHtml(dp.input_len)} characters in full` : ''}</div>`
     : '';
+  if (telemetryDeviceIsFull(dp, entry)) {
+    const cut = Number(dp.input_len) > String(entry.message).length
+      ? `<div class="telemetry-device-hint">The laptop sends at most 8,000 characters; the prompt had ${escapeHtml(dp.input_len)}.</div>` : '';
+    return `
+      <div class="telemetry-section-title">Message</div>
+      <div class="telemetry-message-full">${escapeHtml(entry.message)}</div>
+      ${cut}`;
+  }
   if (telemetryDeviceIsExcerpt(dp, entry)) {
     return `
       <div class="telemetry-section-title">Message (excerpt, first 200 characters)</div>
@@ -11175,7 +11192,7 @@ function telemetryDeviceMessageDetail(entry, dp) {
     <div class="telemetry-section-title">Message</div>
     <div class="telemetry-message-full"><span class="telemetry-device-note">${escapeHtml(telemetryDeviceNotStored(dp))}</span></div>
     ${shaLine}
-    <div class="telemetry-device-hint">Turn on excerpts in Device DLP &gt; DLP policy (<code>privacy.capture_excerpt: true</code>) to keep the first 200 characters, sensitive values masked by your DLP rules on the laptop.</div>`;
+    <div class="telemetry-device-hint">To keep the prompt, set it in Device DLP &gt; DLP policy: <code>privacy.capture_full: true</code> keeps all of it (up to 8,000 characters, agent 0.5.5 or later), <code>privacy.capture_excerpt: true</code> the first 200. Values your DLP rules mask on the laptop stay masked.</div>`;
 }
 
 function telemetryAgentCell(entry, dp) {

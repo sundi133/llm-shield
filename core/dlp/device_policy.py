@@ -110,7 +110,7 @@ DEFAULT_POLICY = {
     "enforcement": DEFAULT_ENFORCEMENT,
     "fail_mode": "allow",
     "model_timeout_ms": 5000,
-    "privacy": {"capture_excerpt": False, "server_screen": False},
+    "privacy": {"capture_excerpt": False, "capture_full": False, "server_screen": False},
     "grace_s": 604800,
 }
 
@@ -496,8 +496,10 @@ def validate_policy(raw: Any) -> dict:
     if not isinstance(priv, dict):
         errors.append("privacy: an object")
         priv = {}
-    _unknown(priv, ("capture_excerpt", "server_screen"), "privacy.", errors)
-    priv = {"capture_excerpt": False, "server_screen": False, **priv}
+    _unknown(priv, ("capture_excerpt", "capture_full", "server_screen"), "privacy.", errors)
+    # capture_full (docs/specs/device-full-prompt-capture.md) wins over
+    # capture_excerpt: Shield keeps the whole prompt each laptop sent it.
+    priv = {"capture_excerpt": False, "capture_full": False, "server_screen": False, **priv}
     for k, v in priv.items():
         if not isinstance(v, bool):
             errors.append(f"privacy.{k}: true or false")
