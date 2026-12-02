@@ -6,12 +6,13 @@ Installed (the .pkg / .msi; settings come from MDM):
   votal-device-agent uninstall-hooks    run by the uninstaller
   votal-device-agent upgrade-restore    run by the installer: the device key kept through an upgrade
   votal-device-agent verify             one line per check; exit 1 if a critical one fails
-  votal-device-agent status             the running agent's own view
+  votal-device-agent status             the running agent's own view (asked over loopback)
+  votal-device-agent status --offline   build the agent here instead (rewrites agent.json)
   votal-device-agent native-host        started by Chrome or Edge (native messaging)
 
 Development (an agent.json you wrote):
   votal-device-agent --config agent.json enroll --token vde....
-  votal-device-agent --config agent.json run | status | sync | verify-audit
+  votal-device-agent --config agent.json run | status [--offline] | sync | verify-audit
   votal-device-agent --config agent.json check --destination chatgpt.com < prompt.txt
 """
 
@@ -45,9 +46,11 @@ def _main(argv=None) -> int:
     ap.add_argument("--config", help="agent.json (default: the installed location)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("service", "install-hooks", "uninstall-hooks", "upgrade-restore", "verify",
-                 "version", "run",
-                 "status", "sync", "verify-audit", "claude-code-hook"):
+                 "version", "run", "sync", "verify-audit", "claude-code-hook"):
         sub.add_parser(name)
+    st = sub.add_parser("status")
+    st.add_argument("--offline", action="store_true",
+                    help="build the agent here instead of asking the running one")
     sub.add_parser("native-host")
     e = sub.add_parser("enroll")
     e.add_argument("--token", required=True)
@@ -105,6 +108,17 @@ def _main(argv=None) -> int:
         for name, passed, detail in checks:
             print(f"{'ok ' if passed else 'FAIL'}  {name.ljust(width)}  {detail}")
         return 0 if ok else 1
+    if args.cmd == "status" and not args.offline:
+        # Ask the running agent: building one here would rewrite agent.json
+        # and show a fresh agent's view (docs/specs/device-agent-053-windows.md, fix 6).
+        from votal_device_agent.installed import NotRunning, running_status
+        try:
+            print(json.dumps(running_status(config=args.config), indent=2))
+        except NotRunning as err:
+            print(f"The agent is not running: {err}. Start the service, or use "
+                  f"'votal-device-agent status --offline'.", file=sys.stderr)
+            return 1
+        return 0
 
     from votal_device_agent.agent import Agent
     from votal_device_agent.sync import AgentConfig, SyncError

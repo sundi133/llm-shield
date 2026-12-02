@@ -53,6 +53,22 @@ jobs:
           test "$GOT" = "$(shasum -a 256 core/runtime_policy/hook_scripts/claude_code_hook.sh | cut -d' ' -f1)"
           # Built on a newer runner than the oldest macOS we support (14).
           packages/votal-device-agent/packaging/macos/check_minos.sh "/tmp/pkg/Payload/Library/Application Support/Votal/DeviceAgent"
+      - name: Upgrade keeps the enrollment (install, then install again)
+        # docs/specs/device-agent-053-windows.md, task 3. A PKG upgrade runs
+        # preinstall and postinstall again over the old files; the device key
+        # (System keychain) and the state folder must survive it. No MDM
+        # profile here, so the agent waits for settings and enrolls nothing.
+        run: |
+          PKG=$(ls packages/votal-device-agent/dist/*.pkg)
+          STATE="/Library/Application Support/Votal/DeviceAgent/state"
+          sudo installer -pkg "$PKG" -target /
+          sudo security add-generic-password -U -a device -s ai.votal.device-agent -w ci-upgrade-marker /Library/Keychains/System.keychain
+          echo marker | sudo tee "$STATE/ci-upgrade-marker" >/dev/null
+          sudo installer -pkg "$PKG" -target /
+          GOT=$(sudo security find-generic-password -a device -s ai.votal.device-agent -w /Library/Keychains/System.keychain)
+          test "$GOT" = ci-upgrade-marker
+          sudo test -f "$STATE/ci-upgrade-marker"
+          sudo launchctl print system/ai.votal.device-agent >/dev/null   # running again after the upgrade
       - uses: actions/upload-artifact@v4
         with:
           name: votal-device-agent-macos

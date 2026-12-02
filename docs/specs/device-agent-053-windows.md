@@ -13,7 +13,12 @@ description: Fixes from the first real Windows test of device agent 0.5.2 with t
 > installs: the setup script flag, the self-check that reads it (plus "AI
 > traffic seen" in `verify`; the portal `idle` label is left for later), the
 > upgrade backup and restore, token cleaning and `verify`/`status` without
-> admin. Tasks 5, 6 and 9 to 12 follow in their own PRs.
+> admin. Follow-up PR (same release): the `idle` capture state (agent, Shield,
+> alerts, portal label, policy `capture.idle_after_h`, and a fallback to the
+> older heartbeat shape for a Shield that refuses it), `status` asking the
+> running agent (`--offline` builds it), and the macOS PKG upgrade test (CI
+> installs the PKG twice and checks the keychain item). Tasks 5, 6 and 9 to
+> 12 follow in their own PRs.
 > Planes: **device agent** package and its Windows installer (most of it),
 > **admin** (the default model pin in `core/dlp/device_policy.py`, one portal
 > hint). Nothing on the guard path. Priority: the NDML POC (tenant `ndml-poc`,

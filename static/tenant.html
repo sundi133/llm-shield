@@ -6112,6 +6112,7 @@ if __name__ == "__main__":
           <select id="dd-f-capture" style="width:auto;" title="Whether the laptop's proxy setting still points at the agent (a VPN can override it)" onchange="ddSetFilter({capture: this.value})">
             <option value="">All capture</option>
             <option value="ok">capture ok</option>
+            <option value="idle">idle (no AI traffic)</option>
             <option value="overridden">overridden</option>
             <option value="missing">missing</option>
             <option value="unknown">unknown</option>
@@ -7867,7 +7868,8 @@ const CUSTOM_POLICY_GUARDRAIL_KEYS = {
 const INPUT_GUARDRAILS = [
   'adversarial_detection', 'keyword_blocklist', 'topic_restriction',
   'language_detection', 'adversarial_rate_limiting', 'system_prompt_leak',
-  'toxicity', 'regex_pattern', 'sensitive_identifiers', 'image_document_detection'
+  'toxicity', 'regex_pattern', 'sensitive_identifiers', 'image_document_detection',
+  'image_text_ocr'
 ];
 const OUTPUT_GUARDRAILS = [
   'hallucinated_links', 'tone_enforcement', 'bias_detection',
@@ -7884,6 +7886,7 @@ const GUARDRAIL_META = {
   regex_pattern:             { label: 'Custom Regex',                      desc: 'Block or flag inputs matching custom regex patterns',                               icon: '✏', color: '#eab308' },
   sensitive_identifiers:     { label: 'Financial Identifiers & SSNs',      desc: 'Validated card numbers, IBANs, routing and account numbers and SSNs, also when encoded', icon: '💳', color: '#0ea5e9' },
   image_document_detection:  { label: 'Identity Document Images',          desc: 'Stop uploaded images of passports, Aadhaar cards or any document type you choose (file uploads only)', icon: '🪪', color: '#0891b2' },
+  image_text_ocr:            { label: 'Read Text in Images',               desc: 'Read the text in uploaded images and apply your policies to it, as for a PDF (file uploads only)', icon: '🔎', color: 'var(--c-blue)' },
   hallucinated_links:        { label: 'Hallucinated Weblink Detection',    desc: 'Detect fake or non-existent URLs in model outputs',                                 icon: '🔍', color: '#6366f1' },
   tone_enforcement:          { label: 'Tone Enforcement',                  desc: 'Enforce brand voice and block sarcastic, aggressive, or off-brand tone',            icon: '🎤', color: '#10b981' },
   bias_detection:            { label: 'Bias Detection',                    desc: 'Detect and mitigate gender, racial, age, and political bias',                       icon: '⚖', color: '#eab308' },
@@ -7899,6 +7902,13 @@ const GUARDRAIL_META = {
 };
 
 const GUARDRAIL_SETTINGS_EXAMPLES = {
+  image_text_ocr: {
+    _desc: "Reads the text in uploaded images (screenshots, photos, scans) with your Shield model, then screens it with your other input guardrails and custom policies, the same way PDF text is screened. One model call per image; prompts are not affected. Images and their text are not stored. fail_open: true lets an image through when its text could not be read (default holds it). max_chars caps the text read per image (500 to 20000).",
+    example: {
+      fail_open: false,
+      max_chars: 6000
+    }
+  },
   image_document_detection: {
     _desc: "Checks uploaded images (PNG, JPEG, WebP, GIF, BMP, TIFF, HEIC, AVIF) with your Shield model and stops the document types you pick. One model call per image; prompts are not affected. Images are not stored.",
     example: {
@@ -23127,8 +23137,14 @@ function ddPosture(p) {
 function ddCapture(c) {
   if (!c) return '<span class="muted" title="This agent build does not report it">not reported</span>';
   const cls = c.state === 'ok' ? '' : c.state === 'overridden' || c.state === 'missing' ? 'badge-warn' : '';
-  const tip = c.effective ? `In effect: ${c.effective}` : '';
-  return `<span class="badge ${cls}" title="${xfEsc(tip)}">${xfEsc(c.state)}</span>`;
+  const tips = [];
+  if (c.effective) tips.push(`In effect: ${c.effective}`);
+  // idle (agent 0.5.3+): the setting is right, but no AI traffic reached the
+  // agent in the idle window (24 h unless the policy's capture.idle_after_h says otherwise).
+  if (c.state === 'idle') tips.push('Proxy set, no AI traffic seen in 24 h. Restart browsers and AI apps if this laptop is in use.');
+  if (c.last_intercept_at) tips.push(`AI traffic last inspected ${new Date(c.last_intercept_at * 1000).toLocaleString()}`);
+  const label = c.state === 'idle' ? 'idle: no AI traffic' : c.state;
+  return `<span class="badge ${cls}" title="${xfEsc(tips.join('\n'))}">${xfEsc(label)}</span>`;
 }
 function ddRenderControls(s) {
   const any = ddView.fleet || ddView.state || ddView.capture || ddView.stale || ddView.q;

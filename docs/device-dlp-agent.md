@@ -358,7 +358,7 @@ and later).
 | policy bundle | "fallback": the laptop cannot reach Shield, or the pinned key does not match this Shield. The laptop still redacts known secrets. |
 | decision model | "shield_refused" means Shield refused the laptop's key (the device was revoked, or Shield is older than this agent and does not accept device keys on `/guardrails/input`); "shield_unreachable" means the laptop cannot reach Shield or Shield answered with an error. |
 | local proxy | On a Mac it starts once the Mac has its certificate, so check "enrolled" first. |
-| capture | Whether the system proxy setting still points at the agent. On Windows (0.5.3 and later) this reads the "use setup script" switch apps actually use, not only the PAC address. "overridden": another PAC file or a proxy is in effect, often pushed by a VPN client or changed by hand. Remove it, or add the agent's lines to that PAC file and list it in the policy's `capture.allowed_pac_urls`. "missing": no proxy setting at all (the profile or script is missing, or capture is off). "unknown": the settings could not be read. |
+| capture | Whether the system proxy setting still points at the agent. On Windows (0.5.3 and later) this reads the "use setup script" switch apps actually use, not only the PAC address. "overridden": another PAC file or a proxy is in effect, often pushed by a VPN client or changed by hand. Remove it, or add the agent's lines to that PAC file and list it in the policy's `capture.allowed_pac_urls`. "missing": no proxy setting at all (the profile or script is missing, or capture is off). "unknown": the settings could not be read. "idle" (0.5.3 and later) passes: the setting is right, but no AI traffic reached the agent for 24 hours (the policy's `capture.idle_after_h`; 0 turns it off). Usually the laptop was not used for AI, or browsers and AI apps were not restarted after the install. The portal shows it as "idle: no AI traffic" and sends no alert for it. |
 | device CA trusted | On a Mac, the profile with the root certificate is missing or out of date: upload the one from a current kit. |
 | browser extension host | The extension ids in the kit do not match the installed extension. |
 | audit chain | The local decision log was altered. Report it: this is a tamper signal. |
@@ -369,6 +369,8 @@ and later).
 | installer policies | The agent could not read the registry to check the three lines above. Run `verify` as an administrator. |
 | AI traffic seen | Not critical. "none since the agent started": no browser or AI app has sent AI traffic through the agent yet. Restart them (they read the proxy setting when they start) and open an AI site. If it stays at none, check "capture" and "proxy set by install". |
 | terminal coverage | Only checked when the kit turns terminal coverage on. "no CA bundle": the system root store could not be exported, so the CA bundle variables are not set (proxy and Node still work). "no block": a shell startup file could not be written. "set by another tool": a variable was already set and the agent left it alone. |
+
+`votal-device-agent status` prints the running agent's own view, asked over its loopback port; it changes nothing. If the agent is not running it says so; `status --offline` builds the agent in the command instead (that rewrites `agent.json` from the MDM settings). Both need Administrator (Windows) or `sudo` (Mac).
 
 ## Privacy
 

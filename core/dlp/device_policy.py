@@ -306,6 +306,7 @@ def _alerts(raw: Any, errors: list[str]) -> dict:
 
 
 MAX_ALLOWED_PACS = 10
+MAX_IDLE_AFTER_H = 720
 _PAC_URL = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s?#]*)?$")
 
 
@@ -316,18 +317,27 @@ def _capture(raw: Any, errors: list[str]) -> dict:
     if not isinstance(raw, dict):
         errors.append("capture: an object")
         return {"allowed_pac_urls": []}
-    _unknown(raw, {"allowed_pac_urls"}, "capture.", errors)
+    _unknown(raw, {"allowed_pac_urls", "idle_after_h"}, "capture.", errors)
+    out: dict = {}
+    if "idle_after_h" in raw:
+        # Hours without AI traffic before the self-check says `idle` (agent
+        # default 24; 0 turns `idle` off). docs/specs/device-agent-053-windows.md.
+        h = raw["idle_after_h"]
+        if isinstance(h, bool) or not isinstance(h, int) or not 0 <= h <= MAX_IDLE_AFTER_H:
+            errors.append(f"capture.idle_after_h: whole hours, 0 to {MAX_IDLE_AFTER_H}")
+        else:
+            out["idle_after_h"] = h
     urls = raw.get("allowed_pac_urls") or []
     if not isinstance(urls, list) or len(urls) > MAX_ALLOWED_PACS:
         errors.append(f"capture.allowed_pac_urls: a list of at most {MAX_ALLOWED_PACS} URLs")
-        return {"allowed_pac_urls": []}
+        return {"allowed_pac_urls": [], **out}
     clean = []
     for i, u in enumerate(urls):
         if not isinstance(u, str) or not _PAC_URL.match(u.strip()):
             errors.append(f"capture.allowed_pac_urls[{i}]: an http(s) URL without a query")
             continue
         clean.append(u.strip())
-    return {"allowed_pac_urls": clean}
+    return {"allowed_pac_urls": clean, **out}
 
 
 def validate_policy(raw: Any) -> dict:

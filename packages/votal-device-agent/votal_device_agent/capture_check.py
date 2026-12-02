@@ -3,13 +3,19 @@
 Spec: docs/specs/device-agent-vpn-validation.md (R5). Pure: settings in, a
 verdict out. The heartbeat carries the result as `capture`:
 
-  {"state": "ok | overridden | missing | unknown",
+  {"state": "ok | idle | overridden | missing | unknown",
    "kind":  "pac | manual_proxy | none",
    "effective": "<host and path of what is in effect>",
-   "since": <epoch when this state started>}
+   "since": <epoch when this state started>,
+   "last_intercept_at": <epoch the proxy last inspected an AI site; absent: never>}
 
   ok          the effective PAC is the agent's, or one the tenant allows
-              (`capture.allowed_pac_urls`: a VPN PAC chained to the agent)
+              (`capture.allowed_pac_urls`: a VPN PAC chained to the agent),
+              and AI traffic reached the agent within the idle window
+  idle        the setting is right, but no AI traffic reached the agent for
+              `capture.idle_after_h` hours (default 24; 0 turns this off):
+              apps not restarted since the install, or nobody used AI
+              (docs/specs/device-agent-053-windows.md, fix 2)
   overridden  another PAC, a manual proxy, or per-user settings are in effect
   missing     no proxy configuration at all (profile removed, or capture off)
   unknown     the OS settings could not be read
@@ -19,9 +25,10 @@ from __future__ import annotations
 from typing import Iterable, Optional
 from urllib.parse import urlsplit
 
-STATES = ("ok", "overridden", "missing", "unknown")
+STATES = ("ok", "idle", "overridden", "missing", "unknown")
 KINDS = ("pac", "manual_proxy", "none")
 EFFECTIVE_MAX = 200
+IDLE_AFTER_H = 24
 
 
 def normalize_url(url: str) -> str:
@@ -61,6 +68,36 @@ def classify(settings: Optional[dict], own_pac_url: str, allowed: Iterable[str] 
         return {"state": "overridden", "kind": "manual_proxy",
                 "effective": str(settings["manual_proxy"])[:EFFECTIVE_MAX]}
     return {"state": "missing", "kind": "none", "effective": ""}
+
+
+def idle_after_s(capture_policy: Optional[dict]) -> int:
+    """The idle window from the policy's `capture.idle_after_h` (0: never idle)."""
+    h = (capture_policy or {}).get("idle_after_h", IDLE_AFTER_H)
+    if isinstance(h, bool) or not isinstance(h, int) or h < 0:
+        h = IDLE_AFTER_H
+    return h * 3600
+
+
+def with_traffic(verdict: dict, last_intercept_at: Optional[float], started_at: float,
+                 now: float, idle_after: int) -> dict:
+    """`ok` becomes `idle` when nothing was inspected within the window. Before
+    the first intercept the window counts from the agent's start, so a restart
+    does not report `idle` at once."""
+    if verdict.get("state") != "ok" or idle_after <= 0:
+        return verdict
+    ref = last_intercept_at if last_intercept_at else started_at
+    if now - ref >= idle_after:
+        return {**verdict, "state": "idle"}
+    return verdict
+
+
+def legacy(capture: dict) -> dict:
+    """The shape a Shield older than 0.5.3's admin plane accepts: no `idle`
+    state and no `last_intercept_at` (it refuses the whole heartbeat otherwise)."""
+    out = {k: v for k, v in capture.items() if k != "last_intercept_at"}
+    if out.get("state") == "idle":
+        out["state"] = "ok"
+    return out
 
 
 class CaptureState:

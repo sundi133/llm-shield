@@ -339,5 +339,6 @@ def test_without_admin_a_message_not_a_traceback(cmd, monkeypatch, capsys):
         raise PermissionError(13, "Access is denied", r"C:\ProgramData\Votal\DeviceAgent\state")
     monkeypatch.setattr(installed, "verify", denied)
     monkeypatch.setattr(installed, "build_agent", denied)
+    monkeypatch.setattr(installed, "running_status", denied)   # status asks the running agent
     assert cli.main([cmd]) == 3
     assert "Run this as Administrator" in capsys.readouterr().err
