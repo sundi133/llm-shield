@@ -60,10 +60,10 @@ class Extracted:
     provider: str = PROVIDER_RAW
     text: str = ""
     last_user: str = ""
-    # Only what the person typed in the NEWEST message, for the device agent's
+    # Only what the person typed in the NEWEST turn, for the device agent's
     # Shield check (docs/specs/device-full-prompt-capture.md): no tool results,
     # no <system-reminder> blocks a coding agent adds, no earlier turns. "" when
-    # the newest message carries nothing typed (an agent's tool-result step).
+    # the newest turn carries nothing typed (an agent's tool-result step).
     # None for shapes this is not worked out for: callers use last_user then.
     typed: str | None = None
     turns: int = 0
@@ -193,17 +193,47 @@ def _messages_shape(obj: dict, sink: _Collector) -> tuple[str, int]:
     return last_user, turns
 
 
+#: Blocks that make a user message an agent's tool step rather than a turn.
+_TOOL_STEP = frozenset({"tool_result", "function_call_output", "web_search_tool_result"})
+
+
+def _is_tool_step(node: Any, depth: int = 0) -> bool:
+    if depth > 8:
+        return False
+    if isinstance(node, list):
+        return any(_is_tool_step(i, depth + 1) for i in node)
+    return isinstance(node, dict) and node.get("type") in _TOOL_STEP
+
+
 def _newest_typed(obj: dict) -> str:
-    """What the person typed in the newest user message of a messages body."""
+    """What the person typed in the newest turn of a messages body.
+
+    The newest turn is the run of user messages after the last assistant
+    message. Its newest message with typed text wins: the ChatGPT desktop app
+    sends the typed prompt and then a user message with nothing typed in it,
+    and 0.5.5 read only that last one, so the prompt was never checked. A
+    tool-result step (Claude Code, OpenAI Responses) still has nothing typed:
+    "" without looking further back, so an earlier prompt is not sent again.
+    """
     messages = obj.get("messages")
     if not isinstance(messages, list):
         return ""
+    seen_user = False
     for msg in reversed(messages):
         if not isinstance(msg, dict):
             continue
         role = msg.get("role") or (msg.get("author") or {}).get("role")
-        if role == "user":
-            return _typed_text(msg.get("content"))
+        if role == "assistant" and seen_user:
+            return ""          # past the newest turn: an earlier prompt
+        if role != "user":
+            continue           # a trailing assistant prefill, system, tool...
+        seen_user = True
+        content = msg.get("content")
+        typed = _typed_text(content)
+        if typed:
+            return typed
+        if _is_tool_step(content):
+            return ""
     return ""
 
 
