@@ -852,6 +852,17 @@
     white-space: nowrap;
     cursor: default;
   }
+  /* Device-agent rows: the prompt is not stored on purpose, so the note reads
+     as information (dim, italic), not as a missing value. */
+  .telemetry-device-note {
+    color: var(--text-dim);
+    font-style: italic;
+  }
+  .telemetry-device-hint {
+    margin-top: 0.45rem;
+    color: var(--text-dim);
+    font-size: var(--type-meta);
+  }
   .telemetry-row-meta {
     display: grid;
     gap: 0.22rem;
@@ -11121,6 +11132,72 @@ function renderTelemetryGuardrailRows(title, rows) {
   `;
 }
 
+// ── Device-agent rows (docs/specs/device-remote-model.md section 3) ──
+// A laptop's device key call stores the prompt's SHA-256 and length, not its
+// text, unless the tenant turned excerpts on. An empty message there is the
+// privacy promise working, so say that instead of "(empty message)".
+function telemetryDevicePrompt(entry) {
+  const dp = entry && entry.device_prompt;
+  if (!dp || typeof dp !== 'object') return null;
+  return (dp.capture || dp.source === 'device-agent' || dp.input_sha256) ? dp : null;
+}
+
+function telemetryDeviceIsExcerpt(dp, entry) {
+  return dp.capture === 'excerpt' && !!String(entry.message || '').trim();
+}
+
+function telemetryDeviceNotStored(dp) {
+  const n = Number(dp.input_len);
+  const size = Number.isFinite(n) && dp.input_len != null
+    ? `, ${n} character${n === 1 ? '' : 's'}` : '';
+  return `Prompt not stored (device agent${size})`;
+}
+
+function telemetryDeviceMessageCell(entry, dp) {
+  if (telemetryDeviceIsExcerpt(dp, entry)) {
+    return `<span class="telemetry-row-more" title="First 200 characters only">Excerpt</span> ${telemetryMessagePreview(entry.message)}`;
+  }
+  return `<span class="telemetry-device-note">${escapeHtml(telemetryDeviceNotStored(dp))}</span>`;
+}
+
+function telemetryDeviceMessageDetail(entry, dp) {
+  const sha = String(dp.input_sha256 || '');
+  const shaLine = sha
+    ? `<div class="telemetry-device-hint" title="${escapeHtml(sha)}">SHA-256: <code>${escapeHtml(sha.slice(0, 12))}</code>${dp.input_len != null ? `, ${escapeHtml(dp.input_len)} characters in full` : ''}</div>`
+    : '';
+  if (telemetryDeviceIsExcerpt(dp, entry)) {
+    return `
+      <div class="telemetry-section-title">Message (excerpt, first 200 characters)</div>
+      <div class="telemetry-message-full">${escapeHtml(entry.message)}</div>
+      ${shaLine}`;
+  }
+  return `
+    <div class="telemetry-section-title">Message</div>
+    <div class="telemetry-message-full"><span class="telemetry-device-note">${escapeHtml(telemetryDeviceNotStored(dp))}</span></div>
+    ${shaLine}
+    <div class="telemetry-device-hint">Turn on excerpts in Device DLP &gt; DLP policy (<code>privacy.capture_excerpt: true</code>) to keep the first 200 characters, sensitive values masked by your DLP rules on the laptop.</div>`;
+}
+
+function telemetryAgentCell(entry, dp) {
+  if (dp) {
+    const name = entry.device_hostname || entry.device_id || 'unknown device';
+    const title = entry.device_hostname && entry.device_id ? ` title="${escapeHtml(entry.device_id)}"` : '';
+    return `
+      <div class="telemetry-row-strong"${title}>${escapeHtml(name)}</div>
+      <div class="telemetry-row-sub">Device agent</div>`;
+  }
+  return `
+      <div class="telemetry-row-strong">${escapeHtml(entry.agent_key || 'unknown-agent')}</div>
+      <div class="telemetry-row-sub">${escapeHtml(entry.user_role || 'role unavailable')}${
+        // How the role was established. `header` means the caller
+        // typed it; `oidc`/`agent_token`/`mtls` mean it was verified.
+        // Without this an auditor cannot tell an escalation from a
+        // legitimate call.
+        entry.role_source && entry.role_source !== 'none'
+          ? ` <span class="badge badge-id" title="How this role was established">${escapeHtml(entry.role_source)}</span>`
+          : ''}</div>`;
+}
+
 function telemetryMessagePreview(text) {
   // A logged message is often several turns, not one. The LiteLLM guardrail
   // hook screens the last K user messages joined by newlines
@@ -11178,19 +11255,13 @@ function renderTelemetryEntries(entries) {
               <td><div class="telemetry-row-sub">${escapeHtml(new Date(entry.timestamp).toLocaleString())}</div></td>
               <td>${telemetrySourceBadge(entry)}</td>
               <td>
-                <div class="telemetry-row-meta">
-                  <div class="telemetry-row-strong">${escapeHtml(entry.agent_key || 'unknown-agent')}</div>
-                  <div class="telemetry-row-sub">${escapeHtml(entry.user_role || 'role unavailable')}${
-                    // How the role was established. `header` means the caller
-                    // typed it; `oidc`/`agent_token`/`mtls` mean it was verified.
-                    // Without this an auditor cannot tell an escalation from a
-                    // legitimate call.
-                    entry.role_source && entry.role_source !== 'none'
-                      ? ` <span class="badge badge-id" title="How this role was established">${escapeHtml(entry.role_source)}</span>`
-                      : ''}</div>
+                <div class="telemetry-row-meta">${telemetryAgentCell(entry, telemetryDevicePrompt(entry))}
                 </div>
               </td>
-              <td><div class="telemetry-row-message">${telemetryMessagePreview(entry.message)}</div></td>
+              <td><div class="telemetry-row-message">${
+                telemetryDevicePrompt(entry)
+                  ? telemetryDeviceMessageCell(entry, telemetryDevicePrompt(entry))
+                  : telemetryMessagePreview(entry.message)}</div></td>
               <td>
                 <div class="telemetry-row-meta">
                   <div>${telemetryPill(telemetryDisplayStatus(entry))}</div>
@@ -11208,9 +11279,12 @@ function renderTelemetryEntries(entries) {
               <td colspan="8">
                 <div class="telemetry-detail-inner">
                   <div class="telemetry-detail-grid">
-                    <div>
+                    <div>${
+                      telemetryDevicePrompt(entry)
+                        ? telemetryDeviceMessageDetail(entry, telemetryDevicePrompt(entry))
+                        : `
                       <div class="telemetry-section-title">Message</div>
-                      <div class="telemetry-message-full">${escapeHtml(entry.message || '(empty message)')}</div>
+                      <div class="telemetry-message-full">${escapeHtml(entry.message || '(empty message)')}</div>`}
                     </div>
                     ${entry.block_reason ? `<div><div class="telemetry-section-title">Block Reason</div><div class="telemetry-message-full" style="color:#b91c1c;font-weight:500;">${escapeHtml(entry.block_reason)}</div></div>` : ''}
                     <div>

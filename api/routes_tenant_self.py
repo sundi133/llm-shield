@@ -717,6 +717,39 @@ def _team_matches(scope: Optional[dict], team: str) -> bool:
     return scope is not None and scope["rule"] == team
 
 
+#: What a device-agent row may show of its prompt (docs/specs/device-remote-model.md
+#: section 3). The guard path records these; the prompt itself is not stored
+#: unless the tenant turned excerpts on.
+_DEVICE_PROMPT_FIELDS = ("input_sha256", "input_len", "capture", "source")
+
+
+def _row_device_prompt(metadata: dict) -> Optional[dict]:
+    """The recorded device_prompt block, limited to its known fields, or None
+    for rows not made with a device key."""
+    dp = metadata.get("device_prompt")
+    if not isinstance(dp, dict):
+        return None
+    return {k: dp.get(k) for k in _DEVICE_PROMPT_FIELDS}
+
+
+def _add_device_hostnames(tenant_id: str, rows: list[dict]) -> None:
+    """Name the laptop on device-agent rows of one page: one HMGET of the
+    tenant's device records, on this read route only (never the guard path).
+    A missing or revoked device keeps its id; a store error shows ids only."""
+    ids = [r.get("device_id") for r in rows if r.get("device_prompt") and r.get("device_id")]
+    if not ids:
+        return
+    try:
+        from core.dlp import devices as dv
+        records = dv.records_for(tenant_id, ids)
+    except Exception:       # noqa: BLE001 - a name is nice to have, never required
+        return
+    for r in rows:
+        rec = records.get(r.get("device_id") or "")
+        if rec and rec.get("hostname"):
+            r["device_hostname"] = str(rec["hostname"])
+
+
 @router.get("/me/telemetry")
 async def get_my_telemetry(
     request: Request,
@@ -775,6 +808,7 @@ async def get_my_telemetry(
                 metadata.get("block_reason") or "",
                 entry.get("agent_key") or "",
                 metadata.get("user_role") or "",
+                metadata.get("device_id") or "",
             ]
             for tc in tool_calls:
                 haystacks.append(tc.get("tool_name") or "")
@@ -807,6 +841,10 @@ async def get_my_telemetry(
             "output_guardrails": metadata.get("output_guardrails") or [],
             "usage": metadata.get("usage") or {},
             "policy_scope": scope,
+            "device_id": metadata.get("device_id") or None,
+            # SHA-256, length and capture mode of a device-agent prompt, so the
+            # portal can say why the message is empty. None for other callers.
+            "device_prompt": _row_device_prompt(metadata),
         })
 
     for entry in telemetry_entries:
@@ -826,6 +864,7 @@ async def get_my_telemetry(
 
     total = len(rows)
     page = rows[offset:offset + limit]
+    _add_device_hostnames(tenant_id, page)
 
     # "monitor" is always present so the portal's Would block tile never has to
     # guess (docs/specs/shadow-mode-report.md).
