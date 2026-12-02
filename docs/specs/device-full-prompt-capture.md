@@ -8,8 +8,11 @@ description: A third privacy setting for Endpoint DLP. Besides hash only and a 2
 
 # Spec: Store the full prompt from device agents (opt-in)
 
-> Status: **DRAFT, awaiting approval** (2026-12-02). User: "store everything
-> not just first 200 characters".
+> Status: **APPROVED and built** (2026-12-02). User: "store everything
+> not just first 200 characters", then "show the full prompt not just excerpt
+> and sent new prompt only" and "you fix the code so telemetry sees the
+> prompt". Revision 2 adds section 4.1 (newest typed prompt only) and builds
+> the setting as a policy field, not a three-way portal control.
 > Planes:
 > - **data**: the guard server keeps what the header allows, on `/guardrails/input` telemetry;
 > - **admin**: the portal privacy setting and the Telemetry hint;
@@ -27,7 +30,8 @@ prompt that was checked.
 
 **Outcome**
 
-- A tenant can choose **Full prompt** in Endpoint DLP > Policy > Privacy.
+- A tenant can set **`privacy.capture_full: true`** in Endpoint DLP > DLP
+  policy (the policy is edited as JSON there today).
 - From then on, Shield's telemetry keeps the whole message each laptop sent
   for checking:
   - the user's typed turn, after the laptop's redact rules;
@@ -57,6 +61,7 @@ prompt that was checked.
 | Policy field and bundle (`core/dlp/device_policy.py`) | admin (save), data (bundle) | No |
 | Portal Privacy choice and Telemetry hint (`static/tenant.html`) | admin | No |
 | Agent header (`votal_device_agent/engine.py`, `model.py`) | laptop | No |
+| Newest typed prompt (`icap/extract.py` `typed`, agent `capture.py`, `ws.py`) | laptop | No |
 
 **Added guard-path latency: none.** Shield already has the message in memory.
 Keeping it means writing up to 8 KB more per telemetry row, on the existing
@@ -91,14 +96,40 @@ No new endpoints.
   only when the signed bundle says `privacy.capture_full: true`.
 - **`PUT /v1/tenant/me/dlp-policy`** accepts `privacy.capture_full`. Values
   other than true or false are refused.
-- **Portal, Endpoint DLP > Policy > Privacy**: one choice with three options.
-  - "Hash only (recommended)";
-  - "First 200 characters";
-  - "Full prompt": with the note "Shield keeps everything employees typed into
-    AI apps that it checked, up to 8,000 characters per message. Tell
-    employees, and check with your privacy or works-council process."
+- **Portal, Endpoint DLP > DLP policy**: the JSON editor accepts
+  `privacy.capture_full`; the validator refuses anything but true or false.
+  A three-way control is a later polish, not in this build. Tell employees,
+  and check with your privacy or works-council process before turning it on.
 - **Telemetry**: rows with `capture: "full"` show the stored text like any
-  other row. The device hint names the new option.
+  other row, with a note when the laptop cut a prompt at 8,000 characters.
+  The device hint names both settings.
+- **Storage caps**: the Redis telemetry row keeps 500 characters for every
+  other row and up to 8,000 for a full device row (`storage/audit_log.py`);
+  the ClickHouse row follows the same cap when
+  `SHIELD_CLICKHOUSE_STORE_INPUT_TEXT` is on (`storage/telemetry_rows.py`).
+
+### 4.1 Only the newest typed prompt (revision 2)
+
+Telemetry rows from a laptop running Claude Code showed `<system-reminder>`
+blocks, CLAUDE.md and tool output (`git status`) instead of what the person
+typed. Anthropic and OpenAI bodies carry tool results and the coding agent's
+reminders inside the `user` message, and the agent sent the whole last user
+message to Shield.
+
+- `icap/extract.Extracted` gains `typed`: the text the person typed in the
+  **newest** user message of a `messages` body (Anthropic, OpenAI chat,
+  chatgpt.com). It drops `tool_result`, `tool_use` and other non-typed blocks
+  and every `<system-reminder>...</system-reminder>` section. It is `""` when
+  the newest message has nothing typed (an agent's tool-result step), and
+  `None` for shapes not worked out (Google, Responses `input`, `prompt`).
+- The agent's proxy and WebSocket paths ask Shield about `typed` when it is
+  set, else `last_user` as before. A `""` turn is not sent
+  (`model_state: shield_no_turn`).
+- **What does not change:** the laptop's rules still sweep the whole body
+  (`Extracted.text`), so a secret in a tool result is still blocked or
+  redacted locally. ICAP's Tier 2 keeps using `last_user`; the gateway is
+  unchanged. Trade-off, stated: Shield's model no longer sees tool output a
+  coding agent sends back; only the rules do.
 
 ## 5. Security & backward compatibility
 
@@ -157,10 +188,13 @@ No new endpoints.
   - `excerpt` when only `capture_excerpt`;
   - `hash` otherwise;
   - the laptop audit excerpt stays 200 characters.
-- **Portal:**
-  - the three options save the right pair;
-  - the warning shows for Full;
-  - the Telemetry hint names Full.
+- **Storage:** the Redis row keeps 8,000 for full device rows and 500 for
+  the rest; the ClickHouse row follows the same cap.
+- **Newest typed prompt:** reminders and tool results are dropped; a
+  tool-result step sends nothing; OpenAI chat and chatgpt.com send the newest
+  turn; other shapes leave `typed` unset; rules still block a secret in a
+  tool result; ICAP `last_user` is unchanged.
+- **Portal:** full rows render the message; the hint names both settings.
 - **Suite:** `python -m pytest tests -q` green in a clean venv; the `pytest`
   CI gate passes.
 - **Real check:**
@@ -174,11 +208,13 @@ No new endpoints.
 One branch, one commit per task, one PR after a clean-venv green run.
 
 1. **Policy and portal** (admin, bundle): `privacy.capture_full`, the
-   three-way choice with its note, the Telemetry hint.
+   Telemetry rendering and hint.
 2. **Shield telemetry** (data): accept `X-Shield-Capture: full` in
    `core/telemetry_middleware.py` and `api/routes_classify.py`.
 3. **Agent 0.5.5**: send `full` from the bundle; version bump.
 4. **Docs**: privacy table, runbook size note, README.
+5. **Newest typed prompt** (laptop, section 4.1).
 
-After merge: deploy both planes, tag `device-agent-v0.5.5`, set bankco to
-Full, and do the real check above.
+After merge: tag `device-agent-v0.5.5` **before** deploying (kits made by
+the new Shield pin 0.5.5), deploy both planes, set bankco to
+`capture_full: true`, and do the real check above.
