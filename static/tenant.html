@@ -6194,6 +6194,8 @@ if __name__ == "__main__":
           <div class="card-desc">What every laptop enforces, signed into its bundle. <code>mode</code> is monitor or enforce, per fleet in <code>fleet_modes</code>. <code>enforcement</code> sets which categories the model may act on; source code, financial data and exfiltration intent are monitor-only by default because Tev1 0.8B misses too many of them. Rules come from your Data Policies.</div></div></div>
         <div id="dd-model" style="margin-bottom:0.75rem;"></div>
         <div id="dd-detectors" style="margin-bottom:0.75rem;"></div>
+        <div id="dd-discovery" style="margin-bottom:0.75rem;"></div>
+        <div id="dd-fleet-warn" style="margin-bottom:0.75rem;"></div>
         <textarea id="dd-policy" spellcheck="false" style="width:100%;min-height:320px;"></textarea>
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.75rem;">
           <button class="small" onclick="ddValidate()">Validate</button>
@@ -12626,9 +12628,12 @@ async function aiInvLoad(more) {
       ['In use', s.entries], ['Not governed', s.ungoverned], ['Partly governed', s.partial],
       ['Unreviewed', s.by_status.unreviewed], ['New this week', s.new_this_week],
       ['Ran in the last day', s.running_today || 0]]
-      .map(([k, v]) => `<div class="stat"><div class="stat-label">${pfpEsc(k)}</div><div class="stat-value">${pfpEsc(v)}</div></div>`).join('');
+      .map(([k, v]) => `<div class="stat"><div class="stat-label">${pfpEsc(k)}</div><div class="stat-value">${pfpEsc(v)}</div></div>`).join('')
+      // The cards count what the filters show; say so, with the organization total.
+      + (s.filtered ? `<div class="muted" style="font-size:var(--t-xs);align-self:end;">Filtered view. ${pfpEsc(s.organization_entries)} in your organization.</div>` : '');
     const badge = document.getElementById('nav-badge-ai-inventory');
-    if (badge) badge.textContent = s.ungoverned ? String(s.ungoverned) : '';
+    // The nav badge is organization-wide: only refresh it from an unfiltered view.
+    if (badge && !s.filtered) badge.textContent = s.ungoverned ? String(s.ungoverned) : '';
     const rows = d.entries.map(e => `<tr>
         <td><div style="font-weight:600;">${pfpEsc(e.name)}${aiInvRunning(e)}${aiInvHints(e)}</div><div class="muted" style="font-size:var(--t-xs);">${pfpEsc(e.vendor || '')}</div></td>
         <td>${pfpEsc(AI_INV_KIND[e.kind] || e.kind)}</td>
@@ -23061,6 +23066,8 @@ async function ddPolicy() {
     document.getElementById('dd-policy').value = JSON.stringify(p.policy, null, 2);
     ddRenderModel();
     ddRenderDetectors();
+    ddRenderDiscovery();
+    ddFleetWarning();
     xfMsg('dd-msg', p.stored ? `Saved policy ${xfEsc(p.hash.slice(0, 12))}, updated by ${xfEsc(p.updated_by || '?')}.`
                              : 'Defaults (nothing saved yet). These are the values the task 1 benchmark chose for Tev1 0.8B.');
   } catch (e) { xfMsg('dd-msg', xfErrors(e), 'error'); }
@@ -23124,11 +23131,19 @@ function ddPosture(p) {
   const label = fails.length ? `${fails.length} failing` : `${passes}/${p.checks.length} pass`;
   return `<span class="badge ${fails.length ? 'badge-danger' : ''}" title="${xfEsc(title)}">${xfEsc(label)}</span>`;
 }
-function ddCapture(c) {
+function ddCapture(c, r) {
   if (!c) return '<span class="muted" title="This agent build does not report it">not reported</span>';
   const cls = c.state === 'ok' ? '' : c.state === 'overridden' || c.state === 'missing' ? 'badge-warn' : '';
   const tip = c.effective ? `In effect: ${c.effective}` : '';
-  return `<span class="badge ${cls}" title="${xfEsc(tip)}">${xfEsc(c.state)}</span>`;
+  // Proxy setting right, but no AI traffic through the agent for a day (0.5.3
+  // agents): apps not restarted since the install, or nobody used AI tools.
+  const idle = c.idle ? ' <span class="badge badge-warn" title="Restart browsers and AI apps on this laptop if AI tools were used">Proxy set, no AI traffic seen in 24 h</span>' : '';
+  // Apps that refused the device certificate (pinned): their AI service is
+  // blocked or passed through uninspected, as the policy says.
+  const pinned = ((r || {}).pinned || []);
+  const pin = pinned.length ? `<div class="muted" style="font-size:12px;" title="${xfEsc(pinned.map(p =>
+      `${p.host}: ${p.count} refused, ${p.action === 'allow' ? 'passed through' : 'blocked'}`).join('; '))}">Pinned apps: ${xfEsc(pinned.map(p => p.host).slice(0, 3).join(', '))}${pinned.length > 3 ? ' and ' + (pinned.length - 3) + ' more' : ''}</div>` : '';
+  return `<span class="badge ${cls}" title="${xfEsc(tip)}">${xfEsc(c.state)}</span>${idle}${pin}`;
 }
 function ddRenderControls(s) {
   const any = ddView.fleet || ddView.state || ddView.capture || ddView.stale || ddView.q;
@@ -23176,7 +23191,7 @@ async function ddDevices() {
         <td style="${DD_TD}">${xfEsc(r.agent_version)}${r.detectors_schema == null && r.last_seen ? '<div class="muted" style="font-size:var(--t-xs);" title="This agent build does not run the built-in financial detectors. Upgrade the agent.">no built-in detectors</div>' : ''}</td>
         <td style="${DD_TD}">${r.stale ? '<span class="badge badge-danger">stale</span> ' : ''}${xfEsc(ddAgo(r.last_seen))}</td>
         <td style="${DD_TD}"><span class="badge ${r.state === 'ok' ? '' : 'badge-warn'}">${xfEsc(r.state)}</span></td>
-        <td style="${DD_TD}">${ddCapture(r.capture)}</td>
+        <td style="${DD_TD}">${ddCapture(r.capture, r)}</td>
         <td style="${DD_TD}">${ddPosture(r.posture)}</td>
         <td style="${DD_TD}">${xfEsc(r.mode || '-')}</td>
         <td style="${DD_TD}">${r.model_ok === null ? '-' : r.model_ok ? 'as pinned' : '<span class="badge badge-danger">digest differs</span>'}</td>
@@ -23310,6 +23325,55 @@ function ddSetDetector(key, value) {
   document.getElementById('dd-policy').value = JSON.stringify(pol, null, 2);
   xfMsg('dd-msg', 'Changed built-in detectors. Save the policy to apply it.');
 }
+// AI discovery switches (docs/specs/device-agent-053-windows.md, fix 11): the
+// same `discovery` JSON the editor below shows, so admins find the option.
+const DD_DISCOVERY = [
+  ['enabled', 'Collect installed AI tools', 'Laptops report AI apps, extensions, CLIs and MCP servers they find to the AI Inventory.'],
+  ['running', 'Report which ran today', 'Also report which of those tools ran today. Needs the first switch.'],
+  ['posture', 'Device posture', 'Report disk encryption, firewall and antivirus state.']];
+function ddRenderDiscovery() {
+  const pol = ddPolicyJson();
+  const box = document.getElementById('dd-discovery');
+  if (!box) return;
+  if (!pol) { box.innerHTML = ''; return; }
+  const d = pol.discovery || {};
+  box.innerHTML = `<div style="border:1px solid var(--border);border-radius:8px;padding:0.75rem;">
+    <div style="font-weight:600;margin-bottom:0.25rem;">AI discovery</div>
+    <div class="muted" style="font-size:12px;margin-bottom:0.5rem;">What laptops add to the AI Inventory. Names of tools only, never prompts or files.</div>
+    ${DD_DISCOVERY.map(([k, label, help]) => `<label style="display:block;font-size:13px;margin:0.25rem 0;">
+      <input type="checkbox" data-config-write ${d[k] ? 'checked' : ''} ${k === 'running' && !d.enabled ? 'disabled' : ''}
+        onchange="ddSetDiscovery('${k}', this.checked)"> ${xfEsc(label)}
+      <span class="muted" style="font-size:12px;">${xfEsc(help)}</span></label>`).join('')}</div>`;
+}
+function ddSetDiscovery(key, on) {
+  const pol = ddPolicyJson();
+  if (!pol) return xfMsg('dd-msg', 'Fix the policy JSON first.', 'error');
+  const d = Object.assign({ enabled: false, blocked_hosts: [] }, pol.discovery || {});
+  if (on) d[key] = true; else if (key === 'enabled') d.enabled = false; else delete d[key];
+  if (!d.enabled) delete d.running;        // running needs enabled (the API refuses it alone)
+  pol.discovery = d;
+  document.getElementById('dd-policy').value = JSON.stringify(pol, null, 2);
+  ddRenderDiscovery();
+  xfMsg('dd-msg', 'Changed AI discovery. Save the policy to apply it.');
+}
+// Fleets the policy names that no enrolled laptop is in (fix 14). A warning,
+// not an error: kits are often made before laptops enroll.
+async function ddFleetWarning() {
+  const box = document.getElementById('dd-fleet-warn');
+  if (!box) return;
+  const pol = ddPolicyJson();
+  if (!pol) { box.innerHTML = ''; return; }
+  let known;
+  try { known = ((await ddApi('/devices?limit=1')).summary || {}).by_fleet || {}; }
+  catch (e) { box.innerHTML = ''; return; }
+  const named = [];
+  for (const f of Object.keys(pol.fleet_modes || {})) named.push(['fleet_modes', f]);
+  for (const f of Object.keys(((pol.agent_hooks || {}).fleets) || {})) named.push(['agent_hooks.fleets', f]);
+  const empty = named.filter(([, f]) => !known[f]);
+  box.innerHTML = empty.length ? `<div style="border:1px solid var(--warn);border-radius:8px;padding:0.6rem 0.75rem;font-size:13px;">
+    No enrolled laptops in ${empty.map(([w, f]) => `<code>${xfEsc(f)}</code> (${xfEsc(w)})`).join(', ')}.
+    Check the fleet name: settings for a fleet nobody is in do nothing.</div>` : '';
+}
 function ddEditor() {
   try { return JSON.parse(document.getElementById('dd-policy').value); }
   catch (e) { throw Object.assign(new Error('Policy is not valid JSON: ' + e.message), { errors: [] }); }
@@ -23327,6 +23391,8 @@ async function ddSave() {
     document.getElementById('dd-policy').value = JSON.stringify(r.policy, null, 2);
     ddRenderModel();
     ddRenderDetectors();
+    ddRenderDiscovery();
+    ddFleetWarning();
     xfMsg('dd-msg', `Saved (${xfEsc(r.hash.slice(0, 12))}). Laptops pick it up on their next bundle poll.`, 'ok');
   } catch (e) { xfMsg('dd-msg', xfErrors(e), 'error'); }
 }

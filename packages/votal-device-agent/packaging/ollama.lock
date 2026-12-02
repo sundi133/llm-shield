@@ -1,20 +1,25 @@
 {
-  "comment": "The Ollama build the installers bundle, pinned by SHA-256. 0.35.0 is the first release with /v1/systemone, which the agent needs. Digests from the GitHub release's asset metadata. Update with: python packaging/fetch_ollama.py --print-digests <version> (see README).",
-  "version": "0.35.0",
-  "source": "https://github.com/ollama/ollama/releases/download/v0.35.0",
+  "comment": "The Ollama build the installers bundle, pinned by SHA-256. 0.40.16 is the oldest release that runs the republished tev1:0.8b the policy pins (0.35.0 gets HTTP 412 pulling it; docs/specs/device-agent-053-windows.md, fix 5). Digests from the GitHub release's asset metadata. Update with: python packaging/fetch_ollama.py --print-digests <version> (see README).",
+  "version": "0.40.16",
+  "source": "https://github.com/ollama/ollama/releases/download/v0.40.16",
   "assets": {
     "macos": {
       "name": "ollama-darwin.tgz",
-      "sha256": "2608dbb0a0f0136a198db9d48b4f74ece55f452314a39452fca35b7cf20c2589",
+      "sha256": "a743717494315da7cd352982b805f6b992d4b4452ca117fd5fbf86c4ee46fca0",
       "binary": "ollama",
-      "exclude": ["mlx_metal_v4/*"],
+      "exclude": [
+        "mlx_metal_v4/*"
+      ],
       "exclude_why": "The MLX Metal v4 backend needs macOS 26.2 (check_minos.sh) and runs MLX models only; the agent's GGUF model runs on the ggml Metal and CPU runners, which need macOS 14."
     },
     "windows": {
       "name": "ollama-windows-amd64.zip",
-      "sha256": "d6f7d3dd4f5d013553a78c1e78b2521fcf41d43dd2863e4596cdc046fe6036db",
+      "sha256": "50fcf5ad54277f2fa5d173ebfc93bcb017adbc0c9ef2314daabc96ca9e6aa64e",
       "binary": "ollama.exe",
-      "exclude": ["lib/ollama/cuda_v12/*", "lib/ollama/cuda_v13/*"],
+      "exclude": [
+        "lib/ollama/cuda_v12/*",
+        "lib/ollama/cuda_v13/*"
+      ],
       "exclude_why": "CUDA runners are 1.43 GB of the 1.46 GB archive; the 0.8B model runs on the CPU and Vulkan runners that remain (about 40 MB)."
     }
   }

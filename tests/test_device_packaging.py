@@ -315,7 +315,7 @@ class FakeOllamaApi(BaseHTTPRequestHandler):
         self.wfile.write(out)
 
     def do_GET(self):
-        self._send({"models": FakeOllamaApi.models} if self.path == "/api/tags" else {"version": "0.35.0"})
+        self._send({"models": FakeOllamaApi.models} if self.path == "/api/tags" else {"version": "0.40.16"})
 
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))

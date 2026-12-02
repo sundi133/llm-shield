@@ -79,7 +79,7 @@ SCRIPT = {"CREDS": ("credentials", 0.95, 0.9, 0.0), "HEALTH": ("health", 0.5, 0.
 class FakeOllama:
     def __init__(self):
         self.seen, self.mode = [], "ok"
-        self.version, self.digest = "0.35.0", DEFAULT_MODEL["digest"]
+        self.version, self.digest = "0.40.16", DEFAULT_MODEL["digest"]
 
     def __call__(self, method, url, headers, body, timeout):
         if url.endswith("/api/version"):

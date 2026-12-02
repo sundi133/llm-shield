@@ -129,8 +129,10 @@ def test_the_device_filter_lists_what_was_seen_or_ran_on_that_laptop(store):
     assert ids(out) == ["catalog:claude-code", "catalog:codex"]
     assert out["total"] == 2 and all(e["device_seen"] > 0 for e in out["entries"])
     assert ids(inv.listing(T, device="win-04")) == ["catalog:codex", "catalog:cursor"]
-    # the summary stays tenant-wide, like every other filter
-    assert out["summary"]["entries"] == 3
+    # the cards follow the filter; the organization total rides along
+    # (docs/specs/device-agent-053-windows.md, fix 15)
+    assert out["summary"]["entries"] == 2 and out["summary"]["filtered"] is True
+    assert out["summary"]["organization_entries"] == 3
     # combines with the other filters
     assert ids(inv.listing(T, device="mbp-17", running="true")) == ["catalog:claude-code"]
     assert ids(inv.listing(T, device="mbp-17", q="codex")) == ["catalog:codex"]

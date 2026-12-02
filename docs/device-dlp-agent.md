@@ -259,6 +259,14 @@ is an operating system and MDM control, not something the agent can do.
   no token use is spent. `UPGRADEKEEPSTATE=0` turns this off.
 - **Pasted tokens.** Spaces and invisible characters in the enrollment token
   are removed; copy it from the kit file all the same.
+- **On-laptop model.** Upstream republished `tev1:0.8b`, and the old build can
+  no longer be downloaded. The default policy now pins the new build
+  (`sha256:abc31f...`) and the installers bundle Ollama 0.40.16, which it needs.
+  A build the agent refuses is not downloaded again until the policy's pin
+  changes, and `verify` says why. Tenants on Shield's model are not affected.
+- **Portal.** A laptop whose proxy setting is right but that sent no AI traffic
+  through the agent for a day shows "Proxy set, no AI traffic seen in 24 h";
+  apps that refused the device certificate are listed as "Pinned apps".
 
 For day-to-day operation (leaked tokens, lost laptops, false blocks, emergency
 rollback, outages, key rotation, upgrades), see the

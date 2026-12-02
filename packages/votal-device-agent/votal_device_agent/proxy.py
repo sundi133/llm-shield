@@ -43,6 +43,7 @@ PINNED_PASSTHROUGH_S = 3600
 #: "...may indicate that the client does not trust the proxy's certificate".
 TRUST_REFUSED = "The client does not trust the proxy's certificate"
 DROPS_FOR_PIN = 5
+PINNED_MAX = 20
 DROP_WINDOW_S = 120.0
 POLICY_CLOSE_CODE = 4403
 
@@ -58,6 +59,10 @@ class DeviceProxyAddon:
         self._passthrough: dict[str, float] = {}      # host -> until (pinned, allow_and_log)
         self._drops: dict[str, list] = {}              # host -> times of dropped handshakes
         self._last_ok: dict[str, float] = {}           # host -> last intercepted handshake
+        # Hosts an app refused the device certificate for: host, count, last
+        # time, action. Host names only, never paths or prompt data
+        # (docs/specs/device-agent-053-windows.md, fix 7).
+        self.pinned: dict[str, dict] = {}
         self._lock = threading.Lock()
 
     def _tunnel(self, host: str) -> bool:
@@ -121,6 +126,13 @@ class DeviceProxyAddon:
         if not self._is_refusal(host, str(getattr(data.conn, "error", "") or "")):
             return
         action = self.engine.pinned_action(host)
+        with self._lock:
+            row = self.pinned.get(host)
+            if row is None and len(self.pinned) < PINNED_MAX:
+                row = self.pinned[host] = {"host": host, "count": 0}
+            if row is not None:
+                row.update(count=row["count"] + 1, last_at=int(self.clock()),
+                           action="allow" if action == "allow_and_log" else "block")
         if action == "allow_and_log":
             with self._lock:
                 self._passthrough[host] = self.clock() + PINNED_PASSTHROUGH_S

@@ -35,7 +35,7 @@ def _e(id, name, vendor, kind, *, domains=(), app_ids=(), ide_extensions=(), bin
 BUILTIN: list[dict] = [
     # ── assistants and chat apps ─────────────────────────────────────
     _e("chatgpt", "ChatGPT", "OpenAI", "app", domains=["chatgpt.com", "chat.openai.com"],
-       app_ids=["com.openai.chat", "ChatGPT.exe"], process_names=["ChatGPT"]),
+       app_ids=["com.openai.chat", "ChatGPT.exe", "OpenAI.Codex"], process_names=["ChatGPT"]),
     _e("openai-api", "OpenAI API", "OpenAI", "ai_service", domains=["api.openai.com"],
        packages=["openai", "npm:openai"]),
     _e("claude", "Claude", "Anthropic", "app", domains=["claude.ai"],

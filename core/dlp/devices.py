@@ -676,6 +676,60 @@ def _capture_state(v) -> dict:
     return {"state": v["state"], "kind": kind, "effective": eff[:200], "since": since}
 
 
+#: Capture is "idle" when the proxy setting is right but no AI traffic went
+#: through the agent for this long, after the agent has run at least as long
+#: (docs/specs/device-agent-053-windows.md, fix 2). Shown, never alerted on.
+IDLE_AFTER_S = 24 * 3600
+PINNED_MAX = 20
+_PINNED_HOST = re.compile(r"^[a-z0-9.-]{1,253}$")
+
+
+def _traffic_state(v) -> Optional[dict]:
+    """The heartbeat's optional `traffic`: when the proxy last intercepted AI
+    traffic. A bad value is dropped, never a reason to refuse the heartbeat."""
+    if not isinstance(v, dict):
+        return None
+    at = v.get("last_intercept_at")
+    if at is None:
+        return {"last_intercept_at": None}
+    if isinstance(at, bool) or not isinstance(at, int) or at < 0:
+        return None
+    return {"last_intercept_at": at}
+
+
+def _pinned_state(v) -> Optional[list]:
+    """The heartbeat's optional `pinned`: hosts an app refused the device
+    certificate for. Host names, counts and times only; bad rows dropped."""
+    if not isinstance(v, list):
+        return None
+    out = []
+    for r in v[:PINNED_MAX]:
+        if not isinstance(r, dict):
+            continue
+        host = str(r.get("host") or "").lower()
+        count, last_at = r.get("count"), r.get("last_at")
+        if not _PINNED_HOST.match(host) or isinstance(count, bool) or not isinstance(count, int)                 or count < 0 or isinstance(last_at, bool) or not isinstance(last_at, int):
+            continue
+        out.append({"host": host, "count": count, "last_at": last_at,
+                    "action": "allow" if r.get("action") == "allow" else "block"})
+    return out
+
+
+def capture_idle(seen: dict, now: Optional[int] = None) -> bool:
+    """True when capture is ok, the agent has run a day, and no AI traffic
+    went through it in that day: the setting is right, but no app is using
+    it (apps not restarted since the install, or the user is away)."""
+    seen = seen or {}
+    if (seen.get("capture") or {}).get("state") != "ok" or "traffic" not in seen:
+        return False
+    now = int(now or seen.get("at") or time.time())
+    started = seen.get("agent_started_at")
+    if not started or now - int(started) < IDLE_AFTER_S:
+        return False
+    last = (seen.get("traffic") or {}).get("last_intercept_at")
+    return not last or now - int(last) >= IDLE_AFTER_S
+
+
 def capture_filter_value(row: dict) -> str:
     return (row.get("capture") or {}).get("state") or "not_reported"
 
@@ -794,6 +848,12 @@ def heartbeat(tenant_id: str, device_id: str, body: dict, record: Optional[dict]
     cap = body.get("capture")
     if cap is not None:
         seen["capture"] = _capture_state(cap)
+    traffic = _traffic_state(body.get("traffic"))
+    if traffic is not None:
+        seen["traffic"] = traffic
+    pinned = _pinned_state(body.get("pinned"))
+    if pinned:
+        seen["pinned"] = pinned
     posture = _posture_state(body.get("posture"), seen["at"])
     if posture:
         seen["posture"] = posture
@@ -883,6 +943,12 @@ def _row(did: str, d: dict, s: Optional[dict], now: int, limit: int,
         row["posture"] = s["posture"]
     if s.get("capture"):
         row["capture"] = s["capture"]
+        if capture_idle(s, now):
+            row["capture"] = {**s["capture"], "idle": True}
+    if s.get("traffic"):
+        row["traffic"] = s["traffic"]
+    if s.get("pinned"):
+        row["pinned"] = s["pinned"]
     if s.get("health"):
         row["health"] = s["health"]
     row["model_ok"] = (None if not (expected_digest and row["model_digest"])

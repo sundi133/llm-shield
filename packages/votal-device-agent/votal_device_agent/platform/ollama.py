@@ -97,9 +97,23 @@ class OllamaSupervisor:
                 time.sleep(0.5)
         return False
 
-    def ensure_model(self, name: str, digest: str, pull_timeout_s: float = 1800.0) -> str:
-        """ok, pulled, model_mismatch or model_unavailable."""
+    def ensure_model(self, name: str, digest: str, pull_timeout_s: float = 1800.0,
+                     refused_path: Optional[str | Path] = None) -> str:
+        """ok, pulled, model_mismatch, model_unsupported or model_unavailable.
+
+        With `refused_path` (state/model_refused.json), a build already refused
+        for this pin is not pulled again: before 0.5.3 a moved upstream tag
+        meant pull, refuse, delete, and the same 500 MB again every hour. A new
+        pin in the policy clears it (docs/specs/device-agent-053-windows.md, fix 5)."""
         want = (digest or "").removeprefix("sha256:")
+        refused = load_refused(refused_path).get(name) if refused_path else None
+        if refused and refused.get("pin") == want:
+            return "model_unsupported" if refused.get("reason") == "ollama_too_old" else "model_mismatch"
+
+        def refuse(reason: str, got: str = "") -> None:
+            if refused_path:
+                save_refused(refused_path, name, {"pin": want, "digest": got and "sha256:" + got,
+                                                  "reason": reason, "at": int(time.time())})
 
         def have() -> Optional[str]:
             for m in self._api("GET", "/api/tags").get("models", []):
@@ -111,15 +125,44 @@ class OllamaSupervisor:
             got = have()
             pulled = False
             if got is None:
-                self._api("POST", "/api/pull", {"model": name, "stream": False},
-                          timeout=pull_timeout_s)
+                try:
+                    self._api("POST", "/api/pull", {"model": name, "stream": False},
+                              timeout=pull_timeout_s)
+                except urllib.error.HTTPError as e:
+                    if e.code == 412:            # "requires a newer version of Ollama"
+                        refuse("ollama_too_old")
+                        return "model_unsupported"
+                    raise
                 got, pulled = have(), True
             if got is None:
                 return "model_unavailable"
             if want and got != want:
                 # Not the model the tenant's bundle pins: never judge with it.
                 self._api("DELETE", "/api/delete", {"model": name})
+                refuse("digest_mismatch", got)
                 return "model_mismatch"
             return "pulled" if pulled else "ok"
         except (OSError, ValueError, urllib.error.HTTPError):
             return "model_unavailable"
+
+
+REFUSED_FILE = "model_refused.json"
+
+
+def load_refused(path) -> dict:
+    """{model name: {pin, digest, reason, at}}; empty when unreadable."""
+    try:
+        data = json.loads(Path(path).read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_refused(path, name: str, row: dict) -> None:
+    data = load_refused(path)
+    data[name] = row
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(json.dumps(data, indent=2, sort_keys=True))
+    except OSError:
+        pass

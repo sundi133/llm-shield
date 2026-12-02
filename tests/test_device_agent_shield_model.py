@@ -293,7 +293,7 @@ class FakeSupervisor:
     def wait_ready(self):
         pass
 
-    def ensure_model(self, name, digest):
+    def ensure_model(self, name, digest, **kw):
         return "present"
 
     def stop(self):

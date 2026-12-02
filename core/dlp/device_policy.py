@@ -49,8 +49,11 @@ DEFAULT_AI_HOSTS = (
 # The benchmarked model: `ollama pull tev1:0.8b`, manifest digest as measured.
 DEFAULT_MODEL = {
     "name": "tev1:0.8b",
-    "digest": "sha256:d45e875d63fed9465390a4eb9e55f51f470390a446667b55d0a075a15e0336bf",
-    "min_ollama": "0.35.0",
+    # Upstream republished tev1:0.8b; the earlier build (sha256:d45e87...) can
+    # no longer be pulled. This build runs on Ollama 0.40.16, measured on
+    # Windows 2026-12-02 (docs/specs/device-agent-053-windows.md, fix 5).
+    "digest": "sha256:abc31fdb0bf52506cc47091145ac19c4cfb509b73a6841789324f9e32200c099",
+    "min_ollama": "0.40.16",
 }
 
 # dlp-bench/questions_v2.json, held equal to it by a test.

@@ -53,7 +53,7 @@ Check one prompt:
 echo "my key is AKIAIOSFODNN7EXAMPLE" | PYTHONPATH=packages/votal-device-agent python -m votal_device_agent --config agent.json check --destination chatgpt.com
 ```
 
-The agent expects its own Ollama (0.35.0 or later) on `127.0.0.1:11535` with
+The agent expects its own Ollama (0.40.16 or later) on `127.0.0.1:11535` with
 `tev1:0.8b` pulled. Start one for development:
 
 ```bash
