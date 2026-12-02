@@ -50,7 +50,8 @@
       <ComponentRef Id="PolicySettings" />
     </Feature>
 
-    <!-- PyInstaller's onedir output and the pinned Ollama build. -->
+    <!-- PyInstaller's onedir output. No local model (docs/specs/device-agent-no-local-model.md);
+         a MajorUpgrade from a release that bundled Ollama removes its files. -->
     <ComponentGroup Id="AgentFiles" Directory="INSTALLFOLDER">
       <Files Include="!(bindpath.dist)\**">
         <Exclude Files="!(bindpath.dist)\votal-device-agent.exe" />

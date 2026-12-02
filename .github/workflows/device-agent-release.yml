@@ -82,8 +82,6 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r packages/votal-device-agent/requirements.txt "pyinstaller>=6,<7"
-      - name: Fetch the pinned Ollama (SHA-256 from ollama.lock)
-        run: python packages/votal-device-agent/packaging/fetch_ollama.py macos "$RUNNER_TEMP/ollama"
       - name: Import the signing identities
         id: sign
         if: env.HAS_SIGNING == 'true'
@@ -125,7 +123,6 @@ jobs:
       - name: Build
         env:
           VERSION: ${{ needs.version.outputs.version }}
-          OLLAMA_DIR: ${{ runner.temp }}/ollama
         run: packages/votal-device-agent/packaging/macos/build_pkg.sh
       - name: Check the package
         run: |
@@ -133,7 +130,9 @@ jobs:
           pkgutil --expand-full "$PKG" "$RUNNER_TEMP/pkg"
           BASE="$RUNNER_TEMP/pkg/Payload/Library/Application Support/Votal/DeviceAgent"
           test "$("$BASE/bin/votal-device-agent" version)" = "${{ needs.version.outputs.version }}"
-          test -x "$BASE/ollama/ollama"
+          # No local model in the installer (docs/specs/device-agent-no-local-model.md).
+          test ! -e "$BASE/ollama"
+          if find "$RUNNER_TEMP/pkg" -iname 'ollama*' | grep -q .; then echo "::error::the package bundles Ollama"; exit 1; fi
           # The Claude Code hook scripts are in the frozen binary (agent_hooks.py).
           GOT=$("$BASE/bin/votal-device-agent" claude-code-hook | python3 -c "import json,sys; print(json.load(sys.stdin)['sh_sha256'])")
           test "$GOT" = "$(shasum -a 256 core/runtime_policy/hook_scripts/claude_code_hook.sh | cut -d' ' -f1)"
@@ -142,15 +141,6 @@ jobs:
           if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
             pkgutil --check-signature "$PKG" | grep -q "Developer ID Installer"
             spctl -a -vv -t install "$PKG"
-          fi
-          # The lite package: same agent, no Ollama (docs/specs/device-remote-model.md).
-          LITE=packages/votal-device-agent/dist/votal-device-agent-${{ needs.version.outputs.version }}-lite.pkg
-          pkgutil --expand-full "$LITE" "$RUNNER_TEMP/lite"
-          LBASE="$RUNNER_TEMP/lite/Payload/Library/Application Support/Votal/DeviceAgent"
-          test "$("$LBASE/bin/votal-device-agent" version)" = "${{ needs.version.outputs.version }}"
-          test ! -e "$LBASE/ollama"
-          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
-            pkgutil --check-signature "$LITE" | grep -q "Developer ID Installer"
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -178,9 +168,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r packages/votal-device-agent/requirements.txt "pyinstaller>=6,<7"
           dotnet tool install --global wix --version 5.0.2
-      - name: Fetch the pinned Ollama (SHA-256 from ollama.lock, CUDA left out)
-        shell: pwsh
-        run: python packages/votal-device-agent/packaging/fetch_ollama.py windows "$env:RUNNER_TEMP\ollama"
       - name: Import the signing certificate
         id: sign
         if: env.HAS_SIGNING == 'true'
@@ -198,7 +185,7 @@ jobs:
           "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
       - name: Build
         shell: pwsh
-        run: packages/votal-device-agent/packaging/windows/build_msi.ps1 -Version "${{ needs.version.outputs.version }}" -OllamaDir "$env:RUNNER_TEMP\ollama"
+        run: packages/votal-device-agent/packaging/windows/build_msi.ps1 -Version "${{ needs.version.outputs.version }}"
       - name: Check the installer
         shell: pwsh
         run: |
@@ -209,13 +196,8 @@ jobs:
           $text = [IO.File]::ReadAllText("core/runtime_policy/hook_scripts/claude_code_hook.ps1").Replace("`r`n", "`n")
           $want = -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text)) | ForEach-Object { $_.ToString("x2") })
           if ((& $exe.FullName claude-code-hook | ConvertFrom-Json).ps1_sha256 -ne $want) { throw "Claude Code hook script not bundled" }
-          if (-not (Get-ChildItem -Recurse C:\votal-extract -Filter ollama.exe)) { throw "Ollama not bundled" }
-          # The lite installer: same agent, no Ollama (docs/specs/device-remote-model.md).
-          $lite = Get-Item "packages/votal-device-agent/dist/votal-device-agent-${{ needs.version.outputs.version }}-lite.msi"
-          Start-Process msiexec -ArgumentList "/a `"$($lite.FullName)`" /qn TARGETDIR=C:\votal-extract-lite" -Wait
-          $lexe = Get-ChildItem -Recurse C:\votal-extract-lite -Filter votal-device-agent.exe | Select-Object -First 1
-          if ((& $lexe.FullName version) -ne "${{ needs.version.outputs.version }}") { throw "lite: wrong version" }
-          if (Get-ChildItem -Recurse C:\votal-extract-lite -Filter ollama.exe) { throw "lite bundles Ollama" }
+          # No local model in the installer (docs/specs/device-agent-no-local-model.md).
+          if (Get-ChildItem -Recurse C:\votal-extract -Filter "ollama*") { throw "the installer bundles Ollama" }
           if ("${{ steps.sign.outputs.signed }}" -eq "true") {
             if ((Get-AuthenticodeSignature $msi.FullName).Status -ne "Valid") { throw "msi signature invalid" }
           }
@@ -257,7 +239,6 @@ jobs:
           WIN_SIGNED: ${{ needs.windows.outputs.signed }}
           WINDOWS_ONLY: ${{ inputs.windows_only && 'true' || 'false' }}
         run: |
-          OLLAMA=$(jq -r .version packages/votal-device-agent/packaging/ollama.lock)
           if [ "$WINDOWS_ONLY" = "true" ]; then
             TITLE="Votal device agent $VERSION, Windows only (UNSIGNED PRE-RELEASE)"; PRE="--prerelease"
             STATUS="WINDOWS ONLY: no macOS .pkg in this release, so macOS kits for $VERSION fail. UNSIGNED: for pilots only (Windows signed: $WIN_SIGNED). The kits' get-installer scripts refuse it unless run with -AllowUnsigned."
@@ -271,7 +252,7 @@ jobs:
           cat > notes.md <<EOF
           $STATUS
 
-          - Bundles Ollama $OLLAMA (pinned by SHA-256 in packaging/ollama.lock; CUDA left out on Windows).
+          - One installer per OS, with no local model: prompts the laptop rules do not settle are checked by your Shield guardrails. From 0.6.0 there is no -lite installer and no Ollama; upgrading removes the Ollama folder and model a 0.5.x full install left.
           - Deploy with a rollout kit from the Votal portal (Device DLP, Rollout kits).
           - Verify downloads against SHA256SUMS.
           EOF

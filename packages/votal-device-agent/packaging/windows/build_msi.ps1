@@ -3,11 +3,11 @@
 #
 #   ./build_msi.ps1                  (version from votal_device_agent/_version.py)
 #   ./build_msi.ps1 -Version 0.1.1   (override)
-#   Optional: -OllamaDir <dir from fetch_ollama.py windows>   (release)
-#             $env:SIGN_CERT_THUMBPRINT                         (release: signs the exe and the msi)
+#   Optional: $env:SIGN_CERT_THUMBPRINT   (release: signs the exe and the msi)
+# One installer, no local model: checks go to Shield
+# (docs/specs/device-agent-no-local-model.md).
 param(
-  [string]$Version = "",
-  [string]$OllamaDir = ""
+  [string]$Version = ""
 )
 
 function Find-SignTool {
@@ -44,13 +44,6 @@ python -m PyInstaller --noconfirm --clean --onedir --name votal-device-agent `
   --hidden-import win32timezone "$Here\..\entry.py"
 $Dist = "$Work\dist\votal-device-agent"
 
-if ($OllamaDir) {
-  # Already checked against ollama.lock (and CUDA stripped) by fetch_ollama.py.
-  if (-not (Test-Path "$OllamaDir\ollama.exe")) { throw "OllamaDir has no ollama.exe" }
-  Copy-Item -Recurse -Path $OllamaDir -Destination "$Dist\ollama"
-} else {
-  Write-Host "note: no -OllamaDir; this installer does not bundle Ollama (development build)"
-}
 if ($env:SIGN_CERT_THUMBPRINT) { Sign-File "$Dist\votal-device-agent.exe" }
 
 $Out = "$PkgRoot\dist"
@@ -63,15 +56,3 @@ Pop-Location
 if ($env:SIGN_CERT_THUMBPRINT) { Sign-File $Msi }
 Write-Host $Msi
 
-# The lite installer: the same agent without Ollama, for tenants whose policy
-# uses Shield's model (docs/specs/device-remote-model.md, task 4). Same version
-# and upgrade code: a laptop runs one or the other.
-if ($OllamaDir) {
-  Remove-Item -Recurse -Force "$Dist\ollama"
-  $Lite = "$Out\votal-device-agent-$Version-lite.msi"
-  Push-Location $Here
-  wix build votal-device-agent.wxs -arch x64 -d Version=$Version -bindpath dist=$Dist -o $Lite
-  Pop-Location
-  if ($env:SIGN_CERT_THUMBPRINT) { Sign-File $Lite }
-  Write-Host $Lite
-}
