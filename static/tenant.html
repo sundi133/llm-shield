@@ -1023,6 +1023,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* Telemetry filters: one wrapping row, Apply at its end on the inputs'
+     baseline. A fixed grid pushed Apply onto a row of its own whenever the
+     Team filter was shown (8 items, 7 columns). */
+  .telemetry-filter-bar {
+    display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem;
+  }
+  .telemetry-filter-bar > .field { flex: 1 1 120px; min-width: 0; }
+  .telemetry-filter-bar > .telemetry-filter-search { flex: 2 1 220px; }
+  .telemetry-filter-bar > .telemetry-filter-action { flex: 0 0 auto; }
   .telemetry-filter-grid {
     display: grid;
     /* Last column is Team: its labels carry the header value, so give it room. */
@@ -4339,8 +4348,8 @@
       </div>
 
       <div class="card" style="margin-bottom:1rem;">
-        <div class="telemetry-filter-grid">
-          <div class="field" style="margin-bottom:0;">
+        <div class="telemetry-filter-bar">
+          <div class="field telemetry-filter-search" style="margin-bottom:0;">
             <label for="telemetry-search">Search</label>
             <input id="telemetry-search" type="text" placeholder="message, tool, block reason, agent">
           </div>
@@ -4387,7 +4396,7 @@
               <option value="">All teams</option>
             </select>
           </div>
-          <div>
+          <div class="telemetry-filter-action">
             <button class="primary" onclick="loadTelemetry()">Apply</button>
           </div>
         </div>
