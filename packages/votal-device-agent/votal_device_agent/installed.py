@@ -392,7 +392,11 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
         code, body = local(int(cfg.get("local_port", 47823)), secret, "/v1/local/status")
         status = json.loads(body) if code == 200 else {}
         add("agent running", code == 200, f"state {status.get('state')}" if status else f"HTTP {code}")
-        if creds is None and status.get("enroll_error"):
+        if creds is None and status.get("device_id"):
+            # Windows: the key is DPAPI-encrypted for LocalSystem, so an
+            # administrator running verify cannot read it; the agent can.
+            checks[enrolled_at] = ("enrolled", True, f"{status['device_id']} (reported by the agent)")
+        elif creds is None and status.get("enroll_error"):
             # Say why: e.g. the old install of this laptop is still reporting.
             checks[enrolled_at] = ("enrolled", False, status["enroll_error"])
     except (OSError, ValueError) as e:
