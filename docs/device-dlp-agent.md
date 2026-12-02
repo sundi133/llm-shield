@@ -331,6 +331,11 @@ reason for any failure:
 - macOS: `sudo "/Library/Application Support/Votal/DeviceAgent/bin/votal-device-agent" verify`
 - Windows: `"C:\Program Files\Votal\DeviceAgent\votal-device-agent.exe" verify`
 
+The agent's log (its state, and one line per decision when the model is
+Shield's, never prompt text) is `/Library/Logs/Votal/agent.log` on macOS and
+`C:\ProgramData\Votal\DeviceAgent\logs\agent.log` on Windows (agent 0.5.2
+and later). `ollama.log` is beside it when the model is on the laptop.
+
 | Check | If it fails |
 |---|---|
 | MDM settings | The profile (Mac) or install arguments (Windows) have not arrived, or a value is wrong; the line says which. Check the kit's scope in the MDM. |
