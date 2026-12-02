@@ -123,6 +123,11 @@ class Decision:
         return out
 
 
+#: Screened only with the policy's google_ai_mode switch, and only its AI Mode
+#: requests (docs/specs/device-agent-google-ai-mode.md).
+GOOGLE_AI_MODE_HOST = "www.google.com"
+
+
 def _host(h: str) -> str:
     h = (h or "").strip().lower()
     if h.startswith("["):
@@ -188,7 +193,14 @@ class Engine:
                                    "detectors": p.get("detectors")}, keep_redact=True)
         with self._lock:
             self.trust, self.policy, self.rules = trust, p, compiled
-            self.ai_hosts = tuple(h.lower() for h in p.get("ai_hosts") or ())
+            hosts = [h.lower() for h in p.get("ai_hosts") or ()]
+            # Google Search AI Mode (docs/specs/device-agent-google-ai-mode.md):
+            # www.google.com is routed and intercepted like an AI host, but only
+            # its AI Mode GETs are read (capture.screen_url), never its bodies.
+            self.google_ai_mode = p.get("google_ai_mode") is True
+            if self.google_ai_mode and GOOGLE_AI_MODE_HOST not in hosts:
+                hosts.append(GOOGLE_AI_MODE_HOST)
+            self.ai_hosts = tuple(hosts)
             # AI services blocked from the AI inventory (docs/specs/ai-discovery.md,
             # task 5): routed to the proxy by the PAC file and refused there.
             self.blocked_hosts = tuple(h.lower() for h in
@@ -197,6 +209,11 @@ class Engine:
     def is_ai_host(self, host: str) -> bool:
         h = _host(host)
         return bool(h) and any(h == e or h.endswith("." + e) for e in self.ai_hosts)
+
+    def reads_urls(self, host: str) -> bool:
+        """Whether this host's prompts are in the URL (Google AI Mode) rather
+        than in request bodies: then only capture.screen_url reads it."""
+        return self.google_ai_mode and _host(host) == GOOGLE_AI_MODE_HOST
 
     def is_blocked_host(self, host: str) -> bool:
         h = _host(host)

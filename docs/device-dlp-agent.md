@@ -282,6 +282,20 @@ Windows needs none of this: the agent trusts its own certificate on the laptop.
 Apps that refuse the certificate are handled by the policy's
 `pinned_host_action`: logged and passed through (the default), or blocked.
 
+**Adding an AI service later** (or turning on Google Search AI Mode) needs a
+root that covers it: download a new kit, which reissues the root, and upload
+its profile. Until then, agent 0.5.7 and later leave that service alone on
+Macs, so it keeps working uninspected; the Devices page shows "not inspected".
+
+## Google Search AI Mode
+
+Turn on **Google Search AI Mode** under Device DLP > Policy to screen prompts
+typed into AI Mode on `www.google.com`, in any browser on the laptop. Normal
+Google searches are not read. A blocked first prompt shows a page that says
+"Not sent to Google AI Mode"; a blocked follow-up shows AI Mode's own error.
+It needs agent 0.5.7 or later and, on Macs, the reissued root's profile. See
+the runbook, "Google Search AI Mode", for the steps and trade-offs.
+
 ## Firefox
 
 Firefox keeps its own proxy setting and its own certificate store, so the

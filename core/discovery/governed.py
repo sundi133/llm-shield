@@ -48,7 +48,8 @@ def evidence(tenant_id: str) -> dict:
         pass
     try:
         from core.dlp import device_store
-        ev["ai_hosts"] = list(device_store.get_policy(tenant_id).get("ai_hosts") or [])
+        from core.dlp.device_policy import effective_ai_hosts
+        ev["ai_hosts"] = effective_ai_hosts(device_store.get_policy(tenant_id))
     except Exception:
         pass
     try:

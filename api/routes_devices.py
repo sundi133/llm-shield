@@ -156,7 +156,8 @@ def _ai_inventory(tenant_id: str, device_id: str, record, observations) -> list:
 
 def _policy_hosts(tenant_id: str) -> list:
     from core.dlp import device_store
-    return device_store.get_policy(tenant_id)["ai_hosts"]
+    from core.dlp.device_policy import effective_ai_hosts
+    return effective_ai_hosts(device_store.get_policy(tenant_id))
 
 
 @router.post("/ca")
