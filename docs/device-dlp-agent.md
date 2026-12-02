@@ -136,8 +136,8 @@ there is no model on the laptop and no choice to make.
 
 | | |
 |---|---|
-| What leaves the laptop | The message the user typed, after your rules redacted it (at most 8,000 characters), to your Shield |
-| What Shield stores | The message's hash and length, not its text, and guardrail names, not their explanations (excerpts only if you turn on `capture_excerpt`) |
+| What leaves the laptop | Only the newest message the user typed (no earlier turns, no tool output or reminders a coding agent adds), after your rules redacted it (at most 8,000 characters), to your Shield |
+| What Shield stores | The message's hash and length, not its text, and guardrail names, not their explanations. With `capture_excerpt`, the first 200 characters; with `capture_full` (agent 0.5.5 or later), the whole message |
 | Laptop needs | Network access to your Shield; no model, no extra disk or memory |
 
 **What is sent.** Only what the user typed: the last user message the agent
@@ -384,7 +384,13 @@ and later).
   redacted it, to your own Shield to be checked. Shield stores its hash and
   length, not its text, and the names of the guardrails that fired, not their
   explanations, unless you turn on `capture_excerpt` (then the first 200
-  characters).
+  characters) or `capture_full` (then the whole message, up to 8,000
+  characters, with the explanations; agent 0.5.5 or later, older agents keep
+  sending what `capture_excerpt` says). Tell employees before you turn on
+  `capture_full`, and check with your privacy or works-council process.
+- Only the newest message the user typed goes to Shield. A coding agent's
+  tool output and reminders are not sent; your rules still check them on the
+  laptop.
 - Decisions are kept on the laptop in a tamper-evident log until they are
   uploaded.
 

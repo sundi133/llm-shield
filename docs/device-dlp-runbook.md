@@ -240,6 +240,20 @@ Shield. Enrollment and the Devices list then read the whole fleet each time,
 as before the indexes (slower for large fleets, same answers). Setting it back
 to `on` rebuilds them on next use.
 
+## Storing whole prompts (`capture_full`)
+
+With `privacy.capture_full: true` in the DLP policy, Shield keeps the whole
+message each laptop sent it, up to 8,000 characters, and shows it in
+Telemetry. Laptops need agent 0.5.5 or later; older agents keep sending
+what `capture_excerpt` says.
+
+- **Size:** at most about 8 KB per telemetry row. The agent asks Shield at
+  most 60 times a minute, so the worst case is about 480 KB a minute per
+  laptop; real use is a few checks an hour per person.
+- **Turning it off:** new rows store nothing (or 200 characters with
+  `capture_excerpt`). Rows already stored stay until telemetry retention
+  removes them.
+
 ## Remove the agent from a fleet
 
 1. **Uninstall through the MDM:**
