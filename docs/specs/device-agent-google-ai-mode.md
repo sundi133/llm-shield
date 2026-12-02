@@ -81,8 +81,15 @@ Google search for the same words is not touched.
   (`gen_204`, `batchexecute`) with the DLP rules, which means false blocks
   on Google's own page traffic and noise in `agent.log`. The switch turns on
   a dedicated reader that screens only the two AI Mode GETs (section 4).
-  Adding `www.google.com` to `ai_hosts` by hand is refused by validation
-  with a message pointing at the switch.
+  A `www.google.com` added to `ai_hosts` by hand is moved into the switch
+  (removed from `ai_hosts`, `google_ai_mode` set true) rather than refused:
+  `validate_policy` also runs on every read of a stored policy, so a refusal
+  would break a tenant that already saved one. A policy whose only AI host is
+  `www.google.com` is left as stored. `google_ai_mode: false` is dropped, so
+  turning it off restores the policy's original hash. The bundle's `ai_hosts`
+  never gains the host (agents before 0.5.7 read it), and neither does the
+  read-only `/v1/shield/discovery/lists` answer for proxy shippers, since only AI Mode
+  searches are screened, not the whole host. (Amended in task 2.)
 - **Redis:** no new keys. The tenant root CA record
   (`device_ca_root:{tenant_id}`, `core/dlp/device_ca.py`) already lists its
   `hosts`; turning the switch on makes `missing_hosts` include
@@ -183,8 +190,10 @@ write gate; no new route.
 ## 8. Test plan (Definition of Done)
 
 - **Policy:** `google_ai_mode` defaults false, must be a bool, is carried in the
-  bundle and `for_fleet`; `www.google.com` in `ai_hosts` by hand is refused
-  with the pointer to the switch; effective hosts include it only when on.
+  bundle and `for_fleet`; `www.google.com` in `ai_hosts` by hand is moved into
+  the switch (left alone when it is the only host); `false` is dropped; effective
+  hosts include it only when on; the tenant root, each laptop's intermediate and
+  a new Mac kit cover it once on.
 - **Reader (`screen_url`):** first prompt and follow-up shapes from the table in
   section 1 (real URLs from the measurement, with tokens replaced); not AI
   Mode (`udm` missing, `2`, `500`, repeated), wrong host, wrong path, POST,
@@ -212,8 +221,9 @@ write gate; no new route.
    hosts; `uncovered_hosts` in `status` and the heartbeat; tests. Agent
    0.5.7-dev, no release.
 2. **Policy switch:** `google_ai_mode` in `core/dlp/device_policy.py`
-   (validation, bundle, effective hosts, refusal of a hand-added
-   `www.google.com`); kits and root coverage use the effective hosts; tests.
+   (validation, bundle, effective hosts, a hand-added `www.google.com` moved
+   into the switch); kits and root coverage use the effective hosts; tests.
+   Built.
 3. **Agent reader:** `capture.screen_url`, the proxy routing for
    `www.google.com`, the HTML block page; tests; version 0.5.7 and
    `DEFAULT_AGENT_VERSION`.

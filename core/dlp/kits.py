@@ -22,6 +22,7 @@ from typing import Optional
 
 from core.dlp import devices as dv
 from core.dlp import rollout_kit as rk
+from core.dlp.device_policy import effective_ai_hosts
 
 KIT_TTL_EXTRA_S = 30 * 86400
 DEFAULT_RELEASE_BASE = "https://github.com/sundi133/llm-shield/releases/download"
@@ -112,7 +113,7 @@ def create_kit(tenant_id: str, body: dict, *, shield_url: str, actor: str) -> di
 
     req_in = parse_body(body)
     policy = device_store.get_policy(tenant_id)
-    hosts = policy["ai_hosts"]
+    hosts = effective_ai_hosts(policy)
     pinned = edge_bundle.public_key_hex()
     if pinned is None:
         raise KitAPIError("bundle signing is not configured on this Shield "
@@ -184,7 +185,7 @@ def list_kits(tenant_id: str) -> list[dict]:
     from storage.tenant_store import kv_get
     tokens = {t["token_id"]: t for t in dv.list_enrollment_tokens(tenant_id)}
     policy = device_store.get_policy(tenant_id)
-    hosts = policy["ai_hosts"]
+    hosts = effective_ai_hosts(policy)
     try:
         root = device_ca.get_root(tenant_id, hosts)
     except device_ca.DeviceCAError:
