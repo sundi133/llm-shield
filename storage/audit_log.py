@@ -12,10 +12,14 @@ in "clickhouse" mode (the default once configured) the sets above are no longer
 written. docs/specs/clickhouse-telemetry.md
 """
 
+import asyncio
+import contextvars
 import functools
 import json
 import os
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Optional
 
@@ -26,6 +30,38 @@ from storage import clickhouse_sink, telemetry_context, telemetry_rows
 _MAX_ENTRIES = int(os.getenv("AUDIT_MAX_ENTRIES", "1000000"))
 # TTL for audit entries in seconds (default 30 days)
 _AUDIT_TTL = int(os.getenv("AUDIT_TTL_SECONDS", str(30 * 86400)))
+
+
+#: Portal READS (Telemetry, and the Overview tab's six parallel calls) run on
+#: their own small pool (docs/specs/telemetry-read-cost.md, task 1). They are synchronous Redis calls, each an HTTPS round trip on
+#: Upstash, so on the event loop they froze every other admin request. They do
+#: not use the default executor: audit WRITES (log() below) and guard-path work
+#: (file screening, cross-app flow checks, the chat gateway) wait on that one,
+#: and a slow window read must never hold them up.
+_READ_POOL_WORKERS = 8
+_read_pool: Optional[ThreadPoolExecutor] = None
+_read_pool_lock = threading.Lock()
+
+
+def _get_read_pool() -> ThreadPoolExecutor:
+    global _read_pool
+    if _read_pool is None:
+        with _read_pool_lock:
+            if _read_pool is None:
+                _read_pool = ThreadPoolExecutor(max_workers=_READ_POOL_WORKERS,
+                                                thread_name_prefix="telemetry-read")
+    return _read_pool
+
+
+async def run_read(fn, *args, **kwargs):
+    """Run a synchronous telemetry read on the read pool and await its result.
+    Like asyncio.to_thread (the caller's contextvars go with it), but never on
+    the default executor. The function runs unchanged, so it returns exactly
+    what calling it directly would; only the thread differs."""
+    loop = asyncio.get_running_loop()
+    ctx = contextvars.copy_context()
+    return await loop.run_in_executor(
+        _get_read_pool(), functools.partial(ctx.run, fn, *args, **kwargs))
 
 
 def _get_redis():
@@ -83,7 +119,6 @@ class AuditLogger:
         if not self.enabled:
             return
 
-        import asyncio
         try:
             loop = asyncio.get_running_loop()
             # The executor does not carry contextvars, so take the request's
@@ -173,10 +208,14 @@ class AuditLogger:
         off the event loop.
         """
         if clickhouse_sink.read_enabled():
-            import asyncio
             from storage import telemetry_queries
             return await asyncio.to_thread(telemetry_queries.audit, tenant_id, filters, limit, offset,
                                            _MAX_ENTRIES)
+        return await run_read(self._query_redis, filters, limit, offset, tenant_id)
+
+    def _query_redis(self, filters: Optional[dict], limit: int, offset: int,
+                     tenant_id: str | None) -> list:
+        """The Redis read behind query(), unchanged; runs on the read pool."""
         r = _get_redis()
         if not r:
             return []
@@ -240,9 +279,12 @@ class AuditLogger:
     async def get_stats(self, since: Optional[datetime] = None, tenant_id: str | None = None) -> dict:
         """Get aggregated statistics from the audit log."""
         if clickhouse_sink.read_enabled():
-            import asyncio
             from storage import telemetry_queries
             return await asyncio.to_thread(telemetry_queries.audit_stats, tenant_id, since)
+        return await run_read(self._stats_redis, since, tenant_id)
+
+    def _stats_redis(self, since: Optional[datetime], tenant_id: str | None) -> dict:
+        """The Redis read behind get_stats(), unchanged; runs on the read pool."""
         r = _get_redis()
         if not r:
             return {

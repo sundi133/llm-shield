@@ -267,11 +267,22 @@ queues), both recording every command and its `count`/`num`.
 1. **Off the event loop.** `AuditLogger.query` and `get_stats` run their
    existing Redis body unchanged in a thread; the telemetry route runs
    `_coding_agent_rows` and `_add_device_hostnames` the same way. The threads
-   come from a **dedicated** small pool (`ThreadPoolExecutor`, 4 workers, in
-   `storage/audit_log.py`), not the default executor: `audit_logger.log()`
+   come from a **dedicated** small pool (`ThreadPoolExecutor`, 8 workers,
+   `storage/audit_log.run_read`), not the default executor: `audit_logger.log()`
    and 17 other call sites use the default one, and a slow Upstash read must
    not hold up audit writes. Same code, same results; only where it runs
    changes.
+
+   **Overview tab.** On open it fires six requests at once: telemetry
+   (`limit=200&since=`, the same window read as the Telemetry tab), `/me/usage`,
+   `/v1/governance/agents`, `/v1/governance/agents/unowned`,
+   `/v1/tenant/me/aibom/drift` and `/me/posture`. All but posture did
+   synchronous Redis reads on the event loop, so they ran one after another
+   behind the telemetry read. Their reads go through the same pool:
+   `get_usage`, the governance inventory (`_agents_inventory`), the unowned
+   agents' `get_redis_data`, and `compute_drift` (it builds the whole AIBOM,
+   about a dozen reads). Posture reads no store. Each route's answer is
+   unchanged; its own tests pass as before.
 5. **`query_decisions` paged with early stop.** Same `LRANGE` reads in pages of
    1,000 up to today's `(offset+limit)*4` cap, stopping when `limit` matches
    are found (as today) or when a whole page is older than `since`. Returns
@@ -287,7 +298,14 @@ issued by any read; full suite green in a clean venv.
 Phase 1 does **not** make the Telemetry/Overview request itself much faster:
 it still downloads the whole window, because that is what keeps the tiles
 exact without a write change. What users feel is the rest of the portal no
-longer freezing while it loads.
+longer freezing while it loads, and the Overview's other five cards filling
+in alongside the telemetry read instead of after it.
+
+Phase 2 speeds the Overview tab exactly as much as the Telemetry tab: its
+four tiles (requests, blocked, tool calls, block rate) are the same
+`summary` from the same endpoint. Its "Top triggered guardrails" and "Tool
+activity" lists come from the 200 rows on the page, which Phase 2 reads
+directly, so they are unchanged in content and cheaper.
 
 ### Phase 2 (separate approval, after the deployment)
 

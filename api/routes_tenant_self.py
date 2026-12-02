@@ -18,7 +18,7 @@ from storage.tenant_store import get_tenant, update_tenant, set_tenant_policies,
 from storage.tenant_models import GuardrailPolicy, effective_quota
 from storage.rate_limiter import get_usage
 from storage.admin_audit import guardrail_audit, log_admin_action
-from storage.audit_log import audit_logger
+from storage.audit_log import audit_logger, run_read
 from core.policy_mode import ENFORCE, MONITOR, resolve_mode
 from storage.custom_policies import (
     save_custom_policy,
@@ -322,7 +322,9 @@ async def get_my_usage(request: Request):
     if not config:
         raise HTTPException(status_code=404, detail="Tenant not found")
 
-    usage = get_usage(tenant_id)
+    # Off the event loop: the Overview tab fires this with five other reads
+    # (docs/specs/telemetry-read-cost.md, task 1).
+    usage = await run_read(get_usage, tenant_id)
     # The quota as enforced: the per-minute floor may be above the stored number.
     quota = effective_quota(config.get("quota"))
     max_min = quota.get("max_requests_per_minute") or 1
@@ -857,14 +859,17 @@ async def get_my_telemetry(
     # leaves them out.
     if source != "chat" and _coding_agent_telemetry_enabled() \
             and team in (None, TEAM_NONE):
-        rows.extend(_coding_agent_rows(tenant_id, agent_key=agent_key, status=status,
-                                       tool_name=tool_name, q=q, since=since, until=until))
+        rows.extend(await run_read(_coding_agent_rows, tenant_id, agent_key=agent_key,
+                                   status=status, tool_name=tool_name, q=q,
+                                   since=since, until=until))
     # Newest first across both sources, then page the merged list.
     rows.sort(key=lambda e: e.get("timestamp") or "", reverse=True)
 
     total = len(rows)
     page = rows[offset:offset + limit]
-    _add_device_hostnames(tenant_id, page)
+    # One HMGET; off the event loop like every telemetry read
+    # (docs/specs/telemetry-read-cost.md, task 1).
+    await run_read(_add_device_hostnames, tenant_id, page)
 
     # "monitor" is always present so the portal's Would block tile never has to
     # guess (docs/specs/shadow-mode-report.md).
