@@ -82,11 +82,10 @@ jobs:
             -r packages/votal-device-agent/loadtest/requirements.txt
       - name: Smoke run (fake model, 50 ms)
         run: python packages/votal-device-agent/loadtest/run_load.py --profile smoke --model fake --out load-reports
-      - name: A slow model stays off the send path (fake model, 2000 ms)
-        # The gate must end after_send and the proxy budgets must still pass.
-        run: >-
-          python packages/votal-device-agent/loadtest/run_load.py --profile smoke --model fake
-          --model-latency-ms 2000 --duration-s 30 --expect-gate after_send --out load-reports/slow-model
+      # No "slow model stays off the send path" run from agent 0.5.3: the local
+      # model and its latency gate are gone, and Shield's answer is waited for
+      # on the send path by design, up to the policy's wait
+      # (docs/specs/device-agent-no-local-model.md).
       - uses: actions/upload-artifact@v4
         if: always()
         with:
