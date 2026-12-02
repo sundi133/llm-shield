@@ -143,6 +143,7 @@ class Agent:
             device_id=lambda: self.creds.device_id if self.creds else "",
             **({"http": shield_http} if shield_http else {}))
         self.engine = Engine(self.store.load(), self.model, audit=self.audit, shield=self.shield)
+        self.engine.log = lambda line: print(f"votal-device-agent: {line}", flush=True)
         self.revoked = False
         # Set by the installed service: run after a new bundle loads.
         self.on_policy_loaded = None

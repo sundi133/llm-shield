@@ -10,6 +10,14 @@ proxy. The policy's `pinned_host_action` says what happens next: `block` keeps
 intercepting (the app cannot reach that host through this laptop), and
 `allow_and_log` tunnels that host untouched for an hour. Both are recorded.
 
+Only a refusal counts: the client's TLS alert that it does not trust the
+certificate (mitmproxy: "The client does not trust the proxy's certificate").
+A client that merely drops a connection during the handshake (browsers open
+spare connections and close them) is not a pinned app; before 0.5.1 one such
+drop passed chatgpt.com through uninspected for an hour while the same app was
+being inspected. Drops count only when they keep coming (DROPS_FOR_PIN within
+DROP_WINDOW_S) with no successful interception of that host in between.
+
 mitmproxy is imported only here, so the rest of the agent (and its tests) run
 without it.
 """
@@ -29,6 +37,13 @@ from votal_device_agent.capture import rewrite_body, screen_http
 from votal_device_agent.ws import screen_ws_message
 
 PINNED_PASSTHROUGH_S = 3600
+#: How mitmproxy's message starts when the client sent a certificate alert
+#: (unknown CA, bad certificate, certificate unknown): a real refusal. Matched
+#: at the start: its "disconnected during the handshake" message ends with
+#: "...may indicate that the client does not trust the proxy's certificate".
+TRUST_REFUSED = "The client does not trust the proxy's certificate"
+DROPS_FOR_PIN = 5
+DROP_WINDOW_S = 120.0
 POLICY_CLOSE_CODE = 4403
 
 
@@ -41,6 +56,8 @@ class DeviceProxyAddon:
         self.intercept_ok = intercept_ok or (lambda: True)
         self._noted_expired = 0.0
         self._passthrough: dict[str, float] = {}      # host -> until (pinned, allow_and_log)
+        self._drops: dict[str, list] = {}              # host -> times of dropped handshakes
+        self._last_ok: dict[str, float] = {}           # host -> last intercepted handshake
         self._lock = threading.Lock()
 
     def _tunnel(self, host: str) -> bool:
@@ -77,9 +94,31 @@ class DeviceProxyAddon:
                 self.engine.note(host, "monitor", "the device CA has expired and could not be "
                                                   "renewed; AI traffic passes uninspected")
 
+    def tls_established_client(self, data: tls.TlsData) -> None:
+        host = (data.conn.sni or "").lower()
+        if host:
+            with self._lock:
+                self._last_ok[host] = self.clock()
+                self._drops.pop(host, None)
+
+    def _is_refusal(self, host: str, error: str) -> bool:
+        """A certificate alert is a refusal. A dropped handshake is one only when
+        drops keep coming and nothing for this host was intercepted meanwhile."""
+        if error.startswith(TRUST_REFUSED):
+            return True
+        now = self.clock()
+        with self._lock:
+            drops = [t for t in self._drops.get(host, []) if now - t < DROP_WINDOW_S] + [now]
+            self._drops[host] = drops
+            recent_ok = now - self._last_ok.get(host, 0.0) < DROP_WINDOW_S
+        self.engine._count("tls_dropped")
+        return len(drops) >= DROPS_FOR_PIN and not recent_ok
+
     def tls_failed_client(self, data: tls.TlsData) -> None:
         host = (data.conn.sni or "").lower()
         if not host or not self.engine.is_ai_host(host):
+            return
+        if not self._is_refusal(host, str(getattr(data.conn, "error", "") or "")):
             return
         action = self.engine.pinned_action(host)
         if action == "allow_and_log":

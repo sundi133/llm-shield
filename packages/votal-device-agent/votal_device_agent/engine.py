@@ -114,6 +114,11 @@ class Engine:
         # Shield's model, used instead of `model` when the policy says
         # model.source: shield (docs/specs/device-remote-model.md).
         self.shield = shield
+        # One line per Shield decision for the agent's log (host, app, state,
+        # length; never text), at most SHIELD_LOG_PER_HOUR an hour. Set by the
+        # agent; None in tests that do not care.
+        self.log = None
+        self._log_window: list = [0.0, 0]
         self.justify_ttl_s, self.pending_ttl_s = justify_ttl_s, pending_ttl_s
         self._lock = threading.Lock()
         # A prompt waiting for a reason: (sha, host) -> (expires, token, also),
@@ -350,6 +355,8 @@ class Engine:
         turn = last_user if last_user else (text if source != "proxy" else "")
         if not (turn or "").strip():
             d.model_state = "shield_no_turn"
+            self._count("shield_no_turn")
+            self._shield_log(d, "no typed message found in this request: not sent")
             return self._finish(d, t0)
         if red_hits:
             try:
@@ -365,6 +372,7 @@ class Engine:
         except ModelUnavailable as e:
             d.model_state = e.state
             self._count(e.state)
+            self._shield_log(d, str(e)[:80])
             if e.state == "shield_timeout":
                 self._shield_after_send(d, turn)          # records what Shield would have done
             if p.get("fail_mode") == "block" and RANK[d.verdict] < RANK["block"]:
@@ -372,7 +380,27 @@ class Engine:
                 d.reason = f"Shield could not answer ({e.state}) and fail_mode is block"
             return self._finish(d, t0)
         self._apply_shield(d, ans, truncated)
+        self._count("shield_" + ans["action"])
+        self._shield_log(d, f"{ans.get('ms')} ms" + (" (cached)" if ans.get("cached") else ""))
         return self._finish(d, t0)
+
+    SHIELD_LOG_PER_HOUR = 120
+
+    def _shield_log(self, d: Decision, detail: str) -> None:
+        if self.log is None:
+            return
+        now = self.clock()
+        with self._lock:
+            if now - self._log_window[0] >= 3600:
+                self._log_window = [now, 0]
+            if self._log_window[1] >= self.SHIELD_LOG_PER_HOUR:
+                return
+            self._log_window[1] += 1
+        try:
+            self.log(f"shield: {d.destination} app={(d.app or '-')[:24]!r} {d.model_state} "
+                     f"{d.model_verdict or '-'} len={d.prompt_len} {detail}")
+        except Exception:
+            pass
 
     def _apply_shield(self, d: Decision, ans: dict, truncated: bool = False) -> None:
         d.model_state = "shield_ok" if not truncated else "shield_ok_truncated"
@@ -568,8 +596,10 @@ class Engine:
         # every decision the model could not make.
         return (d.verdict != "allow" or not d.enforced or d.justified
                 or d.model_state.startswith("model_")
-                or (d.model_state.startswith("shield_")
-                    and d.model_state not in ("shield_ok", "shield_ok_truncated", "shield_no_turn")))
+                # Every message Shield judged (one per typed message), and every
+                # failure; not the background requests with no typed message
+                # (counted and logged instead: there can be many).
+                or (d.model_state.startswith("shield_") and d.model_state != "shield_no_turn"))
 
     def _record(self, d: Decision) -> None:
         if self.audit is not None:
