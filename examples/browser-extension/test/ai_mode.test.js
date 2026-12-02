@@ -116,3 +116,21 @@ test("background, check page and content script load ai_mode.js", () => {
   assert.ok(html.indexOf('src="ai_mode.js"') < html.indexOf('src="ai_mode_check.js"'));
   assert.match(read("content.js"), /isAiModeUrl\(location\.href\)/);
 });
+
+test("a held prompt offers an exception only for Shield's own verdicts", () => {
+  assert.strictEqual(am.exceptionOffer({ block: true }), "ask");
+  assert.strictEqual(am.exceptionOffer({ block: true, exception: { status: "pending" } }), "pending");
+  assert.strictEqual(am.exceptionOffer({ block: true, exception: { status: "denied" } }), "denied");
+  assert.strictEqual(am.exceptionOffer({ block: true, exception: { error: "new_violation" } }), "new_violation");
+  assert.strictEqual(am.exceptionOffer({ block: true, source: "agent" }), "none"); // laptop rule
+  assert.strictEqual(am.exceptionOffer({ block: true, error: "Shield unavailable" }), "none"); // no verdict
+});
+
+test("the check page uses the same exception messages as the in-page banner", () => {
+  const page = read("ai_mode_check.js");
+  for (const type of ["shield-screen", "shield-exception-request", "shield-exception-poll"]) {
+    assert.ok(page.includes('"' + type + '"'), type);
+    assert.ok(read("background.js").includes('"' + type + '"'), type);
+  }
+  assert.ok(read("ai_mode_check.html").includes('id="actions"'));
+});

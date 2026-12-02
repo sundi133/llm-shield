@@ -87,7 +87,20 @@ function aiModeDecision(v) {
   return "continue";
 }
 
+// What a held prompt may offer, mirroring content.js blockBanner: exceptions
+// exist only for Shield's verdicts (not the device agent's own rules, and not
+// when there was no verdict). "ask" | "pending" | "denied" | "new_violation" | "none".
+function exceptionOffer(v) {
+  v = v || {};
+  if (v.source === "agent" || v.error) return "none";
+  const ex = v.exception || {};
+  if (ex.error === "new_violation") return "new_violation";
+  if (ex.status === "pending") return "pending";
+  if (ex.status === "denied") return "denied";
+  return "ask";
+}
+
 if (typeof module !== "undefined") {
   module.exports = { AI_MODE_PASS, AI_MODE_ALLOW_RULE, AI_MODE_REDIRECT_RULE, isAiModeUrl,
-    aiModeRules, checkTarget, aiModePrompt, forwardUrl, aiModeDecision };
+    aiModeRules, checkTarget, aiModePrompt, forwardUrl, aiModeDecision, exceptionOffer };
 }
