@@ -22,6 +22,28 @@ from votal_device_agent.platform import credentials, machine_policies, managed, 
 
 NATIVE_HOST = {"macos": "bin/votal-native-host", "windows": "votal-native-host.cmd"}
 OLLAMA_BIN = {"macos": "ollama/ollama", "windows": "ollama/ollama.exe"}
+#: The service log rolls over to agent.log.1 at start when it is bigger.
+SERVICE_LOG_ROTATE_BYTES = 10 * 1024 * 1024
+
+
+def open_service_log(log_dir: Path):
+    """The Windows service's log, <ProgramData>\\Votal\\DeviceAgent\\logs\\agent.log.
+
+    launchd writes the macOS service's output to /Library/Logs/Votal/agent.log
+    (the LaunchDaemon's StandardOutPath); the Windows Service Control Manager
+    keeps none, so before 0.5.2 everything the Windows agent printed (its state,
+    each Shield decision) went nowhere. Line-buffered, appended, rolled over to
+    agent.log.1 at start past SERVICE_LOG_ROTATE_BYTES. Holds no prompt text:
+    the agent prints none."""
+    log_dir = Path(log_dir)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    path = log_dir / "agent.log"
+    try:
+        if path.stat().st_size > SERVICE_LOG_ROTATE_BYTES:
+            os.replace(path, log_dir / "agent.log.1")
+    except OSError:
+        pass
+    return open(path, "a", buffering=1, encoding="utf-8", errors="replace")
 
 
 def _host_path(p: Paths, os_name: str) -> str:

@@ -30,7 +30,13 @@ class VotalDeviceAgentService(win32serviceutil.ServiceFramework):
         win32event.SetEvent(self.wait_handle)
 
     def SvcDoRun(self):
-        from votal_device_agent.installed import run_installed
+        import sys
+        from votal_device_agent.installed import open_service_log, os_paths, run_installed
+        # The SCM keeps no output: send it to logs\agent.log, as launchd does on macOS.
+        try:
+            sys.stdout = sys.stderr = open_service_log(os_paths("windows").log_dir)
+        except OSError:
+            pass                            # no log is better than no service
         self.ReportServiceStatus(win32service.SERVICE_RUNNING)
         run_installed("windows", stop=self.stop_event)
 
