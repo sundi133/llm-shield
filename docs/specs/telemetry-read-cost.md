@@ -1,6 +1,21 @@
 # Spec: Telemetry and Overview read cost on the Redis backend
 
-Status: drafted 2026-12-02, awaiting approval. No code yet.
+Status: drafted 2026-12-02, revised the same day, awaiting approval. No code yet.
+
+**Scope rule from the user (2026-12-02, deployment the next day): writes must
+not change, and every read must return exactly what it returns today.** So the
+work is split:
+
+- **Phase 1 (this PR):** tasks 1 and 5 only. No write path is touched, no
+  response changes, no new env flag needed. It stops telemetry reads from
+  freezing the rest of the admin plane and trims the coding-agent read.
+- **Phase 2 (separate approval, after the deployment):** tasks 2, 3, 4, 6, 7.
+  These are what make the Telemetry and Overview loads themselves fast, and
+  they need a write change (hour counters), because the tiles are counted over
+  the whole window and exact counts cannot come from a bounded read alone.
+
+Sections 3 to 8 describe the full design; anything they say about counters,
+`summary.complete`, `SHIELD_TELEMETRY_*` flags or the backfill is Phase 2.
 
 ## 1. Problem & outcome
 
@@ -245,17 +260,42 @@ queues), both recording every command and its `count`/`num`.
   are what Upstash charges in time.
 - Full suite green in a clean venv; CI `pytest` gate passes.
 
-## 9. Tasks (one PR, one commit per task, in order)
+## 9. Tasks
 
-1. **Off the event loop.** `AuditLogger.query`/`get_stats` run their Redis body
-   in `asyncio.to_thread`; the telemetry route runs `_coding_agent_rows` and
-   `_add_device_hostnames` the same way. No behaviour change.
+### Phase 1 (this PR): no write change, identical read results
+
+1. **Off the event loop.** `AuditLogger.query` and `get_stats` run their
+   existing Redis body unchanged in a thread; the telemetry route runs
+   `_coding_agent_rows` and `_add_device_hostnames` the same way. The threads
+   come from a **dedicated** small pool (`ThreadPoolExecutor`, 4 workers, in
+   `storage/audit_log.py`), not the default executor: `audit_logger.log()`
+   and 17 other call sites use the default one, and a slow Upstash read must
+   not hold up audit writes. Same code, same results; only where it runs
+   changes.
+5. **`query_decisions` paged with early stop.** Same `LRANGE` reads in pages of
+   1,000 up to today's `(offset+limit)*4` cap, stopping when `limit` matches
+   are found (as today) or when a whole page is older than `since`. Returns
+   exactly the same list as today (proved by a test that runs both on the same
+   seeded list, including out-of-order timestamps at the boundary).
+
+Phase 1 tests: the existing telemetry, audit and decision tests pass
+unchanged; an equality test (old vs new `query_decisions` on seeded data, both
+client shapes); a route test showing a second admin request completes while a
+slow fake Redis read is in progress; a test that no Redis write command is
+issued by any read; full suite green in a clean venv.
+
+Phase 1 does **not** make the Telemetry/Overview request itself much faster:
+it still downloads the whole window, because that is what keeps the tiles
+exact without a write change. What users feel is the rest of the portal no
+longer freezing while it loads.
+
+### Phase 2 (separate approval, after the deployment)
+
 2. **`AuditLogger.query` honours `limit`/`offset` with a time window**: paged
    reads, both client shapes, `SHIELD_TELEMETRY_READ=legacy` escape hatch.
-3. **Hour counters at write time**: `telemetry_counts`, pipelined background
-   write, `SHIELD_TELEMETRY_COUNTERS`.
+3. **Hour counters at write time** (a write change): `telemetry_counts`,
+   pipelined background write, `SHIELD_TELEMETRY_COUNTERS`.
 4. **Telemetry route**: default view from counters + edge scans + bounded page;
    filtered view as a capped scan; `summary.complete`/`scanned`; portal note.
-5. **`query_decisions` paged with early stop** at `since`.
 6. **Backfill script** `scripts/backfill_audit_stats.py` (optional to run).
 7. **Bench + docs**: before/after numbers in the PR body; env flags documented.
