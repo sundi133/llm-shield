@@ -64,8 +64,7 @@ Run as administrator) in the kit's `windows` folder.
 
    For an unsigned pre-release (pilots only), add `-AllowUnsigned`.
 
-   A kit for a tenant that uses Shield's model (Device DLP, Policy, Model)
-   downloads the smaller `-lite` installer, without the local model.
+   From agent 0.5.3 there is one installer, with no local model (about 25 MB).
 
 2. Run the `msiexec` line from `install-command.txt`, exactly as written. This
    is the same line an RMM tool (Kaseya, Datto, NinjaOne) runs as System.
@@ -73,7 +72,7 @@ Run as administrator) in the kit's `windows` folder.
 
 ## 4. Check each part
 
-Wait a few minutes for the laptop to enroll and its local model to download.
+Wait a few minutes for the laptop to enroll and load its policy.
 
 | Part | How to check | Expected |
 |---|---|---|

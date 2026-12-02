@@ -24,8 +24,8 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
-from tests.test_device_agent import (  # noqa: F401  (fixtures: ollama, shield)
-    LAPTOP, SK, _agent, engine_for, make_policy, ollama, pub, shield, shield_app)
+from tests.test_device_agent import (  # noqa: F401  (fixtures: shield_model, shield)
+    LAPTOP, SK, _agent, engine_for, make_policy, shield_model, pub, shield, shield_app)
 from tests.test_device_capture import FakeAI, _ca, _leaf, chat
 from votal_device_agent import ca as vca
 
@@ -195,7 +195,7 @@ def test_install_and_renewal_schedule(tmp_path):
 
 
 @pytest.fixture
-def tenant_tls(tmp_path, ollama):
+def tenant_tls(tmp_path, shield_model):
     """A fake AI service on 'localhost', and a laptop CA in tenant mode for it."""
     pytest.importorskip("mitmproxy")
     up_key, up_ca = _ca(tmp_path, "Upstream Test CA")
@@ -246,8 +246,8 @@ def _local_policy(**kw):
     return p
 
 
-def test_a_client_trusting_only_the_tenant_root_is_inspected(tenant_tls, ollama):
-    proxy, port = _proxy(engine_for(_local_policy(), ollama), tenant_tls)
+def test_a_client_trusting_only_the_tenant_root_is_inspected(tenant_tls, shield_model):
+    proxy, port = _proxy(engine_for(_local_policy(), shield_model), tenant_tls)
     try:
         assert _post(port, tenant_tls["srv"], tenant_tls["root"], "hello") == 200
         assert _post(port, tenant_tls["srv"], tenant_tls["root"], "my ssn is 123-45-6789") == 403
@@ -256,15 +256,15 @@ def test_a_client_trusting_only_the_tenant_root_is_inspected(tenant_tls, ollama)
         proxy.stop()
 
 
-def test_an_expired_ca_fails_open_or_closed_by_policy(tenant_tls, ollama):
-    engine = engine_for(_local_policy(), ollama)
+def test_an_expired_ca_fails_open_or_closed_by_policy(tenant_tls, shield_model):
+    engine = engine_for(_local_policy(), shield_model)
     proxy, port = _proxy(engine, tenant_tls, valid=lambda: False)
     try:                                   # fail_mode allow: tunnelled, uninspected, recorded
         assert _post(port, tenant_tls["srv"], tenant_tls["upstream_ca"], "my ssn is 123-45-6789") == 200
         assert engine.counters.get("pinned_monitor") == 1
     finally:
         proxy.stop()
-    strict = engine_for(_local_policy(fail_mode="block"), ollama)
+    strict = engine_for(_local_policy(fail_mode="block"), shield_model)
     proxy, port = _proxy(strict, tenant_tls, valid=lambda: False)
     try:                                   # fail_mode block: still intercepted, never uninspected
         with pytest.raises(urllib.error.URLError):
@@ -273,7 +273,7 @@ def test_an_expired_ca_fails_open_or_closed_by_policy(tenant_tls, ollama):
         proxy.stop()
 
 
-def test_the_agent_in_tenant_mode_against_shield(tmp_path, shield, ollama):
+def test_the_agent_in_tenant_mode_against_shield(tmp_path, shield, shield_model):
     from votal_device_agent import sync as vsync
     from votal_device_agent.agent import Agent
     shield.put("/v1/tenant/me/dlp-policy", json={"fleet_modes": {"sales": "enforce"}})
@@ -281,9 +281,9 @@ def test_the_agent_in_tenant_mode_against_shield(tmp_path, shield, ollama):
                         json={"fleet": "sales"}).json()["enrollment_token"]
     cfg = vsync.AgentConfig(shield_url="https://shield.test", tenant_id=shield.tenant_id,
                             fleet="sales", pinned_public_key=pub(SK),
-                            state_dir=str(tmp_path / "agent"), model_inline="always",
+                            state_dir=str(tmp_path / "agent"),
                             ca_mode="tenant", capture="proxy")
-    agent = Agent(cfg, http=shield.http, model_http=ollama)
+    agent = Agent(cfg, http=shield.http, shield_http=shield_model)
     agent.enroll_if_needed(token, LAPTOP)
     agent.sync_once()
     assert vca.status(agent.ca_dir, agent.engine.ai_hosts, time.time()) == "ok"

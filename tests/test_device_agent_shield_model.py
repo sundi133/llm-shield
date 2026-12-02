@@ -48,7 +48,7 @@ def shield_engine(fake, *, mode="enforce", fail_mode="allow", excerpt=False, aud
     policy["model"] = {**policy["model"], "source": "shield"}
     sm = vmodel.ShieldModel("https://shield.example", key=lambda: key,
                             device_id=lambda: "dev_1", http=fake, clock=clock)
-    return Engine(Trust("verified", policy, "", {"bundle_version": 100}), None, audit=audit,
+    return Engine(Trust("verified", policy, "", {"bundle_version": 100}), audit=audit,
                   shield=sm)
 
 
@@ -209,33 +209,19 @@ def test_a_late_answer_is_recorded_as_would_have(audit):
 # ── local stays local ────────────────────────────────────────────────
 
 
-def test_without_source_shield_nothing_is_sent():
-    fake = FakeShield("block")
-    policy = make_policy(mode="enforce")
-    policy.update(rules=RULES, blocklists=[])
-    sm = vmodel.ShieldModel("https://shield.example", key=lambda: DEVICE_KEY, http=fake)
-    eng = Engine(Trust("verified", policy, "", {"bundle_version": 100}), None, shield=sm)
-    assert not eng.uses_shield()
-    eng.check(MARGIN, "chatgpt.com", source="extension")
-    assert fake.calls == []
-
-
 def test_fallback_trust_never_asks_shield():
     fake = FakeShield("block")
     policy = make_policy(mode="enforce")
     policy.update(rules=RULES, blocklists=[])
     policy["model"] = {**policy["model"], "source": "shield"}
     sm = vmodel.ShieldModel("https://shield.example", key=lambda: DEVICE_KEY, http=fake)
-    eng = Engine(Trust("fallback", policy, "", {"bundle_version": 100}), None, shield=sm)
+    eng = Engine(Trust("fallback", policy, "", {"bundle_version": 100}), shield=sm)
     assert not eng.uses_shield()
 
 
 # ── the agent: state, heartbeat, status, and no Ollama ───────────────
 
-import threading  # noqa: E402
-
 from tests.test_device_agent import SK, pub, signed  # noqa: E402
-from votal_device_agent import installed  # noqa: E402
 from votal_device_agent import sync as vsync  # noqa: E402
 from votal_device_agent.agent import Agent  # noqa: E402
 
@@ -247,10 +233,10 @@ def _offline(*a, **k):
 def shield_agent(tmp_path, fake, source="shield"):
     cfg = vsync.AgentConfig(shield_url="https://shield.example", tenant_id="acme", fleet="sales",
                             pinned_public_key=pub(SK), state_dir=str(tmp_path / "a"))
-    agent = Agent(cfg, http=_offline, model_http=_offline, shield_http=fake)
+    agent = Agent(cfg, http=_offline, shield_http=fake)
     policy = make_policy(model_timeout_ms=5000)
-    if source == "shield":
-        policy["model"] = {**policy["model"], "source": "shield"}
+    if source is not None:
+        policy["model"] = {**policy["model"], "source": source}
     agent.store.accept(signed(policy))
     agent.reload()
     agent.creds = vsync.Credentials("dev_0123456789abcdef", DEVICE_KEY, "acme", "sales")
@@ -261,62 +247,25 @@ def test_agent_with_shield_reports_ok_without_a_local_model(tmp_path):
     fake = FakeShield("block")
     agent = shield_agent(tmp_path, fake)
     assert agent.engine.uses_shield()
-    assert agent.check_model() == "shield" and agent.warm_up() is None
+    assert not hasattr(agent, "check_model") and not hasattr(agent, "warm_up")
     assert agent.state() == "ok"                      # not model_unavailable
     d = agent.engine.check(MARGIN, "chatgpt.com", source="extension")
     assert d.action == "block"
     assert fake.calls[0]["headers"]["X-API-Key"] == DEVICE_KEY
     assert fake.calls[0]["headers"]["X-Device-Id"] == "dev_0123456789abcdef"
     hb = agent.heartbeat_payload()
-    assert hb["state"] == "ok" and hb["shield_model"]["state"] == "ok"
+    assert hb["state"] == "ok" and hb["model"] == {"source": "shield", "state": "ok",
+                                                   "p95_ms": hb["model"]["p95_ms"]}
     st = agent.status()
     assert st["model"]["source"] == "shield" and st["model"]["wait_ms"] == 5000
 
 
-def test_agent_with_a_local_policy_does_not_ask_shield(tmp_path):
-    fake = FakeShield("block")
-    agent = shield_agent(tmp_path, fake, source="local")
-    assert not agent.engine.uses_shield()
-    assert "shield_model" not in agent.heartbeat_payload()
-    assert agent.status()["model"]["source"] == "local"
-
-
-class FakeSupervisor:
-    started = 0
-
-    def __init__(self, *a, **k):
-        pass
-
-    def start(self):
-        FakeSupervisor.started += 1
-
-    def wait_ready(self):
-        pass
-
-    def ensure_model(self, name, digest):
-        return "present"
-
-    def stop(self):
-        pass
-
-
-def test_ollama_never_starts_with_shield_and_starts_after_a_switch_to_local(tmp_path, monkeypatch):
-    FakeSupervisor.started = 0
-    binary = tmp_path / "ollama"
-    binary.write_text("")
-    from dataclasses import replace as dc_replace
-    paths = dc_replace(installed.os_paths("macos"), log_dir=tmp_path / "logs",
-                       ollama_models=tmp_path / "models")
-    agent = shield_agent(tmp_path, FakeShield("pass"))
-    holder, lock = {"supervisor": None}, threading.Lock()
-    assert installed.ensure_local_model(agent, str(binary), paths, holder, lock,
-                                        FakeSupervisor) is False
-    assert FakeSupervisor.started == 0 and holder["supervisor"] is None
-    # The tenant switches back to the laptop's model: the next bundle starts it.
-    agent.store.accept(signed(make_policy(), version=101))
-    agent.reload()
-    assert installed.ensure_local_model(agent, str(binary), paths, holder, lock,
-                                        FakeSupervisor) is True
-    assert FakeSupervisor.started == 1
-    installed.ensure_local_model(agent, str(binary), paths, holder, lock, FakeSupervisor)
-    assert FakeSupervisor.started == 1                # started once
+def test_a_bundle_that_still_says_local_is_checked_by_shield(tmp_path):
+    """Agent 0.5.3 does not read model.source (docs/specs/device-agent-no-local-model.md):
+    a bundle from an older Shield that says local, or nothing, still asks Shield."""
+    for source in ("local", None):
+        fake = FakeShield("block")
+        agent = shield_agent(tmp_path / str(source), fake, source=source)
+        assert agent.engine.uses_shield()
+        assert agent.engine.check(MARGIN, "chatgpt.com", source="extension").action == "block"
+        assert agent.status()["model"]["source"] == "shield" and len(fake.calls) == 1

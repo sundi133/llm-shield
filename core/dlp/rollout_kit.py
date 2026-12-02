@@ -36,9 +36,12 @@ DEFAULT_PLATFORMS = {"jamf": ("macos",), "kandji": ("macos",), "intune": ("windo
 #: From this agent version the Windows installer sets the proxy, Firefox and
 #: extension policies itself (MSI properties), so kits need no scripts for them.
 MSI_POLICIES_SINCE = (0, 4, 0)
-#: The first release with installers without Ollama (-lite), for tenants whose
-#: policy uses Shield's model (docs/specs/device-remote-model.md, task 4).
+#: The first release with installers without Ollama (-lite), published next
+#: to the full ones (docs/specs/device-remote-model.md, task 4).
 LITE_SINCE = (0, 5, 0)
+#: From this release there is one installer per OS and it has no Ollama
+#: (docs/specs/device-agent-no-local-model.md): no suffix.
+SINGLE_SINCE = (0, 5, 3)
 LOCAL_PORT, PROXY_PORT = 47823, 47824
 PAC_URL = f"http://127.0.0.1:{LOCAL_PORT}/proxy.pac"
 AGENT_LABEL = "ai.votal.device-agent"
@@ -102,7 +105,6 @@ class KitRequest:
     root_fingerprint: str = ""
     apple_team_id: str = ""           # Votal's Apple Team ID, once the release is signed
     windows_signer: str = "Votal"     # the Authenticode signer's name
-    lite: bool = False                # the tenant uses Shield's model: no Ollama needed
     release_page: str = ""
     created_at: int = 0
     expires_at: int = 0
@@ -119,10 +121,19 @@ def _version_tuple(v: str) -> tuple:
         return ()
 
 
+def installer_kind(req: KitRequest) -> str:
+    """Which installer the kit downloads. Laptops never run a local model, so a
+    kit takes the installer without Ollama whenever the release has one:
+    "single" from 0.5.3 (the only installer), "lite" for 0.5.0 to 0.5.2, else "full"
+    (releases before 0.5.0 only had the installer with Ollama)."""
+    v = _version_tuple(req.agent_version)
+    if v >= SINGLE_SINCE:
+        return "single"
+    return "lite" if v >= LITE_SINCE else "full"
+
+
 def uses_lite(req: KitRequest) -> bool:
-    """The installer without Ollama: when the tenant's policy uses Shield's model
-    and the release has one."""
-    return req.lite and _version_tuple(req.agent_version) >= LITE_SINCE
+    return installer_kind(req) == "lite"
 
 
 def msi_policies(req: KitRequest) -> bool:
@@ -477,7 +488,7 @@ def manifest(req: KitRequest) -> dict:
             "extension_update_url": req.extension_update_url, "shield_url": req.shield_url,
             "root_fingerprint_sha256": req.root_fingerprint, "token_id": req.token_id,
             "created_at": req.created_at, "expires_at": req.expires_at,
-            "installer": "lite" if uses_lite(req) else "full"}
+            "installer": installer_kind(req)}
 
 
 def build(req: KitRequest) -> bytes:

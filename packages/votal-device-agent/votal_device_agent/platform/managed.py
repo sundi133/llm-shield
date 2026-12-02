@@ -14,7 +14,7 @@ Keys (the same names on both):
   EnrollmentToken   first run only: vde.<tenant>.<secret>
   ExtensionIDs      optional  browser extension ids allowed to reach the agent
   Capture           optional  proxy (default) or off
-  ModelInline       optional  auto (default), always or never
+  ModelInline       ignored from 0.5.3 (there is no local model); accepted so old profiles still apply
   FallbackRulesPath optional  path to a secrets-only rules file
   TerminalCoverage  optional  true: CLIs and SDKs through the agent (terminal.py)
   UpstreamTrust     optional  system: the proxy trusts the OS roots upstream (TLS-inspecting VPN)
@@ -130,8 +130,6 @@ def validate(m: dict) -> dict:
         errors.append("ExtensionIDs: a list of 32-letter extension ids")
     if m.get("Capture", "proxy") not in ("proxy", "off"):
         errors.append("Capture: proxy or off")
-    if m.get("ModelInline", "auto") not in ("auto", "always", "never"):
-        errors.append("ModelInline: auto, always or never")
     if m.get("CAMode", "device") not in ("device", "tenant"):
         errors.append("CAMode: device or tenant")
     tc = terminal_coverage(m)
@@ -179,7 +177,7 @@ def agent_json(m: dict, p: Paths, os_name: str = "") -> dict:
     ca_mode = m.get("CAMode") or DEFAULT_CA_MODE.get(os_name, "device")
     out = {"shield_url": m["ShieldURL"], "tenant_id": m["TenantID"], "fleet": m["Fleet"],
            "pinned_public_key": m["PinnedPublicKey"], "state_dir": str(p.state_dir),
-           "capture": m.get("Capture", "proxy"), "model_inline": m.get("ModelInline", "auto"),
+           "capture": m.get("Capture", "proxy"),
            "fallback_path": m.get("FallbackRulesPath", ""), "ca_mode": ca_mode}
     # Only when set, so an existing install's agent.json is unchanged.
     if m.get("UpstreamTrust"):

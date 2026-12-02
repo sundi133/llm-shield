@@ -32,7 +32,6 @@ METRICS = {
     "agent_cpu_p95_pct": ("resources", "agent_cpu_p95_pct"),
     "agent_rss_peak_mb": ("resources", "agent_rss_peak_mb"),
     "agent_rss_growth_mb": ("resources", "agent_rss_growth_mb"),
-    "ollama_rss_peak_mb": ("resources", "ollama_rss_peak_mb"),
     "backlog_drained_s": ("queues", "backlog_drained_s"),
     "audit_headroom_pct": ("queues", "audit_headroom_pct"),
 }
@@ -70,8 +69,8 @@ def load_profile(src: "str | Path | dict") -> dict:
     for k in ("duration_s", "tabs"):
         if k in p and (not isinstance(p[k], int) or p[k] <= 0):
             errors.append(f"{k}: a positive integer")
-    if p.get("model", "fake") not in ("fake", "real"):
-        errors.append("model: fake or real")
+    if p.get("model", "fake") != "fake":
+        errors.append("model: fake (agent 0.5.3 has no local model to load-test)")
     for i, b in enumerate(p.get("budgets") or []):
         if not isinstance(b, dict) or set(b) - BUDGET_KEYS or b.get("name") not in METRICS:
             errors.append(f"budgets[{i}]: an object with a known name and max or equals")
@@ -129,7 +128,7 @@ def _r(v: Optional[float]) -> Optional[float]:
 
 
 def resources(samples: list[dict], *, last_window_s: float = 480.0) -> dict:
-    """Agent and Ollama CPU and RSS from 1 s samples {t, cpu, rss_mb, threads, ollama_rss_mb}."""
+    """Agent CPU and RSS from 1 s samples {t, cpu, rss_mb, threads}."""
     if not samples:
         return {}
     cpu = [s["cpu"] for s in samples if s.get("cpu") is not None]
@@ -143,9 +142,6 @@ def resources(samples: list[dict], *, last_window_s: float = 480.0) -> dict:
     t_end = samples[-1]["t"]
     tail = [s["rss_mb"] for s in samples if s.get("rss_mb") is not None and s["t"] >= t_end - last_window_s]
     out["agent_rss_growth_mb"] = _r(tail[-1] - tail[0]) if len(tail) > 1 else 0.0
-    oll = [s["ollama_rss_mb"] for s in samples if s.get("ollama_rss_mb")]
-    if oll:
-        out["ollama_rss_peak_mb"] = _r(max(oll))
     return out
 
 
@@ -215,7 +211,7 @@ def render_markdown(r: dict) -> str:
     lines = [f"# Device agent load test: {m.get('profile')} ({m.get('model')} model)", "",
              f"- Hardware: {m.get('hardware')} ({m.get('cpu', '?')}, {m.get('ram_gb', '?')} GB, {m.get('os', '?')})",
              f"- Agent {m.get('agent_version', '?')}, git {m.get('git', '?')}, {m.get('date', '?')}",
-             f"- Model gate at the end: {m.get('gate', '?')} (p95 {m.get('gate_p95_ms')} ms)",
+             f"- Shield (fake) p95 at the end: {m.get('shield_p95_ms')} ms",
              f"- Valid run: {'yes' if r.get('valid') else 'NO: ' + str(r.get('invalid_reason', ''))}", "",
              "## Budgets", "", "| Budget | Limit | Measured | Result |", "|---|---|---|---|"]
     for b in r.get("budgets", []):

@@ -29,8 +29,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
-from tests.test_device_agent import (  # noqa: F401  (fixtures: ollama, audit)
-    ROOT, FakeOllama, audit, engine_for, make_policy, ollama)
+from tests.test_device_agent import (  # noqa: F401  (fixtures: shield_model, audit)
+    ROOT, FakeShieldModel, audit, engine_for, make_policy, shield_model)
 from votal_device_agent import ca as vca  # noqa: E402
 from votal_device_agent import native_host  # noqa: E402
 from votal_device_agent.blocks import block_response  # noqa: E402
@@ -78,24 +78,24 @@ def test_block_bodies_speak_each_providers_error_shape(host, message_at):
 # ── screening one request ────────────────────────────────────────────
 
 
-def test_non_ai_hosts_gets_and_empty_bodies_pass(ollama):
-    e = engine_for(make_policy(), ollama)
+def test_non_ai_hosts_gets_and_empty_bodies_pass(shield_model):
+    e = engine_for(make_policy(), shield_model)
     assert screen(e, chat("ssn 123-45-6789"), host="example.com").kind == "pass"
     assert screen_http(e, method="GET", host="chatgpt.com", path="/", headers={},
                        raw_body=b"").kind == "pass"
-    assert ollama.seen == []
+    assert shield_model.seen == []
 
 
-def test_block_answers_as_the_provider(ollama):
-    out = screen(make_engine(ollama), chat("my ssn is 123-45-6789"))
+def test_block_answers_as_the_provider(shield_model):
+    out = screen(make_engine(shield_model), chat("my ssn is 123-45-6789"))
     assert out.kind == "block" and out.status == 403
     assert json.loads(out.body)["error"]["message"].startswith("Blocked by your company")
 
 
-def test_redact_rewrites_the_json_body_structurally(ollama):
+def test_redact_rewrites_the_json_body_structurally(shield_model):
     body = chat(f"deploy with {AWS} and a \"quoted\" word\nnext line",
                 history=[("system", "be brief"), ("assistant", f"earlier {AWS}")])
-    out = screen(make_engine(ollama), body)
+    out = screen(make_engine(shield_model), body)
     assert out.kind == "rewrite"
     doc = json.loads(out.new_body)
     assert doc["messages"][-1]["content"] == 'deploy with [AWS_KEY] and a "quoted" word\nnext line'
@@ -104,17 +104,17 @@ def test_redact_rewrites_the_json_body_structurally(ollama):
     assert AWS not in out.new_body.decode()
 
 
-def test_compressed_bodies_are_read_and_rewritten(ollama):
+def test_compressed_bodies_are_read_and_rewritten(shield_model):
     raw = gzip.compress(chat(f"key {AWS}"))
-    out = screen(make_engine(ollama), raw, **{"content-encoding": "gzip"})
+    out = screen(make_engine(shield_model), raw, **{"content-encoding": "gzip"})
     assert out.kind == "rewrite" and AWS not in out.new_body.decode()
     # Compressed without saying so (claude.ai): readable, but not rewritten on a guess.
-    out = screen(make_engine(ollama), raw, host="claude.ai", path="/api/x/completion")
+    out = screen(make_engine(shield_model), raw, host="claude.ai", path="/api/x/completion")
     assert out.kind == "block" and "could not be removed" in json.loads(out.body)["error"]["message"]
 
 
-def test_justify_link_leads_to_the_reason_page(ollama):
-    e = make_engine(ollama)
+def test_justify_link_leads_to_the_reason_page(shield_model):
+    e = make_engine(shield_model)
     out = screen(e, chat("patient HEALTH notes"), host="api.anthropic.com", path="/v1/messages")
     doc = json.loads(out.body)
     assert out.kind == "block" and doc["votal"]["justify_url"].startswith(
@@ -128,8 +128,8 @@ def test_justify_link_leads_to_the_reason_page(ollama):
                   path="/v1/messages").kind == "block"                 # once
 
 
-def test_a_reason_given_in_the_extension_covers_the_same_turn_at_the_proxy(ollama):
-    e = make_engine(ollama)
+def test_a_reason_given_in_the_extension_covers_the_same_turn_at_the_proxy(shield_model):
+    e = make_engine(shield_model)
     d = e.check("patient HEALTH  notes", "chatgpt.com", source="extension")
     assert d.action == "justify"
     assert e.justify(d.prompt_sha256, "chatgpt.com", "consented")
@@ -138,24 +138,24 @@ def test_a_reason_given_in_the_extension_covers_the_same_turn_at_the_proxy(ollam
     assert screen(e, body, host="chatgpt.com", path="/backend-api/conversation").kind == "pass"
 
 
-def test_the_model_is_asked_once_for_the_same_turn(ollama):
-    e = make_engine(ollama)
+def test_the_model_is_asked_once_for_the_same_turn(shield_model):
+    e = make_engine(shield_model)
     e.check("an ordinary question", "chatgpt.com", source="extension")
-    n = len(ollama.seen)
+    n = len(shield_model.seen)
     screen(e, chat("an ordinary question"), host="chatgpt.com", path="/backend-api/conversation")
-    assert len(ollama.seen) == n and e.counters.get("model_cached", 0) >= 1
+    assert len(shield_model.seen) == n                    # Shield's answer was cached
 
 
-def test_oversized_bodies_are_recorded_not_read(ollama, audit):
-    e = engine_for(make_policy(), ollama, audit=audit)
+def test_oversized_bodies_are_recorded_not_read(shield_model, audit):
+    e = engine_for(make_policy(), shield_model, audit=audit)
     out = screen(e, b"{" + b" " * (2 << 20) + b"}")
     assert out.kind == "pass" and "too large" in out.reason
     assert "not screened" in list(audit.records())[-1]["reason"]
 
 
-def test_websocket_messages_use_the_same_engine(ollama):
+def test_websocket_messages_use_the_same_engine(shield_model):
     from votal_device_agent.ws import screen_ws_message
-    e = make_engine(ollama)
+    e = make_engine(shield_model)
     d = screen_ws_message(e, host="ws.chatgpt.com", path="/", content=json.dumps(
         {"messages": [{"role": "user", "content": "my ssn is 123-45-6789"}]}).encode())
     assert d.action == "block"
@@ -191,8 +191,8 @@ class _Agent:
 
 
 @pytest.fixture
-def local_api(ollama):
-    e = make_engine(ollama)
+def local_api(shield_model):
+    e = make_engine(shield_model)
     api = LocalApi(_Agent(e), secret="s" * 43, port=0)
     port = api.start()
     yield port, e
@@ -283,8 +283,8 @@ def test_the_device_ca_is_constrained_to_ai_hosts(tmp_path):
 # ── end to end through mitmproxy, with TLS ───────────────────────────
 
 
-def make_engine(ollama, **policy):
-    return engine_for(make_policy(**policy), ollama)
+def make_engine(shield_model, **policy):
+    return engine_for(make_policy(**policy), shield_model)
 
 
 def _ca(tmp, name):
@@ -345,7 +345,7 @@ class FakeAI(BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def e2e(tmp_path, ollama):
+def e2e(tmp_path, shield_model):
     pytest.importorskip("mitmproxy")
     from votal_device_agent.proxy import LocalProxy
     up_key, up_ca = _ca(tmp_path, "Upstream Test CA")
@@ -361,7 +361,7 @@ def e2e(tmp_path, ollama):
 
     policy = make_policy(pinned_host_action={"default": "allow_and_log", "hosts": {}})
     policy["ai_hosts"] = ["localhost"]                        # the fake AI service
-    engine = engine_for(policy, ollama)
+    engine = engine_for(policy, shield_model)
     confdir = tmp_path / "ca"
     vca.ensure_ca(confdir, ["localhost"], device_name="test")
     proxy = LocalProxy(engine, port=0, confdir=confdir, justify_base="http://127.0.0.1:47823",
@@ -443,19 +443,19 @@ def test_extension_manifest_allows_the_agent():
     assert bg.index("agentScreen(text, origin)") < bg.index("/guardrails/input")
 
 
-def test_the_agent_starts_the_proxy_and_serves_its_pac(tmp_path, ollama):
+def test_the_agent_starts_the_proxy_and_serves_its_pac(tmp_path, shield_model):
     pytest.importorskip("mitmproxy")
     from tests.test_device_agent import SK, pub, signed
     from votal_device_agent import sync as vsync
     from votal_device_agent.agent import Agent
     cfg = vsync.AgentConfig(shield_url="https://s.invalid", tenant_id="acme", fleet="sales",
                             pinned_public_key=pub(SK), state_dir=str(tmp_path / "a"),
-                            local_port=0, proxy_port=0, model_inline="always")
+                            local_port=0, proxy_port=0)
     agent = Agent(cfg, http=lambda *a: (_ for _ in ()).throw(OSError("offline")),
-                  model_http=ollama)
+                  shield_http=shield_model)
     agent.store.accept(signed(make_policy()))
     agent.reload()
-    port = agent.start(sync_every_s=3600, model_every_s=3600)
+    port = agent.start(sync_every_s=3600)
     try:
         assert agent.proxy_port and agent.status()["capture"]["proxy_port"] == agent.proxy_port
         s, _, pac = _http(port, "GET", "/proxy.pac")

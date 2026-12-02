@@ -15,8 +15,6 @@
 			</array>
 			<key>Fleet</key>
 			<string>__FLEET__</string>
-			<key>ModelInline</key>
-			<string>auto</string>
 			<key>PayloadDisplayName</key>
 			<string>Votal device agent settings</string>
 			<key>PayloadIdentifier</key>

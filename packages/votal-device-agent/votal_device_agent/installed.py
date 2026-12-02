@@ -1,5 +1,5 @@
 """The agent as the installers run it (spec §8): configured by MDM, keys in the
-keychain or DPAPI, its own Ollama, the CA handed to the trust store.
+keychain or DPAPI, the CA handed to the trust store.
 
   install_hooks()   run by the .pkg postinstall / the .msi as root or SYSTEM
   run_installed()   the LaunchDaemon / Windows service entry point
@@ -11,6 +11,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import shutil
 import signal
 import threading
 import time
@@ -22,7 +23,6 @@ from votal_device_agent.platform import Paths, Run, paths as os_paths, run as _r
 from votal_device_agent.platform import credentials, machine_policies, managed, native_messaging, trust_store
 
 NATIVE_HOST = {"macos": "bin/votal-native-host", "windows": "votal-native-host.cmd"}
-OLLAMA_BIN = {"macos": "ollama/ollama", "windows": "ollama/ollama.exe"}
 #: The service log rolls over to agent.log.1 at start when it is bigger.
 SERVICE_LOG_ROTATE_BYTES = 10 * 1024 * 1024
 
@@ -213,35 +213,42 @@ def wait_for_settings(os_name: str, p: Paths, stop: threading.Event, *,
             return False
 
 
-def ensure_local_model(agent, binary: str, p: Paths, holder: dict, lock: threading.Lock,
-                       supervisor_cls) -> bool:
-    """Start the agent's own Ollama and its model only when the policy keeps the
-    model on the laptop. With model.source: shield it never starts
-    (docs/specs/device-remote-model.md); a later switch back to local starts it
-    on the next bundle. Returns whether a local model is being served."""
-    if agent.engine.uses_shield() or not Path(binary).exists():
-        return False
-    with lock:
-        if holder.get("supervisor") is None:
-            p.log_dir.mkdir(parents=True, exist_ok=True)
-            sup = supervisor_cls(binary, p.ollama_models, log_path=p.log_dir / "ollama.log")
-            sup.start()
-            sup.wait_ready()
-            holder["supervisor"] = sup
-        sup = holder["supervisor"]
-    m = agent.engine.policy.get("model") or {}
-    if m.get("name"):
-        print(f"votal-device-agent: model {sup.ensure_model(m['name'], m.get('digest', ''))}",
-              flush=True)
-    agent.check_model()
-    agent.warm_up()
-    return True
+def remove_local_model(p: Paths, log=print) -> list[str]:
+    """Delete what agents before 0.5.3 left on the laptop: the bundled Ollama
+    (<install_dir>/ollama) and its model store (several hundred MB). From 0.5.3
+    the agent has no local model (docs/specs/device-agent-no-local-model.md).
+
+    Only these two paths, both from the agent's own path table: never a path
+    from a config file or the network. A symlink is unlinked, never followed.
+    A file that cannot be deleted (locked on Windows) is logged and left for
+    the next start; this never stops the agent. Returns what was removed."""
+    removed = []
+    for path in (Path(p.install_dir) / "ollama", Path(p.ollama_models)):
+        try:
+            if path.is_symlink():
+                path.unlink()
+            elif path.is_dir():
+                failed: list = []
+                shutil.rmtree(path, onerror=lambda _f, name, _e: failed.append(name))
+                if failed or path.exists():
+                    log(f"votal-device-agent: could not remove all of {path} "
+                        f"({len(failed)} left); trying again at the next start")
+                    continue
+            elif path.exists():
+                path.unlink()
+            else:
+                continue
+            removed.append(str(path))
+            log(f"votal-device-agent: removed the old local model files at {path}")
+        except OSError as e:
+            log(f"votal-device-agent: could not remove {path} ({type(e).__name__}); "
+                f"trying again at the next start")
+    return removed
 
 
 def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event] = None) -> int:
-    """The service: its own Ollama, enrollment, model, capture, sync, until `stop`
-    is set (the Windows service) or a signal arrives (launchd)."""
-    from votal_device_agent.platform.ollama import OllamaSupervisor
+    """The service: enrollment, capture, sync, until `stop` is set (the
+    Windows service) or a signal arrives (launchd)."""
     os_name = os_name or system()
     p = os_paths(os_name)
     done = stop or threading.Event()
@@ -253,23 +260,17 @@ def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event]
                 pass
     if not wait_for_settings(os_name, p, done, log=lambda m: print(m, flush=True)):
         return 0
+    # Off the start path: a model store can take a moment to delete.
+    threading.Thread(target=remove_local_model, args=(p,),
+                     kwargs={"log": lambda m: print(m, flush=True)},
+                     name="remove-local-model", daemon=True).start()
     agent, token = build_agent(os_name, p)
-    binary = os.environ.get("VOTAL_OLLAMA_BIN") or str(p.install_dir / OLLAMA_BIN.get(os_name, ""))
-    holder: dict = {"supervisor": None}
-    lock = threading.Lock()
-
-    def ensure() -> None:
-        ensure_local_model(agent, binary, p, holder, lock, OllamaSupervisor)
-
     if token and agent.creds is None:
         try:
             agent.enroll_if_needed(token)
         except sync.SyncError as e:
             print(f"votal-device-agent: enrollment failed: {e}", flush=True)
     agent.sync_once()
-    ensure()
-    agent.on_policy_loaded = lambda: threading.Thread(
-        target=ensure, name="ensure-local-model", daemon=True).start()
     port = agent.start()
     print(f"votal-device-agent: running, loopback API 127.0.0.1:{port}, state {agent.state()}",
           flush=True)
@@ -280,8 +281,6 @@ def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event]
         # on a clean stop so new terminals go direct (terminals fail open).
         terminal.remove(p, os_name)
     agent.stop()
-    if holder["supervisor"]:
-        holder["supervisor"].stop()
     return 0
 
 
@@ -402,16 +401,12 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
     add("policy bundle", t.get("status") == "verified",
         f"{t.get('status', '?')} v{t.get('bundle_version')}" + (f": {t['reason']}" if t.get("reason") else ""))
     model = status.get("model") or {}
-    if model.get("source") == "shield":
-        # Shield's model (docs/specs/device-remote-model.md): nothing to run on
-        # the laptop. "unknown" until the first prompt; a slow answer is still
-        # an answer. Refused or unreachable is what needs fixing.
-        add("decision model", model.get("state") not in ("shield_refused", "shield_unreachable"),
-            f"Shield's model, {model.get('state', '?')}, p95 {model.get('p95_ms')} ms, "
-            f"wait {model.get('wait_ms')} ms")
-    else:
-        add("decision model", model.get("state") == "ok",
-            f"{model.get('state', '?')}, p95 {model.get('p95_ms')} ms, inline {model.get('inline')}")
+    # Shield's model, the only one: nothing runs on the laptop. "unknown" until
+    # the first prompt; a slow answer is still an answer. Refused or
+    # unreachable is what needs fixing.
+    add("decision model", model.get("state") not in ("shield_refused", "shield_unreachable"),
+        f"Shield's model, {model.get('state', '?')}, p95 {model.get('p95_ms')} ms, "
+        f"wait {model.get('wait_ms')} ms")
     cap = status.get("capture") or {}
     add("local proxy", bool(cap.get("proxy_port")), f"127.0.0.1:{cap.get('proxy_port')}")
     sc = cap.get("self_check") or {}

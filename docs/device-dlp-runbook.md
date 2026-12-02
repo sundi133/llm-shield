@@ -34,8 +34,8 @@ unless stated.
 | Daily | Refused enrollments | The decision audit (see Reference) or your SIEM: events "device enrollment refused" | Any: see "Alert: enrollment refused" |
 | Weekly | Kits running out | Rollout kits: laptops left and expiry | Under 10 % left, or expiring within 30 days: download a new kit |
 | Weekly | Out-of-date kits | Rollout kits: the warning under the status | Any: follow the warning |
-| Weekly | Model health | Devices: the Model column and states | Laptops in `model_unavailable` or `model_mismatch`: see "Many laptops cannot use the model" |
-| Weekly | Blocks and reasons requested | The decision audit | A rule or category blocking good work: see "Users report a false block" |
+| Weekly | Model health | Devices: states (agents before 0.5.3 only); `verify` on a sample of laptops | `model_*` states from older agents: upgrade them. `shield_unreachable` or `shield_refused` in `verify`: see "Many laptops cannot use the model" |
+| Weekly | Blocks | The decision audit | A rule or guardrail blocking good work: see "Users report a false block" |
 | After adding laptops | Company inventory | Company inventory | Upload the MDM's latest export |
 
 ## Alert: enrollment refused
@@ -89,7 +89,7 @@ A device shows as stale after an hour without a heartbeat.
 2. **On the laptop, run `verify`** (see Reference) and follow the admin guide's
    troubleshooting table.
 3. **Logs:**
-   - macOS: `/Library/Logs/Votal/agent.log` and `ollama.log`.
+   - macOS: `/Library/Logs/Votal/agent.log`.
    - Windows: `C:\ProgramData\Votal\DeviceAgent\logs\`, and the Votal Device
      Agent service in Services.
 4. **Reinstall if needed.** If it reported in the last 24 hours, revoke the old
@@ -101,18 +101,14 @@ same way. The heartbeat is how you see it: this is detection, not prevention.
 ## Users report a false block
 
 1. **Find the decision** in the decision audit: the reason names the rule, or
-   the category the local model found.
+   the Shield guardrail that blocked it.
 2. **Fix the cause, from narrowest to widest:**
    - **A rule** (the reason names it): adjust it in Data Policies.
-   - **A model category:** in the DLP policy, set that category's
-     `enforcement` to `monitor`; it is then recorded, never enforced.
-     Categories: credentials, personal data, customer data, health, source
-     code, financial, exfiltration intent.
-   - **Blocking too eagerly:** raise `block_p`, or remove the category from
-     `block_categories` so it asks for a reason instead of blocking.
-   - **Too many reasons asked for:** raise `justify_p`.
-3. **Meanwhile,** users can give a reason when asked, and the prompt is sent
-   once. A block from a rule cannot be overridden this way, by design.
+   - **A Shield guardrail** (the reason names it, for example
+     `custom_policy_input`): review that policy's wording, or set the
+     guardrail to warn, in Input Guardrails.
+3. **Meanwhile,** put the fleet in `monitor` (see below) if the blocks stop
+   work: decisions are still recorded.
 
 The policy editor validates every change before saving.
 
@@ -147,17 +143,25 @@ minutes after Shield returns. No action is needed.
 
 ## Many laptops cannot use the model
 
-`model_unavailable` or `model_mismatch` on many devices.
+The decision model is your Shield's `/guardrails/input`. A laptop reports
+`shield_unreachable`, `shield_timeout` or `shield_refused` in `verify` and
+`status`, and each failed check is in the decision audit with that
+`model_state`. (The Devices page does not show Shield's state yet.)
 
 - **The rules still apply:** known secrets are still redacted and rule blocks
   still block. If `fail_mode` is `block`, AI services are blocked instead while
-  the model is unavailable.
-- **`model_unavailable`:** usually the laptop could not download the model
-  (812 MB, on first start). Check `ollama.log`, disk space, and whether the
-  network allows the download.
-- **`model_mismatch`:** a laptop has a model that is not the one your policy
-  pins. The agent deletes it at once and downloads the pinned one when the
-  service next starts. Restart the service (see Reference) to do it now.
+  Shield cannot answer.
+- **`shield_unreachable` or `shield_timeout`:** check Shield's health and the
+  laptops' network path to it (VPN, proxy). A wait under 5 seconds times out
+  often; Shield's p95 measured from a laptop was 2.9 s.
+- **`shield_refused`:** Shield refused the device key: the device was revoked,
+  or the Shield it talks to is older than device keys on `/guardrails/input`.
+  Re-enroll a revoked laptop with a new kit.
+- **Load on Shield:** each laptop asks at most 60 times a minute, once per
+  typed message, and backs off for 10 minutes after a refusal. Expect about
+  (laptops) x (AI messages per laptop in a busy minute) calls a minute on the
+  guard path, and size the data plane and the tenant's guardrail rate limit
+  for it.
 
 ## An AI service is added to the policy
 
@@ -257,7 +261,7 @@ to `on` rebuilds them on next use.
 | Restart the agent | `sudo launchctl kickstart -k system/ai.votal.device-agent` | `Restart-Service VotalDeviceAgent` |
 | Logs | `/Library/Logs/Votal/` | `C:\ProgramData\Votal\DeviceAgent\logs\` |
 | Settings from MDM | `/Library/Managed Preferences/ai.votal.device-agent.plist` | `HKLM\SOFTWARE\Policies\Votal\DeviceAgent` |
-| Local ports | 47823 (local API and PAC), 47824 (proxy), 11535 (the agent's own Ollama) | same |
+| Local ports | 47823 (local API and PAC), 47824 (proxy) | same |
 
 **Shield APIs** (tenant key; writes need an admin key when the registry write
 gate is enforced)

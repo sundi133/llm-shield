@@ -291,14 +291,13 @@ def run_workload(profile: dict, ep: Endpoints, *, seed: int = 7, stop: Optional[
 
 
 class Sampler:
-    """1 s samples of the agent (and Ollama), plus this generator's own CPU."""
+    """1 s samples of the agent, plus this generator's own CPU."""
 
-    def __init__(self, agent_pid: int, with_ollama: bool = False):
+    def __init__(self, agent_pid: int):
         import psutil
         self.psutil = psutil
         self.agent = psutil.Process(agent_pid)
         self.me = psutil.Process()
-        self.with_ollama = with_ollama
         self.samples: list[dict] = []
         self.gen_cpu: list[float] = []
         self._stop = threading.Event()
@@ -314,13 +313,6 @@ class Sampler:
         self._stop.set()
         self._t.join(5)
 
-    def _ollama_rss_mb(self) -> Optional[float]:
-        total = 0
-        for p in self.psutil.process_iter(["name", "memory_info"]):
-            if "ollama" in (p.info.get("name") or "").lower() and p.info.get("memory_info"):
-                total += p.info["memory_info"].rss
-        return total / 1e6 if total else None
-
     def _loop(self):
         while not self._stop.wait(1.0):
             try:
@@ -328,7 +320,5 @@ class Sampler:
                      "rss_mb": self.agent.memory_info().rss / 1e6, "threads": self.agent.num_threads()}
             except self.psutil.Error:
                 break
-            if self.with_ollama:
-                s["ollama_rss_mb"] = self._ollama_rss_mb()
             self.samples.append(s)
             self.gen_cpu.append(self.me.cpu_percent(None))

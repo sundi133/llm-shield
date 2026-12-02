@@ -152,8 +152,6 @@ def _main(argv=None) -> int:
         print(r.detail)
         return 0 if r.intact else 1
     # run (development)
-    agent.check_model()
-    agent.warm_up()
     port = agent.start()
     print(f"votal-device-agent: loopback API on 127.0.0.1:{port}, state {agent.state()}", flush=True)
     done = threading.Event()

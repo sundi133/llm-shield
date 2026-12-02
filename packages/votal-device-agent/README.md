@@ -1,9 +1,10 @@
 # votal-device-agent
 
 On-laptop DLP for prompts to AI tools, for Mac and Windows. Rules first, then
-the Tev1 0.8B decision model on a dedicated local Ollama, then the tenant's
-policy. Prompts are never sent to Shield for inspection. Spec:
-`docs/specs/device-dlp-agent.md`.
+the tenant's own Shield guardrails (`/guardrails/input`, asked with the
+device's key) for the typed message, redacted by the rules. The agent runs no
+model and ships no Ollama (from 0.5.3). Specs: `docs/specs/device-dlp-agent.md`,
+`docs/specs/device-remote-model.md`, `docs/specs/device-agent-no-local-model.md`.
 
 The agent core is task 4; capture (the local proxy, the per-device CA, the PAC
 file, the reason page and the browser extension switch) is task 5. The
@@ -14,8 +15,8 @@ installers (task 6) come next.
 | Piece | Module | Notes |
 |---|---|---|
 | Bundle trust | `trust.py` | Verifies the signed DLP bundle against the key MDM pinned. Expired bundles are used for `grace_s`, then the fallback rules. Never accepts an older bundle, and never lets a wound-back clock extend one. |
-| Decisions | `engine.py` | Rules (the same engine as the ICAP adapter), then the model on the rule-redacted text: last user turn first, at most 4 chunks. Per-category enforcement, `fail_mode`, justify, and after-send mode on slow hardware. |
-| Model | `model.py` | `/v1/systemone` client, the calibrated decision rule, a latency gate from its own measured p95, and a health check for the Ollama version and model digest. |
+| Decisions | `engine.py` | Rules (the same engine as the ICAP adapter), then Shield on the rule-redacted user turn. `fail_mode` when Shield cannot answer in time, and Shield's late answer recorded. |
+| Model | `model.py` | `ShieldModel`: the `/guardrails/input` client with the device key. At most 60 calls a minute, a 10-minute cache per message, a 10-minute back-off after 401 or 403. |
 | Audit | `audit.py` | shield-mavlink's hash-chained log. Holds verdicts, hashes and lengths; never the prompt. |
 | Sync | `sync.py` | Enroll, pull the bundle, push the audit log as `dlp` events, send heartbeats. Offline is fine. |
 | Loopback API | `local_api.py` | `127.0.0.1` only. Requires the per-install secret, the loopback Host header and no web Origin. Also serves `/proxy.pac` and the reason page `/justify/{token}`. |
@@ -53,40 +54,24 @@ Check one prompt:
 echo "my key is AKIAIOSFODNN7EXAMPLE" | PYTHONPATH=packages/votal-device-agent python -m votal_device_agent --config agent.json check --destination chatgpt.com
 ```
 
-The agent expects its own Ollama (0.35.0 or later) on `127.0.0.1:11535` with
-`tev1:0.8b` pulled. Start one for development:
-
-```bash
-OLLAMA_HOST=127.0.0.1:11535 ollama serve
-```
+Prompts the rules do not settle go to `shield_url` with the enrolled device
+key; without enrollment only the rules run.
 
 Point the system proxy at the PAC file (MDM does this in production):
 `http://127.0.0.1:47823/proxy.pac`. Trust `<state_dir>/ca/mitmproxy-ca-cert.pem`
 (the installer does this in task 6).
 
-`model_inline` in `agent.json` can be `auto` (the default), `always` or `never`.
-With `auto`, the model sits on the send path only when its measured p95 meets
-the gate: 300 ms on Apple Silicon, 800 ms on x86. Otherwise it judges after the
-prompt is sent and its verdict is only recorded.
-
 ## Releasing
 
 1. Set the new version in `votal_device_agent/_version.py` (and
    `core/dlp/kits.py DEFAULT_AGENT_VERSION`; a test keeps them equal).
-2. To move to a newer Ollama, regenerate the lock from GitHub's asset digests
-   and review the diff:
-
-   ```bash
-   python packages/votal-device-agent/packaging/fetch_ollama.py --print-digests 0.36.0 > packages/votal-device-agent/packaging/ollama.lock
-   ```
-
-3. Merge, then tag `device-agent-v<version>` on main. The
+2. Merge, then tag `device-agent-v<version>` on main. The
    `device-agent-release` workflow checks that the tag matches `_version.py`,
-   builds both installers with the pinned Ollama (CUDA left out on Windows),
+   builds one installer per OS (it fails if Ollama is in either one),
    signs and notarizes them when the repository secrets exist, and publishes a
    GitHub Release with `SHA256SUMS`. Without the secrets it publishes an
    **unsigned pre-release**, labelled so, for pilots.
-4. If the **macOS pkg** job sits queued and is then cancelled (no macOS runner
+3. If the **macOS pkg** job sits queued and is then cancelled (no macOS runner
    for the repository, so nothing is published), publish the Windows
    installer alone. Run the workflow by hand from main with the same tag:
 

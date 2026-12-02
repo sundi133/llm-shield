@@ -131,9 +131,7 @@ def create_kit(tenant_id: str, body: dict, *, shield_url: str, actor: str) -> di
         extension_ids=req_in["extension_ids"], extension_update_url=s["extension_update_url"],
         apple_team_id=s["apple_team_id"],
         windows_signer=s["windows_signer"], root_pem="-----BEGIN CERTIFICATE-----" if
-        "macos" in req_in["platforms"] else "",
-        # Shield's model: the installer without Ollama (docs/specs/device-remote-model.md).
-        lite=(policy.get("model") or {}).get("source") == "shield")
+        "macos" in req_in["platforms"] else "")
     try:
         rk.validate(kit)                          # before any token or root is touched
     except rk.KitError as e:
@@ -192,7 +190,6 @@ def list_kits(tenant_id: str) -> list[dict]:
     except device_ca.DeviceCAError:
         root = None
     current = settings()["agent_version"]
-    shield = (policy.get("model") or {}).get("source") == "shield"
     now = int(time.time())
     out = []
     for k in _scan(f"device_kit:{tenant_id}:"):
@@ -220,13 +217,9 @@ def list_kits(tenant_id: str) -> list[dict]:
                              + ", ".join(root["missing_hosts"]))
         if _version(rec.get("agent_version", "0")) < _version(current):
             stale.append(f"agent {rec.get('agent_version')} is older than {current}")
-        installer = rec.get("installer", "full")
-        if shield and installer == "full" and _version(current) >= rk.LITE_SINCE:
-            stale.append("the policy now uses Shield's model: a new kit installs the agent "
-                         "without the local model (smaller)")
-        elif not shield and installer == "lite":
-            stale.append("the policy now keeps the model on the laptop: this kit's installer "
-                         "has no local model; download a new kit")
+        if rec.get("installer", "full") == "full" and _version(current) >= rk.LITE_SINCE:
+            stale.append("this kit's installer includes a local model that agents no longer "
+                         "use; download a new kit (smaller, checks go to Shield)")
         # Laptops left only means something while the token can still enroll.
         out.append({**rec, "status": status,
                     "uses_left": tok["uses_left"] if tok and status in ("active", "exhausted")

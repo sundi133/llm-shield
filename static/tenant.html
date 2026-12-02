@@ -6079,7 +6079,7 @@ if __name__ == "__main__":
     <div id="tab-device-dlp" class="tab-pane hidden">
       <div class="page-header">
         <div class="page-title">Device DLP</div>
-        <div class="page-desc" id="dd-intro">An agent on each Mac and Windows laptop checks prompts to AI tools before they leave the device: your DLP rules first, then a small local model (Tev1 0.8B through Ollama) for what rules cannot see. Prompts are never sent to Shield for inspection; laptops report verdicts and hashes. Devices start in monitor mode.</div>
+        <div class="page-desc" id="dd-intro">An agent on each Mac and Windows laptop checks prompts to AI tools before they leave the device: your DLP rules first, then your Shield guardrails (custom policies included) for what rules cannot see. The typed message, already redacted by the rules, is sent to your Shield for that check; Shield stores its hash, not the text, unless excerpts are on. Devices start in monitor mode.</div>
       </div>
 
       <!-- Sub-tabs: each loads its data when first opened (docs/specs/device-fleet-scale.md §4) -->
@@ -6192,7 +6192,7 @@ if __name__ == "__main__":
       <div id="dd-sub-policy" class="dd-subtab-pane" style="display:none;">
       <div class="card">
         <div class="card-header"><div><div class="card-title">DLP policy</div>
-          <div class="card-desc">What every laptop enforces, signed into its bundle. <code>mode</code> is monitor or enforce, per fleet in <code>fleet_modes</code>. <code>enforcement</code> sets which categories the model may act on; source code, financial data and exfiltration intent are monitor-only by default because Tev1 0.8B misses too many of them. Rules come from your Data Policies.</div></div></div>
+          <div class="card-desc">What every laptop enforces, signed into its bundle. <code>mode</code> is monitor or enforce, per fleet in <code>fleet_modes</code>. Rules come from your Data Policies; what the rules do not settle is checked by your Shield guardrails.</div></div></div>
         <div id="dd-model" style="margin-bottom:0.75rem;"></div>
         <div id="dd-detectors" style="margin-bottom:0.75rem;"></div>
         <textarea id="dd-policy" spellcheck="false" style="width:100%;min-height:320px;"></textarea>
@@ -23072,7 +23072,7 @@ async function ddPolicy() {
     ddRenderModel();
     ddRenderDetectors();
     xfMsg('dd-msg', p.stored ? `Saved policy ${xfEsc(p.hash.slice(0, 12))}, updated by ${xfEsc(p.updated_by || '?')}.`
-                             : 'Defaults (nothing saved yet). These are the values the task 1 benchmark chose for Tev1 0.8B.');
+                             : 'Defaults (nothing saved yet).');
   } catch (e) { xfMsg('dd-msg', xfErrors(e), 'error'); }
 }
 
@@ -23249,10 +23249,9 @@ function ddDetectorSettings() {
   try { pol = JSON.parse(document.getElementById('dd-policy').value || '{}'); } catch (e) { return null; }
   return Object.assign({}, DD_DET_DEFAULT, pol.builtin_detectors || {});
 }
-// Where prompts the laptop rules did not settle are judged
-// (docs/specs/device-remote-model.md): on the laptop (Tev1 through Ollama), or
-// by Shield (this tenant's input guardrails, custom policies included).
-const DD_INTRO_LOCAL = 'An agent on each Mac and Windows laptop checks prompts to AI tools before they leave the device: your DLP rules first, then a small local model (Tev1 0.8B through Ollama) for what rules cannot see. Prompts are never sent to Shield for inspection; laptops report verdicts and hashes. Devices start in monitor mode.';
+// Prompts the laptop rules did not settle are always checked by Shield (this
+// tenant's input guardrails, custom policies included); laptops run no model
+// (docs/specs/device-agent-no-local-model.md).
 const DD_INTRO_SHIELD = 'An agent on each Mac and Windows laptop checks prompts to AI tools before they leave the device: your DLP rules first, then your Shield guardrails (custom policies included) for what rules cannot see. The typed message, already redacted by the rules, is sent to your Shield for that check; Shield stores its hash, not the text, unless excerpts are on. Devices start in monitor mode.';
 function ddPolicyJson() {
   try { return JSON.parse(document.getElementById('dd-policy').value || '{}'); } catch (e) { return null; }
@@ -23261,35 +23260,18 @@ function ddRenderModel() {
   const pol = ddPolicyJson();
   const box = document.getElementById('dd-model');
   if (!pol) { box.innerHTML = ''; return; }
-  const shield = ((pol.model || {}).source || 'local') === 'shield';
-  document.getElementById('dd-intro').textContent = shield ? DD_INTRO_SHIELD : DD_INTRO_LOCAL;
-  const secs = Math.round((Number(pol.model_timeout_ms) || 1500) / 100) / 10;
-  const warn = shield && pol.fail_mode === 'block'
+  document.getElementById('dd-intro').textContent = DD_INTRO_SHIELD;
+  const secs = Math.round((Number(pol.model_timeout_ms) || 5000) / 100) / 10;
+  const moved = (pol.model || {}).moved_from === 'local'
+    ? '<div id="dd-model-moved" style="font-size:12px;margin-top:0.4rem;">This policy used the local model, which agents no longer include. Laptops now ask Shield. Save the policy to confirm.</div>' : '';
+  const warn = pol.fail_mode === 'block'
     ? '<div style="color:var(--danger);font-size:12px;margin-top:0.4rem;">fail_mode is block: while Shield cannot be reached, laptops in enforce fleets block every AI prompt.</div>' : '';
   box.innerHTML = '<div style="border:1px solid var(--border);border-radius:8px;padding:0.75rem;">'
-    + '<div style="font-weight:600;margin-bottom:0.25rem;">Model</div>'
-    + '<div class="muted" style="font-size:12px;margin-bottom:0.5rem;">What judges a prompt the rules did not block. Shield applies your input guardrails, custom policies included, and the laptop runs no model. Laptops need agent 0.5.0 or later for Shield; older agents keep their local model.</div>'
+    + '<div style="font-weight:600;margin-bottom:0.25rem;">Model: Shield</div>'
+    + '<div class="muted" style="font-size:12px;margin-bottom:0.5rem;">Prompts your laptop rules did not settle are checked by your Shield guardrails, custom policies included. Laptops run no model of their own.</div>'
     + '<div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;">'
-    + '<label><input type="radio" name="dd-model-src" data-config-write ' + (shield ? '' : 'checked') + ' onchange="ddSetModel(\'local\')"> On the laptop (Tev1 0.8B; prompts never leave the laptop)</label>'
-    + '<label><input type="radio" name="dd-model-src" data-config-write ' + (shield ? 'checked' : '') + ' onchange="ddSetModel(\'shield\')"> Shield (your guardrails; the typed message is sent to Shield)</label>'
     + '<label>Wait for the answer up to <input type="number" min="0.1" max="30" step="0.5" style="width:5rem;" data-config-write value="' + xfEsc(String(secs)) + '" onchange="ddSetModelWait(this.value)"> s</label>'
-    + '</div>' + warn + '</div>';
-}
-function ddSetModel(source) {
-  const pol = ddPolicyJson();
-  if (!pol) return xfMsg('dd-msg', 'Fix the policy JSON first.', 'error');
-  pol.model = Object.assign({}, pol.model || {});
-  if (source === 'shield') {
-    pol.model.source = 'shield';
-    // Task 0 of the spec measured p95 2.9 s: wait 5 s unless the admin set more.
-    if (!pol.model_timeout_ms || pol.model_timeout_ms < 5000) pol.model_timeout_ms = 5000;
-  } else {
-    delete pol.model.source;
-    pol.model_timeout_ms = 1500;          // the local model's default wait
-  }
-  document.getElementById('dd-policy').value = JSON.stringify(pol, null, 2);
-  ddRenderModel();
-  xfMsg('dd-msg', 'Changed the model. Save the policy to apply it.');
+    + '</div>' + moved + warn + '</div>';
 }
 function ddSetModelWait(seconds) {
   const pol = ddPolicyJson();
@@ -23339,7 +23321,10 @@ async function ddValidate() {
 }
 async function ddSave() {
   try {
-    const r = await ddApi('/dlp-policy', { method: 'PUT', body: JSON.stringify(ddEditor()) });
+    const pol = ddEditor();
+    // Saving confirms a policy moved from the local model: drop the portal note.
+    if (pol && pol.model) delete pol.model.moved_from;
+    const r = await ddApi('/dlp-policy', { method: 'PUT', body: JSON.stringify(pol) });
     document.getElementById('dd-policy').value = JSON.stringify(r.policy, null, 2);
     ddRenderModel();
     ddRenderDetectors();

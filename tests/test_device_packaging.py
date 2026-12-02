@@ -13,19 +13,16 @@ import os
 import plistlib
 import subprocess
 import sys
-import threading
 import xml.etree.ElementTree as ET
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
 from tests.test_device_agent import ROOT, SK, pub  # noqa: F401  (sets sys.path)
-from votal_device_agent import native_host
+from votal_device_agent import installed, native_host
 from votal_device_agent.platform import Paths, paths
 from votal_device_agent.platform import credentials as vcred
 from votal_device_agent.platform import managed, native_messaging, trust_store
-from votal_device_agent.platform.ollama import OllamaSupervisor
 from votal_device_agent.sync import Credentials
 
 PKG = Path(ROOT) / "packages" / "votal-device-agent"
@@ -66,7 +63,8 @@ def test_windows_settings_come_from_the_policy_key():
         seen.append(key)
         return {**SETTINGS, "ExtensionIDs": "abcdefghijklmnopabcdefghijklmnop, "
                                             "bbcdefghijklmnopabcdefghijklmnop",
-                "Capture": "", "ModelInline": ""}           # the MSI writes unset ones empty
+                "Capture": "", "ModelInline": ""}           # the MSI writes unset ones empty;
+    # ModelInline is from MSIs before 0.5.3: accepted, ignored
     m = managed.read_windows(reader)
     assert seen == [r"SOFTWARE\Policies\Votal\DeviceAgent"]
     assert m["ExtensionIDs"] == ["abcdefghijklmnopabcdefghijklmnop", "bbcdefghijklmnopabcdefghijklmnop"]
@@ -79,7 +77,7 @@ def test_agent_json_from_settings(tmp_path):
     cfg = json.loads(path.read_text())
     assert cfg == {"shield_url": "https://api.guardrails.votal.ai", "tenant_id": "acme",
                    "fleet": "sales", "pinned_public_key": pub(SK), "state_dir": str(p.state_dir),
-                   "capture": "proxy", "model_inline": "auto", "fallback_path": "",
+                   "capture": "proxy", "fallback_path": "",
                    "ca_mode": "device"}
     assert "vde." not in path.read_text()                              # the token is not copied
     assert oct(os.stat(path).st_mode & 0o777) == "0o644"
@@ -245,7 +243,7 @@ def test_verify_reports_every_check(tmp_path, monkeypatch):
     (p.state_dir / "local_secret").write_text("s" * 43)
     monkeypatch.setattr(managed, "read", lambda os_name, **kw: SETTINGS)
     status = {"state": "ok", "trust": {"status": "verified", "bundle_version": 7},
-              "model": {"state": "ok", "p95_ms": 280, "inline": True},
+              "model": {"source": "shield", "state": "ok", "p95_ms": 280, "wait_ms": 5000},
               "capture": {"proxy_port": 47824}, "audit": "12 records, chain intact"}
     ok, checks = installed.verify(os_name="other", p=p, run=Recorder(),
                                   local=lambda port, secret, path: (200, json.dumps(status).encode()))
@@ -262,84 +260,64 @@ def test_verify_reports_every_check(tmp_path, monkeypatch):
     assert {n: d for n, _, d in checks}["enrolled"] == refused["enroll_error"]
 
 
-# ── the agent's own Ollama ───────────────────────────────────────────
+# ── what old installs left behind (docs/specs/device-agent-no-local-model.md) ──
 
 
-class FakeProc:
-    def __init__(self):
-        self.code = None
-
-    def poll(self):
-        return self.code
-
-    def terminate(self):
-        self.code = 0
-
-    def wait(self, timeout=None):
-        return 0
+def _old_install(p):
+    """What a full 0.5.2 install leaves: the bundled Ollama and a model store."""
+    (p.install_dir / "ollama" / "lib").mkdir(parents=True)
+    (p.install_dir / "ollama" / "ollama").write_bytes(b"bin")
+    (p.ollama_models / "blobs").mkdir(parents=True)
+    (p.ollama_models / "blobs" / "sha256-ab").write_bytes(b"x" * 1000)
+    (p.install_dir / "bin").mkdir(parents=True, exist_ok=True)
+    (p.install_dir / "bin" / "votal-device-agent").write_bytes(b"agent")
+    p.state_dir.mkdir(parents=True, exist_ok=True)
+    (p.state_dir / "credentials.json").write_text("{}")
 
 
-def test_ollama_is_started_on_its_own_port_and_restarted(tmp_path):
-    spawned = []
-
-    def popen(cmd, env, stdout, stderr):
-        spawned.append((cmd, env))
-        return FakeProc()
-    s = OllamaSupervisor("/opt/votal/ollama/ollama", tmp_path / "models", popen=popen,
-                         restart_delay_s=0.01)
-    s.start()
-    cmd, env = spawned[0]
-    assert cmd == ["/opt/votal/ollama/ollama", "serve"]
-    assert env["OLLAMA_HOST"] == "127.0.0.1:11535" and env["OLLAMA_MODELS"] == str(tmp_path / "models")
-    s.proc.code = 1                                                    # it crashed
-    for _ in range(300):
-        if len(spawned) > 1:
-            break
-        threading.Event().wait(0.01)
-    s.stop()
-    assert len(spawned) == 2 and s.restarts == 1
+def test_the_old_local_model_is_removed_and_nothing_else(tmp_path):
+    p = tmp_paths(tmp_path)
+    _old_install(p)
+    said = []
+    removed = installed.remove_local_model(p, log=said.append)
+    assert sorted(removed) == sorted([str(p.install_dir / "ollama"), str(p.ollama_models)])
+    assert not (p.install_dir / "ollama").exists() and not p.ollama_models.exists()
+    assert (p.install_dir / "bin" / "votal-device-agent").exists()          # the agent stays
+    assert (p.state_dir / "credentials.json").exists()                     # so does its state
+    assert len(said) == 2
+    assert installed.remove_local_model(p, log=said.append) == []           # nothing left: quiet
+    assert len(said) == 2
 
 
-class FakeOllamaApi(BaseHTTPRequestHandler):
-    models: list = []
-    deleted: list = []
-
-    def log_message(self, *a):
-        pass
-
-    def _send(self, obj):
-        out = json.dumps(obj).encode()
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(out)))
-        self.end_headers()
-        self.wfile.write(out)
-
-    def do_GET(self):
-        self._send({"models": FakeOllamaApi.models} if self.path == "/api/tags" else {"version": "0.35.0"})
-
-    def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        FakeOllamaApi.models = [{"name": "tev1:0.8b", "digest": "ab" * 32}]
-        self._send({"status": "success"})
-
-    def do_DELETE(self):
-        FakeOllamaApi.deleted.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-        self._send({})
+def test_a_symlinked_model_store_is_unlinked_never_followed(tmp_path):
+    p = tmp_paths(tmp_path)
+    elsewhere = tmp_path / "users-files"
+    elsewhere.mkdir()
+    (elsewhere / "keep.txt").write_text("not ours")
+    p.ollama_models.parent.mkdir(parents=True, exist_ok=True)
+    p.ollama_models.symlink_to(elsewhere, target_is_directory=True)
+    assert installed.remove_local_model(p, log=lambda m: None) == [str(p.ollama_models)]
+    assert (elsewhere / "keep.txt").read_text() == "not ours"
 
 
-def test_the_model_is_pulled_then_checked_against_the_pinned_digest():
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeOllamaApi)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    try:
-        s = OllamaSupervisor("unused", "unused", port=srv.server_port)
-        FakeOllamaApi.models, FakeOllamaApi.deleted = [], []
-        assert s.wait_ready(timeout=5)
-        assert s.ensure_model("tev1:0.8b", "sha256:" + "ab" * 32) == "pulled"
-        assert s.ensure_model("tev1:0.8b", "sha256:" + "ab" * 32) == "ok"
-        assert s.ensure_model("tev1:0.8b", "sha256:" + "cd" * 32) == "model_mismatch"
-        assert FakeOllamaApi.deleted == [{"model": "tev1:0.8b"}]        # never judge with it
-    finally:
-        srv.shutdown()
+def test_a_locked_file_is_logged_and_left_for_the_next_start(tmp_path, monkeypatch):
+    p = tmp_paths(tmp_path)
+    _old_install(p)
+
+    def locked_rmtree(path, onerror=None):
+        onerror(os.unlink, str(path) + "/blobs/sha256-ab", (PermissionError, PermissionError(), None))
+    monkeypatch.setattr(installed.shutil, "rmtree", locked_rmtree)
+    said = []
+    assert installed.remove_local_model(p, log=said.append) == []          # never raises
+    assert all("next start" in m for m in said) and len(said) == 2
+    assert p.ollama_models.exists()
+
+
+def test_the_service_cleans_up_off_the_start_path():
+    src = (PKG / "votal_device_agent" / "installed.py").read_text()
+    run = src[src.index("def run_installed("):src.index("def _terminal_coverage(")]
+    assert "target=remove_local_model" in run and "daemon=True" in run
+    assert "OllamaSupervisor" not in src and "ensure_local_model" not in src
 
 
 # ── the packaging files ──────────────────────────────────────────────
@@ -445,22 +423,6 @@ def test_preinstall_refuses_macos_older_than_14(tmp_path, version):
 def test_preinstall_allows_macos_14_and_later_and_an_unreadable_version(tmp_path, version):
     """An unreadable version never blocks the install on our own check."""
     assert _preinstall(tmp_path, version).returncode == 0
-
-
-def test_mac_bundle_leaves_out_ollamas_macos_26_backend():
-    """Ollama 0.35's mlx_metal_v4 libraries need macOS 26.2, so the first
-    release run failed check_minos.sh at the macOS 14 floor. They run MLX
-    models only; the agent's GGUF model uses the ggml runners."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("fetch_ollama_t", PACKAGING / "fetch_ollama.py")
-    fo = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(fo)
-    mac = json.loads((PACKAGING / "ollama.lock").read_text())["assets"]["macos"]
-    assert "mlx_metal_v4/*" in mac["exclude"] and mac["exclude_why"]
-    assert fo._excluded("mlx_metal_v4/libmlx.dylib", mac["exclude"])
-    assert fo._excluded("./mlx_metal_v4/libjaccl.dylib", mac["exclude"])
-    for kept in ("ollama", "libggml-base.0.24.0.dylib", "libggml-cpu-x64.so", "llama-server"):
-        assert not fo._excluded(kept, mac["exclude"]), kept
 
 
 def test_docs_floor_matches_the_checks():

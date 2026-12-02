@@ -37,7 +37,6 @@
     <Property Id="ENROLLMENTTOKEN" Secure="yes" Hidden="yes" />
     <Property Id="EXTENSIONIDS" Secure="yes" />
     <Property Id="CAPTURE" Secure="yes" />
-    <Property Id="MODELINLINE" Secure="yes" />
     <Property Id="TERMINALCOVERAGE" Secure="yes" />
     <Property Id="INCLUDEPROXY" Secure="yes" />
     <Property Id="INCLUDEFIREFOX" Secure="yes" />
@@ -58,7 +57,8 @@
       <ComponentRef Id="PolicySettings" />
     </Feature>
 
-    <!-- PyInstaller's onedir output and the pinned Ollama build. -->
+    <!-- PyInstaller's onedir output. No local model (docs/specs/device-agent-no-local-model.md);
+         a MajorUpgrade from a release that bundled Ollama removes its files. -->
     <ComponentGroup Id="AgentFiles" Directory="INSTALLFOLDER">
       <Files Include="!(bindpath.dist)\**">
         <Exclude Files="!(bindpath.dist)\votal-device-agent.exe" />
@@ -88,7 +88,6 @@
         <RegistryValue Name="EnrollmentToken" Type="string" Value="[ENROLLMENTTOKEN]" />
         <RegistryValue Name="ExtensionIDs" Type="string" Value="[EXTENSIONIDS]" />
         <RegistryValue Name="Capture" Type="string" Value="[CAPTURE]" />
-        <RegistryValue Name="ModelInline" Type="string" Value="[MODELINLINE]" />
         <RegistryValue Name="TerminalCoverage" Type="string" Value="[TERMINALCOVERAGE]" />
         <RegistryValue Name="IncludeProxy" Type="string" Value="[INCLUDEPROXY]" />
         <RegistryValue Name="IncludeFirefox" Type="string" Value="[INCLUDEFIREFOX]" />

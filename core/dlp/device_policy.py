@@ -104,12 +104,12 @@ DEFAULT_POLICY = {
     "fleet_modes": {},
     "ai_hosts": list(DEFAULT_AI_HOSTS),
     "pinned_host_action": {"default": "allow_and_log", "hosts": {}},
-    "model": DEFAULT_MODEL,
+    "model": {**DEFAULT_MODEL, "source": "shield"},
     "questions": DEFAULT_QUESTIONS,
     "thresholds": DEFAULT_THRESHOLDS,
     "enforcement": DEFAULT_ENFORCEMENT,
     "fail_mode": "allow",
-    "model_timeout_ms": 1500,
+    "model_timeout_ms": 5000,
     "privacy": {"capture_excerpt": False, "server_screen": False},
     "grace_s": 604800,
 }
@@ -122,7 +122,11 @@ DETECTOR_ACTIONS = ("off", "monitor", "redact", "block")
 DEFAULT_BUILTIN_DETECTORS = {**{d: "monitor" for d in BUILTIN_DETECTOR_IDS},
                              "decode": True, "ignore_test_values": False}
 
-MODEL_SOURCES = ("local", "shield")
+# Shield is the only model (docs/specs/device-agent-no-local-model.md). "local"
+# is still read, as a policy saved before agents stopped carrying Ollama.
+MODEL_SOURCES = ("shield",)
+LEGACY_LOCAL_SOURCE = "local"
+SHIELD_MIN_WAIT_MS = 5000
 _HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 _FLEET = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
@@ -413,15 +417,18 @@ def validate_policy(raw: Any) -> dict:
     if not isinstance(m, dict):
         errors.append("model: an object")
         m = {}
-    _unknown(m, ("name", "digest", "min_ollama", "source"), "model.", errors)
-    # Where prompts the rules did not settle are judged (docs/specs/
-    # device-remote-model.md): "local" (Tev1 on the laptop's own Ollama, the
-    # default) or "shield" (the tenant's /guardrails/input). Written to the
-    # bundle only when "shield", so every existing tenant's bundle is unchanged;
-    # agents before 0.5.0 ignore it and keep their local model.
-    source = m.get("source", "local")
-    if source not in MODEL_SOURCES:
-        errors.append("model.source: local or shield")
+    _unknown(m, ("name", "digest", "min_ollama", "source", "moved_from"), "model.", errors)
+    # Prompts the rules did not settle are always judged by Shield (the
+    # tenant's /guardrails/input); laptops run no model (docs/specs/
+    # device-agent-no-local-model.md). A policy saved before that, with no
+    # source or "local", moves to Shield and is marked so the portal can say so.
+    source = m.get("source")
+    moved_now = source in (None, LEGACY_LOCAL_SOURCE)
+    moved = moved_now or m.get("moved_from") == LEGACY_LOCAL_SOURCE
+    if source not in (None, LEGACY_LOCAL_SOURCE, *MODEL_SOURCES):
+        errors.append("model.source: shield")
+    if m.get("moved_from") not in (None, LEGACY_LOCAL_SOURCE):
+        errors.append("model.moved_from: local or absent")
     name = m.get("name")
     if not isinstance(name, str) or not _MODEL_NAME.match(name):
         errors.append("model.name: an Ollama model name such as tev1:0.8b")
@@ -431,9 +438,9 @@ def validate_policy(raw: Any) -> dict:
     min_ollama = m.get("min_ollama") or DEFAULT_MODEL["min_ollama"]
     if not isinstance(min_ollama, str) or not _VERSION.match(min_ollama):
         errors.append("model.min_ollama: a version such as 0.35.0")
-    p["model"] = {"name": name, "digest": digest, "min_ollama": min_ollama}
-    if source == "shield":
-        p["model"]["source"] = "shield"
+    p["model"] = {"name": name, "digest": digest, "min_ollama": min_ollama, "source": "shield"}
+    if moved:
+        p["model"]["moved_from"] = LEGACY_LOCAL_SOURCE
 
     p["questions"] = _questions(p["questions"], errors)
     asked = set((p["questions"].get("category") or {}).get("criteria", {})) - {"none"}
@@ -477,9 +484,12 @@ def validate_policy(raw: Any) -> dict:
     p["enforcement"] = dict(sorted(enf.items()))
 
     _one_of(p["fail_mode"], FAIL_MODES, "fail_mode", errors)
-    # Up to 30 s: Shield's model answers over the network (spec task 0 measured
-    # p95 2.9 s); the local model's own gate keeps it inline only when fast.
+    # Up to 30 s: Shield's model answers over the network (device-remote-model
+    # task 0 measured p95 2.9 s). A policy moved from the local model kept its
+    # 1.5 s wait, too short for Shield: at least 5 s.
     p["model_timeout_ms"] = _int(p["model_timeout_ms"], 100, 30000, "model_timeout_ms", errors)
+    if moved_now and isinstance(p["model_timeout_ms"], int):
+        p["model_timeout_ms"] = max(p["model_timeout_ms"], SHIELD_MIN_WAIT_MS)
     p["grace_s"] = _int(p["grace_s"], 0, 30 * 86400, "grace_s", errors)
 
     priv = p["privacy"]
@@ -507,6 +517,9 @@ def for_fleet(policy: dict, fleet: str) -> dict:
     out = {k: v for k, v in policy.items()
            if k not in ("fleet_modes", "agent_hooks", "agent_os_events")}
     out["mode"] = policy.get("fleet_modes", {}).get(fleet, policy["mode"])
+    if isinstance(out.get("model"), dict) and "moved_from" in out["model"]:
+        # A portal note only; laptops never see it.
+        out["model"] = {k: v for k, v in out["model"].items() if k != "moved_from"}
     resolved = agent_hooks.resolve(policy, fleet)
     if resolved is not None:
         out["agent_hooks"] = resolved
