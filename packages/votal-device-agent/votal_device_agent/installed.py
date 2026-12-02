@@ -336,6 +336,36 @@ def _local(port: int, secret: str, path: str) -> tuple:
         c.close()
 
 
+class NotRunning(OSError):
+    """The running agent could not be asked (not started, or another port)."""
+
+
+def running_status(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
+                   config: Optional[Path] = None, local: Callable = _local) -> dict:
+    """The running agent's own view (GET /v1/local/status), for `status`: it
+    reads nothing but agent.json and the loopback secret, and writes nothing
+    (docs/specs/device-agent-053-windows.md, fix 6). A PermissionError (no
+    admin rights) is left to the caller."""
+    p = p or os_paths(os_name or system())
+    cfg_path = Path(config) if config else p.config
+    try:
+        cfg = json.loads(cfg_path.read_text())
+        state_dir = Path(cfg.get("state_dir") or p.state_dir)
+        secret = (state_dir / "local_secret").read_text().strip()
+    except PermissionError:
+        raise
+    except (OSError, ValueError) as e:
+        raise NotRunning(f"agent settings not readable ({type(e).__name__})") from e
+    port = int(cfg.get("local_port", 47823))
+    try:
+        code, body = local(port, secret, "/v1/local/status")
+    except OSError as e:
+        raise NotRunning(f"no agent answering on 127.0.0.1:{port} ({type(e).__name__})") from e
+    if code != 200:
+        raise NotRunning(f"the agent on 127.0.0.1:{port} answered HTTP {code}")
+    return json.loads(body)
+
+
 def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run = _run,
            local: Callable = _local, registry=None) -> tuple[bool, list[tuple[str, bool, str]]]:
     """(all critical checks passed, [(check, ok, detail)])."""
@@ -385,7 +415,8 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
     cap = status.get("capture") or {}
     add("local proxy", bool(cap.get("proxy_port")), f"127.0.0.1:{cap.get('proxy_port')}")
     sc = cap.get("self_check") or {}
-    add("capture", sc.get("state") == "ok",
+    # `idle`: the setting is right, no AI traffic for a day; the line below says so.
+    add("capture", sc.get("state") in ("ok", "idle"),
         (sc.get("state") or "not reported") + (f" ({sc['effective']})" if sc.get("effective") else ""))
     if status:
         # Not critical: right after an install nothing has been seen until

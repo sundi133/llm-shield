@@ -6112,6 +6112,7 @@ if __name__ == "__main__":
           <select id="dd-f-capture" style="width:auto;" title="Whether the laptop's proxy setting still points at the agent (a VPN can override it)" onchange="ddSetFilter({capture: this.value})">
             <option value="">All capture</option>
             <option value="ok">capture ok</option>
+            <option value="idle">idle (no AI traffic)</option>
             <option value="overridden">overridden</option>
             <option value="missing">missing</option>
             <option value="unknown">unknown</option>
@@ -23136,8 +23137,14 @@ function ddPosture(p) {
 function ddCapture(c) {
   if (!c) return '<span class="muted" title="This agent build does not report it">not reported</span>';
   const cls = c.state === 'ok' ? '' : c.state === 'overridden' || c.state === 'missing' ? 'badge-warn' : '';
-  const tip = c.effective ? `In effect: ${c.effective}` : '';
-  return `<span class="badge ${cls}" title="${xfEsc(tip)}">${xfEsc(c.state)}</span>`;
+  const tips = [];
+  if (c.effective) tips.push(`In effect: ${c.effective}`);
+  // idle (agent 0.5.3+): the setting is right, but no AI traffic reached the
+  // agent in the idle window (24 h unless the policy's capture.idle_after_h says otherwise).
+  if (c.state === 'idle') tips.push('Proxy set, no AI traffic seen in 24 h. Restart browsers and AI apps if this laptop is in use.');
+  if (c.last_intercept_at) tips.push(`AI traffic last inspected ${new Date(c.last_intercept_at * 1000).toLocaleString()}`);
+  const label = c.state === 'idle' ? 'idle: no AI traffic' : c.state;
+  return `<span class="badge ${cls}" title="${xfEsc(tips.join('\n'))}">${xfEsc(label)}</span>`;
 }
 function ddRenderControls(s) {
   const any = ddView.fleet || ddView.state || ddView.capture || ddView.stale || ddView.q;

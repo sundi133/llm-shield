@@ -161,6 +161,8 @@ class Agent:
         # system proxy still our PAC? proxy_reader is injected by tests.
         self.capture = capture_check.CaptureState()
         self.proxy_reader = None
+        # Set once Shield refused the 0.5.3 capture shape (an older admin plane).
+        self._capture_legacy = False
         # Block alerts (docs/specs/device-block-and-stop-alerts.md): a block is
         # uploaded within seconds, not at the next 300 s sync; and the
         # heartbeat says how long the agent and the machine have been up, so
@@ -426,6 +428,14 @@ class Agent:
             out["audit"] = sync.push_audit(self.cfg, self.creds, self.audit, http=self.http)
         payload = self.heartbeat_payload()
         out["heartbeat"] = sync.heartbeat(self.cfg, self.creds, payload, self.store, http=self.http)
+        if out["heartbeat"] == 400 and not self._capture_legacy \
+                and payload["capture"] != capture_check.legacy(payload["capture"]):
+            # A Shield before 0.5.3 refuses the whole heartbeat over `idle` or
+            # `last_intercept_at`: send the older shape from now on.
+            self._capture_legacy = True
+            payload = {**payload, "capture": capture_check.legacy(payload["capture"])}
+            out["heartbeat"] = sync.heartbeat(self.cfg, self.creds, payload, self.store,
+                                              http=self.http)
         if out["heartbeat"] == 204 and "ai_inventory" in payload:
             # Only now is the inventory known to have reached Shield.
             self._disc_sent = (self._disc_pending, time.time())
@@ -500,10 +510,26 @@ class Agent:
             settings = (self.proxy_reader or (lambda: proxy_settings.read_effective(os_system())))()
         except Exception:
             settings = None
-        allowed = (self.engine.policy.get("capture") or {}).get("allowed_pac_urls") or []
+        policy = self.engine.policy.get("capture") or {}
+        allowed = policy.get("allowed_pac_urls") or []
         own = f"http://127.0.0.1:{self.cfg.local_port}/proxy.pac"
         verdict = capture_check.classify(settings, own, allowed, self.cfg.capture)
-        return self.capture.update(verdict, time.time())
+        now = time.time()
+        # A right setting with no AI traffic for a day is `idle`, not `ok`
+        # (docs/specs/device-agent-053-windows.md, fix 2).
+        verdict = capture_check.with_traffic(verdict, self.last_intercept_at(), self._t0_wall,
+                                             now, capture_check.idle_after_s(policy))
+        return self.capture.update(verdict, now)
+
+    def capture_report(self) -> dict:
+        """The capture self-check as the heartbeat carries it: the last verdict
+        plus when the proxy last inspected an AI site. In the older shape once
+        Shield refused the new one (an admin plane before 0.5.3)."""
+        out = dict(self.capture.current or self.check_capture())
+        seen = self.last_intercept_at()
+        if seen:
+            out["last_intercept_at"] = seen
+        return capture_check.legacy(out) if self._capture_legacy else out
 
     def start(self, *, sync_every_s: float = 300.0, model_every_s: float = 3600.0,
               capture_every_s: float = 60.0) -> int:
@@ -570,7 +596,7 @@ class Agent:
                "detectors_schema": DETECTORS_SCHEMA}
         # Optional top-level key: an older server ignores it (a new `state`
         # value would be refused and break the heartbeat).
-        out["capture"] = dict(self.capture.current or self.check_capture())
+        out["capture"] = self.capture_report()
         out.update(self.lifecycle())
         if self.hooks.report:
             out["agent_hooks"] = self.hooks.report
