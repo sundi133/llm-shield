@@ -162,50 +162,112 @@ def query_decisions(
             tool_name=tool_name, since=since, until=until, limit=limit, offset=offset)
 
     key = f"decisions:{tenant_id}" if tenant_id else "decisions:global"
+    # Read at most this many entries, as before: extra to allow for filtering.
+    fetch_count = (offset + limit) * 4
 
     r = _get_redis()
     if r:
-        try:
-            # Fetch extra to account for filtering
-            fetch_count = (offset + limit) * 4
-            raw = r.lrange(key, 0, fetch_count - 1)
-        except Exception as e:
-            logger.error(f"Decision audit query failed: {e}")
-            return []
+        pages = _redis_pages(r, key, fetch_count)
     else:
         raw_json = _fallback_store.get(key, "[]")
         all_entries = json.loads(raw_json)
-        raw = [json.dumps(e) for e in all_entries[:((offset + limit) * 4)]]
+        pages = iter([[json.dumps(e) for e in all_entries[:fetch_count]]])
 
+    try:
+        return _filter_pages(pages, action=action, guardrail=guardrail, agent_key=agent_key,
+                             tool_name=tool_name, since=since, until=until,
+                             limit=limit, offset=offset)
+    except _ReadError as e:
+        # As before: a failed read returns nothing rather than a partial list.
+        logger.error(f"Decision audit query failed: {e.__cause__}")
+        return []
+
+
+def _filter_pages(pages, *, action, guardrail, agent_key, tool_name, since, until,
+                  limit, offset) -> list[dict]:
     results = []
     skipped = 0
 
-    for item in raw:
-        if isinstance(item, bytes):
-            item = item.decode()
-        entry = json.loads(item) if isinstance(item, str) else item
+    # Pages arrive newest first (log_decision LPUSHes). The filters, offset and
+    # limit below are exactly as before; the paging only lets the read stop
+    # sooner (docs/specs/telemetry-read-cost.md, task 5):
+    #   - once `limit` matches are found (the old loop stopped there too, but
+    #     only after downloading all `fetch_count` entries), and
+    #   - once a whole page is older than `since`. Entries are timestamped just
+    #     before they are pushed, so the list is newest-first to within a few
+    #     concurrent writers; a whole page (1,000) of older entries means none
+    #     further down can be newer.
+    for page in pages:
+        page_all_older = bool(since)
+        for item in page:
+            if isinstance(item, bytes):
+                item = item.decode()
+            entry = json.loads(item) if isinstance(item, str) else item
 
-        # Apply filters
-        if action and entry.get("action") != action:
-            continue
-        if guardrail and entry.get("guardrail") != guardrail:
-            continue
-        if agent_key and entry.get("agent_key") != agent_key:
-            continue
-        if tool_name and entry.get("tool_name") != tool_name:
-            continue
-        if since and entry.get("timestamp", "") < since:
-            continue
-        if until and entry.get("timestamp", "") > until:
-            continue
+            if page_all_older:
+                ts = entry.get("timestamp", "")
+                # Anything not a plain older timestamp keeps the read going.
+                if not (isinstance(ts, str) and ts < since):
+                    page_all_older = False
 
-        # Handle offset
-        if skipped < offset:
-            skipped += 1
-            continue
+            # Apply filters
+            if action and entry.get("action") != action:
+                continue
+            if guardrail and entry.get("guardrail") != guardrail:
+                continue
+            if agent_key and entry.get("agent_key") != agent_key:
+                continue
+            if tool_name and entry.get("tool_name") != tool_name:
+                continue
+            if since and entry.get("timestamp", "") < since:
+                continue
+            if until and entry.get("timestamp", "") > until:
+                continue
 
-        results.append(entry)
-        if len(results) >= limit:
+            # Handle offset
+            if skipped < offset:
+                skipped += 1
+                continue
+
+            results.append(entry)
+            if len(results) >= limit:
+                return results
+        if page_all_older:
             break
 
     return results
+
+
+class _ReadError(Exception):
+    """An LRANGE failed while paging the decisions list."""
+
+
+#: Entries per LRANGE when reading the decisions list.
+_READ_PAGE = 1000
+
+
+def _redis_pages(r, key: str, fetch_count: int):
+    """LRANGE pages of `key`, newest first, covering at most the first
+    `fetch_count` entries (the same span the single LRANGE used to read).
+    Stops at the end of the list. A Redis error raises _ReadError, and the
+    caller returns [] as it did when the single LRANGE failed."""
+    if fetch_count <= 0:
+        # limit=0: the single LRANGE asked for 0..-1, the whole list. Keep that.
+        try:
+            yield r.lrange(key, 0, fetch_count - 1)
+        except Exception as e:
+            raise _ReadError() from e
+        return
+    start = 0
+    while start < fetch_count:
+        stop = min(start + _READ_PAGE, fetch_count) - 1
+        try:
+            page = r.lrange(key, start, stop)
+        except Exception as e:
+            raise _ReadError() from e
+        if not page:
+            return
+        yield page
+        if len(page) < stop - start + 1:
+            return
+        start = stop + 1
