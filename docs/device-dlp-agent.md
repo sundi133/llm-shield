@@ -3,36 +3,30 @@ title: Device DLP agent
 layout: default
 nav_order: 71
 permalink: /device-dlp-agent/
-description: Check prompts to AI tools on Mac and Windows laptops before they leave the device, with your DLP rules and either a small model on the laptop or your own Shield guardrails. Rolled out with Jamf, Kandji, Intune or an RMM tool from one kit.
+description: Check prompts to AI tools on Mac and Windows laptops before they leave the device, with your DLP rules and your own Shield guardrails. Rolled out with Jamf, Kandji, Intune or an RMM tool from one kit.
 ---
 
 # Votal device agent: admin guide
 
 The Votal device agent checks what employees send to AI tools (ChatGPT, Claude,
 Gemini, Copilot, API clients and CLIs) on their Mac or Windows laptop, before it
-leaves the laptop. It applies your DLP rules first, then a model for what rules
-cannot see, then your policy: allow, redact, ask for a reason, or block. You
-choose the model ([Choose the model](#choose-the-model-on-the-laptop-or-shield)):
+leaves the laptop. It applies your DLP rules first, then your own Shield
+guardrails for what rules cannot see, custom policies included (for example a
+policy against sharing prices or margins): allow, redact or block. The typed
+message, already redacted by your rules, goes to your Shield for that check.
+The laptop runs no AI model ([The model: your Shield
+guardrails](#the-model-your-shield-guardrails)).
 
-- **On the laptop** (the default): a small AI model, Tev1 0.8B. Prompts are
-  never sent to Votal for inspection.
-- **Shield:** your own Shield guardrails, custom policies included (for
-  example a policy against sharing prices or margins). The typed message, already
-  redacted by your rules, goes to your Shield for that check; the laptop runs
-  no model.
-
-Either way, laptops report the decision, the category, the destination, the
-app, a hash and a length. Short excerpts with sensitive values masked are
-opt-in.
+Laptops report the decision, the destination, the app, a hash and a length.
+Short excerpts with sensitive values masked are opt-in.
 
 ## What you need
 
 - **An MDM or RMM tool:** Jamf Pro or Kandji for Macs, Intune for Windows (and
   Macs), or for Windows only, Kaseya or another RMM tool that can run an
   installer as System.
-- **Laptops:** macOS 14 or later, or Windows 10 or 11 (x64). With the model on
-  the laptop, about 1.5 GB free disk and 1 GB free memory for it; with Shield's
-  model, none of that (kits then use the smaller `-lite` installer).
+- **Laptops:** macOS 14 or later, or Windows 10 or 11 (x64). The installer is
+  about 25 MB (Windows) or 30 MB (macOS); the agent runs no AI model.
 - **Shield set up for devices.** Your Shield administrator (Votal, if Votal
   hosts your Shield) sets these on Shield:
 
@@ -127,52 +121,54 @@ it up at their next policy check, within about five minutes.
 By default, even in enforce mode:
 
 - Known secrets that match your rules are redacted before sending.
-- Credentials and customer data the model finds with high confidence are
-  blocked.
-- Personal and health data ask the user for a reason, then allow the prompt
-  once.
-- Source code, financial data and data-exfiltration intent are recorded only.
-  The local model does not catch them reliably enough to act on them.
+- Prompts your rules block, or your Shield guardrails block, are blocked.
+- A guardrail that warns is recorded, and the prompt is sent.
 
-With Shield's model, the categories above do not apply: your Shield guardrails
-decide, with the actions you set on them (Input and Output Guardrails). A
-custom policy set to block, for example one against sharing prices or margins,
-blocks in fleets set to enforce.
+Your Shield guardrails decide with the actions you set on them (Input and
+Output Guardrails). A custom policy set to block, for example one against
+sharing prices or margins, blocks in fleets set to enforce.
 
-## Choose the model: on the laptop or Shield
+## The model: your Shield guardrails
 
-Device DLP, Policy, **Model** (the DLP policy's `model.source`):
+Prompts your rules did not block are checked by your Shield's input
+guardrails, custom policies included. From agent 0.5.3 this is the only model:
+there is no model on the laptop and no choice to make.
 
-| | On the laptop (default) | Shield |
-|---|---|---|
-| What judges a prompt the rules did not block | Tev1 0.8B on the laptop, through Ollama | Your Shield's input guardrails, custom policies included |
-| What leaves the laptop | Nothing but the verdict, hash and length | The message the user typed, after your rules redacted it (at most 8,000 characters), to your Shield |
-| What Shield stores | Verdict, hash and length | The same: the message's hash and length, not its text, and guardrail names, not their explanations (excerpts only if you turn on `capture_excerpt`) |
-| Laptop needs | About 1.5 GB disk and 1 GB memory | No model, smaller installer (`-lite`) |
-| Agent version | Any | 0.5.0 or later (older agents keep their local model) |
+| | |
+|---|---|
+| What leaves the laptop | The message the user typed, after your rules redacted it (at most 8,000 characters), to your Shield |
+| What Shield stores | The message's hash and length, not its text, and guardrail names, not their explanations (excerpts only if you turn on `capture_excerpt`) |
+| Laptop needs | Network access to your Shield; no model, no extra disk or memory |
 
-**What is sent with Shield.** Only what the user typed: the last user message
-the agent finds in the request, or the browser extension's text box. The
-background requests AI apps send by themselves (often tens of kilobytes) are
-not sent; your rules still check them. A message a rule already blocked is not
-sent. Values a rule redacts (emails, keys, IDs) are replaced before sending.
+**What is sent.** Only what the user typed: the last user message the agent
+finds in the request, or the browser extension's text box. The background
+requests AI apps send by themselves (often tens of kilobytes) are not sent;
+your rules still check them. A message a rule already blocked is not sent.
+Values a rule redacts (emails, keys, IDs) are replaced before sending.
 
-**How long a prompt waits.** Up to the wait you set (5 seconds by default when
-you choose Shield; measured from a laptop: 1.1 seconds typical, 2.9 seconds
-for 95 in 100). If Shield has not answered by then, `fail_mode` decides
-(`allow` sends the prompt; `block` holds every AI prompt while Shield is slow or
-unreachable), and Shield's late answer is recorded as what it would have done.
+**How long a prompt waits.** Up to the wait you set (5 seconds by default;
+measured from a laptop: 1.1 seconds typical, 2.9 seconds for 95 in 100). If
+Shield has not answered by then, `fail_mode` decides (`allow` sends the prompt;
+`block` holds every AI prompt while Shield is slow or unreachable), and
+Shield's late answer is recorded as what it would have done.
 
 **Capacity.** Each laptop asks at most 60 times a minute and asks once per
 message (the proxy and the browser extension share one answer). These checks
 count against your tenant's guardrail rate limit like any other check: size it
 for your laptops times the messages each sends in a busy minute.
 
-**Switching.** Laptops follow the policy at their next check, within about five
-minutes. Switching to Shield on a laptop that has the local model leaves it
-idle; switching back to the laptop starts it if the laptop has the full
-installer (a `-lite` install then runs rules only until you reinstall the full
-one). Kits made before a switch are listed as stale: download new ones.
+**Moving from the local model (agent 0.5.3).** Earlier agents could run a
+small model on the laptop (Tev1 0.8B, through Ollama). From 0.5.3:
+
+- There is one installer per OS, with no Ollama and no `-lite` variant.
+- A policy that was on the local model moves to Shield, with a wait of at
+  least 5 seconds. The portal says so on the Model card; save the policy to
+  confirm.
+- Upgrading a laptop that had the full installer deletes the Ollama folder and
+  the model store (several hundred MB) when the agent next starts.
+- Agents older than 0.5.0 keep their local model until they are upgraded.
+  Kits made for them, or for the full installer, are listed as stale:
+  download new ones.
 
 ## What employees see
 
@@ -181,7 +177,6 @@ one). Kits made before a switch are listed as stale: download new ones.
 | Nothing sensitive | Nothing. The prompt is sent as typed. |
 | A secret your rules redact | The value is replaced (for example with `[AWS_KEY]`) and the prompt is sent. |
 | Blocked | The AI tool shows an error: "Blocked by your company's AI data policy", with the reason. |
-| Reason needed | The browser extension asks for a reason. Other apps show a link to a page on the laptop where the user gives one. The same prompt is then allowed once, within a minute. |
 
 ## Alerts
 
@@ -334,7 +329,7 @@ reason for any failure:
 The agent's log (its state, and one line per decision when the model is
 Shield's, never prompt text) is `/Library/Logs/Votal/agent.log` on macOS and
 `C:\ProgramData\Votal\DeviceAgent\logs\agent.log` on Windows (agent 0.5.2
-and later). `ollama.log` is beside it when the model is on the laptop.
+and later).
 
 | Check | If it fails |
 |---|---|
@@ -343,7 +338,7 @@ and later). `ollama.log` is beside it when the model is on the laptop.
 | enrolled | The line gives the reason. "Invalid or expired enrollment token" or "no uses left": download a new kit. "Still reporting": the laptop's previous install is enrolled; revoke it and the agent enrolls within an hour. "Not in the company inventory": add the laptop's serial number to the inventory. |
 | agent running | The agent service is not running. Check `/Library/Logs/Votal/agent.log` (Mac) or the service in Windows. |
 | policy bundle | "fallback": the laptop cannot reach Shield, or the pinned key does not match this Shield. The laptop still redacts known secrets. |
-| decision model | "model_unavailable": the local model is still downloading, or failed to; see `ollama.log` in the log folder. "model_mismatch": the model was not the one your policy pins; the agent removed it and downloads the right one when the service next starts. With Shield's model: "shield_refused" means Shield refused the laptop's key (the device was revoked, or Shield is older than this agent and does not accept device keys on `/guardrails/input`); "shield_unreachable" means the laptop cannot reach Shield or Shield answered with an error. |
+| decision model | "shield_refused" means Shield refused the laptop's key (the device was revoked, or Shield is older than this agent and does not accept device keys on `/guardrails/input`); "shield_unreachable" means the laptop cannot reach Shield or Shield answered with an error. |
 | local proxy | On a Mac it starts once the Mac has its certificate, so check "enrolled" first. |
 | capture | Whether the system proxy setting still points at the agent. "overridden": another PAC file or a proxy is in effect, often pushed by a VPN client or changed by hand. Remove it, or add the agent's lines to that PAC file and list it in the policy's `capture.allowed_pac_urls`. "missing": no proxy setting at all (the profile or script is missing, or capture is off). "unknown": the settings could not be read. |
 | device CA trusted | On a Mac, the profile with the root certificate is missing or out of date: upload the one from a current kit. |
