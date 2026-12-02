@@ -238,6 +238,16 @@ def _resolve_request_identity(request, body=None):
 #: How much of a device's prompt telemetry may keep when the tenant turned
 #: excerpts on (the agent's own audit excerpt is the same length).
 DEVICE_EXCERPT_CHARS = 200
+#: ... and with the full prompt on (docs/specs/device-full-prompt-capture.md):
+#: everything the agent sends, which is at most 8,000 characters.
+DEVICE_FULL_CHARS = 8000
+
+
+def device_capture_mode(request) -> str:
+    """'full', 'excerpt' or 'hash' from the agent's X-Shield-Capture header.
+    Anything unknown is 'hash': Shield never keeps more than the laptop asked."""
+    v = (request.headers.get("x-shield-capture") or "").strip().lower()
+    return v if v in ("full", "excerpt") else "hash"
 
 
 def _device_telemetry(request, message: str) -> Optional[dict]:
@@ -246,9 +256,10 @@ def _device_telemetry(request, message: str) -> Optional[dict]:
     caller, whose telemetry is unchanged.
 
     The device agent promises that prompts are not stored on Shield unless the
-    tenant turned excerpts on. It says which with X-Shield-Capture, from its
-    signed policy bundle: "excerpt" keeps the first 200 characters, anything
-    else keeps only the SHA-256 and the length. Free-text guardrail messages
+    tenant turned excerpts or the full prompt on. It says which with
+    X-Shield-Capture, from its signed policy bundle: "full" keeps the whole
+    message (up to 8,000 characters), "excerpt" the first 200, anything else
+    only the SHA-256 and the length. Free-text guardrail messages
     (a model's explanation can quote the prompt) are dropped too; guardrail
     names and actions stay. A prefix test and a header read: no I/O.
     """
@@ -260,14 +271,15 @@ def _device_telemetry(request, message: str) -> Optional[dict]:
         return None
     if not key.startswith(DEVICE_KEY_PREFIX):
         return None
-    excerpt = (request.headers.get("x-shield-capture") or "").strip().lower() == "excerpt"
+    mode = device_capture_mode(request)
+    keep = {"full": DEVICE_FULL_CHARS, "excerpt": DEVICE_EXCERPT_CHARS}.get(mode, 0)
     import hashlib
     return {
-        "input_text": message[:DEVICE_EXCERPT_CHARS] if excerpt else "",
-        "keep_messages": excerpt,
+        "input_text": message[:keep],
+        "keep_messages": mode != "hash",
         "meta": {"input_sha256": hashlib.sha256(message.encode("utf-8", "replace")).hexdigest(),
                  "input_len": len(message),
-                 "capture": "excerpt" if excerpt else "hash",
+                 "capture": mode,
                  "source": (request.headers.get("x-shield-source") or "device-agent")[:40]},
     }
 

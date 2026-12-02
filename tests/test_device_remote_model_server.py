@@ -146,8 +146,8 @@ def test_device_excerpt_keeps_200_characters_when_the_tenant_allows_it(client):
     assert entry["metadata"]["block_reason"] == REASON
 
 
-@pytest.mark.parametrize("capture", ["", "hash", "full", "EXCERPTS", "yes"])
-def test_anything_but_excerpt_is_hash_only(client, capture):
+@pytest.mark.parametrize("capture", ["", "hash", "fully", "EXCERPTS", "yes"])
+def test_anything_unknown_is_hash_only(client, capture):
     _resp, entry = _post(client, DEVICE_KEY, **{"X-Shield-Capture": capture})
     assert entry["input_text"] == ""
     assert entry["metadata"]["device_prompt"]["capture"] == "hash"

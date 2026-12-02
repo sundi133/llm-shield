@@ -221,7 +221,7 @@ def decision_row(entry: dict, ctx: Optional[dict] = None) -> dict:
     }
 
 
-def _input_fields(text: str) -> dict:
+def _input_fields(text: str, cap: int = 500) -> dict:
     text = text if isinstance(text, str) else ""
     key = os.environ.get("SHIELD_CLICKHOUSE_INPUT_HMAC_KEY") or ""
     store = (os.environ.get("SHIELD_CLICKHOUSE_STORE_INPUT_TEXT") or "").strip().lower() in (
@@ -229,7 +229,7 @@ def _input_fields(text: str) -> dict:
     return {"input_chars": len(text),
             "input_hmac": hmac.new(key.encode(), text.encode(), hashlib.sha256).hexdigest()
             if key and text else "",
-            "input_text": text[:500] if store else ""}
+            "input_text": text[:cap] if store else ""}
 
 
 def audit_row(entry: dict, tenant_id: str, ctx: Optional[dict] = None,
@@ -261,7 +261,9 @@ def audit_row(entry: dict, tenant_id: str, ctx: Optional[dict] = None,
         "latency_ms": entry.get("latency_ms") or 0.0, "run_id": run_id,
         "user_role": _first(meta.get("user_role")), "metadata": meta,
     }
-    row.update(_input_fields(entry.get("input_text", "")))
+    dp = meta.get("device_prompt") if isinstance(meta.get("device_prompt"), dict) else {}
+    row.update(_input_fields(entry.get("input_text", ""),
+                             8000 if dp.get("capture") == "full" else 500))
     return row
 
 

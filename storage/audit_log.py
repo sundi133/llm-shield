@@ -46,6 +46,18 @@ def _chain_append(scope: str, record: dict) -> None:
         pass
 
 
+#: Stored input length. A device-agent row whose tenant turned the full prompt
+#: on keeps what the laptop sent, up to 8,000 characters
+#: (docs/specs/device-full-prompt-capture.md); every other row keeps 500.
+_INPUT_CAP = 500
+_DEVICE_FULL_CAP = 8000
+
+
+def _input_cap(metadata) -> int:
+    dp = metadata.get("device_prompt") if isinstance(metadata, dict) else None
+    return _DEVICE_FULL_CAP if isinstance(dp, dict) and dp.get("capture") == "full" else _INPUT_CAP
+
+
 class AuditLogger:
     """Async-compatible audit logger backed by Redis."""
 
@@ -98,8 +110,9 @@ class AuditLogger:
                     tenant_id or "", ctx or {}, ts))
 
             input_text = entry.get("input_text", "")
-            if input_text and len(input_text) > 500:
-                input_text = input_text[:500]
+            cap = _input_cap(metadata)
+            if input_text and len(input_text) > cap:
+                input_text = input_text[:cap]
 
             record = {
                 "timestamp": datetime.utcnow().isoformat(),
