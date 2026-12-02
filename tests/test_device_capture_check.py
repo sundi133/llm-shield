@@ -146,7 +146,7 @@ def _agent(tmp_path, **cfg):
     c = vsync.AgentConfig(shield_url="https://s.invalid", tenant_id="acme", fleet="sales",
                           pinned_public_key="a" * 64, state_dir=str(tmp_path / "a"), **cfg)
     offline = lambda *a, **k: (_ for _ in ()).throw(OSError("offline"))  # noqa: E731
-    return Agent(c, http=offline, model_http=offline)
+    return Agent(c, http=offline)
 
 
 def test_heartbeat_carries_capture_and_allowed_pacs_come_from_policy(tmp_path):

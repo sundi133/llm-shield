@@ -10,7 +10,8 @@ description: The Votal device agent stops shipping and running Ollama. One small
 
 > Status: **APPROVED 2026-12-02** (user: "approved, build all tasks"; then
 > "it should point to the cloud always for policy checks not local model",
-> which removed the rules-only choice and its flag from rev 1).
+> which removed the rules-only choice and its flag from rev 1). The release is
+> numbered 0.5.3, not 0.6.0 as first written (user, 2026-12-02).
 > Planes: **data** (the policy default and the bundle it signs), **admin** (the
 > portal Model card and rollout kits), and the **device agent** package and
 > its release workflow. Follows [device-remote-model](/specs/device-remote-model/),
@@ -27,12 +28,12 @@ check goes to the cloud model behind Shield.
 **Outcome**
 
 - One installer per OS, with no Ollama: `votal-device-agent-<v>.pkg` and
-  `votal-device-agent-<v>.msi` (today's `-lite` contents), from agent 0.6.0.
+  `votal-device-agent-<v>.msi` (today's `-lite` contents), from agent 0.5.3.
 - The agent has no Ollama code: no supervisor, no local model client, no
   `ollama_url`, no model warm-up or latency gate.
 - **Shield is the only model.** The prompts the laptop rules do not settle
   always go to the tenant's `/guardrails/input`, as built in 0.5.0. Agent
-  0.6.0 does this whatever the bundle says.
+  0.5.3 does this whatever the bundle says.
 - Tenants on Local today move to Shield on their next bundle, and the portal
   says so.
 - Agents left on the laptop from an old full install delete their Ollama folder
@@ -90,7 +91,7 @@ shape. The changes are in how `model.source` is read:
   5000, and the default is 5000. The local default was 1500, and task 0 of
   device-remote-model measured Shield's p95 at 2.9 s.
 - Kit records (`device_kit:{tenant}:{id}`) keep `installer: full | lite`. A new
-  kit for agent 0.6.0 or later records `installer: "single"`.
+  kit for agent 0.5.3 or later records `installer: "single"`.
 
 ## 4. API / interface
 
@@ -102,7 +103,7 @@ No new endpoints.
   - `model.moved_from` of `local`.
 - `GET /v1/edge/dlp-bundle` (data, existing): the bundle's model block always
   has `"source": "shield"`.
-- Heartbeat `model` (agent 0.6.0): `{"source": "shield", "state", "p95_ms"}`.
+- Heartbeat `model` (agent 0.5.3): `{"source": "shield", "state", "p95_ms"}`.
   The portal still shows the `local` shape for older agents.
 - Portal, Endpoint DLP > Policy > Model: no choice. The card says: "Shield.
   Prompts your laptop rules did not settle are checked by your Shield
@@ -113,7 +114,7 @@ No new endpoints.
     policy to confirm."
 - Kits:
   - `installer_suffix` is `-lite` for agents from 0.5.0 up to, but not
-    including, 0.6.0, and empty from 0.6.0.
+    including, 0.5.3, and empty from 0.5.3.
   - A `full` kit is stale: "this kit's installer includes a local model that
     agents no longer use; download a new kit".
   - The "policy now keeps the model on the laptop" note is deleted.
@@ -125,7 +126,7 @@ No new endpoints.
 This is the requested behaviour: policy checks always use the cloud.
 
 - **Migration note** (release notes and runbook):
-  - Local is gone from 0.6.0.
+  - Local is gone from 0.5.3.
   - Tenants on Local move to Shield, with a 5-second wait.
   - Agents older than 0.5.0 ignore `model.source` and keep using their local
     Ollama until they are upgraded; their kits show as stale.
@@ -139,7 +140,7 @@ This is the requested behaviour: policy checks always use the cloud.
   existing warning already shows for Shield plus `block`.
 - **No local process listens on 11535 any more**, which removes a local
   attack surface.
-- Agent 0.6.0 talking to an on-prem Shield older than this change still asks
+- Agent 0.5.3 talking to an on-prem Shield older than this change still asks
   Shield, because the agent no longer reads `source`.
 
 ## 6. Packaging & deploy
@@ -154,7 +155,7 @@ This is the requested behaviour: policy checks always use the cloud.
   - build and publish one pkg and one msi;
   - fail if `ollama` or `ollama.exe` is in either one;
   - drop the "Bundles Ollama" line from the release notes.
-  - Tag `device-agent-v0.6.0`.
+  - Tag `device-agent-v0.5.3`.
 - **Upgrade cleanup.**
   - A macOS pkg upgrade leaves files that are not in the new payload, so the
     agent removes `<install_dir>/ollama` and the model store at start.
@@ -170,9 +171,9 @@ This is the requested behaviour: policy checks always use the cloud.
 | Case | Behaviour |
 |---|---|
 | Policy with no `model` block at all | Defaults: Shield, 5-second wait, no `moved_from`. |
-| Agent 0.6.0, Shield unreachable or slow | Same as 0.5.x: the prompt goes, or is blocked under `fail_mode: block`; state `shield_unreachable` or `shield_timeout`. |
-| Agent 0.6.0, not yet enrolled | No device key, so no Shield call (`shield_not_enrolled`); rules still run. |
-| Agent 0.5.x full install | The bundle says Shield, so it uses Shield (built in 0.5.0). Its Ollama is not started again after the next restart. |
+| Agent 0.5.3, Shield unreachable or slow | Same as 0.5.0 to 0.5.2: the prompt goes, or is blocked under `fail_mode: block`; state `shield_unreachable` or `shield_timeout`. |
+| Agent 0.5.3, not yet enrolled | No device key, so no Shield call (`shield_not_enrolled`); rules still run. |
+| Agent 0.5.0 to 0.5.2, full install | The bundle says Shield, so it uses Shield (built in 0.5.0). Its Ollama is not started again after the next restart. |
 | Agent older than 0.5.0 | Keeps its local model until upgraded. The kit shows as stale. |
 | Cleanup cannot delete the model store (locked file on Windows) | Logged, retried at the next start; never blocks the agent starting. |
 | Cleanup path safety | Deletes only `<install_dir>/ollama` and the OS model-store path from the agent's own path table, never a path from a config file or the network. |
@@ -185,7 +186,7 @@ This is the requested behaviour: policy checks always use the cloud.
   - `moved_from` set only for a moved policy, and dropped from `for_fleet`;
   - the wait raised to 5000 only for a moved tenant;
   - the default policy is Shield with a 5000 ms wait.
-- **Kits:** the installer suffix for 0.5.x and 0.6.0; stale notes for `full`
+- **Kits:** the installer suffix for 0.5.0 to 0.5.2 and for 0.5.3; stale notes for `full`
   kits; no "keeps the model on the laptop" note.
 - **Portal:**
   - no "On the laptop" choice;
@@ -207,7 +208,7 @@ This is the requested behaviour: policy checks always use the cloud.
 - **Suite:** `python -m pytest tests -q` green in a clean venv; the `pytest`
   CI gate passes.
 - **Real check after release:**
-  - install 0.6.0 over a 0.5.2 full install on a Mac;
+  - install 0.5.3 over a 0.5.2 full install on a Mac;
   - the Ollama folder and model store are gone;
   - a margin sentence is blocked in ChatGPT through Shield;
   - repeat on Windows when a test VM is available.
@@ -220,13 +221,13 @@ One branch, one commit per task, one PR after a clean-venv green run.
    the moved-tenant wait, the default, `for_fleet`.
 2. **Portal and kits** (admin): the Model card without the local choice, the
    moved notice, the kit suffix and stale notes.
-3. **Agent 0.6.0:**
+3. **Agent 0.5.3:**
    - delete `platform/ollama.py`, `DecisionModel`, `LatencyGate`,
      `ensure_local_model`, warm-up, `ollama_url` and `model_inline`;
    - always ask Shield;
    - start-up cleanup;
    - test migration and the loadtest;
-   - bump the version to 0.6.0.
+   - bump the version to 0.5.3.
 4. **Packaging and release:** build scripts, wxs, postinstall cleanup, the
    workflow, and deleting `fetch_ollama.py` and `ollama.lock`.
 5. **Docs:**
@@ -235,5 +236,5 @@ One branch, one commit per task, one PR after a clean-venv green run.
    - release notes with the migration note;
    - no em dashes.
 
-After merge: deploy both planes, tag `device-agent-v0.6.0`, and do the real
+After merge: deploy both planes, tag `device-agent-v0.5.3`, and do the real
 check in §8.

@@ -1,4 +1,4 @@
-"""The agent: trust, model, engine, audit and sync wired together.
+"""The agent: trust, Shield's model, engine, audit and sync wired together.
 
     agent = Agent(AgentConfig.load("/Library/Application Support/Votal/agent.json"))
     agent.enroll_if_needed(token)          # first run, token from MDM
@@ -37,11 +37,7 @@ from votal_device_agent.agent_hooks import AgentHooks, HookPaths, default_paths
 from votal_device_agent.audit import AuditLog
 from votal_device_agent.engine import Engine
 from votal_device_agent.local_api import LocalApi, load_or_create_secret
-from votal_device_agent.model import DecisionModel, LatencyGate
 from votal_device_agent.trust import TrustStore
-
-WARMUP_PROMPTS = ("How do I write a for loop in Python?", "Summarise the plot of Hamlet.",
-                  "What is the capital of Australia?", "Explain what a REST API is.")
 
 
 def serial_hash(serial: str) -> str:
@@ -110,8 +106,7 @@ def system_uptime_s() -> Optional[int]:
     return None
 
 class Agent:
-    def __init__(self, cfg: sync.AgentConfig, *, http: sync.Http = sync._urllib,
-                 model_http: Optional[model_mod.Http] = None, credentials=None,
+    def __init__(self, cfg: sync.AgentConfig, *, http: sync.Http = sync._urllib, credentials=None,
                  hook_paths: Optional[HookPaths] = None, hook_http: Optional[sync.Http] = None,
                  shield_http: Optional[model_mod.Http] = None):
         self.cfg, self.http = cfg, http
@@ -134,15 +129,13 @@ class Agent:
             os.chmod(self.audit.dir, 0o700)   # which sites were used, and when: not for other users
         except OSError:
             pass
-        self.model = DecisionModel(cfg.ollama_url, http=model_http or model_mod._urllib,
-                                   gate=LatencyGate(override=cfg.model_inline))
-        # Shield's model (docs/specs/device-remote-model.md): asked with this
-        # device's own key, only when the bundle says model.source: shield.
+        # Shield's model, the only one from 0.5.3 (docs/specs/device-agent-no-
+        # local-model.md): asked with this device's own key.
         self.shield = model_mod.ShieldModel(
             cfg.shield_url, key=lambda: self.creds.api_key if self.creds else None,
             device_id=lambda: self.creds.device_id if self.creds else "",
             **({"http": shield_http} if shield_http else {}))
-        self.engine = Engine(self.store.load(), self.model, audit=self.audit, shield=self.shield)
+        self.engine = Engine(self.store.load(), audit=self.audit, shield=self.shield)
         self.engine.log = lambda line: print(f"votal-device-agent: {line}", flush=True)
         self.revoked = False
         # Set by the installed service: run after a new bundle loads.
@@ -373,37 +366,6 @@ class Agent:
         return render(tuple(self.engine.ai_hosts) + tuple(getattr(self.engine, "blocked_hosts", ())), self.proxy_port,
                       fail_open=self.engine.policy.get("fail_mode") != "block")
 
-    def check_model(self) -> str:
-        if self.engine.uses_shield():
-            return "shield"                 # no model on this laptop
-        m = self.engine.policy.get("model") or {}
-        if not m.get("name") or self.engine.trust.status == "fallback":
-            return "no_model"
-        return self.model.health(m["name"], m.get("digest", ""), m.get("min_ollama", ""))
-
-    def warm_up(self, rounds: int = 5) -> Optional[float]:
-        """Measure the model's latency on harmless prompts, so the gate can decide
-        whether it may sit on the send path. Returns p95 ms."""
-        p = self.engine.policy
-        if self.engine.uses_shield() or self.check_model() != "ok":
-            return None
-        self.model.load(p["model"]["name"])
-        try:                               # the first answer after a load is slow; not measured
-            self.model.decide(p["model"]["name"], {"prompt": WARMUP_PROMPTS[0], "destination": "",
-                                                   "app": "warm-up"}, p["questions"], 60.0,
-                              observe=False)
-        except model_mod.ModelUnavailable:
-            return None
-        for _ in range(rounds):
-            for text in WARMUP_PROMPTS:
-                try:
-                    self.model.decide(p["model"]["name"], {"prompt": text, "destination": "",
-                                                           "app": "warm-up"},
-                                      p["questions"], p.get("model_timeout_ms", 1500) / 1000.0)
-                except model_mod.ModelUnavailable:
-                    return None
-        return self.model.gate.p95()
-
     def sync_once(self) -> dict:
         """Pull the bundle, push the audit log, send a heartbeat. Offline is fine."""
         self._retry_enroll()
@@ -414,10 +376,9 @@ class Agent:
             self.reload()
             if self.on_policy_loaded is not None:
                 try:
-                    self.on_policy_loaded()     # e.g. start Ollama after a switch to local
+                    self.on_policy_loaded()
                 except Exception:
                     pass
-            out["model"] = self.check_model()
         else:
             self.reload()                   # an expiry or grace boundary may have passed
         if self.cfg.capture == "proxy" and self.cfg.ca_mode == "tenant":
@@ -497,8 +458,7 @@ class Agent:
         verdict = capture_check.classify(settings, own, allowed, self.cfg.capture)
         return self.capture.update(verdict, time.time())
 
-    def start(self, *, sync_every_s: float = 300.0, model_every_s: float = 3600.0,
-              capture_every_s: float = 60.0) -> int:
+    def start(self, *, sync_every_s: float = 300.0, capture_every_s: float = 60.0) -> int:
         """Loopback API and background sync. Returns the loopback port."""
         self.local_api = LocalApi(self, load_or_create_secret(self.cfg.state_dir),
                                   port=self.cfg.local_port)
@@ -515,8 +475,7 @@ class Agent:
                     pass
                 self._stop.wait(every)
 
-        for every, fn in ((sync_every_s, self.sync_once), (model_every_s, self.check_model),
-                          (capture_every_s, self.check_capture)):
+        for every, fn in ((sync_every_s, self.sync_once), (capture_every_s, self.check_capture)):
             t = threading.Thread(target=loop, args=(every, fn), daemon=True)
             t.start()
             self._threads.append(t)
@@ -539,22 +498,13 @@ class Agent:
     # ── reporting ──────────────────────────────────────────────────────
 
     def state(self) -> str:
-        trust_state = self.engine.trust.state
-        if trust_state != "ok":
-            return trust_state
-        if self.engine.uses_shield():
-            return "ok"                     # Shield's model: no local model to be missing
-        if self.model.state in ("model_unavailable", "model_unsupported", "model_mismatch"):
-            return self.model.state
-        return "ok"
+        # No local model to be missing: Shield's state is reported on its own
+        # (heartbeat "model"), so a slow network never marks the laptop broken.
+        return self.engine.trust.state
 
     def heartbeat_payload(self) -> dict:
-        digest = ""
-        m = self.engine.policy.get("model") or {}
-        if self.model.state == "ok":
-            digest = m.get("digest", "")
         out = {"bundle_version": self.engine.trust.bundle_version,
-               "model_digest": digest, "mode": self.engine.policy.get("mode", ""),
+               "mode": self.engine.policy.get("mode", ""),
                "state": self.state(), "agent_version": sync.AGENT_VERSION,
                "counters": dict(list(self.engine.counters.items())[:20]),
                # the built-in detector schema this build runs, so the fleet view
@@ -566,9 +516,8 @@ class Agent:
         out.update(self.lifecycle())
         if self.hooks.report:
             out["agent_hooks"] = self.hooks.report
-        if self.engine.uses_shield():
-            # Optional top-level key, like capture: an older server ignores it.
-            out["shield_model"] = {"state": self.shield.state, "p95_ms": self.shield.p95()}
+        # Optional top-level key, like capture: an older server ignores it.
+        out["model"] = {"source": "shield", "state": self.shield.state, "p95_ms": self.shield.p95()}
         inventory = self.ai_inventory()
         if inventory is not None:
             out["ai_inventory"] = inventory
@@ -647,13 +596,9 @@ class Agent:
                 "trust": {"status": t.status, "reason": t.reason, "bundle_version": t.bundle_version,
                           "expires_at": t.header.get("expires_at")},
                 "mode": self.engine.policy.get("mode"),
-                "model": ({"source": "shield", "state": self.shield.state, "inline": True,
-                           "p95_ms": self.shield.p95(),
-                           "wait_ms": self.engine.policy.get("model_timeout_ms")}
-                          if self.engine.uses_shield() else
-                          {"source": "local", "state": self.model.state,
-                           "inline": self.model.gate.inline(),
-                           "p95_ms": self.model.gate.p95(), "gate_ms": self.model.gate.gate_ms}),
+                "model": {"source": "shield", "state": self.shield.state, "inline": True,
+                          "p95_ms": self.shield.p95(),
+                          "wait_ms": self.engine.policy.get("model_timeout_ms")},
                 "counters": dict(self.engine.counters), "last_sync": self.last,
                 "capture": {"proxy_port": self.proxy_port, "ca_trust_pending": self.ca_trust_pending,
                             "ca_mode": self.cfg.ca_mode, "ca_valid": self.ca_valid(),

@@ -2,7 +2,8 @@
 
 1. The frozen agent could not verify Shield's certificate (no CA bundle at the
    build machine's OpenSSL paths), so it never enrolled.
-2. Ollama would not start under launchd ("$HOME is not defined").
+2. Ollama would not start under launchd ("$HOME is not defined"). Its tests
+   went with Ollama in 0.5.3 (docs/specs/device-agent-no-local-model.md).
 3. A Mac kit's profile cannot be installed by hand: macOS accepts the managed
    login item only from an MDM server. Kits now carry a test profile without it.
 """
@@ -21,7 +22,6 @@ from core.dlp import rollout_kit as rk
 from votal_device_agent import tls
 from votal_device_agent import agent as agent_mod
 from votal_device_agent import sync
-from votal_device_agent.platform.ollama import OllamaSupervisor
 
 
 @pytest.fixture(autouse=True)
@@ -107,20 +107,6 @@ def test_shield_calls_use_the_agent_tls_context(monkeypatch, call):
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     call()
     assert seen["context"] is tls.context()
-
-
-# ── 2. Ollama under launchd ──────────────────────────────────────────
-
-
-def test_ollama_gets_a_home_when_the_service_has_none(tmp_path, monkeypatch):
-    monkeypatch.delenv("HOME", raising=False)
-    sup = OllamaSupervisor("ollama", tmp_path / "models")
-    assert sup.env()["HOME"] == str(tmp_path)
-
-
-def test_ollama_keeps_an_existing_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", "/var/root")
-    assert OllamaSupervisor("ollama", tmp_path / "models").env()["HOME"] == "/var/root"
 
 
 # ── 3. The Mac kit's test profile ────────────────────────────────────

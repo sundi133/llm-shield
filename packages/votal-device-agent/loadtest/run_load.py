@@ -1,14 +1,14 @@
 """Device agent load test (docs/specs/device-agent-load-test.md, POC AG-60).
 
     python packages/votal-device-agent/loadtest/run_load.py \\
-        --profile smoke|poc|saturate --model fake|real [--model-latency-ms 50] \\
-        [--out packages/votal-device-agent/loadtest/reports] [--allow-battery] \\
-        [--expect-gate after_send|inline]
+        --profile smoke|poc|saturate [--model-latency-ms 50] \\
+        [--out packages/votal-device-agent/loadtest/reports] [--allow-battery]
 
 Three processes: the agent under test (agent_runner.py), the fake AI service
 (fake_upstream.py) and this one, the load generator. Everything is on
 127.0.0.1 with port 0; the run's CAs live in a temp directory and are trusted
-only by this harness. No real provider or Shield is contacted.
+only by this harness. No real provider or Shield is contacted: Shield's
+/guardrails/input is a scripted fake with a latency knob.
 
 Exit code: 0 when every enforced budget passes, 1 when one fails or the run is
 invalid, 2 for a harness error.
@@ -131,10 +131,14 @@ class Child:
             self.p.kill()
 
 
+def hardware_class() -> str:
+    return ("apple_silicon" if platform.system() == "Darwin" and platform.machine() == "arm64"
+            else "x86_cpu")
+
+
 def _meta(args, profile, agent_stats) -> dict:
     import psutil
     from votal_device_agent import _version
-    from votal_device_agent.model import hardware_class
     try:
         git = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, capture_output=True,
                              text=True, timeout=5).stdout.strip()
@@ -150,15 +154,15 @@ def _meta(args, profile, agent_stats) -> dict:
     bat = psutil.sensors_battery() if hasattr(psutil, "sensors_battery") else None
     last = agent_stats[-1] if agent_stats else {}
     return {"profile": profile["name"], "model": args.model,
-            "model_latency_ms": args.model_latency_ms if args.model == "fake" else None,
+            "model_latency_ms": args.model_latency_ms,
             "hardware": hardware_class(), "cpu": cpu,
             "ram_gb": round(psutil.virtual_memory().total / 2**30, 1),
             "os": f"{platform.system()} {platform.release()}",
             "power": "battery" if bat is not None and not bat.power_plugged else "ac",
             "agent_version": _version.__version__, "git": git,
             "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
-            "gate": "inline" if last.get("inline") else "after_send",
-            "gate_p95_ms": None if last.get("gate_p95_ms") is None else round(last["gate_p95_ms"], 1),
+            "shield_p95_ms": (None if last.get("shield_p95_ms") is None
+                              else round(last["shield_p95_ms"], 1)),
             "tabs": profile["tabs"],
             "duration_s": profile["duration_s"]}
 
@@ -198,13 +202,11 @@ def build_report(args, profile, work, sampler, agent) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--profile", default="smoke")
-    ap.add_argument("--model", choices=("fake", "real"), default=None)
+    ap.add_argument("--model", choices=("fake",), default=None)
     ap.add_argument("--model-latency-ms", type=float, default=None)
-    ap.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     ap.add_argument("--duration-s", type=int, default=None, help="override the profile's duration")
     ap.add_argument("--out", default=str(HERE / "reports"))
     ap.add_argument("--allow-battery", action="store_true")
-    ap.add_argument("--expect-gate", choices=("inline", "after_send"), default=None)
     args = ap.parse_args(argv)
 
     pfile = Path(args.profile) if args.profile.endswith(".json") else HERE / "profiles" / f"{args.profile}.json"
@@ -226,12 +228,12 @@ def main(argv=None) -> int:
         cert, key, up_ca = _leaf(*_ca("Load Test Upstream CA"), tmp)
         up = Child([str(HERE / "fake_upstream.py"), "--cert", str(cert), "--key", str(key)], env)
         agent = Child([str(HERE / "agent_runner.py"), "--state", str(tmp / "agent"), "--upstream-ca",
-                       str(up_ca), "--model", args.model, "--model-latency-ms", str(args.model_latency_ms),
-                       "--ollama-url", args.ollama_url], env)
+                       str(up_ca), "--model", args.model, "--model-latency-ms", str(args.model_latency_ms)],
+                      env)
         try:
             u, a = up.ready(), agent.ready(120)
             ep = load.Endpoints(a["port"], u["http_port"], u["ws_port"], a["device_ca"], str(up_ca))
-            sampler = load.Sampler(a["pid"], with_ollama=args.model == "real").start()
+            sampler = load.Sampler(a["pid"]).start()
             print(f"running {profile['name']} for {profile['duration_s']} s, {profile['tabs']} tabs, "
                   f"{args.model} model", flush=True)
             work = load.run_workload(profile, ep)
@@ -264,9 +266,6 @@ def main(argv=None) -> int:
     print(rep.render_markdown(r))
     print(f"report: {out / stem}.json and .md")
     failed = rep.enforced_failures(r["budgets"])
-    if args.expect_gate and r["meta"]["gate"] != args.expect_gate:
-        print(f"FAIL: model gate ended {r['meta']['gate']}, expected {args.expect_gate}")
-        return 1
     if not r["valid"] or failed:
         print("FAIL: " + (r.get("invalid_reason") or ", ".join(b["name"] for b in failed)))
         return 1

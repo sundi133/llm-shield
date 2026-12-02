@@ -1,6 +1,6 @@
-"""The decision engine: rules first, then Tev1, then the tenant's policy (spec §3.2).
+"""The decision engine: the laptop's rules first, then the tenant's Shield guardrails.
 
-    engine = Engine(trust, model, audit=audit_log)
+    engine = Engine(trust, shield=shield_model, audit=audit_log)
     d = engine.check(text, destination="chatgpt.com", app="Google Chrome", last_user=turn)
     d.action   # allow | redact (send d.text instead) | block | justify
 
@@ -10,10 +10,10 @@ Two answers per prompt, kept apart on purpose:
   action    what the agent does. In `monitor` mode, or for a category that is
             monitor-only, the action is allow and the verdict is recorded.
 
-Rules see everything and run inline. The model judges the rule-redacted text,
-the last user turn first, then the rest in chunks. On hardware whose measured
-p95 misses the latency gate, the model runs after the prompt is sent: its
-verdict is recorded, the action comes from rules alone (spec §2.6).
+Rules see everything and run inline. Shield's /guardrails/input then judges the
+user's turn, redacted by the rules first (docs/specs/device-remote-model.md).
+From 0.5.3 Shield is the only model: the agent has no local model
+(docs/specs/device-agent-no-local-model.md).
 
 No prompt text is kept or recorded: only its SHA-256 and length, and a masked
 excerpt when the tenant turns on privacy.capture_excerpt.
@@ -22,7 +22,6 @@ excerpt when the tenant turns on privacy.capture_excerpt.
 from __future__ import annotations
 
 import hashlib
-import json
 import secrets
 import threading
 import time
@@ -31,8 +30,7 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Optional
 
 from votal_device_agent._deps import compile_bundle, evaluate, observe, redact
-from votal_device_agent.model import (SHIELD_MAX_CHARS, DecisionModel, ModelUnavailable,
-                                      ShieldModel, model_verdict)
+from votal_device_agent.model import SHIELD_MAX_CHARS, ModelUnavailable, ShieldModel
 from votal_device_agent.trust import Trust
 
 RANK = {"allow": 0, "uncertain": 0, "monitor": 0, "redact": 1, "justify": 2, "block": 3}
@@ -40,8 +38,6 @@ LABELS = {"credentials": "a password, key or token", "personal_data": "personal 
           "customer_data": "customer data", "source_code": "private source code",
           "financial": "non-public financial information", "health": "health information",
           "exfil_intent": "moving company data outside the company"}
-MAX_CHUNKS = 4           # spec §9
-CHUNK_CHARS = 3000       # with the questions, inside Tev1's ~2,000-token context
 EXCERPT_CHARS = 200
 RULES_BUDGET_S = 0.25
 
@@ -67,7 +63,7 @@ class Decision:
     confidence: Optional[float] = None
     exfil: Optional[float] = None
     probabilities: dict = field(default_factory=dict)
-    model_state: str = "not_run"          # not_run | ok | after_send | no_model | model_*
+    model_state: str = "not_run"          # not_run | no_model | shield_*
     chunks_judged: int = 0
     justified: bool = False
     justify_reason: str = ""
@@ -97,22 +93,17 @@ def _host(h: str) -> str:
 
 def _norm_sha(text: str) -> str:
     """The same turn typed in a browser and seen in the request body can differ
-    in whitespace; justify grants and the model cache match on this."""
+    in whitespace; justify grants match on this."""
     return hashlib.sha256(" ".join((text or "").split()).encode()).hexdigest()
 
 
-def _segments(text: str, size: int) -> list[str]:
-    return [text[i:i + size] for i in range(0, len(text), size)] if text else []
-
-
 class Engine:
-    def __init__(self, trust: Trust, model: Optional[DecisionModel] = None, *, audit=None,
+    def __init__(self, trust: Trust, *, shield: Optional[ShieldModel] = None, audit=None,
                  justify_ttl_s: float = 60.0, pending_ttl_s: float = 300.0,
-                 clock=time.time, after_send_executor: Optional[ThreadPoolExecutor] = None,
-                 shield: Optional[ShieldModel] = None):
-        self.model, self.audit, self.clock = model, audit, clock
-        # Shield's model, used instead of `model` when the policy says
-        # model.source: shield (docs/specs/device-remote-model.md).
+                 clock=time.time, after_send_executor: Optional[ThreadPoolExecutor] = None):
+        self.audit, self.clock = audit, clock
+        # Shield's model: the only one (docs/specs/device-agent-no-local-model.md).
+        # Asked whatever the bundle's model.source says. None only in tests.
         self.shield = shield
         # One line per Shield decision for the agent's log (host, app, state,
         # length; never text), at most SHIELD_LOG_PER_HOUR an hour. Set by the
@@ -132,8 +123,6 @@ class Engine:
         self._grants: dict[tuple, int] = {}
         self._grant_data: dict[int, tuple] = {}    # id -> (expires, reason, keys)
         self._grant_seq = 0
-        self._model_cache: dict[str, tuple] = {}   # key -> (expires, answer)
-        self.model_cache_ttl_s = 60.0
         self._executor = after_send_executor
         self.counters: dict[str, int] = {}
         self.set_trust(trust)
@@ -309,38 +298,19 @@ class Engine:
                 d.verdict = "monitor"
                 d.reason = "built-in detector (monitor only): " + ", ".join(h.rule_id for h in seen)
 
-        # 2. the model, on the rule-redacted text: Shield's, or the laptop's own
+        # 2. Shield's guardrails, on the rule-redacted user turn
         if self.uses_shield():
             return self._shield_check(d, t0, text, last_user, source, red_hits)
-        if not self._model_configured():
-            d.model_state = "no_model"
-            return self._finish(d, t0)
-        # The last user turn first (spec §9), then the rest, as it will be sent.
-        turn = last_user or ""
-        if turn and red_hits:
-            try:
-                turn = redact(self.rules, turn, timeout_s=RULES_BUDGET_S)[0]
-            except TimeoutError:
-                pass
-        segments = _segments(turn, CHUNK_CHARS)
-        for seg in _segments(redacted, CHUNK_CHARS):
-            if seg not in segments:
-                segments.append(seg)
-        segments = segments[:MAX_CHUNKS]
-        if not self.model.gate.inline():
-            d.model_state = "after_send"
-            self._count("after_send")
-            self._finish(d, t0, record=False)
-            self._after_send(d, segments)
-            return d
-        self._apply_model(d, segments)
+        d.model_state = "no_model"
         return self._finish(d, t0)
 
     # ── Shield's model (docs/specs/device-remote-model.md, task 3) ──────
 
     def uses_shield(self) -> bool:
-        return (self.shield is not None and self.trust.status != "fallback"
-                and (self.policy.get("model") or {}).get("source") == "shield")
+        """Always, once a trusted bundle is loaded: from 0.5.3 the bundle's
+        model.source is not read. On fallback (no trusted bundle) only the
+        fallback rules run, as before."""
+        return self.shield is not None and self.trust.status != "fallback"
 
     def _shield_capture(self) -> str:
         return "excerpt" if (self.policy.get("privacy") or {}).get("capture_excerpt") else "hash"
@@ -440,120 +410,8 @@ class Engine:
             self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dlp-after-send")
         self._executor.submit(run)
 
-    def _model_configured(self) -> bool:
-        p = self.policy
-        return (self.model is not None and self.trust.status != "fallback"
-                and bool((p.get("model") or {}).get("name")) and bool(p.get("questions")))
-
-    def _judge(self, d: Decision, segments: list[str]) -> Optional[dict]:
-        """The strongest answer over the chunks, or None if the model failed
-        (d.model_state says why)."""
-        p = self.policy
-        if self.model.state in ("model_unsupported", "model_mismatch"):
-            d.model_state = self.model.state
-            return None
-        t = p["thresholds"]
-        best, best_key = None, (-1, -1.0)
-        qkey = hashlib.sha256(json.dumps([p["model"], p["questions"]], sort_keys=True)
-                              .encode()).hexdigest()
-        for seg in segments:
-            ckey = hashlib.sha256(f"{qkey}|{d.destination}|{_norm_sha(seg)}".encode()).hexdigest()
-            ans = self._cached(ckey)
-            if ans is None:
-                try:
-                    ans = self.model.decide(p["model"]["name"],
-                                            {"prompt": seg, "destination": d.destination,
-                                             "app": d.app},
-                                            p["questions"], p.get("model_timeout_ms", 1500) / 1000.0)
-                except ModelUnavailable as e:
-                    d.model_state = e.state
-                    return None
-                self._cache(ckey, ans)
-            d.chunks_judged += 1
-            mv = model_verdict(ans, t)
-            key = (RANK.get(mv, 0), ans["p_category"])
-            if key > best_key:
-                best, best_key = {**ans, "verdict": mv}, key
-            if mv == "block":
-                break
-        d.model_state = "ok"
-        return best
-
-    def _cached(self, key: str) -> Optional[dict]:
-        """A recent answer for the same text: the extension and the proxy often
-        see the same turn within a second, and one model call is enough."""
-        with self._lock:
-            hit = self._model_cache.get(key)
-        if hit and hit[0] > self.clock():
-            self._count("model_cached")
-            return hit[1]
-        return None
-
-    def _cache(self, key: str, ans: dict) -> None:
-        with self._lock:
-            if len(self._model_cache) >= 512:
-                now = self.clock()
-                self._model_cache = {k: v for k, v in self._model_cache.items() if v[0] > now}
-                if len(self._model_cache) >= 512:
-                    self._model_cache.clear()
-            self._model_cache[key] = (self.clock() + self.model_cache_ttl_s, ans)
-
-    def _apply_model(self, d: Decision, segments: list[str]) -> None:
-        p = self.policy
-        ans = self._judge(d, segments)
-        if ans is None:
-            self._count("model_unavailable")
-            if p.get("fail_mode") == "block" and RANK[d.verdict] < RANK["block"]:
-                d.verdict = "block"
-                d.reason = f"the local model is unavailable ({d.model_state}) and fail_mode is block"
-            return
-        t = p["thresholds"]
-        # A label is only meaningful when the model flagged something: on a benign
-        # prompt the "most likely category" is noise at a few percent.
-        d.model_verdict = ans["verdict"]
-        d.category = ans["category"] if ans["verdict"] != "allow" else None
-        d.p_category, d.confidence, d.exfil = ans["p_category"], ans["confidence"], ans["exfil"]
-        d.probabilities = {k: round(v, 4) for k, v in ans["probabilities"].items()}
-        mv = ans["verdict"]
-        if mv in ("block", "justify"):
-            by_category = (ans["confidence"] >= t["min_confidence"]
-                           and ans["category"] not in (None, "none")
-                           and ans["p_category"] >= t["justify_p"])
-            driver = ans["category"] if by_category else "exfil_intent"
-            d.category = driver
-            if (p.get("enforcement") or {}).get(driver, "monitor") == "monitor":
-                mv = "monitor"             # recorded, never acted on
-        if RANK.get(mv, 0) > RANK[d.verdict] or (d.verdict == "allow" and mv in ("monitor",
-                                                                                   "uncertain")):
-            if mv in ("block", "justify"):
-                d.text = None
-            d.verdict = mv
-            d.reason = {"block": f"the local model found {LABELS.get(d.category, d.category)}",
-                        "justify": f"the local model found {LABELS.get(d.category, d.category)}",
-                        "monitor": f"the local model found {LABELS.get(d.category, d.category)} "
-                                   f"(monitor only for this category)",
-                        "uncertain": "the local model was not confident"}.get(mv, d.reason)
-
-    def _after_send(self, d: Decision, segments: list[str]) -> None:
-        late = replace(d)          # the caller already holds d; judge a copy
-
-        def run():
-            self._apply_model(late, segments)
-            if late.model_state == "ok":
-                late.model_state = "after_send"
-            if late.verdict in ("monitor", "uncertain", "block", "justify"):
-                # The prompt has gone: what the model would have done is
-                # recorded, never enforced.
-                late.model_verdict = late.model_verdict or late.verdict
-            late.action = d.action
-            if self._should_record(late):
-                self._record(late)
-        if self._executor is None:
-            self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dlp-after-send")
-        self._executor.submit(run)
-
     def drain(self, timeout: float = 10.0) -> None:
-        """Wait for after-send judgements (tests, shutdown)."""
+        """Wait for late Shield answers (tests, shutdown)."""
         if self._executor is not None:
             self._executor.submit(lambda: None).result(timeout=timeout)
 
@@ -592,10 +450,8 @@ class Engine:
         return d
 
     def _should_record(self, d: Decision) -> bool:
-        # Every non-allow decision, every allow in monitor mode (spec §3.3), and
-        # every decision the model could not make.
+        # Every non-allow decision and every allow in monitor mode (spec §3.3).
         return (d.verdict != "allow" or not d.enforced or d.justified
-                or d.model_state.startswith("model_")
                 # Every message Shield judged (one per typed message), and every
                 # failure; not the background requests with no typed message
                 # (counted and logged instead: there can be many).

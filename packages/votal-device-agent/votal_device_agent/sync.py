@@ -49,7 +49,6 @@ class AgentConfig:
     fleet: str
     pinned_public_key: str
     state_dir: str
-    ollama_url: str = "http://127.0.0.1:11535"
     local_port: int = 47823
     proxy_port: int = 47824
     capture: str = "proxy"                # proxy | off (the extension still asks the agent)
@@ -58,7 +57,6 @@ class AgentConfig:
     # where only an MDM profile can trust a certificate silently).
     ca_mode: str = "device"
     fallback_path: str = ""
-    model_inline: str = "auto"            # auto | always | never
     # What the local proxy trusts upstream (upstream_trust.py): "" = mitmproxy's
     # default, "system" = the OS root store; upstream_ca = a PEM added to the default.
     upstream_trust: str = ""
@@ -71,8 +69,6 @@ class AgentConfig:
         key = cfg.pinned_public_key.strip().lower()
         if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
             raise ValueError("pinned_public_key: 64 hex characters (Ed25519 public key)")
-        if cfg.model_inline not in ("auto", "always", "never"):
-            raise ValueError("model_inline: auto, always or never")
         if cfg.capture not in ("proxy", "off"):
             raise ValueError("capture: proxy or off")
         if cfg.ca_mode not in ("device", "tenant"):

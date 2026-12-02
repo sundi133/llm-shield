@@ -127,3 +127,31 @@ def test_portal_says_when_a_policy_moved_and_saving_clears_the_note():
     save = save[:save.index("\n}\n")]
     assert "delete pol.model.moved_from" in save
     assert save.index("delete pol.model.moved_from") < save.index("method: 'PUT'")
+
+
+# ── the agent (task 3): no local model code at all ───────────────────
+
+def test_no_agent_module_runs_or_imports_a_local_model():
+    """A scan of the package: the Ollama supervisor and the local model client
+    are gone, and nothing may bring them back by import."""
+    from pathlib import Path
+    pkg = Path(__file__).resolve().parents[1] / "packages" / "votal-device-agent"
+    files = list((pkg / "votal_device_agent").rglob("*.py")) + list((pkg / "loadtest").glob("*.py"))
+    assert len(files) > 20                                         # the scan saw the package
+    assert not (pkg / "votal_device_agent" / "platform" / "ollama.py").exists()
+    banned = ("platform.ollama", "platform import ollama", "OllamaSupervisor", "DecisionModel",
+              "LatencyGate", "/v1/systemone", "11535", "ollama_url", "model_inline")
+    for f in files:
+        text = f.read_text()
+        for word in banned:
+            assert word not in text, f"{f.name}: {word}"
+
+
+def test_the_agent_is_version_0_5_3_or_later():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packages" / "votal-device-agent"))
+    from votal_device_agent._version import __version__
+    from core.dlp import rollout_kit as rk
+    v = tuple(int(x) for x in __version__.split("."))
+    assert v >= rk.SINGLE_SINCE == (0, 5, 3)

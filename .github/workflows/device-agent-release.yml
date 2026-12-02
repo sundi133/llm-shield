@@ -252,7 +252,7 @@ jobs:
           cat > notes.md <<EOF
           $STATUS
 
-          - One installer per OS, with no local model: prompts the laptop rules do not settle are checked by your Shield guardrails. From 0.6.0 there is no -lite installer and no Ollama; upgrading removes the Ollama folder and model a 0.5.x full install left.
+          - One installer per OS, with no local model: prompts the laptop rules do not settle are checked by your Shield guardrails. From 0.5.3 there is no -lite installer and no Ollama; upgrading removes the Ollama folder and model a 0.5.x full install left.
           - Deploy with a rollout kit from the Votal portal (Device DLP, Rollout kits).
           - Verify downloads against SHA256SUMS.
           EOF

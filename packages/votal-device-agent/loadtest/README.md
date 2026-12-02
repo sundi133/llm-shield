@@ -13,25 +13,23 @@ certificate store.
 
 ```bash
 python -m venv /tmp/lt && /tmp/lt/bin/pip install -r packages/votal-device-agent/loadtest/requirements.txt
-/tmp/lt/bin/python packages/votal-device-agent/loadtest/run_load.py --profile smoke --model fake
+/tmp/lt/bin/python packages/votal-device-agent/loadtest/run_load.py --profile smoke
 ```
 
 | Profile | What it does | Time |
 |---|---|---|
-| `smoke` | 4 tabs, fake model (50 ms); the CI check | 1 min |
-| `poc` | 8 tabs ramping up, uploads to 1 MiB and over; real model by default | 10 min |
-| `saturate` | 16 tabs faster than the model can answer, then 5 min idle to watch the backlog drain | 10 min |
+| `smoke` | 4 tabs, fake Shield (50 ms); the CI check | 1 min |
+| `poc` | 8 tabs ramping up, uploads to 1 MiB and over | 10 min |
+| `saturate` | 16 tabs, a slow fake Shield (400 ms), then 5 min idle to watch the backlog drain | 10 min |
 
 Options:
 
-- `--model fake|real`: `real` uses the local Ollama (`--ollama-url`, default
-  `http://127.0.0.1:11434`) with the model the policy pins (`tev1:0.8b`); the
-  run stops if it is not there.
-- `--model-latency-ms N`: how slow the fake model is.
+- Shield's `/guardrails/input` is always a scripted fake: from agent 0.5.3
+  there is no local model, and a load test must not load the real Shield.
+- `--model-latency-ms N`: how slow the fake Shield is.
 - `--duration-s N`: shorten or lengthen a profile.
 - `--allow-battery`: grade a laptop run on battery (refused by default, since
   battery power and heat skew the numbers).
-- `--expect-gate after_send|inline`: fail unless the model gate ended this way.
 
 Each run writes `reports/<hardware>-<profile>-<model>-<date>.json` and `.md`.
 The exit code is 0 when every enforced budget passes, 1 when one fails or the
@@ -44,8 +42,7 @@ run is invalid, 2 for a harness error.
 - **Budgets**: every limit with its measured value. Budgets marked "reported
   only" never fail the run. A run is invalid, and grades nothing, when the load
   generator itself uses more than 80 % of a core.
-- **Model gate**: `inline` means the model judged prompts before they were sent;
-  `after_send` means it was too slow for the gate and judged them afterwards.
+- **Shield p95**: the fake Shield's answer time as the agent measured it.
 - Blocked prompts (the evaluation set includes sensitive ones) are counted as
   outcomes, not failures.
 

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_device_agent import (LAPTOP, SK, make_policy, ollama, pub, shield,  # noqa: F401
+from tests.test_device_agent import (LAPTOP, SK, make_policy, shield_model, pub, shield,  # noqa: F401
                                      shield_app, signed)
 from votal_device_agent import agent_hooks as vh
 from votal_device_agent import hook_scripts
@@ -142,18 +142,18 @@ def test_bundled_scripts_match_the_canonical_ones():
 # ── the agent ────────────────────────────────────────────────────────
 
 
-def _agent(tmp_path, ollama, *, port=47823, http=None, hook_http=None, fleet="sales"):
+def _agent(tmp_path, shield_model, *, port=47823, http=None, hook_http=None, fleet="sales"):
     cfg = vsync.AgentConfig(shield_url="https://shield.test", tenant_id="acme", fleet=fleet,
                             pinned_public_key=pub(SK), state_dir=str(tmp_path / "agent"),
-                            model_inline="always", local_port=port)
+                            local_port=port)
     return Agent(cfg, http=http or (lambda *a: (_ for _ in ()).throw(OSError("offline"))),
-                 model_http=ollama, hook_paths=vh.HookPaths(
+                 shield_http=shield_model, hook_paths=vh.HookPaths(
                      tmp_path / "ClaudeCode" / "managed-settings.json", tmp_path / "hooks"),
                  hook_http=hook_http)
 
 
-def test_hooks_follow_a_verified_bundle_only(tmp_path, ollama):
-    agent = _agent(tmp_path, ollama)
+def test_hooks_follow_a_verified_bundle_only(tmp_path, shield_model):
+    agent = _agent(tmp_path, shield_model)
     agent.reload()                                     # fallback: no bundle yet
     assert not (tmp_path / "ClaudeCode" / "managed-settings.json").exists()
     agent.store.accept(signed({**make_policy(), "agent_hooks": ON}))
@@ -174,14 +174,14 @@ def _with_policy(agent, hooks_setting):
     agent.reload()
 
 
-def test_hook_calls_are_forwarded_with_the_device_key(tmp_path, ollama):
+def test_hook_calls_are_forwarded_with_the_device_key(tmp_path, shield_model):
     seen = []
 
     def hook_http(method, url, headers, body):
         seen.append((url, headers, json.loads(body)))
         return 200, {}, json.dumps(DENY).encode()
 
-    agent = _agent(tmp_path, ollama, hook_http=hook_http)
+    agent = _agent(tmp_path, shield_model, hook_http=hook_http)
     agent.creds = vsync.Credentials(device_id="dev_1", api_key="vdk_test", fleet="sales",
                                     tenant_id="acme")
     _with_policy(agent, ON)
@@ -195,14 +195,14 @@ def test_hook_calls_are_forwarded_with_the_device_key(tmp_path, ollama):
 @pytest.mark.parametrize("answer", [
     OSError("down"), (500, b"boom"), (401, b"{}"), (200, b"not json"), (200, b'{"x": 1}')])
 @pytest.mark.parametrize("on_unreachable", ["deny", "allow"])
-def test_no_usable_answer_gets_the_fleets_unreachable_decision(tmp_path, ollama, answer,
+def test_no_usable_answer_gets_the_fleets_unreachable_decision(tmp_path, shield_model, answer,
                                                                on_unreachable):
     def hook_http(*a):
         if isinstance(answer, Exception):
             raise answer
         return answer[0], {}, answer[1]
 
-    agent = _agent(tmp_path, ollama, hook_http=hook_http)
+    agent = _agent(tmp_path, shield_model, hook_http=hook_http)
     agent.creds = vsync.Credentials(device_id="dev_1", api_key="vdk_test", fleet="sales",
                                     tenant_id="acme")
     _with_policy(agent, {**ON, "on_unreachable": on_unreachable})
@@ -215,18 +215,18 @@ def test_no_usable_answer_gets_the_fleets_unreachable_decision(tmp_path, ollama,
     assert agent.engine.counters["hook_unreachable"] == 1
 
 
-def test_off_fleet_answers_without_asking_shield(tmp_path, ollama):
+def test_off_fleet_answers_without_asking_shield(tmp_path, shield_model):
     def hook_http(*a):
         raise AssertionError("Shield asked")
-    agent = _agent(tmp_path, ollama, hook_http=hook_http)
+    agent = _agent(tmp_path, shield_model, hook_http=hook_http)
     _with_policy(agent, {**ON, "mode": "off"})
     assert agent.claude_code_hook(CALL) == {}
 
 
-def test_local_route_checks_secret_origin_and_size(tmp_path, ollama):
+def test_local_route_checks_secret_origin_and_size(tmp_path, shield_model):
     from starlette.testclient import TestClient  # noqa: F401  (http.client below)
     import http.client
-    agent = _agent(tmp_path, ollama, hook_http=lambda *a: (200, {}, b"{}"))
+    agent = _agent(tmp_path, shield_model, hook_http=lambda *a: (200, {}, b"{}"))
     agent.creds = vsync.Credentials(device_id="dev_1", api_key="vdk_test", fleet="sales",
                                     tenant_id="acme")
     _with_policy(agent, ON)
@@ -261,7 +261,7 @@ def _free_port():
 
 
 @pytest.mark.skipif(not shutil.which("curl"), reason="needs curl")
-def test_end_to_end_through_the_installed_hook(tmp_path, shield, ollama):
+def test_end_to_end_through_the_installed_hook(tmp_path, shield, shield_model):
     shield.put("/v1/tenant/me/runtime-profiles/laptop", json={
         "filesystem": {"read_write": ["@project"], "kernel_enforcement": "best_effort"},
         "process": {"deny_commands": ["openssl enc*"]}})
@@ -275,9 +275,9 @@ def test_end_to_end_through_the_installed_hook(tmp_path, shield, ollama):
     port = _free_port()
     cfg = vsync.AgentConfig(shield_url="https://shield.test", tenant_id=shield.tenant_id,
                             fleet="eng", pinned_public_key=pub(SK),
-                            state_dir=str(tmp_path / "agent"), model_inline="always",
+                            state_dir=str(tmp_path / "agent"),
                             local_port=port)
-    agent = Agent(cfg, http=shield.http, model_http=ollama, hook_http=shield.http,
+    agent = Agent(cfg, http=shield.http, shield_http=shield_model, hook_http=shield.http,
                   hook_paths=vh.HookPaths(tmp_path / "ClaudeCode" / "managed-settings.json",
                                           tmp_path / "hooks"))
     agent.enroll_if_needed(token, LAPTOP)

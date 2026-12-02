@@ -35,7 +35,9 @@ class Paths:
     state_dir: Path         # bundle, audit, CA, secret; the agent's account only
     config: Path            # agent.json, generated from MDM settings
     log_dir: Path
-    ollama_models: Path     # the model store; the Ollama binary is under install_dir/ollama
+    # Where agents before 0.5.3 kept the local model; deleted at start
+    # (installed.remove_local_model). The agent itself stores nothing there.
+    ollama_models: Path
 
 
 def paths(os_name: Optional[str] = None) -> Paths:

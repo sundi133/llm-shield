@@ -41,7 +41,7 @@ MSI_POLICIES_SINCE = (0, 4, 0)
 LITE_SINCE = (0, 5, 0)
 #: From this release there is one installer per OS and it has no Ollama
 #: (docs/specs/device-agent-no-local-model.md): no suffix.
-SINGLE_SINCE = (0, 6, 0)
+SINGLE_SINCE = (0, 5, 3)
 LOCAL_PORT, PROXY_PORT = 47823, 47824
 PAC_URL = f"http://127.0.0.1:{LOCAL_PORT}/proxy.pac"
 AGENT_LABEL = "ai.votal.device-agent"
@@ -124,7 +124,7 @@ def _version_tuple(v: str) -> tuple:
 def installer_kind(req: KitRequest) -> str:
     """Which installer the kit downloads. Laptops never run a local model, so a
     kit takes the installer without Ollama whenever the release has one:
-    "single" from 0.6.0 (the only installer), "lite" for 0.5.x, else "full"
+    "single" from 0.5.3 (the only installer), "lite" for 0.5.0 to 0.5.2, else "full"
     (releases before 0.5.0 only had the installer with Ollama)."""
     v = _version_tuple(req.agent_version)
     if v >= SINGLE_SINCE:
