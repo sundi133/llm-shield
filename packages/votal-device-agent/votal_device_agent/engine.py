@@ -22,6 +22,7 @@ excerpt when the tenant turns on privacy.capture_excerpt.
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 import threading
 import time
@@ -32,6 +33,44 @@ from typing import Optional
 from votal_device_agent._deps import compile_bundle, evaluate, observe, redact
 from votal_device_agent.model import SHIELD_MAX_CHARS, ModelUnavailable, ShieldModel
 from votal_device_agent.trust import Trust
+
+# Shield's custom-policy answer starts "1 custom input policy violation(s).
+# Worst: "; the person only needs the policy and its explanation.
+_SHIELD_WRAPPER = re.compile(r"^\s*\d+ custom (?:input|output) policy violation\(s\)\.\s*Worst:\s*", re.I)
+NOTICE_REASON_BYTES = 200
+
+
+def shorten(text: str, limit: int) -> str:
+    """Text at most `limit` UTF-8 bytes, cut at the end of a sentence or word,
+    never inside an opened quote or bracket, with "..." when cut. A notice is
+    shown as is by the AI app, so a half word or a dangling '("6' reads as a bug."""
+    text = " ".join(str(text or "").split())
+    if len(text.encode()) <= limit:
+        return text
+    cut = text.encode()[:max(0, limit - 3)].decode(errors="ignore")
+    end = max(cut.rfind(". "), cut.rfind("; "))
+    if end >= len(cut) // 2:
+        return cut[:end + 1]
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    for opener, closer in (("(", ")"), ("[", "]"), ("\u201c", "\u201d")):
+        if cut.count(opener) > cut.count(closer):
+            cut = cut[:cut.rfind(opener)]
+    if cut.count('"') % 2:                       # a double quote opened, not closed
+        cut = cut[:cut.rfind('"')]
+    # Single quotes: an apostrophe inside a word ("company's") is not a quote.
+    opened = [i for i, ch in enumerate(cut) if ch == "'" and (i == 0 or not cut[i - 1].isalnum())]
+    closed = [i for i, ch in enumerate(cut) if ch == "'" and i > 0 and not cut[i - 1].isspace()
+              and (i + 1 == len(cut) or not cut[i + 1].isalnum())]
+    if len(opened) > len(closed):
+        cut = cut[:opened[-1]]
+    return cut.rstrip(" ,;:-(\"'\u201c") + "..."
+
+
+def shield_notice_reason(reason: str) -> str:
+    """Shield's reason for a block, as the person reads it."""
+    return shorten(_SHIELD_WRAPPER.sub("", str(reason or "")), NOTICE_REASON_BYTES)
+
 
 RANK = {"allow": 0, "uncertain": 0, "monitor": 0, "redact": 1, "justify": 2, "block": 3}
 LABELS = {"credentials": "a password, key or token", "personal_data": "personal data",
@@ -473,7 +512,7 @@ class Engine:
     def _notice(self, d: Decision) -> str:
         shield_reason = getattr(d, "_shield_reason", None)
         if d.action == "block" and shield_reason:
-            return "Blocked by your company's AI data policy: " + str(shield_reason)[:200]
+            return "Blocked by your company's AI data policy: " + shield_notice_reason(shield_reason)
         if d.action == "block":
             return ("Blocked by your company's AI data policy: "
                     + (f"this matches rule {d.rule_ids[0]}." if d.rule_ids and not d.category
