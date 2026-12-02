@@ -7,7 +7,8 @@
 #   VERSION=0.1.1 ./build_pkg.sh   (override)
 #
 # Optional:
-#   OLLAMA_DIR=<dir from fetch_ollama.py macos>              bundle Ollama (release)
+#   OLLAMA_DIR=<dir from fetch_ollama.py macos>              bundle Ollama (release); also
+#                                                           builds -lite.pkg without it
 #   MAC_APP_IDENTITY="Developer ID Application: ..."           sign the binaries
 #   MAC_INSTALLER_IDENTITY="Developer ID Installer: ..."       sign the pkg
 #   NOTARY_PROFILE=<keychain profile for notarytool>          notarize and staple
@@ -59,10 +60,24 @@ SIGN=()
 pkgbuild --root "$WORK/root" --scripts "$HERE/scripts" --identifier ai.votal.device-agent \
   --version "$VERSION" --install-location / ${SIGN[@]+"${SIGN[@]}"} "$PKG"
 
+# The lite package: the same agent without Ollama, for tenants whose policy
+# uses Shield's model (docs/specs/device-remote-model.md, task 4). Same
+# identifier and version: a laptop runs one or the other.
+PKGS=("$PKG")
+if [ -n "${OLLAMA_DIR:-}" ]; then
+  LITE="$OUT/votal-device-agent-$VERSION-lite.pkg"
+  rm -rf "$BASE/ollama"
+  pkgbuild --root "$WORK/root" --scripts "$HERE/scripts" --identifier ai.votal.device-agent \
+    --version "$VERSION" --install-location / ${SIGN[@]+"${SIGN[@]}"} "$LITE"
+  PKGS+=("$LITE")
+fi
+
 if [ -n "${NOTARY_PROFILE:-}" ]; then
   KC=()
   [ -n "${NOTARY_KEYCHAIN:-}" ] && KC=(--keychain "$NOTARY_KEYCHAIN")
-  xcrun notarytool submit "$PKG" --keychain-profile "$NOTARY_PROFILE" ${KC[@]+"${KC[@]}"} --wait
-  xcrun stapler staple "$PKG"
+  for P in "${PKGS[@]}"; do
+    xcrun notarytool submit "$P" --keychain-profile "$NOTARY_PROFILE" ${KC[@]+"${KC[@]}"} --wait
+    xcrun stapler staple "$P"
+  done
 fi
-echo "$PKG"
+printf '%s\n' "${PKGS[@]}"

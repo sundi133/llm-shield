@@ -62,3 +62,16 @@ Pop-Location
 
 if ($env:SIGN_CERT_THUMBPRINT) { Sign-File $Msi }
 Write-Host $Msi
+
+# The lite installer: the same agent without Ollama, for tenants whose policy
+# uses Shield's model (docs/specs/device-remote-model.md, task 4). Same version
+# and upgrade code: a laptop runs one or the other.
+if ($OllamaDir) {
+  Remove-Item -Recurse -Force "$Dist\ollama"
+  $Lite = "$Out\votal-device-agent-$Version-lite.msi"
+  Push-Location $Here
+  wix build votal-device-agent.wxs -arch x64 -d Version=$Version -bindpath dist=$Dist -o $Lite
+  Pop-Location
+  if ($env:SIGN_CERT_THUMBPRINT) { Sign-File $Lite }
+  Write-Host $Lite
+}

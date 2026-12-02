@@ -14,14 +14,18 @@ secret's SHA-256 is stored. Each device gets its own key (`vdk_...`, scope
 `device`); Shield keeps only its hash, in the key store and in the device
 record, which is what revoke removes.
 
-A device key may reach five endpoints and nothing else (DEVICE_PATHS). The
+A device key may reach six endpoints and nothing else (DEVICE_PATHS). The
 check is a prefix test on the presented key, run inside ShieldMiddleware, so
 it adds no Redis read and no middleware layer to any other request, including
 the guard path. Each of those endpoints also checks the device record, so a
 revoke takes effect at once on every worker, not after the tenant cache expires,
 with one stated exception: the Claude Code hook route, called on every tool
 call, caches a successful lookup for CALLER_CACHE_S (caller_device_cached;
-docs/specs/claude-code-fleet-rollout.md section 5).
+docs/specs/claude-code-fleet-rollout.md section 5). And `/guardrails/input`,
+which a device calls when its tenant uses Shield's model
+(docs/specs/device-remote-model.md): it resolves the key's tenant like any
+guard call, so a revoked key stops there when the key store says so, with no
+device-record read added to the guard path.
 """
 
 from __future__ import annotations
@@ -45,6 +49,9 @@ DEVICE_PATHS = frozenset({
     ("POST", "/v1/devices/ca"),
     ("POST", "/v1/shield/runtime/events"),
     ("POST", "/v1/shield/hooks/claude-code"),
+    # Shield's model for prompts the laptop rules did not settle
+    # (docs/specs/device-remote-model.md, task 1). Nothing else on the guard path.
+    ("POST", "/guardrails/input"),
 })
 STATES = ("ok", "no_bundle", "stale_bundle", "model_unavailable", "model_unsupported",
           "model_mismatch", "degraded")

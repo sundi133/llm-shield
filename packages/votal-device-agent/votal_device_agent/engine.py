@@ -31,7 +31,8 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Optional
 
 from votal_device_agent._deps import compile_bundle, evaluate, observe, redact
-from votal_device_agent.model import DecisionModel, ModelUnavailable, model_verdict
+from votal_device_agent.model import (SHIELD_MAX_CHARS, DecisionModel, ModelUnavailable,
+                                      ShieldModel, model_verdict)
 from votal_device_agent.trust import Trust
 
 RANK = {"allow": 0, "uncertain": 0, "monitor": 0, "redact": 1, "justify": 2, "block": 3}
@@ -107,8 +108,12 @@ def _segments(text: str, size: int) -> list[str]:
 class Engine:
     def __init__(self, trust: Trust, model: Optional[DecisionModel] = None, *, audit=None,
                  justify_ttl_s: float = 60.0, pending_ttl_s: float = 300.0,
-                 clock=time.time, after_send_executor: Optional[ThreadPoolExecutor] = None):
+                 clock=time.time, after_send_executor: Optional[ThreadPoolExecutor] = None,
+                 shield: Optional[ShieldModel] = None):
         self.model, self.audit, self.clock = model, audit, clock
+        # Shield's model, used instead of `model` when the policy says
+        # model.source: shield (docs/specs/device-remote-model.md).
+        self.shield = shield
         self.justify_ttl_s, self.pending_ttl_s = justify_ttl_s, pending_ttl_s
         self._lock = threading.Lock()
         # A prompt waiting for a reason: (sha, host) -> (expires, token, also),
@@ -299,7 +304,9 @@ class Engine:
                 d.verdict = "monitor"
                 d.reason = "built-in detector (monitor only): " + ", ".join(h.rule_id for h in seen)
 
-        # 2. the model, on the rule-redacted text
+        # 2. the model, on the rule-redacted text: Shield's, or the laptop's own
+        if self.uses_shield():
+            return self._shield_check(d, t0, text, last_user, source, red_hits)
         if not self._model_configured():
             d.model_state = "no_model"
             return self._finish(d, t0)
@@ -323,6 +330,87 @@ class Engine:
             return d
         self._apply_model(d, segments)
         return self._finish(d, t0)
+
+    # ── Shield's model (docs/specs/device-remote-model.md, task 3) ──────
+
+    def uses_shield(self) -> bool:
+        return (self.shield is not None and self.trust.status != "fallback"
+                and (self.policy.get("model") or {}).get("source") == "shield")
+
+    def _shield_capture(self) -> str:
+        return "excerpt" if (self.policy.get("privacy") or {}).get("capture_excerpt") else "hash"
+
+    def _shield_check(self, d: Decision, t0: float, text: str, last_user: Optional[str],
+                      source: str, red_hits) -> Decision:
+        """Ask the tenant's /guardrails/input about the user's turn only: the last
+        user turn the proxy found, or the extension's composer text. A body with
+        no identifiable turn (an app's background request) is not sent; the
+        rules already ran on it. What is sent is redacted by the rules first."""
+        p = self.policy
+        turn = last_user if last_user else (text if source != "proxy" else "")
+        if not (turn or "").strip():
+            d.model_state = "shield_no_turn"
+            return self._finish(d, t0)
+        if red_hits:
+            try:
+                turn = redact(self.rules, turn, timeout_s=RULES_BUDGET_S)[0]
+            except TimeoutError:
+                d.model_state = "shield_not_sent"        # never send unredacted text
+                return self._finish(d, t0)
+        truncated = len(turn) > SHIELD_MAX_CHARS
+        turn = turn[:SHIELD_MAX_CHARS]
+        try:
+            ans = self.shield.judge(turn, destination=d.destination, capture=self._shield_capture(),
+                                    timeout_s=p.get("model_timeout_ms", 5000) / 1000.0)
+        except ModelUnavailable as e:
+            d.model_state = e.state
+            self._count(e.state)
+            if e.state == "shield_timeout":
+                self._shield_after_send(d, turn)          # records what Shield would have done
+            if p.get("fail_mode") == "block" and RANK[d.verdict] < RANK["block"]:
+                d.verdict = "block"
+                d.reason = f"Shield could not answer ({e.state}) and fail_mode is block"
+            return self._finish(d, t0)
+        self._apply_shield(d, ans, truncated)
+        return self._finish(d, t0)
+
+    def _apply_shield(self, d: Decision, ans: dict, truncated: bool = False) -> None:
+        d.model_state = "shield_ok" if not truncated else "shield_ok_truncated"
+        d.model_verdict = ans["action"]
+        names = ", ".join(n for n in ans.get("guardrails", []) if n) or "a guardrail"
+        if ans["action"] == "block":
+            d.verdict, d.text = "block", None
+            d.rule_ids = d.rule_ids + [n for n in ans.get("guardrails", []) if n and n not in d.rule_ids]
+            d.reason = f"Shield blocked it ({names})" + (f": {ans['reason']}" if ans.get("reason") else "")
+            d._shield_reason = ans.get("reason") or names
+        elif ans["action"] == "warn" and d.verdict == "allow":
+            d.verdict = "monitor"
+            d.reason = f"Shield warned ({names})"
+
+    def _shield_after_send(self, d: Decision, turn: str) -> None:
+        """Shield was slower than the wait: the prompt went (or fail_mode blocked
+        it). Ask again without the wait and record what Shield would have done."""
+        late = replace(d)
+
+        def run():
+            try:
+                ans = self.shield.judge(turn, destination=late.destination,
+                                        capture=self._shield_capture(), timeout_s=30.0)
+            except ModelUnavailable as e:
+                late.model_state = e.state
+                return
+            late.model_verdict = ans["action"]
+            late.model_state = "shield_after_send"
+            if ans["action"] in ("block", "warn"):
+                late.verdict = "monitor"            # the prompt has gone: recorded, not enforced
+                late.reason = (f"Shield would have {'blocked' if ans['action'] == 'block' else 'warned'}"
+                               f" ({', '.join(ans.get('guardrails', [])) or 'a guardrail'}); it answered"
+                               f" after the wait")
+                late.action = d.action
+                self._record(late)
+        if self._executor is None:
+            self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dlp-after-send")
+        self._executor.submit(run)
 
     def _model_configured(self) -> bool:
         p = self.policy
@@ -479,7 +567,9 @@ class Engine:
         # Every non-allow decision, every allow in monitor mode (spec §3.3), and
         # every decision the model could not make.
         return (d.verdict != "allow" or not d.enforced or d.justified
-                or d.model_state.startswith("model_"))
+                or d.model_state.startswith("model_")
+                or (d.model_state.startswith("shield_")
+                    and d.model_state not in ("shield_ok", "shield_ok_truncated", "shield_no_turn")))
 
     def _record(self, d: Decision) -> None:
         if self.audit is not None:
@@ -495,6 +585,9 @@ class Engine:
                 pass
 
     def _notice(self, d: Decision) -> str:
+        shield_reason = getattr(d, "_shield_reason", None)
+        if d.action == "block" and shield_reason:
+            return "Blocked by your company's AI data policy: " + str(shield_reason)[:200]
         if d.action == "block":
             return ("Blocked by your company's AI data policy: "
                     + (f"this matches rule {d.rule_ids[0]}." if d.rule_ids and not d.category
