@@ -21,7 +21,7 @@ from typing import Optional
 
 from votal_device_agent._deps import decode, extract, redact
 from votal_device_agent.blocks import block_response
-from votal_device_agent.engine import RULES_BUDGET_S, Decision, Engine
+from votal_device_agent.engine import RULES_BUDGET_S, Decision, Engine, _newest_turn
 
 BODY_METHODS = ("POST", "PUT", "PATCH")
 MAX_BODY = 1 << 20          # as the ICAP adapter: larger is an upload, not a prompt
@@ -93,7 +93,7 @@ def screen_http(engine: Engine, *, method: str, host: str, path: str, headers: d
     ex = extract(body, host, path)
     if not ex.text:
         return Outcome("pass", reason="no readable text")
-    d = engine.check(ex.text, host, app=app, source="proxy", last_user=ex.last_user or None)
+    d = engine.check(ex.text, host, app=app, source="proxy", last_user=_newest_turn(ex))
     if d.action == "allow":
         return Outcome("pass", d)
     if d.action == "redact":

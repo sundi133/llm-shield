@@ -136,6 +136,19 @@ def _norm_sha(text: str) -> str:
     return hashlib.sha256(" ".join((text or "").split()).encode()).hexdigest()
 
 
+
+def _newest_turn(ex) -> Optional[str]:
+    """The turn Shield is asked about for an intercepted body: only what the
+    person typed in the newest message (docs/specs/device-full-prompt-capture.md),
+    so a coding agent's tool results and <system-reminder> blocks are neither
+    checked by Shield nor stored in its telemetry. "" (nothing sent) when the
+    newest message is a tool-result step. Rules still sweep the whole body.
+    Shapes without that reading keep the last user turn, as before."""
+    typed = getattr(ex, "typed", None)
+    if typed is None:
+        return ex.last_user or None
+    return typed
+
 class Engine:
     def __init__(self, trust: Trust, *, shield: Optional[ShieldModel] = None, audit=None,
                  justify_ttl_s: float = 60.0, pending_ttl_s: float = 300.0,
@@ -352,7 +365,10 @@ class Engine:
         return self.shield is not None and self.trust.status != "fallback"
 
     def _shield_capture(self) -> str:
-        return "excerpt" if (self.policy.get("privacy") or {}).get("capture_excerpt") else "hash"
+        """What Shield may keep of the prompt, from the signed bundle: "full"
+        (docs/specs/device-full-prompt-capture.md) wins over "excerpt"."""
+        priv = self.policy.get("privacy") or {}
+        return "full" if priv.get("capture_full") else "excerpt" if priv.get("capture_excerpt") else "hash"
 
     def _shield_check(self, d: Decision, t0: float, text: str, last_user: Optional[str],
                       source: str, red_hits) -> Decision:

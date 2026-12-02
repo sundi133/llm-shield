@@ -17,6 +17,7 @@ DLP, which is the tier that blocks. Per spec §7, an unparsed shape skips Tier 2
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qs, unquote_plus
@@ -59,6 +60,12 @@ class Extracted:
     provider: str = PROVIDER_RAW
     text: str = ""
     last_user: str = ""
+    # Only what the person typed in the NEWEST message, for the device agent's
+    # Shield check (docs/specs/device-full-prompt-capture.md): no tool results,
+    # no <system-reminder> blocks a coding agent adds, no earlier turns. "" when
+    # the newest message carries nothing typed (an agent's tool-result step).
+    # None for shapes this is not worked out for: callers use last_user then.
+    typed: str | None = None
     turns: int = 0
     has_non_text: bool = False
     truncated: bool = False
@@ -137,6 +144,33 @@ def _block_text(node: Any, sink: _Collector) -> str:
     return ""
 
 
+_REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
+#: Blocks a person never types: a tool's output or call, sent back by an agent.
+_NOT_TYPED = frozenset({"tool_result", "tool_use", "function_call", "function_call_output",
+                        "server_tool_use", "web_search_tool_result", "thinking",
+                        "redacted_thinking"})
+
+
+def _typed_text(node: Any, depth: int = 0) -> str:
+    """The text a person typed in one message's content: text blocks only, no
+    tool results, no <system-reminder> sections (Claude Code puts those in the
+    user's message), no attachments. No sink: _block_text already swept it."""
+    if node is None or depth > 8:
+        return ""
+    if isinstance(node, str):
+        return _REMINDER.sub("", node).strip()
+    if isinstance(node, list):
+        return "\n".join(p for p in (_typed_text(i, depth + 1) for i in node) if p)
+    if isinstance(node, dict):
+        kind = node.get("type")
+        if isinstance(kind, str) and (kind in _NOT_TYPED or kind in _NON_TEXT_TYPES):
+            return ""
+        for key in ("text", "input_text", "content", "parts"):
+            if key in node:
+                return _typed_text(node[key], depth + 1)
+    return ""
+
+
 def _messages_shape(obj: dict, sink: _Collector) -> tuple[str, int]:
     """OpenAI chat + Anthropic messages. Returns (last user text, turn count)."""
     _block_text(obj.get("system"), sink)  # Anthropic top-level system
@@ -157,6 +191,20 @@ def _messages_shape(obj: dict, sink: _Collector) -> tuple[str, int]:
         if role == "user" and text:
             last_user = text
     return last_user, turns
+
+
+def _newest_typed(obj: dict) -> str:
+    """What the person typed in the newest user message of a messages body."""
+    messages = obj.get("messages")
+    if not isinstance(messages, list):
+        return ""
+    for msg in reversed(messages):
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get("role") or (msg.get("author") or {}).get("role")
+        if role == "user":
+            return _typed_text(msg.get("content"))
+    return ""
 
 
 def _google_shape(obj: dict, sink: _Collector) -> tuple[str, int]:
@@ -402,6 +450,7 @@ def extract(
     # Shape wins over the host hint when they disagree: the body is the thing we
     # actually have to read, and a customer proxying one provider's API through
     # another's hostname is not our problem to guess at.
+    typed = None
     if "contents" in obj:
         provider = PROVIDER_GOOGLE
         last_user, turns = _google_shape(obj, sink)
@@ -410,6 +459,7 @@ def extract(
             PROVIDER_ANTHROPIC if "system" in obj else PROVIDER_OPENAI
         )
         last_user, turns = _messages_shape(obj, sink)
+        typed = _newest_typed(obj)
     elif "input" in obj:  # OpenAI Responses API
         provider = PROVIDER_OPENAI
         _block_text(obj.get("instructions"), sink)
@@ -460,6 +510,7 @@ def extract(
         provider=provider,
         text=sink.text,
         last_user=last_user,
+        typed=typed,
         turns=turns,
         has_non_text=bool(sink.non_text),
         non_text_kinds=tuple(sorted(sink.non_text)),
