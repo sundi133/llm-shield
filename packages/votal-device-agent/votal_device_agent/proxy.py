@@ -33,7 +33,7 @@ from typing import Optional
 from mitmproxy import http, options, tls
 from mitmproxy.tools.dump import DumpMaster
 
-from votal_device_agent.capture import rewrite_body, screen_http
+from votal_device_agent.capture import rewrite_body, screen_http, screen_url
 from votal_device_agent.engine import shorten
 from votal_device_agent.ws import screen_ws_message
 
@@ -155,9 +155,18 @@ class DeviceProxyAddon:
         if self.engine.is_blocked_host(req.pretty_host):        # plain HTTP
             flow.response = self._blocked_response(req.pretty_host)
             return
+        host = req.pretty_host
+        if self.engine.reads_urls(host):
+            # Google AI Mode: only its GETs are read, never a body of any
+            # Google request (docs/specs/device-agent-google-ai-mode.md).
+            out = await asyncio.to_thread(
+                screen_url, self.engine, method=req.method, host=host, path=req.path,
+                app=(req.headers.get("user-agent") or "")[:100], justify_base=self.justify_base)
+            if out.kind == "block":
+                flow.response = http.Response.make(out.status, out.body, out.headers)
+            return
         if req.method.upper() not in ("POST", "PUT", "PATCH"):
             return
-        host = req.pretty_host
         if not self.engine.is_ai_host(host):
             return
         out = await asyncio.to_thread(
@@ -185,7 +194,7 @@ class DeviceProxyAddon:
         if not message.from_client:
             return
         host = flow.request.pretty_host
-        if not self.engine.is_ai_host(host):
+        if not self.engine.is_ai_host(host) or self.engine.reads_urls(host):
             return
         d = await asyncio.to_thread(screen_ws_message, self.engine, host=host,
                                     path=flow.request.path, content=message.content)

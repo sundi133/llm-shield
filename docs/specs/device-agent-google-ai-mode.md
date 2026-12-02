@@ -8,7 +8,7 @@ description: The laptop agent screens prompts typed into Google Search AI Mode (
 
 # Spec: Google Search AI Mode on the device agent
 
-> Status: **APPROVED** (2026-12-02, "approved, build task 1"). Task 1 built.
+> Status: **APPROVED** (2026-12-02, "approved, build task 1"). Tasks 1-3 built.
 > User: "google.com search
 > is not supported in ondevice, its supported in extension ... it works in
 > extension but can agent also do it? plan and spec".
@@ -226,7 +226,10 @@ write gate; no new route.
    Built.
 3. **Agent reader:** `capture.screen_url`, the proxy routing for
    `www.google.com`, the HTML block page; tests; version 0.5.7 and
-   `DEFAULT_AGENT_VERSION`.
+   `DEFAULT_AGENT_VERSION`. Built: the engine adds `www.google.com` to its
+   AI hosts only when the bundle's switch is on (so PAC, CA and coverage
+   follow), `Engine.reads_urls` routes it to `screen_url`, and both
+   `screen_http` and WebSocket screening skip it.
 4. **Portal + docs:** the Policy checkbox and warning; `docs/device-dlp-agent.md`
    and the runbook (turning it on, profile update, `fail_mode` note); release
    `device-agent-v0.5.7`; manual Mac test.
