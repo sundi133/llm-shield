@@ -1,6 +1,6 @@
 # Spec: Read the text in uploaded images and apply the tenant's policies to it
 
-Status: **draft 2026-12-02, awaiting approval.** Branch `spec/image-ocr-guardrails`.
+Status: **approved 2026-12-02; tasks 0-3 built.** Branch `spec/image-ocr-guardrails`.
 
 Follow-up named in the non-goals of `docs/specs/extension-image-document-blocking.md`
 ("Reading the text in the image and running the text guardrails over it").
@@ -247,3 +247,22 @@ in enforce), `fail_open` setting to choose otherwise. Monitor mode never blocks.
   never ran). Task 0 is a hard gate for that reason.
 - One more model call per image upload costs money on OpenRouter; opt-in limits it
   to tenants that want it.
+
+## Progress
+
+- 2026-12-02: spec approved ("go ahead with all tasks").
+- Task 0: `scripts/image_ocr_bench.py` (synthetic screenshots, photos of a
+  screen, low-res copies, Hindi, no-text images; scores exact-string recall and
+  latency through `core.image_ocr`). Stub run passes in CI
+  (`tests/test_image_ocr_bench.py`). **Real model run pending**: needs the
+  operator's `LLM_BACKEND_*` env.
+- Task 1: image check wired into `screen_file`; `SHIELD_IMAGE_CHECK=off`.
+  `api/routes_classify.py` was readable this time, so no snippets needed.
+- Task 2: `core/image_ocr.py` (reader, cut-JSON salvage), `guardrails/input/image_text_ocr.py`
+  (opt-in guardrail, `read_upload_text`, `merge_into_response`), route call
+  concurrent with task 1, merged before policy mode. The "model is text-only"
+  strikes are now shared helpers in `image_document_detection.py`.
+  Deviation: each check normalises the image itself (OCR at 1600 px for text,
+  the document check at 1280 px), instead of sharing one JPEG.
+- Task 3: portal card (`static/tenant.html`), `docs/image-text-policies.md`,
+  upgrade note and kill switch in `docs/identity-document-images.md`.
