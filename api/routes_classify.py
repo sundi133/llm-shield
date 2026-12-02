@@ -15,6 +15,15 @@ from core.policy_mode import resolve_mode, apply_to_response as apply_policy_mod
 from core.policy_scopes import request_scope
 from core.tenant_pipeline import REPLACE, run_tenant_pipeline
 from guardrails.base import _request_configs
+from core.image_normalize import is_image
+from guardrails.input.image_document_detection import (
+    merge_into_response as merge_image_outcome,
+    screen_upload as screen_image_upload,
+)
+from guardrails.input.image_text_ocr import (
+    merge_into_response as merge_ocr_outcome,
+    read_upload_text,
+)
 from guardrails.registry import get_by_stage, get_guardrail
 from storage.audit_log import audit_logger
 
@@ -698,11 +707,26 @@ async def screen_file(
     truncated = len(text) > max_chars
     if truncated:
         text = text[:max_chars]
-    if not text and note is None:
+
+    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
+    tenant_input = (tenant_config or {}).get("input_guardrails") if tenant_config else None
+
+    # Images (docs/specs/image-upload-ocr.md): the identity-document check and
+    # the OCR run together, one model round trip. OCR text joins the screened
+    # text, so the tenant's text policies judge it exactly as they judge a PDF.
+    image_outcome = ocr_outcome = None
+    if is_image(data):
+        image_outcome, ocr_outcome = await asyncio.gather(
+            screen_image_upload(data, tenant_input), read_upload_text(data, tenant_input))
+        if ocr_outcome.status == "read":
+            text = f"{text}\n\n{ocr_outcome.text}" if text else ocr_outcome.text
+        if ocr_outcome.status in ("read", "empty") or image_outcome.status in ("passed", "flagged"):
+            note = None  # the image was looked at; "unsupported type" no longer applies
+
+    if not text and note is None and image_outcome is None:
         note = "no extractable text"
     screened = f"filename: {filename}\n\n{text}" if text else f"filename: {filename}"
 
-    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
     if tenant_config and "input_guardrails" in tenant_config:
         result = await _classify_tenant(screened, tenant_config["input_guardrails"], {}, start)
     else:
@@ -710,6 +734,10 @@ async def screen_file(
     # Files block only on real policy violations; LLM-judgment guardrails are
     # demoted to warn BEFORE policy mode is applied (see _file_warn_only_guardrails).
     result = _demote_file_verdicts(result)
+    if image_outcome is not None:
+        # Before policy mode, so monitor mode covers image holds too.
+        merge_image_outcome(result, image_outcome)
+        merge_ocr_outcome(result, ocr_outcome)
     result = apply_policy_mode(result, resolve_mode(tenant_config))
 
     from storage.tenant_store import resolve_request_tenant_id
@@ -756,6 +784,7 @@ async def screen_file(
                 "content_type": file.content_type or "",
                 "extracted_chars": len(text),
                 "extraction_truncated": truncated,
+                **({"ocr": ocr_outcome.summary()} if ocr_outcome and ocr_outcome.summary() else {}),
             },
             "tool_calls": [],
             "tool_call_count": 0,
@@ -766,6 +795,7 @@ async def screen_file(
         },
     })
 
+    image_file_info = result.pop("file", None) or {}  # kind / image / ocr / note from the image checks
     result["file"] = {
         "name": filename,
         "size": len(data),
@@ -773,6 +803,7 @@ async def screen_file(
         "extracted_chars": len(text),
         "extraction_truncated": truncated,
         "note": note,
+        **image_file_info,
     }
     return result
 

@@ -130,6 +130,35 @@ def _looks_text_only(error: Exception) -> bool:
     return any(s in text for s in _TEXT_ONLY_SUBJECTS) and any(v in text for v in _TEXT_ONLY_VERDICTS)
 
 
+# The text-only state is shared by every image reader on this server (this
+# check and the OCR in guardrails/input/image_text_ocr.py): both talk to the
+# same model, so a strike from either counts and a good reply from either resets.
+
+def vision_marked_off() -> bool:
+    """True while the model is treated as text-only."""
+    return time.monotonic() < _no_vision_until
+
+
+def note_text_only_error(error: Exception, who: str) -> bool:
+    """Count ``error`` if it says the model takes no images. True when it does."""
+    global _no_vision_strikes, _no_vision_until
+    if not _looks_text_only(error):
+        return False
+    _no_vision_strikes += 1
+    if _no_vision_strikes >= NO_VISION_STRIKES:
+        _no_vision_strikes = 0
+        _no_vision_until = time.monotonic() + NO_VISION_TTL_S
+        logger.warning("%s: model rejected image input %d times in a row; treating it as "
+                       "text-only for %d s", who, NO_VISION_STRIKES, NO_VISION_TTL_S)
+    return True
+
+
+def note_vision_ok() -> None:
+    """The model answered an image, so it takes images."""
+    global _no_vision_strikes
+    _no_vision_strikes = 0
+
+
 class ImageDocumentDetectionGuardrail(BaseGuardrail):
     """Blocks images of identity documents and other tenant-configured types."""
 
@@ -291,8 +320,7 @@ class ImageDocumentDetectionGuardrail(BaseGuardrail):
             return ImageOutcome("passed", self._pass("Image too small to be a document", {"image": image}, start),
                                 image=image)
 
-        global _no_vision_until, _no_vision_strikes
-        if time.monotonic() < _no_vision_until:
+        if vision_marked_off():
             return self._unscreened(NOTE_NO_VISION, {"reason": "no_vision", "image": image}, start, image)
 
         try:
@@ -308,19 +336,13 @@ class ImageDocumentDetectionGuardrail(BaseGuardrail):
             if not isinstance(parsed, dict) or not isinstance(parsed.get("matches", []), list):
                 raise ValueError("reply has no matches list")
         except Exception as e:  # noqa: BLE001 - any model failure is "unscreened" (held unless fail_open)
-            if _looks_text_only(e):
-                _no_vision_strikes += 1
-                if _no_vision_strikes >= NO_VISION_STRIKES:
-                    _no_vision_strikes = 0
-                    _no_vision_until = time.monotonic() + NO_VISION_TTL_S
-                    logger.warning("%s: model rejected image input %d times in a row; treating it as "
-                                   "text-only for %d s", self.name, NO_VISION_STRIKES, NO_VISION_TTL_S)
+            if note_text_only_error(e, self.name):
                 return self._unscreened(NOTE_NO_VISION, {"reason": "no_vision", "image": image}, start, image)
             logger.warning("%s: model call failed: %s", self.name, type(e).__name__)
             return self._unscreened(NOTE_MODEL_FAILED, {"reason": "model_error", "error": type(e).__name__,
                                                         "image": image}, start, image)
 
-        _no_vision_strikes = 0  # the model answered an image: it takes images
+        note_vision_ok()  # the model answered an image: it takes images
         return self._decide(parsed, types, policies, image, start)
 
     def _decide(self, parsed: dict, types: list[DocType], policies: list[dict], image: dict,
@@ -398,6 +420,11 @@ class ImageDocumentDetectionGuardrail(BaseGuardrail):
         return ImageOutcome("unscreened", result, note=note, image=image or {})
 
 
+def image_check_disabled_by_env() -> bool:
+    """``SHIELD_IMAGE_CHECK=off``: the operator's server-wide switch for this check."""
+    return os.getenv("SHIELD_IMAGE_CHECK", "").strip().lower() in ("off", "0", "false", "no")
+
+
 async def screen_upload(data: bytes, tenant_input_guardrails: Optional[dict]) -> ImageOutcome:
     """Screen one upload with the tenant's own guardrail config installed.
 
@@ -413,7 +440,7 @@ async def screen_upload(data: bytes, tenant_input_guardrails: Optional[dict]) ->
     from guardrails.registry import get_guardrail
 
     guard = get_guardrail(GUARDRAIL_NAME)
-    if guard is None or not tenant_input_guardrails or not data:
+    if guard is None or not tenant_input_guardrails or not data or image_check_disabled_by_env():
         return ImageOutcome("skipped")
     configs, _ = resolve_tenant_guardrails("input", tenant_input_guardrails, {}, REPLACE)
     token = _request_configs.set(configs)
