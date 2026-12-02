@@ -31,7 +31,19 @@ What 0.5.2 gets wrong (found 2026-12-02), and what 0.5.3 does:
 | 5 | **The on-laptop model cannot be installed.** `tev1:0.8b` was republished upstream (manifest now `sha256:abc31f...`, needs a newer Ollama). The policy pins the benchmarked build (`sha256:d45e87...`). With Ollama 0.35.0 the pull fails (HTTP 412); with a newer Ollama the agent pulls the new build, finds a digest mismatch, deletes it, and pulls again next hour (about 500 MB a laptop each time). | Decision needed (section 10): re-benchmark the new build and move the pin, the minimum Ollama and the bundled Ollama together; or publish the benchmarked build under a Votal name that cannot move. In every case: never re-pull a digest already refused, and report the reason. | None for NDML (Shield's model, `-lite`). Every tenant on the on-laptop model is affected. |
 | 6 | **`verify` and `status` crash** with a Python traceback when not run as Administrator, and `status` rewrites `agent.json` instead of asking the running agent. | Both catch the permission error and say "run as Administrator"; `status` reads the running agent through its loopback API. | Low. Support and pilot users run these first. |
 | 7 | **No way to see which app refused the certificate.** The test laptop counted `pinned_block: 8` with no host or app. | `status` and the heartbeat list the pinned hosts (host, app, count, last time); the portal shows them on the device row. | Medium. A pinned app silently loses its AI service under `block`. |
-| 8 | **Telemetry may show the text of prompts judged by Shield's model.** The tester saw the KYC export message in Telemetry; 0.5.0 meant to store a hash and length for device-key calls. | Find which path stored it (device key with excerpts off, the browser extension, or something else) and fix or document it. | **Must answer before the POC**: NDML will ask what leaves the laptop. |
+| 8 | **Telemetry may show the text of prompts judged by Shield's model.** The tester saw the KYC export message in Telemetry; 0.5.0 meant to store a hash and length for device-key calls. | **Investigated 2026-12-02: no leak.** The device agent's call for that message (05:30 UTC, source `chat`, `custom_policy_input`) has an empty `message`; every device-key row that day keeps guardrail names only. Rows with full prompt text are from 30 Nov, agent key `inst-33c736d0-...`: the browser extension, which sends text with a tenant key by design. Remaining work: say in the device DLP guide which client stores what. | Answered for the POC: rules-caught values never leave the laptop; Shield-judged prompts are stored as hash and length. |
+
+AI discovery (found the same day, with `discovery: {"enabled": true, "running": true}`
+on the same laptop; NDML coverage items AG-01, AG-02, AG-05 and AG-36 rely on it):
+
+| # | Problem | Fix | NDML impact |
+|---|---|---|---|
+| 9 | **Running apps are matched case-sensitively.** Claude desktop runs as `claude.exe` (19 processes); the catalog says `Claude`, so it is never reported. ChatGPT and Cursor match only because their process names happen to share the catalog's case. | Compare process names case-insensitively on Windows (`discovery.running`, `_tasklist_windows`), and add a test per catalog app with a lower-case process. | High: the most common desktop AI app is invisible on Windows. |
+| 10 | **The Windows install scan misses most desktop AI apps.** It looks two folders deep under Program Files and `AppData\Local\Programs` only. Claude desktop installs to `AppData\Local\AnthropicClaude\app-<version>\claude.exe`; Microsoft Store apps (the ChatGPT app, package `OpenAI.Codex`) live in `Program Files\WindowsApps\<package>\app\`. | Add `AppData\Local\*` (one level, plus the `app-*` folder Squirrel installers use) and the Store package list (package family names in the catalog, read from `WindowsApps` folder names, not their contents). | High, for the same reason. |
+| 11 | **Discovery has no portal switch.** It is turned on only by adding `discovery` to the policy JSON; the Endpoint DLP Policy page shows no option, and the inventory's empty state is the only hint. | Three switches on the Policy page (collect installed AI tools, report which ran today, device posture), writing the same JSON. | Medium: POC admins will not find it. |
+| 12 | **Laptop finds and Shield agents are not linked.** The laptop reports "Claude Code" and "Codex CLI" (catalog tools, "Not Governed"); Shield's hook traffic shows the agents `claude-code` and `codex` (governed) as separate rows. One tool, two rows, one of them wrongly ungoverned. | Map catalog coding agents to the agent keys the kits and hooks use (`claude-code`, `codex`, `cursor`), and merge their evidence into the catalog entry, so `governed` reflects the hook traffic. | Medium: the POC report would show governed tools as ungoverned. |
+| 13 | **Every browser-extension install is its own "agent" row.** 36 of the tenant's 50 inventory entries are `inst-<uuid>` rows from test installs. | Roll extension instances up into one "Votal browser extension" entry with a device and user count; keep instances in Details. | Medium: noise that hides real finds. |
+| 14 | **A policy that names a fleet with no devices is accepted silently.** After the fleet changed to `rk-desktop-v2`, `agent_hooks.fleets` still named `rk-desktop`, which turned the agent's Claude Code hook off for the laptop with no warning. | The Policy page warns when `fleet_modes` or `agent_hooks.fleets` names a fleet with no enrolled devices (a warning, not an error: kits may be made before laptops enroll). | Low, but it cost time in the test. |
 
 Plus a refreshed Windows test guide (fully quitting the ChatGPT app, the
 checks that catch problems 1 and 2) and 0.5.3 pinned in the kits.
@@ -95,8 +107,12 @@ success is the acceptance run in section 8.
   `DEFAULT_MODEL`) and a portal hint on the device row (pinned hosts, `idle`).
   `core/dlp/device_policy.py` is already imported by the admin app and already
   in `Dockerfile.admin`; no new admin imports.
-- **Data plane**: only if task 8 finds a privacy fix is needed in the
-  device-key audit path. Heartbeat fields are additive (section 4).
+- **Admin plane, discovery**: inventory linking and roll-up
+  (`core/discovery/inventory.py`, already imported by the admin app) and the
+  Policy page switches and fleet warning (`static/tenant.html`). No new admin
+  imports.
+- **Data plane**: none (task 8 found no fix needed). Heartbeat fields are
+  additive (section 4).
 - **Guard path**: untouched. `/guardrails/*`, `cap/mint` and `tools/call` see
   no change; off hot path, no guarded-traffic impact. On the laptop, the new
   traffic signal is one timestamp write per intercepted handshake (no I/O).
@@ -258,6 +274,18 @@ Unit tests (new `tests/test_device_agent_053.py` unless noted):
 - **Pinned list**: refusals are aggregated per host and app; capped at 20
   hosts.
 
+- **Discovery** (`tests/test_ai_discovery_device.py`): `claude.exe` and
+  `CHATGPT.EXE` in a tasklist sample match `Claude` and `ChatGPT`; a fake
+  `AppData\Local\AnthropicClaude\app-6.1\claude.exe` and a
+  `WindowsApps\OpenAI.Codex_1.0_x64__2p2nqsd0c76g0` folder are found; a
+  WindowsApps folder that cannot be listed is skipped without error.
+- **Inventory**: a `claude-code` hook agent and a device-reported Claude Code
+  merge into one governed entry; 36 `inst-*` extension instances become one
+  entry with counts; existing review status and owner survive the merge.
+- **Portal**: the discovery switches round-trip the policy JSON; a
+  `fleet_modes` key with no enrolled devices shows the warning and still
+  saves.
+
 Windows CI (existing `WinRegistry` throwaway-key job): the connection record
 round trip against a real registry key.
 
@@ -290,7 +318,10 @@ gate passes.
 | 5 | Pinned hosts in status, heartbeat and the portal. | POC support. |
 | 6 | Model: refusal memory and reporting; the pin and Ollama per the section 10 decision. | Every on-laptop-model tenant. |
 | 7 | Release 0.5.3: version, kits, Windows test guide (quit ChatGPT from the tray; the checks for problems 1 and 2), release notes with the migration note. | Ships 1 to 6. |
-| 8 | Investigation: where the KYC message text in Telemetry came from; fix if it is the device-key path. Report in this spec. | Can run in parallel with 1; must close before the POC. |
+| 8 | ~~Investigation~~ done (no leak, see fix 8). Left: one paragraph in the device DLP guide on which client stores what. Folded into task 7. | Answered. |
+| 9 | Discovery on Windows (fixes 9 and 10): case-insensitive process match, `AppData\Local` and Store package scan, tests with real Windows paths. Device agent. | NDML discovery items; ships in 0.5.3 with task 7 if ready. |
+| 10 | Inventory (fixes 12 and 13): link coding-agent catalog tools to hook agent keys; roll up extension instances. Admin plane (`core/discovery/inventory.py`). | Cleaner POC inventory. |
+| 11 | Portal (fixes 11 and 14): discovery switches on the Policy page; warning for fleets with no devices. Admin plane (`static/tenant.html`). | POC admin experience. |
 
 ## 10. Decisions for the reviewer
 
