@@ -282,7 +282,8 @@ def test_the_cli_has_the_command(monkeypatch, capsys):
 # ── 4. the enrollment token ──────────────────────────────────────────
 
 
-TOKEN = "vde.ndml-poc.Ab3_x-Yz09"
+#: Not a real token: the shape only (vde.<tenant>.<secret>).
+TOKEN = "vde.acme." + "fake-token_" + "0" * 8
 
 
 @pytest.mark.parametrize("pasted", [TOKEN + "\x13", " " + TOKEN + "\r\n", TOKEN + "\u00a0",
@@ -306,7 +307,7 @@ def test_a_token_of_only_invisible_characters_is_refused_locally():
 
 
 def _cfg():
-    return sync.AgentConfig(shield_url="https://shield.example", tenant_id="ndml-poc",
+    return sync.AgentConfig(shield_url="https://shield.example", tenant_id="acme",
                             fleet="pilot", pinned_public_key="0" * 64, state_dir="/tmp/x")
 
 
