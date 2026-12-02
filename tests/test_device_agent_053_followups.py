@@ -149,17 +149,12 @@ def test_the_cards_count_what_the_filters_show(store):
     assert agents["summary"]["filtered"] is True and agents["summary"]["organization_entries"] == 3
 
 
-# ── fix 11, 14 and 15 in the portal ──────────────────────────────────
+# ── fix 15 in the portal ─────────────────────────────────────────────
 
 
-def test_the_portal_has_the_switches_the_warning_and_the_filtered_note():
+def test_the_portal_says_when_the_cards_are_filtered():
     html = (REPO / "static" / "tenant.html").read_text(encoding="utf-8")
-    assert 'id="dd-discovery"' in html and "function ddRenderDiscovery" in html
-    for key in ("'enabled'", "'running'", "'posture'"):
-        assert key in html[html.index("const DD_DISCOVERY"):html.index("function ddRenderDiscovery")]
-    assert "function ddFleetWarning" in html and "agent_hooks.fleets" in html
     assert "Filtered view." in html and "organization_entries" in html
-    assert "Proxy set, no AI traffic seen in 24 h" in html and "Pinned apps:" in html
 
 
 # ── fix 2 and 7: traffic and pinned apps in the heartbeat ────────────

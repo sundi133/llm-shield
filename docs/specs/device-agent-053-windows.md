@@ -14,7 +14,10 @@ description: Fixes from the first real Windows test of device agent 0.5.2 with t
 > found while building: the traffic signal and pinned hosts travel as
 > top-level heartbeat fields (`traffic`, `pinned`), because Shield refuses
 > unknown fields inside `capture`, and Shield works out `idle` itself; fix 13
-> (rolling up browser-extension rows) was left out at the reviewer's request;
+> (rolling up browser-extension rows), fixes 11 and 14 (discovery switches
+> and the empty-fleet warning on the Policy page) and the portal display of
+> `idle` and pinned apps were left out at the reviewer's request; Shield still
+> stores `idle` and `pinned` on the device row (API only);
 > decision 1 took option (a): pin `sha256:abc31f...` with Ollama 0.40.16.
 > Planes: **device agent** package and its Windows installer (most of it),
 > **admin** (the default model pin in `core/dlp/device_policy.py`, one portal
