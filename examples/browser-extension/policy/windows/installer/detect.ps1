@@ -10,7 +10,8 @@
 # a key deleted by hand or by another tool shows up. Never prints the key.
 $ExtId = "gcbcablddjeicimnfipalnckffoiihnb"
 $missing = @()
-foreach ($b in [ordered]@{ Chrome = "Google\Chrome"; Edge = "Microsoft\Edge" }.GetEnumerator()) {
+$browsers = [ordered]@{ Chrome = "Google\Chrome"; Edge = "Microsoft\Edge" }
+foreach ($b in $browsers.GetEnumerator()) {
     $list = "HKLM:\SOFTWARE\Policies\$($b.Value)\ExtensionInstallForcelist"
     $forced = $false
     if (Test-Path $list) {

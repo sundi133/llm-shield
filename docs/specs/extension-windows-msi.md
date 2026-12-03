@@ -191,10 +191,37 @@ the same rule the generated `.ps1` enforces today.
 - Full pytest suite green in a clean venv. CI `pytest` and the new installer
   job pass.
 
-## Tasks (one PR each, in order)
+## Tasks
 
-1. **Installer and CI.** `.wxs`, `forcelist.ps1`, `build_msi.ps1`, the
-   workflow with the e2e install/uninstall test, and `tests/test_extension_msi.py`.
-2. **Release and docs.** Tag `extension-installer-v1.0.0`, upload the MSI and
-   re-upload the `mdm/` set to GCS, and the `docs/enterprise-install.md`
-   section (Windows MSI plus the Mac profile pointer).
+All land in one PR before merge (the user asked for both OSes together).
+Only the release itself waits for the merge, because the tag must point at
+`main`.
+
+1. **Installer and CI.** `.wxs`, `extension-policy.ps1`, `build_msi.ps1`, the
+   workflow with the e2e install, upgrade and uninstall test, and
+   `tests/test_extension_msi.py`.
+2. **Easy rollout for SecOps, both OSes.**
+   - `detect.ps1` (Intune remediation detection, Kaseya monitor) and
+     `detect-macos.sh` (Jamf extension attribute, Kandji audit, Intune custom
+     attribute).
+   - Ready-made Mac profiles per MDM, with the user and serial filled in by the
+     MDM's own variables, so the tenant key is the only edit: Intune
+     `{{userprincipalname}}`/`{{serialnumber}}`, Kandji `$EMAIL`/`$SERIAL_NUMBER`,
+     Jamf `$EMAIL`/`$SERIALNUMBER` (the Jamf docs page could not be fetched;
+     the guide tells admins to check it).
+   - `README.txt` and `docs/enterprise-install.md` "Quick start for SecOps",
+     with per-tool steps, MSI first on Windows.
+3. **Fix found by task 1's test.** `New-Item -Force` on an existing registry
+   key recreates it and drops its values. The published
+   `install-votalai-guardrails.ps1` and `set-extension-policy.ps1` did this,
+   wiping other forced extensions or MDM-written settings. Keys are now created
+   only when missing. A test forbids an unguarded `New-Item`, and CI runs the
+   published script over a foreign entry.
+4. **Release (after merge).** Tag `extension-installer-v1.0.0`, which builds
+   and attaches the MSI. Upload it to `gs://votal-public/extension/`, both
+   versioned and as `votalai-guardrails-setup.msi`, then regenerate and upload
+   the `mdm/` set and its zip.
+
+Follow-up, outside the extension: the same `New-Item -Force` pattern is in
+`core/dlp/rollout_kit.py` (the Firefox policy keys), `deploy/swg/mdm/install-windows.ps1`
+and the device agent's `intune/set-pac.ps1`.

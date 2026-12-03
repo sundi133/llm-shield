@@ -9,6 +9,68 @@ There are two roles below: **Votal** (packs, signs, and hosts the extension)
 and **Customer IT** (pushes two browser policies through their existing
 management tooling).
 
+## Quick start for SecOps
+
+You need one thing from Votal: your **tenant key** (one made for the
+extension, not an admin key: a local administrator can read it). Deploy once:
+Chrome and Edge fetch the extension and its updates themselves.
+
+### Windows (Intune, Kaseya or any RMM)
+
+Use the installer. Nothing to edit: settings go on the command line.
+
+```
+msiexec /i votalai-guardrails-setup.msi /qn TENANTKEY=<your key> MODE=enforce
+```
+
+| Tool | Steps |
+|---|---|
+| Intune | Apps > Windows > Add > **Line-of-business app**, upload [`votalai-guardrails-setup.msi`](https://storage.googleapis.com/votal-public/extension/votalai-guardrails-setup.msi). Command-line arguments: `TENANTKEY=<your key> MODE=enforce`. Assign to a device group. |
+| Kaseya (or another RMM) | An Agent Procedure run as **System**: download the MSI from the link above, then run the `msiexec` line. Exit code 0 is success; anything else changed nothing. |
+| Group Policy | Use [`install-votalai-guardrails.ps1`](https://storage.googleapis.com/votal-public/extension/mdm/install-votalai-guardrails.ps1) as a computer startup script (set `$TenantKey` at the top). GPO software installation cannot pass the tenant key to an MSI without a transform. |
+
+- Optional: `MODE=monitor` (warn only), `USERID=<who>`, `DEVICEID=<laptop>`
+  (default: the computer name), `SHIELDURL=<your Shield, if not Votal's>`.
+- Upgrades need no properties: an earlier install's values are kept.
+- Remove: `msiexec /x votalai-guardrails-setup.msi /qn`. It removes only what
+  it added; other forced extensions stay.
+- Keep it in place: [`detect.ps1`](https://storage.googleapis.com/votal-public/extension/mdm/detect.ps1) exits 0 when Chrome and
+  Edge both have it. In Intune, use it as a remediation's detection script; in
+  Kaseya, as a monitor.
+
+### Mac (Intune, Jamf Pro, Kandji)
+
+Use a configuration profile. macOS lets Chrome and Edge take a force-install
+policy only from an MDM profile, so there is no `.pkg`. Each file below
+already fills in the user and the serial number with your MDM's own
+variables; replace only `REPLACE_WITH_TENANT_KEY`:
+
+```
+sed -i '' 's/REPLACE_WITH_TENANT_KEY/<your key>/' votalai-guardrails-intune.mobileconfig
+```
+
+| MDM | File | Upload at |
+|---|---|---|
+| Intune | [`votalai-guardrails-intune.mobileconfig`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails-intune.mobileconfig) | Devices > macOS > Configuration > Create > Templates > Custom |
+| Jamf Pro | [`votalai-guardrails-jamf.mobileconfig`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails-jamf.mobileconfig) (`$EMAIL`, `$SERIALNUMBER`: check them on your Jamf Pro's Payload Variables page) | Computers > Configuration Profiles > Upload |
+| Kandji | [`votalai-guardrails-kandji.mobileconfig`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails-kandji.mobileconfig) | Library > Add new > Custom Profile |
+| Another MDM | [`votalai-guardrails.mobileconfig`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails.mobileconfig): also replace `REPLACE_WITH_USER_ID` and `REPLACE_WITH_DEVICE_ID` | its custom profile upload |
+
+- Keep it in place: [`detect-macos.sh`](https://storage.googleapis.com/votal-public/extension/mdm/detect-macos.sh) exits 0 when
+  Chrome and Edge both have it (a Jamf extension attribute, a Kandji audit
+  script, an Intune custom attribute).
+- **Kaseya on Macs** cannot push a configuration profile silently. Use your
+  MDM for this one file; otherwise the user must approve the profile in System
+  Settings and can remove it.
+
+### Check one laptop first
+
+- `chrome://policy` (or `edge://policy`) lists `ExtensionInstallForcelist`
+  and the extension's settings.
+- `chrome://extensions` shows VotalAI Guardrails, installed by your
+  organisation.
+- A prompt your policy blocks, sent on chatgpt.com, shows the red banner.
+
 ## 1. Votal: pack and sign the extension (once per release)
 
 ```bash
@@ -55,12 +117,15 @@ within hours; no customer action is needed.
 
 Votal publishes the files for every MDM next to the package, already filled in
 with the extension ID and update URL. Each installs the extension in Chrome and
-Edge and sets its configuration (section 4). Replace `REPLACE_WITH_TENANT_KEY`,
-`REPLACE_WITH_USER_ID` and `REPLACE_WITH_DEVICE_ID` before uploading.
+Edge and sets its configuration (section 4). Replace the `REPLACE_WITH_`
+values left in a file before uploading it.
 
 | MDM | File |
 |---|---|
-| Jamf Pro, Kandji, Intune for Mac | [`votalai-guardrails.mobileconfig`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails.mobileconfig) |
+| Windows, any tool (recommended) | [`votalai-guardrails-setup.msi`](https://storage.googleapis.com/votal-public/extension/votalai-guardrails-setup.msi), settings on the `msiexec` command line |
+| Intune, Jamf Pro, Kandji (Mac) | `votalai-guardrails-intune.mobileconfig`, `-jamf`, `-kandji`: only the tenant key to replace |
+| Any other Mac MDM | [`votalai-guardrails.mobileconfig`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails.mobileconfig) |
+| Keeping it in place | [`detect.ps1`](https://storage.googleapis.com/votal-public/extension/mdm/detect.ps1) (Windows), [`detect-macos.sh`](https://storage.googleapis.com/votal-public/extension/mdm/detect-macos.sh) (Mac) |
 | Intune (Windows), Group Policy | [`install-votalai-guardrails.ps1`](https://storage.googleapis.com/votal-public/extension/mdm/install-votalai-guardrails.ps1) or [`votalai-guardrails.reg`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails.reg) |
 | Linux | [`votalai-guardrails-linux.json`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails-linux.json) |
 | Google Admin console | [`google-admin-policy.json`](https://storage.googleapis.com/votal-public/extension/mdm/google-admin-policy.json) |
