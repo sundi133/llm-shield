@@ -271,11 +271,14 @@ portal help.
    from the portal switch through the signed bundle to a blocked upload. The
    tag and the manual Mac test wait for the merge and a data-plane deploy
    (until then prod refuses device keys on `/guardrails/file`). Mac test:
-   Claude web and Desktop, then ChatGPT web and desktop app (after #589 and
-   a reissued root), each with a synthetic `PAN ABCDE1234F` image and a clean
+   Claude web and Desktop, then ChatGPT web and desktop app (after a
+   reissued root), each with a synthetic `PAN ABCDE1234F` image and a clean
    image, in enforce and monitor mode; `VOTAL_FILE_SCREENING=off`.
 
-Depends on PR #589 (ChatGPT's upload host in the default AI hosts).
+Depends on PR #589 (ChatGPT's upload host in the default AI hosts) only for
+tenants without the switch. With `file_screening` on, `effective_ai_hosts`
+adds `oaiusercontent.com`, and a reissued root covers it, so ChatGPT
+screening needs only the reissued root.
 
 ## 10. Task 0 findings (2026-12-02)
 
