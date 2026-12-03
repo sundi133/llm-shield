@@ -15,7 +15,7 @@ Sections:
 import json
 import logging
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 logger = logging.getLogger("votal.evidence_pack")
@@ -101,7 +101,12 @@ def _collect_data(tenant_id: str, start_date: str, end_date: str) -> dict:
     try:
         from storage.audit_log import audit_logger
         since = datetime.fromisoformat(start_date)
-        audit_stats = audit_logger.get_stats(since=since, tenant_id=tenant_id)
+        if since.tzinfo is None:
+            # A bare YYYY-MM-DD means midnight UTC, not the server's local time.
+            since = since.replace(tzinfo=timezone.utc)
+        # Sync read: get_stats() is async, and calling it unawaited here
+        # returned a coroutine that made every evidence pack fail.
+        audit_stats = audit_logger.get_stats_sync(since=since, tenant_id=tenant_id)
     except Exception as e:
         logger.debug(f"Evidence pack: audit stats failed: {e}")
 

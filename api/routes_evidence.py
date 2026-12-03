@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from typing import Optional
 
+from storage.audit_log import run_read
 from storage.evidence_pack import FRAMEWORKS, generate_evidence_pack
 
 router = APIRouter(prefix="/v1/tenant/me/compliance", tags=["compliance"])
@@ -39,7 +40,10 @@ async def create_evidence_pack(body: EvidencePackRequest, request: Request):
     end_date = body.end_date or datetime.utcnow().strftime("%Y-%m-%d")
     start_date = body.start_date or (datetime.utcnow() - timedelta(days=30)).strftime("%Y-%m-%d")
 
-    result = generate_evidence_pack(
+    # Reads Redis (audit stats, admin audit) synchronously: keep it off the
+    # event loop, on the portal read pool.
+    result = await run_read(
+        generate_evidence_pack,
         tenant_id=tenant_id,
         start_date=start_date,
         end_date=end_date,

@@ -158,7 +158,11 @@ def guard(redis, tenants):
                                    "policy_mode": "monitor",
                                    "quota": {"max_requests_per_minute": 100_000}})
     tenants.add_api_key(TENANT, KEY, scope="admin")
-    with patch("config.schema.load_config", return_value=cfg):
+    # core.app binds load_config at import; if an earlier test module
+    # imported it, only patching core.app's name stops create_app()
+    # from reloading config.yaml over cfg.
+    with patch("config.schema.load_config", return_value=cfg), \
+            patch("core.app.load_config", return_value=cfg):
         from core.app import create_app
         app = create_app()
     p = patch("core.middleware._get_cached_tenant",
