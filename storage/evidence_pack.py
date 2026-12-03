@@ -12,6 +12,7 @@ Sections:
   6. Agent registry snapshot
 """
 
+import html
 import json
 import logging
 import time
@@ -167,7 +168,10 @@ def _render_html(data: dict, framework: str) -> str:
     }.get(framework, framework.upper())
 
     def _esc(s):
-        return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return html.escape(str(s), quote=True)
+
+    def _esc_list(items):
+        return ", ".join(_esc(i) for i in (items or []))
 
     guardrail_rows = ""
     for g in guardrails:
@@ -177,7 +181,7 @@ def _render_html(data: dict, framework: str) -> str:
             <td>{g.get('blocked',0)}</td>
             <td>{g.get('block_rate',0):.1%}</td>
             <td>{g.get('avg_latency_ms',0):.0f}ms</td>
-            <td>{g.get('trend','stable')}</td>
+            <td>{_esc(g.get('trend','stable'))}</td>
         </tr>"""
 
     decision_rows = ""
@@ -196,7 +200,7 @@ def _render_html(data: dict, framework: str) -> str:
             <td>{_esc(a.get('timestamp','')[:19])}</td>
             <td>{_esc(a.get('action',''))}</td>
             <td>{_esc(a.get('actor',''))}</td>
-            <td>{_esc(str(a.get('metadata','')))[:80]}</td>
+            <td>{_esc(str(a.get('metadata',''))[:80])}</td>
         </tr>"""
 
     agent_rows = ""
@@ -205,13 +209,13 @@ def _render_html(data: dict, framework: str) -> str:
             <td>{_esc(aid)}</td>
             <td>{_esc(a.get('name',''))}</td>
             <td>{len(a.get('tools',[]))}</td>
-            <td>{', '.join(a.get('roles',[]))}</td>
+            <td>{_esc_list(a.get('roles',[]))}</td>
             <td>{_esc(a.get('status',''))}</td>
         </tr>"""
 
     return f"""<!DOCTYPE html>
 <html><head><meta charset="UTF-8">
-<title>LLM Shield — {framework_label} Evidence Pack</title>
+<title>LLM Shield — {_esc(framework_label)} Evidence Pack</title>
 <style>
 body {{ font-family: -apple-system, Arial, sans-serif; max-width: 900px; margin: 0 auto; padding: 2rem; color: #1a1a2e; font-size: 13px; }}
 h1 {{ color: #1a1a2e; border-bottom: 3px solid #6366f1; padding-bottom: 0.5rem; }}
@@ -229,7 +233,7 @@ tr:hover {{ background: #f9fafb; }}
 @media print {{ body {{ max-width: none; }} .no-print {{ display: none; }} }}
 </style></head><body>
 
-<h1>LLM Shield — {framework_label} Evidence Pack</h1>
+<h1>LLM Shield — {_esc(framework_label)} Evidence Pack</h1>
 <div class="meta">
     Tenant: {_esc(data.get('tenant_id',''))} |
     Period: {_esc(period.get('start',''))} to {_esc(period.get('end',''))} |
@@ -246,9 +250,9 @@ tr:hover {{ background: #f9fafb; }}
 
 <h2>Policy Configuration</h2>
 <p><strong>Plan:</strong> {_esc(policy.get('plan',''))}</p>
-<p><strong>Input guardrails:</strong> {', '.join(policy.get('input_guardrails',[])) or 'None configured'}</p>
-<p><strong>Output guardrails:</strong> {', '.join(policy.get('output_guardrails',[])) or 'None configured'}</p>
-<p><strong>RBAC roles:</strong> {', '.join(policy.get('rbac_roles',[])) or 'None configured'}</p>
+<p><strong>Input guardrails:</strong> {_esc_list(policy.get('input_guardrails',[])) or 'None configured'}</p>
+<p><strong>Output guardrails:</strong> {_esc_list(policy.get('output_guardrails',[])) or 'None configured'}</p>
+<p><strong>RBAC roles:</strong> {_esc_list(policy.get('rbac_roles',[])) or 'None configured'}</p>
 
 <h2>Guardrail Effectiveness</h2>
 <table>

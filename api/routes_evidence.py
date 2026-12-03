@@ -25,6 +25,12 @@ def _require_tenant(request: Request) -> str:
     return tenant_id
 
 
+_HTML_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+}
+
+
 class EvidencePackRequest(BaseModel):
     start_date: str = Field("", description="ISO date (YYYY-MM-DD). Defaults to 30 days ago.")
     end_date: str = Field("", description="ISO date (YYYY-MM-DD). Defaults to today.")
@@ -52,7 +58,9 @@ async def create_evidence_pack(body: EvidencePackRequest, request: Request):
     )
 
     if body.format == "html":
-        return HTMLResponse(content=result)
+        # Every value in the pack is escaped by _render_html; the CSP is a
+        # second line: the pack is static (inline CSS only), so no script runs.
+        return HTMLResponse(content=result, headers=_HTML_HEADERS)
     return result
 
 

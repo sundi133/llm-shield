@@ -126,3 +126,51 @@ def test_the_route_returns_the_pack_and_builds_it_on_the_read_pool(app, monkeypa
     assert rsp.status_code == 200, rsp.text
     assert rsp.json()["summary"]["total_requests"] == 4
     assert ran == ["generate_evidence_pack"]
+
+
+# ---------------------------------------------------------------- HTML output
+
+_EVIL = '<script>alert(1)</script>'
+
+
+def test_the_html_pack_escapes_every_tenant_value():
+    """Role, guardrail and agent names are tenant-chosen. The pack used to join
+    role and guardrail lists into the HTML unescaped; this fix also makes the
+    endpoint work, so the HTML is now reachable."""
+    from storage.evidence_pack import _render_html
+    data = {
+        "tenant_id": _EVIL,
+        "period": {"start": _EVIL, "end": "2026-12-01"},
+        "summary": {},
+        "guardrail_effectiveness": [{"guardrail": _EVIL, "trend": _EVIL}],
+        "blocked_decisions": [{"timestamp": _EVIL, "guardrail": _EVIL, "tool_name": _EVIL,
+                               "user_role": _EVIL, "reason": _EVIL}],
+        "admin_actions": [{"timestamp": _EVIL, "action": _EVIL, "actor": _EVIL,
+                           "metadata": {"k": _EVIL}}],
+        "agent_registry": {_EVIL: {"name": _EVIL, "tools": [], "roles": [_EVIL, "ok"],
+                                   "status": _EVIL}},
+        "policy_config": {"plan": _EVIL, "input_guardrails": [_EVIL],
+                          "output_guardrails": [_EVIL], "rbac_roles": [_EVIL]},
+    }
+    out = _render_html(data, "generic")
+    assert "<script" not in out.lower()
+    assert "&lt;script&gt;" in out
+
+
+def test_the_html_route_sends_a_no_script_csp(app):
+    from starlette.testclient import TestClient
+    from storage.tenant_store import create_tenant
+
+    tid = "evp" + uuid.uuid4().hex[:8]
+    key = "sk-evp-" + uuid.uuid4().hex
+    create_tenant(tid, {"name": tid, "plan": "enterprise"}, api_keys=[key])
+    c = TestClient(app, headers={"X-API-Key": key})
+    with patch.object(audit_log, "_get_redis", return_value=_Zset(_rows())), \
+            patch.object(audit_log.clickhouse_sink, "read_enabled", return_value=False):
+        rsp = c.post("/v1/tenant/me/compliance/evidence-pack",
+                     json={"start_date": START, "end_date": "2026-12-01", "format": "html"})
+    assert rsp.status_code == 200, rsp.text
+    assert rsp.headers["content-type"].startswith("text/html")
+    csp = rsp.headers["content-security-policy"]
+    assert "default-src 'none'" in csp and "script-src" not in csp
+    assert ">4<" in rsp.text                      # the total_requests card
