@@ -177,10 +177,13 @@ class Engine:
         # Asked whatever the bundle's model.source says. None only in tests.
         self.shield = shield
         # One line per Shield decision for the agent's log (host, app, state,
-        # length; never text), at most SHIELD_LOG_PER_HOUR an hour. Set by the
-        # agent; None in tests that do not care.
+        # length; never text). Set by the agent; None in tests that do not care.
+        # Two hourly budgets so an app's background requests ("no typed
+        # message", NO_TURN_LOG_PER_HOUR) cannot use up the one for decisions
+        # (SHIELD_LOG_PER_HOUR); a block Shield answered is always written.
         self.log = None
         self._log_window: list = [0.0, 0]
+        self._no_turn_window: list = [0.0, 0]
         self.justify_ttl_s, self.pending_ttl_s = justify_ttl_s, pending_ttl_s
         self._lock = threading.Lock()
         # A prompt waiting for a reason: (sha, host) -> (expires, token, also),
@@ -500,18 +503,28 @@ class Engine:
                             + (" (cached)" if ans.get("cached") else ""))
         return self._finish(d, t0)
 
-    SHIELD_LOG_PER_HOUR = 120
+    #: Hourly budgets for agent.log lines, per laptop (this process's own log).
+    SHIELD_LOG_PER_HOUR = 1200
+    NO_TURN_LOG_PER_HOUR = 120
 
     def _shield_log(self, d: Decision, detail: str) -> None:
         if self.log is None:
             return
-        now = self.clock()
-        with self._lock:
-            if now - self._log_window[0] >= 3600:
-                self._log_window = [now, 0]
-            if self._log_window[1] >= self.SHIELD_LOG_PER_HOUR:
-                return
-            self._log_window[1] += 1
+        # A block Shield answered is a user-visible event at human pace:
+        # always written, never counted against a budget.
+        if d.model_verdict != "block":
+            now = self.clock()
+            no_turn = d.model_state == "shield_no_turn"
+            window = "_no_turn_window" if no_turn else "_log_window"
+            cap = self.NO_TURN_LOG_PER_HOUR if no_turn else self.SHIELD_LOG_PER_HOUR
+            with self._lock:
+                w = getattr(self, window)
+                if now - w[0] >= 3600:
+                    w = [now, 0]
+                    setattr(self, window, w)
+                if w[1] >= cap:
+                    return
+                w[1] += 1
         try:
             self.log(f"shield: {d.destination} app={(d.app or '-')[:24]!r} {d.model_state} "
                      f"{d.model_verdict or '-'} len={d.prompt_len} {detail}")

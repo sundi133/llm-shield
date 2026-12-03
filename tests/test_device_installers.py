@@ -28,6 +28,7 @@ def _req(version: str, mdm: str = "rmm") -> rk.KitRequest:
     ("0.5.6", "single", ""),
     ("0.5.7", "single", ""),
     ("0.6.0", "single", ""),
+    ("0.6.1", "single", ""),
     ("0.7.0", "single", ""),
     ("0.7.3", "single", ""),
 ])
