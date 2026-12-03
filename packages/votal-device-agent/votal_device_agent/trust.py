@@ -31,7 +31,7 @@ from votal_device_agent._deps import BundleError, verify_bundle
 # Held equal to icap.config.DEFAULT_AI_HOSTS by a test.
 DEFAULT_AI_HOSTS = (
     "chatgpt.com", "claude.ai", "gemini.google.com", "copilot.microsoft.com",
-    "perplexity.ai", "grok.com", "deepseek.com", "meta.ai", "poe.com",
+    "copilot.com", "perplexity.ai", "grok.com", "deepseek.com", "meta.ai", "poe.com",
     "openai.com", "anthropic.com", "generativelanguage.googleapis.com",
     "githubcopilot.com", "api.cohere.ai", "mistral.ai", "api.groq.com",
     "api.x.ai", "openrouter.ai",

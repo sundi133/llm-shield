@@ -289,6 +289,13 @@ root that covers it: download a new kit, which reissues the root, and upload
 its profile. Until then, agent 0.5.7 and later leave that service alone on
 Macs, so it keeps working uninspected; the Devices page shows "not inspected".
 
+## Microsoft Copilot
+
+Copilot is screened on `copilot.com`, where Microsoft moved it, and on the old
+`copilot.microsoft.com`. `copilot.com` needs agent 0.7.1 or later and, on Macs,
+the reissued root's profile. See the runbook, "Microsoft Copilot on
+copilot.com".
+
 ## Google Search AI Mode
 
 Turn on **Google Search AI Mode** under Device DLP > Policy to screen prompts

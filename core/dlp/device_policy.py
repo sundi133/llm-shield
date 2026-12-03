@@ -40,7 +40,7 @@ MAX_FLEETS = 100
 # equal to icap.config.DEFAULT_AI_HOSTS so the two cannot drift.
 DEFAULT_AI_HOSTS = (
     "chatgpt.com", "claude.ai", "gemini.google.com", "copilot.microsoft.com",
-    "perplexity.ai", "grok.com", "deepseek.com", "meta.ai", "poe.com",
+    "copilot.com", "perplexity.ai", "grok.com", "deepseek.com", "meta.ai", "poe.com",
     "openai.com", "anthropic.com", "generativelanguage.googleapis.com",
     "githubcopilot.com", "api.cohere.ai", "mistral.ai", "api.groq.com",
     "api.x.ai", "openrouter.ai",
@@ -135,6 +135,11 @@ GOOGLE_AI_MODE_HOST = "www.google.com"
 #: predate it (docs/specs/device-agent-file-screening.md, task 2). Claude
 #: uploads to claude.ai itself, an AI host already.
 FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
+#: A service that moved: a policy listing the old host covers the new one too,
+#: so saved policies whose ai_hosts predate the move keep screening it. Consumer
+#: Copilot moved to copilot.com (copilot.microsoft.com 301s there, 2026-12).
+#: Mirrored in the agent's engine.py.
+HOST_ALIASES = {"copilot.microsoft.com": ("copilot.com",)}
 #: When the agent tells the person at the laptop that it blocked something
 #: (docs/specs/device-agent-block-notifications.md). "uploads", the default,
 #: is never stored, so a policy that does not set it keeps its hash.
@@ -556,8 +561,11 @@ def effective_ai_hosts(policy: dict) -> list[str]:
     laptop's CA must cover: `ai_hosts`, plus www.google.com when
     google_ai_mode is on (docs/specs/device-agent-google-ai-mode.md), and the
     upload hosts when file_screening is on (docs/specs/device-agent-file-
-    screening.md). A host already covered by a listed parent is not repeated."""
+    screening.md), and the new host of a service that moved (HOST_ALIASES). A host already covered by a listed parent is not repeated."""
     hosts = set(policy.get("ai_hosts") or [])
+    for old, new in HOST_ALIASES.items():
+        if old in hosts:
+            hosts.update(new)
     if policy.get("google_ai_mode") is True:
         hosts.add(GOOGLE_AI_MODE_HOST)
     if policy.get("file_screening") is True:

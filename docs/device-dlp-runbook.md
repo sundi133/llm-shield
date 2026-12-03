@@ -257,6 +257,24 @@ what `capture_excerpt` says.
   `capture_excerpt`). Rows already stored stay until telemetry retention
   removes them.
 
+## Microsoft Copilot on copilot.com (agent 0.7.1)
+
+Consumer Copilot moved from `copilot.microsoft.com` to `copilot.com`; the old
+address now redirects there. Agents before 0.7.1 only knew the old address, so
+Copilot prompts were not screened.
+
+1. **Upgrade laptops to agent 0.7.1.** It screens `copilot.com` whenever the
+   policy lists `copilot.microsoft.com`, so a saved policy needs no edit. The
+   default policy lists both.
+2. **For Macs, reissue the root.** The kit list marks kits out of date because
+   the policy now has an AI service the root does not cover. Download a new kit
+   (it reissues the root) and upload the new profile to your MDM. Until it
+   arrives, Copilot keeps working on Macs but is not inspected there. Windows
+   laptops pick it up on the next policy sync.
+3. **Check one laptop.** Type a prompt your rules block into Copilot on
+   `copilot.com`. The block notification names Copilot, and `agent.log` shows
+   `shield: copilot.com ...`.
+
 ## Google Search AI Mode (`google_ai_mode`)
 
 Prompts typed into Google Search AI Mode (`www.google.com/search?udm=50`) are

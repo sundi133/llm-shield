@@ -390,7 +390,7 @@ def _gemini_web(body: bytes, host: str, path: str, max_chars: int) -> Extracted 
 #: a buffer can hold several (the turn, then a Metrics frame). Splitting on it is
 #: the whole "parser" -- no signalr client library.
 _SIGNALR_RS = b"\x1e"
-_COPILOT_HOSTS = ("copilot.microsoft.com", "substrate.office.com")
+_COPILOT_HOSTS = ("copilot.microsoft.com", "copilot.com", "substrate.office.com")
 
 
 def _copilot_signalr(body: bytes, host: str, path: str, max_chars: int) -> Extracted | None:
