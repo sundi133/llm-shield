@@ -8,7 +8,8 @@ description: The laptop agent tells the person why something was blocked with a 
 
 # Spec: desktop notifications when the device agent blocks
 
-> Status: **DRAFT** (2026-12-03), awaiting approval.
+> Status: **APPROVED** (2026-12-03, "approved, build task 0"). Task 0: macOS
+> done and passed (section 10); Windows not run yet.
 > Asked for: "Upload failed because of a network issue will be gone now and
 > policy msg will be shown?" The agent cannot change what ChatGPT shows, so the
 > agent shows the reason itself.
@@ -240,3 +241,38 @@ anything.
 4. **Docs and release:** admin guide section (no em dashes), runbook check
    steps, the MDM payload if task 0 needs it, agent 0.7.0 and tag after merge,
    manual check on Mac and Windows.
+
+## 10. Task 0 findings (2026-12-03)
+
+**macOS (this Mac, agent 0.6.0 installed, macOS 27).** A one-shot
+LaunchDaemon (`/Library/LaunchDaemons/ai.votal.notifytest.plist`, root,
+system domain, removed afterwards) ran the exact command of section 4 twice.
+Log:
+
+```
+run as uid=0 (root), launchd domain: System
+console user: jyotirmoysundi uid=501
+  [Votal: upload to ChatGPT blocked] exit=0 in .191s
+  [Votal: message to Claude blocked] exit=0 in .132s
+no injection: /tmp/votal-injected absent
+```
+
+- Both notifications appeared (confirmed by the person at the Mac) and are
+  listed in Notification Center under **Script Editor**.
+- No permission prompt was reported on this Mac. Whether a Mac that has never
+  shown a Script Editor notification asks first is not confirmed, so task 4
+  keeps the MDM notification settings payload for `com.apple.ScriptEditor2`
+  (harmless where already allowed).
+- Under 0.2 s per notification, from a root daemon in the system domain:
+  `launchctl asuser` plus `sudo -u` reaches the console user's session, so no
+  helper app is needed. The fallback in section 9 is not needed.
+- The second notification carried AppleScript in its text
+  (`"& do shell script "touch /tmp/votal-injected" & "`); the file was not
+  created, so text passed as `on run argv` arguments is not run.
+- The test scripts are kept outside the repo (task 0 merges no code).
+
+**Windows.** Not run yet. `notify-test-windows.ps1` (kept with the macOS test
+scripts) makes the same `WTSSendMessage` call from SYSTEM through a one-time
+scheduled task. Needs a Windows 11 laptop; until it runs, the Windows sender
+in task 2 is built to the documented API and confirmed in task 4.
+
