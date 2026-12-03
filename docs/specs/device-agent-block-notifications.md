@@ -9,7 +9,9 @@ description: The laptop agent tells the person why something was blocked with a 
 # Spec: desktop notifications when the device agent blocks
 
 > Status: **APPROVED** (2026-12-03, "approved, build task 0"). Task 0: macOS
-> done and passed (section 10); Windows not run yet.
+> done and passed (section 10); Windows not run yet. Tasks 1 to 4 built for
+> macOS (agent 0.7.0): the Windows sender follows in its own change once the
+> Windows half of task 0 has run ("build for mac first then for windows").
 > Asked for: "Upload failed because of a network issue will be gone now and
 > policy msg will be shown?" The agent cannot change what ChatGPT shows, so the
 > agent shows the reason itself.

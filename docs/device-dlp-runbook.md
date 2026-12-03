@@ -332,6 +332,41 @@ What to know:
 - **Turning it off:** clear the checkbox and save. Laptops stop on their next
   policy sync.
 
+## Block notifications (`block_notifications`)
+
+From agent 0.7.0 the agent shows a desktop notification with Shield's reason
+when it blocks an upload (default) or, with **Blocked uploads and prompts**,
+a prompt (Device DLP > Policy > Tell people when something is blocked). It
+exists because ChatGPT shows "Upload failed because of a network issue" for
+a blocked upload.
+
+**Check one Mac.**
+
+1. Upgrade it to agent 0.7.0 and confirm: `votal-device-agent version` prints
+   `0.7.0`, or the device list shows the version.
+2. With upload screening on and the fleet in enforce mode, attach a test
+   file your policies block in ChatGPT (for example an image of the text
+   `PAN ABCDE1234F`).
+3. Within a second a notification "Votal: upload to ChatGPT blocked" appears
+   with the reason, and it is listed in Notification Center under Script
+   Editor. The file name is not in it.
+4. Attach the same file again within 2 minutes: no second notification (the
+   same file to the same service is notified once per 2 minutes).
+
+**Nothing appears.**
+
+| Check | What it means |
+|---|---|
+| The device's `notify_shown` counter went up | The agent posted it: macOS dropped it. Look in System Settings > Notifications > Script Editor (allowed, banners), and Focus / Do Not Disturb. The kit's MDM profile sets this for you. |
+| `notify_no_user` went up | No one was logged in at the console, or another user was (fast user switching). |
+| `notify_failed` went up | `osascript` failed or took over 5 seconds. Run the agent's command by hand as root to see the error (spec section 4 of `docs/specs/device-agent-block-notifications.md`). |
+| `notify_unsupported` went up | The laptop runs Windows; its notifications come in a later release. |
+| No counter moved | The block was not an upload by the agent (the extension shows its own banner), the setting is Off, the laptop has `VOTAL_BLOCK_NOTIFICATIONS=off`, the fleet is in monitor mode, or the agent is older than 0.7.0. |
+
+**Turn it off.** Choose Off and save; laptops stop on their next policy sync.
+One laptop: `VOTAL_BLOCK_NOTIFICATIONS=off` in the agent's environment, then
+restart the agent.
+
 ## Remove the agent from a fleet
 
 1. **Uninstall through the MDM:**

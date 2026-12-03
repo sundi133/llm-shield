@@ -263,7 +263,8 @@ def test_the_profile_is_everything_a_mac_needs(root_pem):
     by = {p["PayloadType"]: p for p in doc["PayloadContent"]}
     assert set(by) == {"ai.votal.device-agent", "com.apple.security.root",
                        "com.apple.SystemConfiguration", "org.mozilla.firefox", "com.google.Chrome",
-                       "com.microsoft.Edge", "com.apple.servicemanagement"}
+                       "com.microsoft.Edge", "com.apple.servicemanagement",
+                       "com.apple.notificationsettings"}
     uuids = [doc["PayloadUUID"]] + [p["PayloadUUID"] for p in doc["PayloadContent"]]
     assert len(uuids) == len(set(uuids))
     assert by["com.apple.security.root"]["PayloadContent"] == x509.load_pem_x509_certificate(
@@ -273,6 +274,9 @@ def test_the_profile_is_everything_a_mac_needs(root_pem):
     rule = by["com.apple.servicemanagement"]["Rules"][0]
     assert (rule["RuleType"], rule["RuleValue"], rule["TeamIdentifier"]) == \
         ("Label", "ai.votal.device-agent", "ABCDE12345")
+    [ns] = by["com.apple.notificationsettings"]["NotificationSettings"]
+    assert ns["BundleIdentifier"] == "com.apple.ScriptEditor2" and ns["NotificationsEnabled"]
+    assert ns["ShowInLockScreen"] is False and ns["PreviewType"] == 1
     assert by["com.google.Chrome"]["ExtensionInstallForcelist"] == [
         f"{EXT};https://storage.googleapis.com/votal-public/extension/update.xml"]
     # The agent itself accepts these settings, as it reads them from MDM.

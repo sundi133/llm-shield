@@ -343,6 +343,15 @@ def _uuid(*parts: str) -> str:
     return str(uuid.uuid5(_NS, "|".join(parts))).upper()
 
 
+#: How block notifications show (com.apple.notificationsettings). AlertType 1 is
+#: a banner that goes away; PreviewType 1 shows the text only when unlocked.
+NOTIFICATION_SETTINGS = {
+    "BundleIdentifier": "com.apple.ScriptEditor2", "NotificationsEnabled": True,
+    "AlertType": 1, "ShowInNotificationCenter": True, "ShowInLockScreen": False,
+    "PreviewType": 1, "BadgesEnabled": False, "SoundsEnabled": False,
+    "CriticalAlertEnabled": False}
+
+
 def mac_profile(req: KitRequest, login_item: bool = True) -> bytes:
     """One profile with every payload. Its identifier is stable per tenant and
     fleet, so uploading a newer kit's profile replaces the older one instead of
@@ -394,6 +403,14 @@ def mac_profile(req: KitRequest, login_item: bool = True) -> bytes:
     if login_item:
         content.append(payload("com.apple.servicemanagement", "login-items", {
             "_display": "Votal device agent: managed login item", "Rules": [rule]}))
+        # Block notifications (docs/specs/device-agent-block-notifications.md):
+        # the agent posts them through osascript, which macOS files under Script
+        # Editor. Allowed here so no Mac asks first; MDM-only, like the login
+        # item, so the hand-installed test profile leaves it out. Hidden on the
+        # lock screen: the reason can quote a label from the blocked content.
+        content.append(payload("com.apple.notificationsettings", "notifications", {
+            "_display": "Votal device agent: block notifications",
+            "NotificationSettings": [NOTIFICATION_SETTINGS]}))
     # The test profile keeps the identifier, so installing the MDM profile later
     # replaces it instead of adding a second proxy payload.
     return plistlib.dumps({
@@ -402,8 +419,9 @@ def mac_profile(req: KitRequest, login_item: bool = True) -> bytes:
         "PayloadUUID": _uuid(req.kit_id, "profile" if login_item else "profile-test"),
         "PayloadDisplayName": f"Votal device agent ({req.fleet})" + (
             "" if login_item else ", test without MDM"),
-        "PayloadDescription": ("Settings, root certificate, AI proxy, browser extension and "
-                               "login item for the Votal device agent. From rollout kit "
+        "PayloadDescription": ("Settings, root certificate, AI proxy, browser extension, "
+                               "login item and block notifications for the Votal device agent. "
+                               "From rollout kit "
                                f"{req.kit_id}." if login_item else
                                "Settings, root certificate, AI proxy and browser extension "
                                "for trying the Votal device agent on one Mac without MDM. "
