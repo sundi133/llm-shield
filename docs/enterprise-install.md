@@ -11,6 +11,9 @@ management tooling).
 
 ## Quick start for SecOps
 
+The full step-by-step guide, with troubleshooting, is
+[Browser extension install for SecOps](/browser-extension-secops-install/).
+
 You need one thing from Votal: your **tenant key** (one made for the
 extension, not an admin key: a local administrator can read it). Deploy once:
 Chrome and Edge fetch the extension and its updates themselves.
