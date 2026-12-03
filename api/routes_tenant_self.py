@@ -7,6 +7,7 @@ RBAC, quota, plan, or API keys — those are admin-only.
 
 from typing import Optional, Union
 import copy
+import json
 import re
 import uuid
 from datetime import datetime
@@ -18,7 +19,7 @@ from storage.tenant_store import get_tenant, update_tenant, set_tenant_policies,
 from storage.tenant_models import GuardrailPolicy, effective_quota
 from storage.rate_limiter import get_usage
 from storage.admin_audit import guardrail_audit, log_admin_action
-from storage.audit_log import audit_logger
+from storage.audit_log import audit_logger, run_read
 from core.policy_mode import ENFORCE, MONITOR, resolve_mode
 from storage.custom_policies import (
     save_custom_policy,
@@ -322,7 +323,9 @@ async def get_my_usage(request: Request):
     if not config:
         raise HTTPException(status_code=404, detail="Tenant not found")
 
-    usage = get_usage(tenant_id)
+    # Off the event loop: the Overview tab fires this with five other reads
+    # (docs/specs/telemetry-read-cost.md, task 1).
+    usage = await run_read(get_usage, tenant_id)
     # The quota as enforced: the per-minute floor may be above the stored number.
     quota = effective_quota(config.get("quota"))
     max_min = quota.get("max_requests_per_minute") or 1
@@ -750,6 +753,59 @@ def _add_device_hostnames(tenant_id: str, rows: list[dict]) -> None:
             r["device_hostname"] = str(rec["hostname"])
 
 
+def _counted_view_ok(since, agent_key, status, tool_name, q, team) -> bool:
+    """The view hour counts can answer exactly: Redis telemetry with counting
+    switched on, a time range, and no filter that needs each row's content."""
+    from storage import audit_log, clickhouse_sink
+    return bool(audit_log.counters_enabled() and not clickhouse_sink.read_enabled()
+                and since and not (agent_key or status or tool_name or q) and team is None)
+
+
+def _counted_window(tenant_id: str, filters: dict, need_rows: int):
+    """audit_logger.telemetry_window, or None (read everything as before) on
+    any failure. `need_rows` chat rows, plus a margin so ties in the
+    timestamp sort cannot change which rows make the page."""
+    def is_row(entry: dict) -> bool:
+        metadata = entry.get("metadata") or {}
+        return metadata.get("kind") == "agent_chat_telemetry" \
+            and metadata.get("tenant_id") == tenant_id
+    try:
+        return audit_logger.telemetry_window(tenant_id, filters, need_rows + 50, is_row)
+    except Exception as e:      # noqa: BLE001 - the full read is always the fallback
+        import logging
+        logging.getLogger("votal.telemetry").info("hour counts unavailable, full read: %s", e)
+        return None
+
+
+#: Per process: when each tenant's hour counts were last rewritten from a
+#: full read. One rewrite per tenant per interval, so a window whose counts
+#: cannot agree (say one plane is not counting yet) is not rewritten on
+#: every load.
+_COUNT_REPAIR_EVERY_S = 600
+_count_repaired_at: dict = {}
+
+
+def _schedule_count_repair(tenant_id: str, filters: dict, entries: list) -> None:
+    import time as _time
+    now = _time.monotonic()
+    if now - _count_repaired_at.get(tenant_id, -1e18) < _COUNT_REPAIR_EVERY_S:
+        return
+    _count_repaired_at[tenant_id] = now
+
+    def repair():
+        try:
+            audit_logger.repair_hours(tenant_id, filters, entries)
+        except Exception as e:      # noqa: BLE001 - best effort, never affects a response
+            import logging
+            logging.getLogger("votal.telemetry").info("hour count repair failed: %s", e)
+    try:
+        import asyncio
+        from storage.audit_log import _get_read_pool
+        asyncio.get_running_loop().run_in_executor(_get_read_pool(), repair)
+    except Exception:       # noqa: BLE001
+        pass
+
+
 @router.get("/me/telemetry")
 async def get_my_telemetry(
     request: Request,
@@ -781,7 +837,26 @@ async def get_my_telemetry(
         filters["since"] = since
     if until:
         filters["until"] = until
-    raw_entries = await audit_logger.query(limit=1000, offset=0, tenant_id=tenant_id, filters=filters if filters else None)
+    # docs/specs/telemetry-read-cost.md, phase 2. The default view (no filter
+    # but the time range) can take its tiles from verified hour counts and read
+    # only the newest rows. Anything else, or counts that fail their check,
+    # reads the whole window exactly as before.
+    window = None
+    countable = source != "coding-agent" and \
+        _counted_view_ok(since, agent_key, status, tool_name, q, team)
+    if countable:
+        window = await run_read(_counted_window, tenant_id, filters, offset + limit)
+    if source == "coding-agent":
+        raw_entries = []            # chat rows are dropped below anyway
+    elif window is not None:
+        raw_entries = window["entries"]
+    else:
+        raw_entries = await audit_logger.query(limit=1000, offset=0, tenant_id=tenant_id,
+                                               filters=filters if filters else None)
+        if countable:
+            # Counts were missing or wrong; this read has the whole window, so
+            # rewrite them from it in the background for the next load.
+            _schedule_count_repair(tenant_id, filters, raw_entries)
     telemetry_entries = []
 
     for entry in raw_entries:
@@ -855,23 +930,43 @@ async def get_my_telemetry(
         rows.extend(telemetry_entries)
     # Coding-agent rows never carry a team, so any team filter but "(none)"
     # leaves them out.
+    coding_rows = []
     if source != "chat" and _coding_agent_telemetry_enabled() \
             and team in (None, TEAM_NONE):
-        rows.extend(_coding_agent_rows(tenant_id, agent_key=agent_key, status=status,
-                                       tool_name=tool_name, q=q, since=since, until=until))
-    # Newest first across both sources, then page the merged list.
+        coding_rows = await run_read(_coding_agent_rows, tenant_id, agent_key=agent_key,
+                                     status=status, tool_name=tool_name, q=q,
+                                     since=since, until=until)
+        rows.extend(coding_rows)
+    # Newest first across both sources, then page the merged list. With counts,
+    # `rows` holds the newest chat rows only, which is all a page can show.
     rows.sort(key=lambda e: e.get("timestamp") or "", reverse=True)
 
-    total = len(rows)
+    if window is not None:
+        counts = window["counts"]
+        total = int(counts.get("messages", 0)) + len(coding_rows)
+    else:
+        total = len(rows)
     page = rows[offset:offset + limit]
-    _add_device_hostnames(tenant_id, page)
+    # One HMGET; off the event loop like every telemetry read
+    # (docs/specs/telemetry-read-cost.md, task 1).
+    await run_read(_add_device_hostnames, tenant_id, page)
 
     # "monitor" is always present so the portal's Would block tile never has to
     # guess (docs/specs/shadow-mode-report.md).
     by_status = {"pass": 0, "warn": 0, "block": 0, "monitor": 0}
     total_tool_calls = 0
     blocked_tool_calls = 0
+    if window is not None:
+        # The chat rows' share, counted by telemetry_counts() over the window.
+        for field, n in counts.items():
+            if field.startswith("st:"):
+                st = json.loads(field[3:])
+                by_status[st] = by_status.get(st, 0) + int(n)
+        total_tool_calls += int(counts.get("tool_calls", 0))
+        blocked_tool_calls += int(counts.get("blocked_tool_calls", 0))
     for entry in rows:
+        if window is not None and entry.get("source") != "coding-agent":
+            continue                # already counted above
         by_status[entry["status"]] = by_status.get(entry["status"], 0) + 1
         if entry.get("source") == "coding-agent":
             # A tool/result decision is itself a tool call; a prompt check is not.
@@ -900,6 +995,9 @@ async def get_my_telemetry(
             "by_status": by_status,
             "tool_calls": total_tool_calls,
             "blocked_tool_calls": blocked_tool_calls,
+            # "counts" when the tiles came from verified hour counts, else
+            # "scan" (every entry in the window read). Same numbers either way.
+            "method": "counts" if window is not None else "scan",
         },
     }
 

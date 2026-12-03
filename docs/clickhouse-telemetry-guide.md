@@ -24,6 +24,43 @@ row on an in-memory queue, and a background writer sends rows in batches. If
 ClickHouse is down, batches wait in a spool directory on the Shield server and
 are sent when it is back, without duplicates.
 
+## Faster Telemetry and Overview tabs on Redis (no ClickHouse)
+
+On Redis, the Telemetry and Overview tabs count their tiles (messages,
+blocked, tool calls) over every entry in the chosen range, so each load reads
+the whole range. Set this on **both** the guardrail server and the admin
+portal to count by the hour instead:
+
+```bash
+SHIELD_TELEMETRY_COUNTERS=on
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `SHIELD_TELEMETRY_COUNTERS` | `off` | `on`: keep per-hour counts and serve the tabs' default view from them |
+| `SHIELD_TELEMETRY_COUNTERS_FLUSH_S` | `30` | How often each Shield process sends its counts to Redis |
+
+What changes with it on:
+
+- A guarded request is unaffected. The audit write sends the same Redis
+  commands as before; the count is added in memory and a background thread
+  sends all counts in one batch every 30 seconds.
+- The tabs read the newest rows and one small hash per hour
+  (`audit_stats:{tenant}:{hour}`, kept 32 days) instead of the whole range.
+- Every hour's count is checked against the number of entries stored for that
+  hour. If any differ (a process restarted before sending, or a plane without
+  the setting), the tab reads the whole range as before, so the numbers are
+  never wrong, and rewrites that range's counts in the background. The next
+  load is fast again.
+- A search, status, agent, tool or team filter reads the whole range, as
+  before.
+- The first load of each range after you turn it on is a full read; it builds
+  the counts for that range.
+
+Turn it off with `SHIELD_TELEMETRY_COUNTERS=off`: the tabs read the whole
+range again and nothing else changes. The `audit_stats:` keys expire on their
+own.
+
 ## 1. Choose a ClickHouse
 
 Any ClickHouse 23.8 or later works. Put it on a private network, never a
