@@ -6,7 +6,9 @@ $Ids = @({{extension_ids_ps}})
 $Keys = @("HKLM:\SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist",
           "HKLM:\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallForcelist")
 foreach ($Key in $Keys) {
-  New-Item -Path $Key -Force | Out-Null
+  # Only if missing: New-Item -Force on an existing key wipes its values,
+  # which would drop every other forced extension.
+  if (-not (Test-Path $Key)) { New-Item -Path $Key -Force | Out-Null }
   foreach ($Id in $Ids) {
     $Value = "$Id;{{extension_update_url}}"
     $Current = (Get-ItemProperty -Path $Key).PSObject.Properties | Where-Object { $_.Name -match '^\d+$' }
