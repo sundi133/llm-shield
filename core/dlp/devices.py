@@ -14,7 +14,7 @@ secret's SHA-256 is stored. Each device gets its own key (`vdk_...`, scope
 `device`); Shield keeps only its hash, in the key store and in the device
 record, which is what revoke removes.
 
-A device key may reach six endpoints and nothing else (DEVICE_PATHS). The
+A device key may reach seven endpoints and nothing else (DEVICE_PATHS). The
 check is a prefix test on the presented key, run inside ShieldMiddleware, so
 it adds no Redis read and no middleware layer to any other request, including
 the guard path. Each of those endpoints also checks the device record, so a
@@ -25,7 +25,9 @@ docs/specs/claude-code-fleet-rollout.md section 5). And `/guardrails/input`,
 which a device calls when its tenant uses Shield's model
 (docs/specs/device-remote-model.md): it resolves the key's tenant like any
 guard call, so a revoked key stops there when the key store says so, with no
-device-record read added to the guard path.
+device-record read added to the guard path. `/guardrails/file` is the same,
+for uploads the laptop screens (docs/specs/device-agent-file-screening.md),
+with a per-device-key minute cap on that route only.
 """
 
 from __future__ import annotations
@@ -50,8 +52,11 @@ DEVICE_PATHS = frozenset({
     ("POST", "/v1/shield/runtime/events"),
     ("POST", "/v1/shield/hooks/claude-code"),
     # Shield's model for prompts the laptop rules did not settle
-    # (docs/specs/device-remote-model.md, task 1). Nothing else on the guard path.
+    # (docs/specs/device-remote-model.md, task 1).
     ("POST", "/guardrails/input"),
+    # Files and images uploaded to an AI app (docs/specs/device-agent-file-
+    # screening.md, task 1). Nothing else on the guard path.
+    ("POST", "/guardrails/file"),
 })
 STATES = ("ok", "no_bundle", "stale_bundle", "model_unavailable", "model_unsupported",
           "model_mismatch", "degraded")

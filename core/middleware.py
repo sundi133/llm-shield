@@ -357,7 +357,8 @@ class ShieldMiddleware(BaseHTTPMiddleware):
                 "error": "device_key_scope",
                 "detail": "A device key may only fetch its DLP bundle, send heartbeats, "
                           "renew its CA, post runtime events, ask the Claude Code "
-                          "hook route and check a prompt on /guardrails/input."})
+                          "hook route, check a prompt on /guardrails/input and "
+                          "check an upload on /guardrails/file."})
 
         # Skip enrichment for non-guarded paths
         if path in self._SKIP_PATHS or path.startswith("/v1/admin"):

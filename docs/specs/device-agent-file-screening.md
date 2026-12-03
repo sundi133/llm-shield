@@ -192,7 +192,8 @@ under Guardrails to check images."
 - Agent release: version bump, `device-agent-v0.6.0` tag (new capability).
 - Data-plane change (task 1) is in `api/routes_classify.py`; rebuild the
   guardrail image. Admin change (task 2) rebuilds the admin image.
-- Env flags: `VOTAL_FILE_SCREENING` (agent, default follows bundle).
+- Env flags: `VOTAL_FILE_SCREENING` (agent, default follows bundle);
+  `SHIELD_DEVICE_FILE_PER_MIN` (data plane, default 30, at least 1).
 
 ## 7. Failure modes & edge cases
 
@@ -318,8 +319,12 @@ with a made-up `vdk_` key: `/guardrails/file` answers 403
 the default list costs proxy work for little; `oaiusercontent.com` is the
 host that matters.
 
-**Not run: prod timing of `/guardrails/file` for an image.** It needs a
-tenant key on a tenant with Identity Document Images and Read Text in
-Images turned on, and it writes Telemetry rows there. Which tenant to use
-is open; until measured, section 2's 15 s image wait stays the extension's
-figure (`IMAGE_MIN_TIMEOUT_MS`), not a measurement.
+**Prod timing, bankco (2026-12-02, tenant key, 20 calls, synthetic 1.1 MB
+JPEG).** p50 1.44 s, p95 3.06 s, max 3.69 s, all 200. bankco has neither
+Identity Document Images nor Read Text in Images on, so this is the path
+without the vision model: the file name alone goes through bankco's input
+guardrails (`file.note`: "content not screenable (unsupported type)",
+Shield's own `inference_time_ms` about 307 ms; the rest is upload and
+network). Timing with the image checks on needs them turned on for bankco
+(a tenant config change, not made here). Until then section 2's 15 s image
+wait stays the extension's figure (`IMAGE_MIN_TIMEOUT_MS`).
