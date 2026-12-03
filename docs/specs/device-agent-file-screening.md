@@ -8,8 +8,11 @@ description: The laptop agent screens files and images uploaded to ChatGPT and C
 
 # Spec: file and image uploads on the device agent
 
-> Status: **APPROVED** (2026-12-02, "approved, build task 0"). Task 0 done
-> except the prod timing (section 10); sections 4, 5 and 9 amended from it.
+> Status: **APPROVED** (2026-12-02, "approved, build task 0"). Tasks 0 to 5
+> built (section 10 has task 0's findings; sections 4, 5 and 9 amended from
+> it). Agent 0.6.0. Left after merge: the `device-agent-v0.6.0` tag on the
+> merge commit, a data-plane deploy, and the manual Mac test (section 9,
+> task 5).
 > Asked for: "the pii image upload is not blocking in chatgpt.com" and in
 > ChatGPT Desktop.
 > Planes:
@@ -262,7 +265,15 @@ portal help.
 4. **Agent:** `screen_upload` wired into `proxy.request`, counters, the
    `VOTAL_FILE_SCREENING` flag, `agent.log` lines. Tests.
 5. **Docs and release:** docs/device-dlp-agent.md section on file uploads (no em
-   dashes), agent version bump and tag, manual Mac test.
+   dashes), agent version bump and tag, manual Mac test. Built: the admin
+   guide's "Files and images uploaded to AI apps", the runbook's "Screening
+   uploads", agent and `DEFAULT_AGENT_VERSION` 0.6.0, and an end-to-end test
+   from the portal switch through the signed bundle to a blocked upload. The
+   tag and the manual Mac test wait for the merge and a data-plane deploy
+   (until then prod refuses device keys on `/guardrails/file`). Mac test:
+   Claude web and Desktop, then ChatGPT web and desktop app (after #589 and
+   a reissued root), each with a synthetic `PAN ABCDE1234F` image and a clean
+   image, in enforce and monitor mode; `VOTAL_FILE_SCREENING=off`.
 
 Depends on PR #589 (ChatGPT's upload host in the default AI hosts).
 

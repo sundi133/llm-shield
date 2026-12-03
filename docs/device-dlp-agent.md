@@ -177,6 +177,7 @@ small model on the laptop (Tev1 0.8B, through Ollama). From 0.5.3:
 | Nothing sensitive | Nothing. The prompt is sent as typed. |
 | A secret your rules redact | The value is replaced (for example with `[AWS_KEY]`) and the prompt is sent. |
 | Blocked | The AI tool shows an error: "Blocked by your company's AI data policy", with the reason. |
+| A blocked file or image (with upload screening on) | The upload fails in the AI app; the file is not sent. |
 
 ## Alerts
 
@@ -296,6 +297,37 @@ Google searches are not read. A blocked first prompt shows a page that says
 It needs agent 0.5.7 or later and, on Macs, the reissued root's profile. See
 the runbook, "Google Search AI Mode", for the steps and trade-offs.
 
+## Files and images uploaded to AI apps
+
+Turn on **Screen files and images uploaded to ChatGPT and Claude** under
+Device DLP > Policy to check every file or image a user attaches in ChatGPT
+(chatgpt.com and the ChatGPT desktop app) or Claude (claude.ai and Claude
+Desktop). The agent holds the upload, sends the file to your Shield's
+`/guardrails/file`, and in enforce mode stops it when a guardrail blocks it:
+the app shows its own upload error. In monitor mode the file is sent and the
+verdict recorded.
+
+- **Which guardrails apply.** Text files, PDFs and Word, Excel and PowerPoint
+  files are checked by your text policies (regex patterns such as a PAN or Aadhaar number, custom
+  policies). Images need **Read Text in Images** (reads the text in an image
+  so the same policies apply) and **Identity Document Images** (recognises a
+  photo of an ID card) turned on in your guardrails. Without them an image of
+  a PAN card is not blocked.
+- **Agent and certificate.** It needs agent 0.6.0 or later. ChatGPT uploads go
+  to `oaiusercontent.com`, so on Macs the reissued root's profile is needed
+  before ChatGPT uploads are inspected (download a new kit). Claude needs no
+  new root.
+- **Limits.** A file over 10 MB is sent and noted, never blocked for its size.
+  Uploads are passed or blocked, never changed. Images may take a few seconds
+  to check: the agent waits for an image for at least 15 seconds (or your
+  wait, if longer). If Shield cannot answer, `fail_mode` decides, as for
+  prompts.
+- **Turning it off on one laptop.** Set `VOTAL_FILE_SCREENING=off` in the
+  agent's environment and restart it. That setting can only turn screening
+  off.
+
+See the runbook, "Screening uploads", for checking a laptop.
+
 ## Firefox
 
 Firefox keeps its own proxy setting and its own certificate store, so the
@@ -405,6 +437,12 @@ and later).
 - Only the newest message the user typed goes to Shield. A coding agent's
   tool output and reminders are not sent; your rules still check them on the
   laptop.
+- With upload screening on, each file or image attached in ChatGPT or Claude
+  is sent to your own Shield to be checked. Shield stores its name, size,
+  SHA-256 and verdict, not its content, unless `capture_excerpt` (the first
+  200 characters of its text) or `capture_full` (the first 400) is on. The
+  agent's log names the AI service, the kind of file and the verdict, never
+  the file name.
 - Decisions are kept on the laptop in a tamper-evident log until they are
   uploaded.
 

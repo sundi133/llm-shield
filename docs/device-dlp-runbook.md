@@ -295,6 +295,43 @@ What to know:
   Google to the agent on their next policy sync. The root keeps covering
   `www.google.com` until it is next reissued.
 
+## Screening uploads (`file_screening`)
+
+Files and images attached in ChatGPT (web and desktop app) or Claude (web and
+Claude Desktop) are sent to Shield's `/guardrails/file` when the policy has
+`file_screening: true` (Device DLP > Policy > Screen files and images
+uploaded to ChatGPT and Claude). Laptops need agent 0.6.0 or later; older
+agents ignore the switch.
+
+1. **Turn on the image guardrails** if images should be checked: Read Text in
+   Images and Identity Document Images. Text files, PDFs, Word, Excel and PowerPoint
+   files are checked by your text policies without them.
+2. **Turn it on** in the portal and save the policy.
+3. **For Macs, reissue the root** so it covers `oaiusercontent.com`, where
+   ChatGPT uploads go: download a new kit, or use Reissue root under
+   Enrollment, and upload the new profile. Until it arrives, Claude uploads
+   are screened and ChatGPT uploads are not. Windows laptops pick it up on the
+   next policy sync.
+4. **Check one laptop.** Attach a test image or file your policies block (for
+   example an image of the text `PAN ABCDE1234F`, with Read Text in Images
+   on). In enforce mode the upload fails in the app. `agent.log` shows a
+   `shield: <host> ... image ...` line, without the file name, and Telemetry
+   shows the row with the file name and verdict.
+
+What to know:
+
+- **Shield's capacity.** Each laptop sends at most 20 files a minute, and the
+  data plane accepts at most `SHIELD_DEVICE_FILE_PER_MIN` (default 30) a
+  minute from each laptop's key (over that it answers 429). A file over
+  either limit is not checked and `fail_mode` decides. An image with both image guardrails on takes a few
+  seconds to check.
+- **Over 10 MB** a file is sent and noted, never blocked for its size.
+- **`fail_mode: block`** blocks every upload while Shield is unreachable.
+- **One laptop off:** `VOTAL_FILE_SCREENING=off` in the agent's environment,
+  then restart the agent.
+- **Turning it off:** clear the checkbox and save. Laptops stop on their next
+  policy sync.
+
 ## Remove the agent from a fleet
 
 1. **Uninstall through the MDM:**

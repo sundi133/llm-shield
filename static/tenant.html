@@ -23501,7 +23501,7 @@ async function ddRenderFiles() {
   box.innerHTML = '<div style="border:1px solid var(--border);border-radius:8px;padding:0.75rem;">'
     + '<div style="font-weight:600;margin-bottom:0.25rem;">File and image uploads</div>'
     + `<label style="font-size:13px;"><input type="checkbox" data-config-write ${on ? 'checked' : ''} onchange="ddSetFiles(this.checked)"> Screen files and images uploaded to ChatGPT and Claude (web and desktop apps)</label>`
-    + '<div class="muted" style="font-size:12px;margin-top:0.4rem;">Agent 0.6.0 or later. Each upload waits for your Shield guardrails (up to 15 s for images) and is blocked in enforce mode when a guardrail blocks it. Text in PDF, Word, Excel and PowerPoint files is checked by your input guardrails. For images, turn on Read Text in Images (so a PAN or Aadhaar number in a photo is checked like typed text) and Identity Document Images under Guardrails. Files over 10 MB are sent unscreened and recorded. Laptops also route oaiusercontent.com, where ChatGPT uploads files.</div>'
+    + '<div class="muted" style="font-size:12px;margin-top:0.4rem;">Agent 0.6.0 or later. Each upload waits for your Shield guardrails (at least 15 s for images) and is blocked in enforce mode when a guardrail blocks it. Text in PDF, Word, Excel and PowerPoint files is checked by your input guardrails. For images, turn on Read Text in Images (so a PAN or Aadhaar number in a photo is checked like typed text) and Identity Document Images under Guardrails. Files over 10 MB are sent unscreened and recorded. Laptops also route oaiusercontent.com, where ChatGPT uploads files.</div>'
     + '<div id="dd-files-warn" style="font-size:12px;margin-top:0.4rem;"></div></div>';
   if (!on) return;
   let root = null;

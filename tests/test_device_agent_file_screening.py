@@ -11,13 +11,15 @@ import json
 
 import pytest
 
-from tests.test_device_agent import ROOT, make_policy  # noqa: F401  (sets sys.path)
+from tests.test_device_agent import (  # noqa: F401  (sys.path; fixtures shield_app, shield)
+    LAPTOP, ROOT, SK, make_policy, pub, shield, shield_app)
 from tests.test_device_agent_uploads import (
     BLOB, BLOB_HOST, BLOB_PATH, CHATGPT_PUT, CLAUDE_HEADERS, CLAUDE_PATH, PNG, WEBP, _claude_body,
     _exchange)
 from votal_device_agent import capture
 from votal_device_agent import engine as vengine
 from votal_device_agent import model as vmodel
+from votal_device_agent import sync as vsync
 from votal_device_agent.engine import Engine
 from votal_device_agent.trust import Trust
 from votal_device_agent.uploads import NameBook
@@ -314,3 +316,36 @@ def test_the_proxy_reads_no_response_with_the_switch_off():
     create.response = tutils.tresp(status_code=200, content=_exchange()[1])
     asyncio.run(addon.response(create))
     assert len(addon.names) == 0
+
+
+# ── end to end: portal switch -> signed bundle -> agent -> block ─────
+
+
+def test_the_portal_switch_reaches_the_agent_through_the_signed_bundle(tmp_path, shield):
+    from votal_device_agent.agent import Agent
+    resp = shield.put("/v1/tenant/me/dlp-policy",
+                      json={"fleet_modes": {"sales": "enforce"}, "file_screening": True})
+    assert resp.status_code == 200, resp.text
+    token = shield.post("/v1/tenant/me/devices/enrollment-tokens",
+                        json={"fleet": "sales"}).json()["enrollment_token"]
+    fake = FakeFileShield()
+    cfg = vsync.AgentConfig(shield_url="https://shield.test", tenant_id=shield.tenant_id,
+                            fleet="sales", pinned_public_key=pub(SK),
+                            state_dir=str(tmp_path / "agent"))
+    agent = Agent(cfg, http=shield.http, shield_http=fake)
+    assert agent.engine.file_screening is False                         # fallback: off
+    agent.enroll_if_needed(token, LAPTOP)
+    assert agent.sync_once()["bundle"] == "updated"
+    assert agent.engine.trust.status == "verified" and agent.engine.file_screening is True
+    assert agent.engine.is_ai_host(BLOB_HOST)
+
+    out = capture.screen_upload(agent.engine, method="POST", host="claude.ai", path=CLAUDE_PATH,
+                                headers=CLAUDE_HEADERS,
+                                raw_body=_claude_body(PAN_TEXT, "pan.txt", "text/plain"))
+    assert out.kind == "block" and len(fake.seen) == 1
+
+    # Turned off in the portal: the next sync stops screening.
+    shield.put("/v1/tenant/me/dlp-policy", json={"fleet_modes": {"sales": "enforce"},
+                                                 "file_screening": False})
+    assert agent.sync_once()["bundle"] == "updated"
+    assert agent.engine.file_screening is False and not agent.engine.is_ai_host(BLOB_HOST)
