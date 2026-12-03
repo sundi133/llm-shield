@@ -51,8 +51,12 @@ POLICY_CLOSE_CODE = 4403
 
 class DeviceProxyAddon:
     def __init__(self, engine, *, justify_base: str = "", clock=time.time, intercept_ok=None,
-                 covers=None):
+                 covers=None, notifier=None):
         self.engine, self.justify_base, self.clock = engine, justify_base, clock
+        # Desktop notification for a block (docs/specs/device-agent-block-
+        # notifications.md): called only after the block response is set, and
+        # it only queues, so it never delays or changes the response.
+        self.notifier = notifier
         # False when the laptop's CA has expired (tenant mode, offline too long):
         # intercepting would break every AI app, so under fail_mode allow the
         # traffic is tunnelled uninspected, and that is recorded.
@@ -72,6 +76,14 @@ class DeviceProxyAddon:
         # ChatGPT's file names, from POST /backend-api/files to the upload PUT
         # (docs/specs/device-agent-file-screening.md).
         self.names = NameBook()
+
+    def _notify(self, decision) -> None:
+        if self.notifier is None or decision is None:
+            return
+        try:
+            self.notifier.blocked(decision)
+        except Exception:
+            pass
 
     def _tunnel(self, host: str) -> bool:
         with self._lock:
@@ -168,6 +180,7 @@ class DeviceProxyAddon:
                 app=(req.headers.get("user-agent") or "")[:100], justify_base=self.justify_base)
             if out.kind == "block":
                 flow.response = http.Response.make(out.status, out.body, out.headers)
+                self._notify(out.decision)
             return
         if req.method.upper() not in ("POST", "PUT", "PATCH"):
             return
@@ -183,6 +196,7 @@ class DeviceProxyAddon:
             if up is not None:
                 if up.kind == "block":
                     flow.response = http.Response.make(up.status, up.body, up.headers)
+                    self._notify(up.decision)
                 return
         out = await asyncio.to_thread(
             screen_http, self.engine, method=req.method, host=host, path=req.path,
@@ -190,6 +204,7 @@ class DeviceProxyAddon:
             app=(req.headers.get("user-agent") or "")[:100], justify_base=self.justify_base)
         if out.kind == "block":
             flow.response = http.Response.make(out.status, out.body, out.headers)
+            self._notify(out.decision)
         elif out.kind == "rewrite":
             try:
                 req.content = out.new_body          # re-encoded as the request declares
@@ -243,15 +258,17 @@ class DeviceProxyAddon:
             # A close reason is at most 123 bytes (RFC 6455).
             ws.close_reason = shorten(d.notice or "Blocked by your company's AI data policy", 123)
             flow.kill()
+            self._notify(d)
 
 
 class LocalProxy:
     """mitmproxy in a background thread, bound to 127.0.0.1."""
 
     def __init__(self, engine, *, port: int, confdir: str | Path, justify_base: str = "",
-                 upstream_ca: Optional[str] = None, intercept_ok=None, covers=None):
+                 upstream_ca: Optional[str] = None, intercept_ok=None, covers=None,
+                 notifier=None):
         self.addon = DeviceProxyAddon(engine, justify_base=justify_base, intercept_ok=intercept_ok,
-                                      covers=covers)
+                                      covers=covers, notifier=notifier)
         self.port, self.confdir, self.upstream_ca = port, str(confdir), upstream_ca
         self.master: Optional[DumpMaster] = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None

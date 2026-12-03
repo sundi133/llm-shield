@@ -22,7 +22,7 @@ import threading
 import time
 from typing import Callable, Optional
 
-from .engine import shorten
+from votal_device_agent.engine import shorten
 
 SETTINGS = ("uploads", "all", "off")
 DEFAULT_SETTING = "uploads"
@@ -143,10 +143,17 @@ class MacSender:
 
 
 def default_sender():
-    """The sender for this OS, or None where there is none yet."""
-    if sys.platform == "darwin":
+    """The sender for this OS, or None where there is none yet.
+
+    macOS needs root (`launchctl asuser`): the installed agent is a root
+    LaunchDaemon. A developer or test run as a normal user shows nothing."""
+    if sys.platform == "darwin" and _euid() == 0:
         return MacSender()
     return None
+
+
+def _euid() -> int:
+    return os.geteuid() if hasattr(os, "geteuid") else -1
 
 
 # ── the notifier ─────────────────────────────────────────────────────

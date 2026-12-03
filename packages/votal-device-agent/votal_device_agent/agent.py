@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from votal_device_agent import capture_check, tls, upstream_trust
+from votal_device_agent import capture_check, notify, tls, upstream_trust
 from votal_device_agent import model as model_mod
 from votal_device_agent._deps import DETECTORS_SCHEMA
 from votal_device_agent import sync
@@ -147,6 +147,7 @@ class Agent:
         self.local_api: Optional[LocalApi] = None
         self.proxy = None
         self.proxy_port: Optional[int] = None
+        self.notifier = None                 # created with the proxy (block notifications)
         self.ca_dir = Path(cfg.state_dir) / "ca"
         self.ca_trust_pending = False
         self.ca_error = ""
@@ -350,9 +351,16 @@ class Agent:
         # The same VPN that re-signs AI hosts re-signs Shield: trust its roots
         # on the agent's own calls too.
         tls.add_cafile(upstream)
+        if self.notifier is None:
+            # docs/specs/device-agent-block-notifications.md: reads the policy
+            # on every block, so a new bundle applies without a restart.
+            self.notifier = notify.Notifier(policy=lambda: self.engine.policy,
+                                            count=self.engine._count,
+                                            sender=notify.default_sender())
         self.proxy = LocalProxy(self.engine, port=self.cfg.proxy_port, confdir=self.ca_dir,
                                 justify_base=base, intercept_ok=self.ca_valid,
-                                upstream_ca=upstream, covers=self.host_covered)
+                                upstream_ca=upstream, covers=self.host_covered,
+                                notifier=self.notifier)
         self.proxy_port = self.proxy.start()
         return self.proxy_port
 
@@ -569,6 +577,8 @@ class Agent:
         self._stop.set()
         if self.proxy:
             self.proxy.stop()
+        if self.notifier is not None:
+            self.notifier.stop()
         if self.local_api:
             self.local_api.stop()
         self.engine.drain()

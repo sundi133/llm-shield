@@ -398,6 +398,228 @@ def test_mac_osascript_failure_and_timeout():
 
 def test_the_platform_picks_the_sender(monkeypatch):
     monkeypatch.setattr(notify.sys, "platform", "darwin")
+    monkeypatch.setattr(notify, "_euid", lambda: 0)
     assert isinstance(notify.default_sender(), MacSender)
+    monkeypatch.setattr(notify, "_euid", lambda: 501)      # not the installed daemon
+    assert notify.default_sender() is None
+    monkeypatch.setattr(notify, "_euid", lambda: 0)
     monkeypatch.setattr(notify.sys, "platform", "linux")
     assert notify.default_sender() is None
+
+
+# ── task 3: the proxy calls it after the block is set ────────────────
+
+
+class Recorder:
+    """A notifier that records what the proxy handed it, and whether the flow
+    already had its block response at that moment."""
+
+    def __init__(self, flow_ref=None, raise_=False, hang=0.0):
+        self.flow_ref, self.raise_, self.hang = flow_ref, raise_, hang
+        self.got: list = []
+
+    def blocked(self, d):
+        f = self.flow_ref[0] if self.flow_ref else None
+        self.got.append((d, None if f is None else (f.response.status_code if f.response
+                                                    else "killed" if getattr(f, "killed", False)
+                                                    else None)))
+        if self.hang:
+            time.sleep(self.hang)
+        if self.raise_:
+            raise RuntimeError("notifier broke")
+
+
+class FakeEngine:
+    file_screening = True
+
+    def __init__(self, google=False):
+        self.google = google
+
+    def is_blocked_host(self, host):
+        return False
+
+    def reads_urls(self, host):
+        return self.google and host == "www.google.com"
+
+    def is_ai_host(self, host):
+        return True
+
+
+def _proxy_flow(method="POST", host="chatgpt.com", path="/backend-api/conversation"):
+    from mitmproxy.test import tflow, tutils
+    return tflow.tflow(req=tutils.treq(method=method.encode(), host=host, port=443,
+                                       scheme=b"https", path=path.encode(), content=b"{}"))
+
+
+def _outcome(kind, d):
+    from votal_device_agent.capture import Outcome
+    return Outcome(kind, d, 403, {"Content-Type": "application/json"}, b'{"error":"x"}')
+
+
+@pytest.mark.parametrize("branch", ["upload", "http", "google"])
+def test_each_http_block_branch_notifies_after_the_403_is_set(branch, monkeypatch):
+    pytest.importorskip("mitmproxy")
+    import asyncio
+    from votal_device_agent import proxy
+    d = _d(source="proxy-file" if branch == "upload" else "proxy")
+    blocked = _outcome("block", d)
+    monkeypatch.setattr(proxy, "screen_upload",
+                        lambda *a, **k: blocked if branch == "upload" else None)
+    monkeypatch.setattr(proxy, "screen_http", lambda *a, **k: blocked)
+    monkeypatch.setattr(proxy, "screen_url", lambda *a, **k: blocked)
+    ref = [None]
+    rec = Recorder(ref)
+    addon = proxy.DeviceProxyAddon(FakeEngine(google=branch == "google"), notifier=rec)
+    f = _proxy_flow(method="GET" if branch == "google" else "POST",
+                    host="www.google.com" if branch == "google" else "chatgpt.com")
+    ref[0] = f
+    asyncio.run(addon.request(f))
+    assert f.response.status_code == 403
+    assert rec.got == [(d, 403)]                    # the 403 was already on the flow
+
+
+@pytest.mark.parametrize("kind", ["pass", "rewrite"])
+def test_passed_and_redacted_requests_do_not_notify(kind, monkeypatch):
+    pytest.importorskip("mitmproxy")
+    import asyncio
+    from votal_device_agent import proxy
+    out = _outcome(kind, _d(source="proxy", action="allow" if kind == "pass" else "redact"))
+    out.new_body = b"{}"
+    monkeypatch.setattr(proxy, "screen_upload", lambda *a, **k: None)
+    monkeypatch.setattr(proxy, "screen_http", lambda *a, **k: out)
+    rec = Recorder()
+    asyncio.run(proxy.DeviceProxyAddon(FakeEngine(), notifier=rec).request(_proxy_flow()))
+    assert rec.got == []
+
+
+def test_a_websocket_block_notifies_after_the_socket_is_closed(monkeypatch):
+    pytest.importorskip("mitmproxy")
+    import asyncio
+    import types
+    from votal_device_agent import proxy
+    d = _d(source="proxy", host="chatgpt.com")
+    monkeypatch.setattr(proxy, "screen_ws_message", lambda *a, **k: d)
+
+    class Msg:
+        from_client, content, dropped = True, b"{}", False
+
+        def drop(self):
+            self.dropped = True
+
+    class Flow:
+        killed = False
+        response = None
+
+        def __init__(self):
+            self.websocket = types.SimpleNamespace(messages=[Msg()], close_code=None,
+                                                   close_reason=None)
+            self.request = types.SimpleNamespace(pretty_host="chatgpt.com", path="/ws")
+
+        def kill(self):
+            self.killed = True
+    f = Flow()
+    rec = Recorder([f])
+    asyncio.run(proxy.DeviceProxyAddon(FakeEngine(), notifier=rec).websocket_message(f))
+    assert f.websocket.messages[0].dropped and f.websocket.close_code == proxy.POLICY_CLOSE_CODE
+    assert rec.got == [(d, "killed")]
+
+
+def test_a_broken_notifier_changes_nothing(monkeypatch):
+    pytest.importorskip("mitmproxy")
+    import asyncio
+    from votal_device_agent import proxy
+    monkeypatch.setattr(proxy, "screen_upload", lambda *a, **k: _outcome("block", _d()))
+    f = _proxy_flow()
+    asyncio.run(proxy.DeviceProxyAddon(FakeEngine(), notifier=Recorder(raise_=True)).request(f))
+    assert f.response.status_code == 403
+
+
+def test_a_hung_sender_does_not_delay_the_response(monkeypatch):
+    pytest.importorskip("mitmproxy")
+    import asyncio
+    from votal_device_agent import proxy
+    gate = threading.Event()
+
+    class Hung:
+        def send(self, title, body):
+            gate.wait(10)
+            return "shown"
+    n = Notifier(policy=dict, count=lambda k: None, sender=Hung(), env={})
+    try:
+        for i in range(3):
+            monkeypatch.setattr(proxy, "screen_upload",
+                                lambda *a, i=i, **k: _outcome("block", _d(sha=f"{i:064d}")))
+            f = _proxy_flow()
+            t0 = time.monotonic()
+            asyncio.run(proxy.DeviceProxyAddon(FakeEngine(), notifier=n).request(f))
+            assert f.response.status_code == 403 and time.monotonic() - t0 < 0.5
+    finally:
+        gate.set()
+        n.stop()
+
+
+def test_no_notifier_is_the_old_behaviour(monkeypatch):
+    pytest.importorskip("mitmproxy")
+    import asyncio
+    from votal_device_agent import proxy
+    monkeypatch.setattr(proxy, "screen_upload", lambda *a, **k: _outcome("block", _d()))
+    f = _proxy_flow()
+    asyncio.run(proxy.DeviceProxyAddon(FakeEngine()).request(f))
+    assert f.response.status_code == 403
+
+
+def test_a_real_blocked_upload_reaches_the_notifier():
+    """End to end inside the agent: the file screening engine blocks a PAN
+    upload to Claude and the notifier gets an upload title and Shield's reason."""
+    pytest.importorskip("mitmproxy")
+    import asyncio
+    from tests.test_device_agent_file_screening import BLOCK_REASON, PAN_TEXT, _engine, _flow
+    from tests.test_device_agent_uploads import CLAUDE_HEADERS, CLAUDE_PATH, _claude_body
+    from votal_device_agent.proxy import DeviceProxyAddon
+    e, _ = _engine()
+    sender = FakeSender()
+    n = Notifier(policy=lambda: e.policy, count=e._count, sender=sender, env={},
+                 start_thread=False)
+    f = _flow("POST", "claude.ai", CLAUDE_PATH, CLAUDE_HEADERS,
+              _claude_body(PAN_TEXT, "Aadhaar of Ravi.txt", "text/plain"))
+    asyncio.run(DeviceProxyAddon(e, notifier=n).request(f))
+    n.drain()
+    assert f.response.status_code == 403
+    [(title, body)] = sender.sent
+    assert title == "Votal: upload to Claude blocked"
+    assert BLOCK_REASON in body and "Aadhaar" not in body and "Ravi" not in body
+    assert e.counters["notify_shown"] == 1
+
+
+# ── task 3: the agent creates it with the proxy and stops it ─────────
+
+
+def test_the_agent_hands_the_proxy_a_notifier_reading_the_live_policy(tmp_path, monkeypatch):
+    import sys
+    import types
+    from tests.test_device_capture_check import _agent
+    seen = {}
+
+    class FakeProxy:
+        def __init__(self, engine, **kw):
+            seen.update(kw)
+
+        def start(self):
+            return 47824
+
+        def stop(self):
+            seen["stopped"] = True
+    monkeypatch.setitem(sys.modules, "votal_device_agent.proxy",
+                        types.SimpleNamespace(LocalProxy=FakeProxy))
+    monkeypatch.setattr(notify, "default_sender", lambda: FakeSender())
+    agent = _agent(tmp_path)
+    assert agent.notifier is None                   # no proxy, no thread
+    assert agent._start_proxy() == 47824
+    n = seen["notifier"]
+    assert n is agent.notifier and isinstance(n.sender, FakeSender)
+    agent.engine.policy = {**agent.engine.policy, "block_notifications": "off"}
+    assert n._setting() == "off"                    # a new bundle applies at once
+    agent._start_proxy()                            # a proxy restart keeps the same notifier
+    assert seen["notifier"] is n
+    agent.stop()
+    assert n._stopped.is_set()
