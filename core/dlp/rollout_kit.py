@@ -311,10 +311,11 @@ def _firefox_policy_ps(req: KitRequest) -> str:
     if not req.include_firefox:
         return "# Firefox policy: left out of this kit."
     lines = ['$Firefox = "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox"',
-             'New-Item -Path "$Firefox\\Certificates" -Force | Out-Null',
+             # Only if missing: New-Item -Force on an existing key wipes its values.
+             'if (-not (Test-Path "$Firefox\\Certificates")) { New-Item -Path "$Firefox\\Certificates" -Force | Out-Null }',
              'Set-ItemProperty -Path "$Firefox\\Certificates" -Name "ImportEnterpriseRoots" -Type DWord -Value 1']
     if req.include_proxy:
-        lines += ['New-Item -Path "$Firefox\\Proxy" -Force | Out-Null',
+        lines += ['if (-not (Test-Path "$Firefox\\Proxy")) { New-Item -Path "$Firefox\\Proxy" -Force | Out-Null }',
                   'Set-ItemProperty -Path "$Firefox\\Proxy" -Name "Mode" -Value "autoConfig"',
                   f'Set-ItemProperty -Path "$Firefox\\Proxy" -Name "AutoConfigURL" -Value "{PAC_URL}"',
                   'Set-ItemProperty -Path "$Firefox\\Proxy" -Name "Locked" -Type DWord -Value 1']
