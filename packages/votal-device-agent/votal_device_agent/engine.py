@@ -22,6 +22,7 @@ excerpt when the tenant turns on privacy.capture_excerpt.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import secrets
 import threading
@@ -31,7 +32,8 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Optional
 
 from votal_device_agent._deps import compile_bundle, evaluate, observe, redact
-from votal_device_agent.model import SHIELD_MAX_CHARS, ModelUnavailable, ShieldModel
+from votal_device_agent.model import (FILE_MAX_BYTES, SHIELD_MAX_CHARS, ModelUnavailable,
+                                      ShieldModel)
 from votal_device_agent.trust import Trust
 
 # Shield's custom-policy answer starts "1 custom input policy violation(s).
@@ -126,6 +128,18 @@ class Decision:
 #: Screened only with the policy's google_ai_mode switch, and only its AI Mode
 #: requests (docs/specs/device-agent-google-ai-mode.md).
 GOOGLE_AI_MODE_HOST = "www.google.com"
+#: File and image uploads (docs/specs/device-agent-file-screening.md): with the
+#: policy's file_screening switch, ChatGPT's upload host is routed and
+#: intercepted too, even on a policy whose ai_hosts predate it. Claude uploads
+#: to claude.ai, an AI host already. Mirrors core/dlp/device_policy.py.
+FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
+#: One laptop's own switch, whatever the bundle says: "off" turns screening of
+#: uploads off on this laptop (a broken upload flow before a release).
+FILE_SCREENING_ENV = "VOTAL_FILE_SCREENING"
+#: Images wait at least this long for Shield: the image checks are a vision
+#: model call (the extension's IMAGE_MIN_TIMEOUT_MS).
+IMAGE_MIN_TIMEOUT_S = 15.0
+_IMAGE_EXT = re.compile(r"\.(png|jpe?g|jfif|gif|webp|bmp|tiff?|heic|heif|avif)$", re.I)
 
 
 def _host(h: str) -> str:
@@ -200,6 +214,13 @@ class Engine:
             self.google_ai_mode = p.get("google_ai_mode") is True
             if self.google_ai_mode and GOOGLE_AI_MODE_HOST not in hosts:
                 hosts.append(GOOGLE_AI_MODE_HOST)
+            self.file_screening = (p.get("file_screening") is True and trust.status != "fallback"
+                                   and os.environ.get(FILE_SCREENING_ENV, "").strip().lower()
+                                   not in ("off", "0", "false", "no"))
+            if self.file_screening:
+                for h in FILE_UPLOAD_HOSTS:
+                    if not any(h == x or h.endswith("." + x) for x in hosts):
+                        hosts.append(h)
             self.ai_hosts = tuple(hosts)
             # AI services blocked from the AI inventory (docs/specs/ai-discovery.md,
             # task 5): routed to the proxy by the PAC file and refused there.
@@ -424,6 +445,59 @@ class Engine:
         self._apply_shield(d, ans, truncated)
         self._count("shield_" + ans["action"])
         self._shield_log(d, f"{ans.get('ms')} ms" + (" (cached)" if ans.get("cached") else ""))
+        return self._finish(d, t0)
+
+    # ── files and images (docs/specs/device-agent-file-screening.md) ───
+
+    def check_file(self, name: str, mime: str, data: bytes, destination: str,
+                   app: str = "") -> Decision:
+        """Shield's /guardrails/file on one upload. A file is passed or
+        blocked, never rewritten. What Shield cannot answer follows fail_mode,
+        except a file over the size cap, which is always sent (it cannot be
+        screened at all) and recorded."""
+        t0 = time.perf_counter()
+        host = _host(destination)
+        p = self.policy
+        mode = p.get("mode", "monitor")
+        d = Decision(action="allow", verdict="allow", enforced=mode == "enforce", destination=host,
+                     app=app, source="proxy-file", prompt_sha256=hashlib.sha256(data).hexdigest(),
+                     prompt_len=len(data), mode=mode, trust=self.trust.status,
+                     bundle_version=self.trust.bundle_version)
+        self._count("file_checked")
+        if not self.uses_shield():
+            d.model_state, d.reason = "no_model", "file not screened: no trusted policy"
+            self._count("file_unscreened")
+            return self._finish(d, t0)
+        image = (mime or "").lower().startswith("image/") or bool(_IMAGE_EXT.search(name or ""))
+        wait = p.get("model_timeout_ms", 5000) / 1000.0
+        if image:
+            wait = max(wait, IMAGE_MIN_TIMEOUT_S)
+        kind = "image" if image else "file"
+        try:
+            if len(data) > FILE_MAX_BYTES:
+                raise ModelUnavailable("shield_file_too_large", f"{len(data)} bytes")
+            ans = self.shield.judge_file(name, mime, data, destination=host,
+                                         capture=self._shield_capture(), timeout_s=wait)
+        except ModelUnavailable as e:
+            d.model_state = e.state
+            self._count("file_unscreened")
+            if e.state == "shield_file_too_large":
+                d.verdict = "monitor"
+                d.reason = f"{kind} over {FILE_MAX_BYTES // (1024 * 1024)} MB was not screened"
+            elif p.get("fail_mode") == "block":
+                d.verdict = "block"
+                d.reason = f"Shield could not check this {kind} ({e.state}) and fail_mode is block"
+            else:
+                d.verdict = "monitor"
+                d.reason = f"{kind} not screened: Shield could not answer ({e.state})"
+            self._shield_log(d, f"{kind} {mime or '-'} {str(e)[:60]}")
+            return self._finish(d, t0)
+        self._apply_shield(d, ans)
+        if ans.get("note"):
+            d.reason = (d.reason + "; " if d.reason else "") + "Shield: " + ans["note"]
+        self._count("file_" + ans["action"])
+        self._shield_log(d, f"{kind} {mime or '-'} {ans.get('ms')} ms"
+                            + (" (cached)" if ans.get("cached") else ""))
         return self._finish(d, t0)
 
     SHIELD_LOG_PER_HOUR = 120
