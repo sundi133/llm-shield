@@ -16,6 +16,8 @@ DLP, which is the tier that blocks. Per spec §7, an unparsed shape skips Tier 2
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import re
 from dataclasses import dataclass, field
@@ -470,9 +472,64 @@ def _perplexity_ask(body: bytes, host: str, path: str, max_chars: int) -> Extrac
     return _turn(PROVIDER_PERPLEXITY, turn, body.decode("utf-8", errors="replace"), max_chars)
 
 
+# Gemini moved its prompts off gemini.google.com (measured 2026-12-03, first
+# prompt and follow-up, signed out; docs/specs/device-agent-web-app-readers.md):
+#
+#   POST https://geminiweb-pa.clients6.google.com/v1/processSession?VER=8&...
+#   application/x-www-form-urlencoded
+#   count=2&ofs=0&req0___data__=<base64>&req1___data__=<base64>
+#
+# A Google WebChannel batch. Each reqN___data__ is base64 of one protobuf
+# message: req0 is session data (locale, ids, a ~1.5 KB attestation token);
+# the typed text is at field path 2 -> 9 -> 1 of another, e.g. "and of Spain" =
+# 12 12 08 01 4a 0e 0a 0c "and of Spain". Acks on the same method carry no
+# turn (req0___data__=IgIIAQ==) and fall through as before.
+_GEMINI_CHANNEL_HOST = "geminiweb-pa.clients6.google.com"
+_GEMINI_CHANNEL_METHOD = "/v1/processsession"
+_GEMINI_CHANNEL_TURN = (2, 9, 1)
+_CHANNEL_FIELD = re.compile(r"^req(\d{1,4})___data__$")
+
+
+def _b64(value: str) -> bytes | None:
+    # Forms decode "+" as a space; WebChannel may use either alphabet.
+    v = value.strip().replace(" ", "+").replace("-", "+").replace("_", "/")
+    try:
+        return base64.b64decode(v + "=" * (-len(v) % 4), validate=True)
+    except (binascii.Error, ValueError):
+        return None
+
+
+def _gemini_channel(body: bytes, host: str, path: str, max_chars: int) -> Extracted | None:
+    """The Gemini turn from a WebChannel batch, or None for the generic path."""
+    if (host or "").lower().rstrip(".") != _GEMINI_CHANNEL_HOST:
+        return None
+    if not _method_is(path, _GEMINI_CHANNEL_METHOD):
+        return None
+    try:
+        form = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+    except (UnicodeDecodeError, ValueError):
+        return None
+    numbered = sorted((int(m.group(1)), k) for k in form
+                      if (m := _CHANNEL_FIELD.match(k)))
+    turn = ""
+    for _n, key in numbered:                      # the newest wins
+        for value in form[key]:
+            msg = _b64(value)
+            if not msg:
+                continue
+            for text in protowire.strings_at(msg, _GEMINI_CHANNEL_TURN):
+                if text.strip():
+                    turn = text
+    if not turn:
+        return None
+    return _turn(PROVIDER_GOOGLE, turn, unquote_plus(body.decode("utf-8", errors="replace")),
+                 max_chars)
+
+
 # Web apps whose turn is not JSON at the top level, or not where the generic
 # JSON path looks, tried before the JSON path.
-_WEB_APP_TURNS = (_claude_rpc, _gemini_web, _copilot_signalr, _perplexity_ask)
+_WEB_APP_TURNS = (_claude_rpc, _gemini_web, _gemini_channel, _copilot_signalr,
+                  _perplexity_ask)
 
 
 def extract(

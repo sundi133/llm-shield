@@ -135,6 +135,31 @@ GOOGLE_AI_MODE_HOST = "www.google.com"
 #: predate it (docs/specs/device-agent-file-screening.md, task 2). Claude
 #: uploads to claude.ai itself, an AI host already.
 FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
+#: Hosts an AI app needs that follow from one already listed
+#: (docs/specs/device-agent-web-app-readers.md): Gemini sends prompts to its
+#: own API host, and copilot.microsoft.com now redirects to copilot.com. Added
+#: to the effective hosts only, never to the stored ai_hosts, so a policy keeps
+#: its hash and agents before 0.6.3 see nothing new. Exact hosts only: never
+#: clients6.google.com, which carries other Google APIs. Mirrored by the
+#: agent's engine.COMPANION_HOSTS; a test holds the two equal.
+COMPANION_HOSTS = {
+    "gemini.google.com": ("geminiweb-pa.clients6.google.com",),
+    "copilot.microsoft.com": ("copilot.com",),
+}
+
+
+def _covered(host: str, hosts) -> bool:
+    return any(host == x or host.endswith("." + x) for x in hosts)
+
+
+def add_companions(hosts: set) -> None:
+    """Add, in place, each companion of a host the set covers, unless the set
+    covers the companion already."""
+    for parent, companions in COMPANION_HOSTS.items():
+        if _covered(parent, hosts):
+            for c in companions:
+                if not _covered(c, hosts):
+                    hosts.add(c)
 _HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 _FLEET = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
@@ -544,8 +569,11 @@ def effective_ai_hosts(policy: dict) -> list[str]:
     laptop's CA must cover: `ai_hosts`, plus www.google.com when
     google_ai_mode is on (docs/specs/device-agent-google-ai-mode.md), and the
     upload hosts when file_screening is on (docs/specs/device-agent-file-
-    screening.md). A host already covered by a listed parent is not repeated."""
+    screening.md), and the companions of listed hosts (docs/specs/device-agent-
+    web-app-readers.md). A host already covered by a listed parent is not
+    repeated."""
     hosts = set(policy.get("ai_hosts") or [])
+    add_companions(hosts)
     if policy.get("google_ai_mode") is True:
         hosts.add(GOOGLE_AI_MODE_HOST)
     if policy.get("file_screening") is True:

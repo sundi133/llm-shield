@@ -19,4 +19,4 @@ def screen_ws_message(engine: Engine, *, host: str, path: str, content: bytes) -
     if not ex.text:
         return None
     return engine.check(ex.text, host, app="websocket", source="proxy",
-                        last_user=_newest_turn(ex))
+                        last_user=_newest_turn(ex), request=f"WS {path}")

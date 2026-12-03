@@ -174,6 +174,36 @@ The decision model is your Shield's `/guardrails/input`. A laptop reports
    column. Older agents route it anyway and the site fails to load on those
    Macs until the profile arrives.
 
+## Gemini and Copilot hosts (agent 0.6.3)
+
+Gemini now sends prompts to `geminiweb-pa.clients6.google.com`, and
+`copilot.microsoft.com` now redirects to `copilot.com`. From agent 0.6.3 a
+policy that lists `gemini.google.com` or `copilot.microsoft.com` covers these
+hosts too. The policy itself does not change: they are added where the
+certificates and the laptops' routing are worked out.
+
+1. **For Macs, reissue the root.** The Enrollment card shows the root as not
+   covering the policy, with the two hosts missing. Download a new kit (it
+   reissues the root), or use Reissue root, and upload the new profile to
+   your MDM. Until it arrives, Gemini and Copilot keep working on Macs and
+   their prompts are not inspected there, as before.
+2. **Upgrade laptops to 0.6.3.** Older agents do not route these hosts.
+3. **Check one laptop.** Type a prompt your rules block into Gemini: it is
+   refused, and `agent.log` shows `shield: geminiweb-pa.clients6.google.com`.
+
+What to know:
+
+- **Only the exact hosts.** `clients6.google.com` carries other Google APIs;
+  only `geminiweb-pa.clients6.google.com` goes through the agent.
+- **Redact blocks on Gemini.** Its prompts are encoded (protobuf), so a
+  redact rule blocks the Gemini prompt instead of rewriting it.
+- **Turning it off:** remove `gemini.google.com` or `copilot.microsoft.com`
+  from `ai_hosts`, which drops the companion too. On one laptop, set
+  `VOTAL_COMPANION_HOSTS=off` in the agent's environment.
+- **Finding the next change.** When an app moves its prompt again, its
+  `agent.log` lines read `no typed message found in this request (POST
+  /path): not sent`. The path names the request that needs a reader.
+
 ## Upgrade the agent
 
 1. **Read the release notes** for the new version (Votal device agent releases on

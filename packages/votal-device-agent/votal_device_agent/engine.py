@@ -133,6 +133,17 @@ GOOGLE_AI_MODE_HOST = "www.google.com"
 #: intercepted too, even on a policy whose ai_hosts predate it. Claude uploads
 #: to claude.ai, an AI host already. Mirrors core/dlp/device_policy.py.
 FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
+#: Hosts an AI app needs that follow from one already listed
+#: (docs/specs/device-agent-web-app-readers.md): Gemini's prompts go to its own
+#: API host, and copilot.microsoft.com redirects to copilot.com. Routed only
+#: when the laptop's CA covers them, as every host. Mirrors
+#: core/dlp/device_policy.COMPANION_HOSTS (a test holds them equal).
+COMPANION_HOSTS = {
+    "gemini.google.com": ("geminiweb-pa.clients6.google.com",),
+    "copilot.microsoft.com": ("copilot.com",),
+}
+#: One laptop's own switch: "off" keeps the 0.6.2 host set.
+COMPANION_HOSTS_ENV = "VOTAL_COMPANION_HOSTS"
 #: One laptop's own switch, whatever the bundle says: "off" turns screening of
 #: uploads off on this laptop (a broken upload flow before a release).
 FILE_SCREENING_ENV = "VOTAL_FILE_SCREENING"
@@ -154,6 +165,18 @@ def _norm_sha(text: str) -> str:
     in whitespace; justify grants match on this."""
     return hashlib.sha256(" ".join((text or "").split()).encode()).hexdigest()
 
+
+
+#: How much of a request line a log line keeps.
+REQUEST_LINE_MAX = 120
+
+
+def request_line(request: str) -> str:
+    """"METHOD /path" with the query and fragment cut off, one line, capped.
+    Paths carry ids, never typed text; query strings can carry anything."""
+    line = " ".join(str(request or "").split())
+    line = line.split("?", 1)[0].split("#", 1)[0]
+    return line[:REQUEST_LINE_MAX]
 
 
 def _newest_turn(ex) -> Optional[str]:
@@ -224,6 +247,12 @@ class Engine:
                 for h in FILE_UPLOAD_HOSTS:
                     if not any(h == x or h.endswith("." + x) for x in hosts):
                         hosts.append(h)
+            if os.environ.get(COMPANION_HOSTS_ENV, "").strip().lower() not in ("off", "0", "false", "no"):
+                for parent, companions in COMPANION_HOSTS.items():
+                    if any(parent == x or parent.endswith("." + x) for x in hosts):
+                        for h in companions:
+                            if not any(h == x or h.endswith("." + x) for x in hosts):
+                                hosts.append(h)
             self.ai_hosts = tuple(hosts)
             # AI services blocked from the AI inventory (docs/specs/ai-discovery.md,
             # task 5): routed to the proxy by the PAC file and refused there.
@@ -328,7 +357,11 @@ class Engine:
     # ── deciding ───────────────────────────────────────────────────────
 
     def check(self, text: str, destination: str, app: str = "", source: str = "proxy",
-              last_user: Optional[str] = None) -> Decision:
+              last_user: Optional[str] = None, request: str = "") -> Decision:
+        """`request` is the method and path the proxy saw ("POST /v1/x"), never
+        the query: named on a "no typed message" log line, so an app that moves
+        its prompt is found from a laptop's log
+        (docs/specs/device-agent-web-app-readers.md, task 1)."""
         t0 = time.perf_counter()
         text = text or ""
         host = _host(destination)
@@ -339,6 +372,7 @@ class Engine:
                      source=source, prompt_sha256=hashlib.sha256(text.encode()).hexdigest(),
                      prompt_len=len(text), mode=mode, trust=self.trust.status,
                      bundle_version=self.trust.bundle_version)
+        d._request = request_line(request)
         if not self.is_ai_host(host):
             d.reason = "not an AI host: passed through untouched"
             return self._done(d, t0, record=False)
@@ -422,7 +456,9 @@ class Engine:
         if not (turn or "").strip():
             d.model_state = "shield_no_turn"
             self._count("shield_no_turn")
-            self._shield_log(d, "no typed message found in this request: not sent")
+            req = getattr(d, "_request", "")
+            self._shield_log(d, "no typed message found in this request"
+                                + (f" ({req})" if req else "") + ": not sent")
             return self._finish(d, t0)
         if red_hits:
             try:
