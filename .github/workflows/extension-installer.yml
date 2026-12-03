@@ -39,7 +39,8 @@ jobs:
           $root = "HKCU:\Software\VotalExtTest"
           $ps1 = (Resolve-Path "$env:DIR\extension-policy.ps1").Path
           function Run([string[]]$a) {
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps1 @a -Root $root
+            # Out-Host: the script's own output must not become this function's return value.
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps1 @a -Root $root | Out-Host
             return $LASTEXITCODE
           }
           function Val($k, $n) { (Get-Item "$root\$k" -ErrorAction SilentlyContinue)?.GetValue($n) }
