@@ -84,6 +84,7 @@ jobs:
           if (-not (Val $list "2")) { throw "removed an entry it did not write" }
           Remove-Item $root -Recurse -Force
           "script checks passed"
+          exit 0   # a check that expected a non-zero exit must not fail the step
 
       - name: Install WiX
         run: dotnet tool install --global wix --version 5.0.2
@@ -145,6 +146,7 @@ jobs:
           if (Test-Path "$env:ProgramFiles\Votal\GuardrailsExtension\extension-policy.ps1") { throw "files left behind" }
           if ((Detect) -ne 1) { throw "detect.ps1 says installed after uninstall" }
           "install checks passed"
+          exit 0   # a check that expected a non-zero exit must not fail the step
 
       - name: The published Intune/GPO script keeps other forced extensions
         run: |
@@ -162,6 +164,7 @@ jobs:
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$out\detect.ps1" | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "detect.ps1 says missing" }
           "mdm script checks passed"
+          exit 0   # a check that expected a non-zero exit must not fail the step
 
       - uses: actions/upload-artifact@v4
         with:
