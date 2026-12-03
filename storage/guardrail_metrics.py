@@ -486,6 +486,7 @@ _DESTINATION_LABELS = {
     "chat.openai.com": "ChatGPT",
     "gemini.google.com": "Gemini",
     "copilot.microsoft.com": "Copilot",
+    "copilot.com": "Copilot",
 }
 
 

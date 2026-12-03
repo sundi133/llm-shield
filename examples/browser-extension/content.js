@@ -17,6 +17,11 @@
   const GENERIC_COMPOSER = ['div[contenteditable="true"]', "textarea"];
   const GENERIC_SEND = ['button[aria-label*="send" i]', 'button[aria-label*="submit" i]'];
 
+  const COPILOT = {
+    composer: ['textarea#userInput', 'textarea[data-testid="composer-input"]', 'div[contenteditable="true"]', "textarea"],
+    send: ['button[data-testid="submit-button"]', 'button[aria-label*="submit" i]', 'button[aria-label*="send" i]'],
+  };
+
   const SITES = {
     "claude.ai": {
       composer: ['div.ProseMirror[contenteditable="true"]', 'div[contenteditable="true"]'],
@@ -43,10 +48,10 @@
       send: ['button[aria-label="Send"]'],
       noGeneric: true,
     },
-    "copilot.microsoft.com": {
-      composer: ['textarea#userInput', 'textarea[data-testid="composer-input"]', 'div[contenteditable="true"]', "textarea"],
-      send: ['button[data-testid="submit-button"]', 'button[aria-label*="submit" i]', 'button[aria-label*="send" i]'],
-    },
+    "copilot.microsoft.com": COPILOT,
+    // Consumer Copilot moved here (copilot.microsoft.com 301s to copilot.com
+    // since 2026-12). Hosts match by suffix, so it needs its own key.
+    "copilot.com": COPILOT,
   };
 
   function siteConfig() {

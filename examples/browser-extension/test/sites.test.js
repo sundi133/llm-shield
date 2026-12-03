@@ -1,0 +1,68 @@
+// node --test examples/browser-extension/test
+// Supported sites: each host the content script runs on resolves to its own
+// selectors in content.js. Microsoft Copilot moved from copilot.microsoft.com
+// to copilot.com (301 since 2026-12), and siteConfig matches hosts by suffix,
+// so copilot.com needs its own key and its own manifest match.
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const EXT = path.join(__dirname, "..");
+const read = (f) => fs.readFileSync(path.join(EXT, f), "utf8");
+const manifest = JSON.parse(read("manifest.json"));
+const source = read("content.js");
+
+// The real per-site table and siteConfig() from content.js, run for one host.
+const start = source.indexOf("const GENERIC_COMPOSER");
+const end = source.indexOf("const CFG = siteConfig();");
+assert.ok(start > 0 && end > start, "content.js layout changed: update this test");
+const block = source.slice(start, end);
+
+function configFor(hostname) {
+  const ctx = { location: { hostname } };
+  vm.runInNewContext(block + "\nthis.out = JSON.stringify(siteConfig());", ctx);
+  return JSON.parse(ctx.out); // plain arrays: no cross-realm compare
+}
+
+const GENERIC = configFor("example.com").composer;
+// siteConfig() falls back to the hostname as its name, so a site counts as
+// known only when its selectors are not just the generic fallbacks.
+const known = (cfg) => JSON.stringify(cfg.composer) !== JSON.stringify(GENERIC);
+
+const matches = manifest.content_scripts[0].matches;
+
+test("copilot.com resolves to the Copilot selectors, same as the old host", () => {
+  const now = configFor("copilot.com");
+  const old = configFor("copilot.microsoft.com");
+  assert.ok(known(now), "copilot.com has no SITES entry");
+  assert.strictEqual(now.name, "copilot.com");
+  assert.strictEqual(old.name, "copilot.microsoft.com");
+  assert.ok(now.composer.includes("textarea#userInput"));
+  assert.ok(now.send.includes('button[data-testid="submit-button"]'));
+  assert.deepStrictEqual([now.composer, now.send], [old.composer, old.send]);
+});
+
+test("copilot.com is in the content-script matches and host permissions", () => {
+  for (const host of ["https://copilot.com/*", "https://copilot.microsoft.com/*"]) {
+    assert.ok(matches.includes(host), host + " missing from content_scripts matches");
+    assert.ok(manifest.host_permissions.includes(host), host + " missing from host_permissions");
+  }
+});
+
+test("every content-script host has its own SITES entry", () => {
+  for (const m of matches) {
+    const host = /^https:\/\/([^/]+)\//.exec(m)[1];
+    const cfg = configFor(host);
+    assert.ok(known(cfg), m + " has no SITES entry");
+    assert.strictEqual(cfg.name, host);
+  }
+});
+
+test("an unknown host falls back to the generic selectors", () => {
+  const cfg = configFor("example.com");
+  assert.strictEqual(cfg.name, "example.com");
+  assert.ok(!known(cfg));
+  assert.deepStrictEqual(cfg.composer, ['div[contenteditable="true"]', "textarea"]);
+});
