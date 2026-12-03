@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 from votal_device_agent._deps import decode, extract, redact
 from votal_device_agent.blocks import block_response
 from votal_device_agent.engine import RULES_BUDGET_S, Decision, Engine, _newest_turn
+from votal_device_agent.uploads import NameBook, extract_upload, match_upload
 
 BODY_METHODS = ("POST", "PUT", "PATCH")
 MAX_BODY = 1 << 20          # as the ICAP adapter: larger is an upload, not a prompt
@@ -121,6 +122,41 @@ def screen_http(engine: Engine, *, method: str, host: str, path: str, headers: d
     justify_url = (f"{justify_base.rstrip('/')}/justify/{d.justify_token}"
                    if d.action == "justify" and d.justify_token and justify_base else None)
     status, hdrs, out = block_response(host, d.notice, justify_url=justify_url)
+    return Outcome("block", d, status, hdrs, out)
+
+
+# ── file and image uploads (docs/specs/device-agent-file-screening.md) ──
+
+
+def screen_upload(engine: Engine, *, method: str, host: str, path: str, headers: dict,
+                  raw_body: bytes, names: Optional[NameBook] = None,
+                  app: str = "") -> Optional[Outcome]:
+    """Screen one file upload to ChatGPT or Claude. None when the request is
+    not an upload (or the switch is off): the caller screens it as before.
+
+    An upload is passed or blocked, never rewritten. One that holds no file
+    the agent can read is sent and noted, never blocked: a malformed request
+    is the app's business, not a policy decision."""
+    if not getattr(engine, "file_screening", False) or not engine.is_ai_host(host):
+        return None
+    h = {k.lower(): v for k, v in (headers or {}).items()}
+    kind = match_upload(method, host, path, h)
+    if kind is None:
+        return None
+    # Undone only when the request declares an encoding: an uploaded .gz file
+    # is screened as the bytes the user chose, not as what is inside it.
+    body = raw_body or b""
+    if h.get("content-encoding", "").strip().lower() not in ("", "identity"):
+        body, _applied = decode(body, h.get("content-encoding", ""))
+    f = extract_upload(kind, path, h, body, names)
+    if f is None:
+        engine._count("file_unscreened")
+        engine.note(host, "monitor", "an upload held no file the agent could read: not screened")
+        return Outcome("pass", reason="no file part")
+    d = engine.check_file(f.name, f.mime, f.data, host, app=app)
+    if d.action != "block":
+        return Outcome("pass", d)
+    status, hdrs, out = block_response(host, d.notice)
     return Outcome("block", d, status, hdrs, out)
 
 

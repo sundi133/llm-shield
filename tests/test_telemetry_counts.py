@@ -632,7 +632,11 @@ def test_repair_never_runs_with_counting_off(app, monkeypatch, _no_repair_cooldo
     assert r.h == {}
 
 
-def test_repair_rewrites_only_settled_whole_hours_inside_the_window():
+def test_repair_rewrites_only_settled_whole_hours_inside_the_window(monkeypatch):
+    # The asserts below are relative to NOW (taken at import); _settled_hours
+    # reads the clock. Freeze it at NOW, or an hour boundary passing between
+    # import and this test (minutes in a full run) settles one extra hour.
+    monkeypatch.setattr(audit_log.time, "time", lambda: NOW)
     r = FakeRedisPy()
     stamps = _seed(r, "t1", 800, 2, random.Random(10), count=False)
     entries = [json.loads(m) for m in r.z["audit:t1"]]

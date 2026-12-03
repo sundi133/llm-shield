@@ -29,10 +29,12 @@ def test_device_paths_are_exactly_these():
         ("POST", "/v1/shield/runtime/events"),
         ("POST", "/v1/shield/hooks/claude-code"),
         ("POST", "/guardrails/input"),
+        # docs/specs/device-agent-file-screening.md, task 1
+        ("POST", "/guardrails/file"),
     }
 
 
-@pytest.mark.parametrize("path", ["/guardrails/output", "/guardrails/file", "/classify",
+@pytest.mark.parametrize("path", ["/guardrails/output", "/classify",
                                   "/v1/chat/completions", "/v1/shield/tool/check"])
 def test_the_rest_of_the_guard_path_stays_closed(path):
     assert ("POST", path) not in DEVICE_PATHS

@@ -284,6 +284,48 @@ def _device_telemetry(request, message: str) -> Optional[dict]:
     }
 
 
+#: How much of a file's extracted text the audit row keeps, by the laptop's
+#: X-Shield-Capture (docs/specs/device-agent-file-screening.md, task 1). Every
+#: other caller keeps FILE_AUDIT_CHARS, as before.
+FILE_AUDIT_CHARS = 400
+DEVICE_FILE_AUDIT_CHARS = {"full": FILE_AUDIT_CHARS, "excerpt": DEVICE_EXCERPT_CHARS, "hash": 0}
+
+
+def _device_file_key(request) -> Optional[str]:
+    """The presented device key on a /guardrails/file call, else None.
+    A prefix test, no I/O: every other caller pays one string comparison."""
+    try:
+        from core.auth import _extract_api_key
+        from storage.tenant_store import DEVICE_KEY_PREFIX
+        key = _extract_api_key(request) or ""
+    except Exception:
+        return None
+    return key if key.startswith(DEVICE_KEY_PREFIX) else None
+
+
+def _device_file_per_min() -> int:
+    try:
+        return max(1, int(os.getenv("SHIELD_DEVICE_FILE_PER_MIN", "30")))
+    except ValueError:
+        return 30
+
+
+async def _device_file_allowed(device_key: str, tenant_id: str) -> tuple[bool, Optional[str]]:
+    """The per-device-key minute cap on /guardrails/file. A laptop already
+    holds itself to fewer calls; this bounds what a copied key can spend.
+    Redis (or the limiter's in-memory fallback) off the event loop, since the
+    cloud client is a blocking HTTP call. A limiter that errors never refuses."""
+    import asyncio
+    import hashlib
+    from storage.rate_limiter import check_and_increment
+    tag = hashlib.sha256(device_key.encode()).hexdigest()[:16]
+    try:
+        return await asyncio.to_thread(check_and_increment, f"device-file:{tenant_id}:{tag}",
+                                       _device_file_per_min(), 100_000)
+    except Exception:
+        return True, None
+
+
 def _remember_block_bg(request, message: str, result: dict) -> None:
     try:
         import asyncio
@@ -675,6 +717,12 @@ async def screen_file(
     # token / mTLS / OIDC resolution is the only source — which is exactly why
     # this path recorded no role at all before.
     _file_identity = _resolve_request_identity(request)
+    _device_key = _device_file_key(request)
+    if _device_key is not None:
+        from storage.tenant_store import resolve_request_tenant_id
+        ok, why = await _device_file_allowed(_device_key, resolve_request_tenant_id(request) or "")
+        if not ok:
+            raise HTTPException(status_code=429, detail=why or "too many files from this device")
     max_bytes = _file_max_bytes()
     max_chars = _file_extract_max_chars()
 
@@ -769,10 +817,26 @@ async def screen_file(
     if _policy_scope is not None:
         result["policy_scope"] = _policy_scope
 
+    # A laptop's upload keeps only what its tenant's capture setting allows
+    # (docs/specs/device-agent-file-screening.md, task 1): the name, size,
+    # verdict and the SHA-256 of the bytes always; extracted text only with
+    # excerpts (200) or the full prompt (400) on; guardrail messages, which
+    # can quote the file, only when text is kept. Other callers: unchanged.
+    _device_mode = device_capture_mode(request) if _device_key is not None else None
+    _keep_chars = FILE_AUDIT_CHARS if _device_mode is None else DEVICE_FILE_AUDIT_CHARS[_device_mode]
+    _keep_messages = _device_mode is None or _device_mode != "hash"
+    _audit_text = f"file:{filename}: {text[:_keep_chars]}" if _keep_chars else f"file:{filename}"
+    _device_file_meta = None
+    if _device_mode is not None:
+        import hashlib
+        _device_file_meta = {"input_sha256": hashlib.sha256(data).hexdigest(), "input_len": len(data),
+                             "capture": _device_mode,
+                             "source": (request.headers.get("x-shield-source") or "device-agent")[:40]}
+
     await audit_logger.log({
         "agent_key": agent_key,
         "endpoint": "/guardrails/file",
-        "input_text": f"file:{filename}: {text[:400]}",
+        "input_text": _audit_text,
         "action_taken": root_action,
         "guardrails_triggered": triggered,
         "latency_ms": result.get("inference_time_ms", 0),
@@ -788,8 +852,11 @@ async def screen_file(
             "device_id": dev,
             "destination": request.headers.get("x-shield-destination", ""),
             "blocked": blocked,
-            "block_reason": "; ".join(gr.get("message", "") for gr in guardrail_results if not gr.get("passed")) if blocked else None,
+            "block_reason": ("; ".join((gr.get("message", "") if _keep_messages else gr.get("guardrail", ""))
+                                       for gr in guardrail_results if not gr.get("passed"))
+                             if blocked else None),
             "session_id": session_id,
+            **({"device_prompt": _device_file_meta} if _device_file_meta is not None else {}),
             "file": {
                 "name": filename,
                 "size": len(data),
@@ -800,7 +867,7 @@ async def screen_file(
             },
             "tool_calls": [],
             "tool_call_count": 0,
-            "input_guardrails": [{"guardrail": gr["guardrail"], "passed": gr["passed"], "action": gr["action"], "message": gr.get("message", "")} for gr in guardrail_results],
+            "input_guardrails": [{"guardrail": gr["guardrail"], "passed": gr["passed"], "action": gr["action"], "message": gr.get("message", "") if _keep_messages else ""} for gr in guardrail_results],
             "output_guardrails": [],
             "usage": {},
             "policy_scope": _policy_scope,

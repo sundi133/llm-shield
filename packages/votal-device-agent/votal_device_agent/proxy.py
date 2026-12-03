@@ -33,8 +33,9 @@ from typing import Optional
 from mitmproxy import http, options, tls
 from mitmproxy.tools.dump import DumpMaster
 
-from votal_device_agent.capture import rewrite_body, screen_http, screen_url
+from votal_device_agent.capture import rewrite_body, screen_http, screen_upload, screen_url
 from votal_device_agent.engine import shorten
+from votal_device_agent.uploads import MAX_FILES_ANSWER, NameBook, is_chatgpt_files_create
 from votal_device_agent.ws import screen_ws_message
 
 PINNED_PASSTHROUGH_S = 3600
@@ -68,6 +69,9 @@ class DeviceProxyAddon:
         self._drops: dict[str, list] = {}              # host -> times of dropped handshakes
         self._last_ok: dict[str, float] = {}           # host -> last intercepted handshake
         self._lock = threading.Lock()
+        # ChatGPT's file names, from POST /backend-api/files to the upload PUT
+        # (docs/specs/device-agent-file-screening.md).
+        self.names = NameBook()
 
     def _tunnel(self, host: str) -> bool:
         with self._lock:
@@ -169,6 +173,17 @@ class DeviceProxyAddon:
             return
         if not self.engine.is_ai_host(host):
             return
+        if getattr(self.engine, "file_screening", False):
+            # A file upload (docs/specs/device-agent-file-screening.md): held
+            # until Shield answers, then sent or answered with a block.
+            up = await asyncio.to_thread(
+                screen_upload, self.engine, method=req.method, host=host, path=req.path,
+                headers=dict(req.headers), raw_body=req.raw_content or b"", names=self.names,
+                app=(req.headers.get("user-agent") or "")[:100])
+            if up is not None:
+                if up.kind == "block":
+                    flow.response = http.Response.make(up.status, up.body, up.headers)
+                return
         out = await asyncio.to_thread(
             screen_http, self.engine, method=req.method, host=host, path=req.path,
             headers=dict(req.headers), raw_body=req.raw_content or b"",
@@ -183,6 +198,23 @@ class DeviceProxyAddon:
                 flow.response = http.Response.make(
                     403, b'{"error":{"message":"Blocked by your company\'s AI data policy."}}',
                     {"Content-Type": "application/json"})
+
+    async def response(self, flow: http.HTTPFlow) -> None:
+        """Only to learn ChatGPT's file names: the answer to POST
+        /backend-api/files names the upload URL the file is PUT to next. No
+        other response is read."""
+        if not getattr(self.engine, "file_screening", False):
+            return
+        req, resp = flow.request, flow.response
+        if resp is None or resp.status_code != 200 \
+                or not is_chatgpt_files_create(req.method, req.pretty_host, req.path):
+            return
+        try:
+            if len(resp.raw_content or b"") > MAX_FILES_ANSWER:
+                return
+            self.names.remember(req.content or b"", resp.content or b"")
+        except Exception:
+            pass
 
     # ── WebSocket ──────────────────────────────────────────────────────
 

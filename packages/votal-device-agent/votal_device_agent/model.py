@@ -31,6 +31,14 @@ SHIELD_MAX_CHARS = 8000          # the head of the user's turn (spec §4)
 SHIELD_PER_MINUTE = 60           # per device; above it the call is skipped
 SHIELD_CACHE_S = 600.0           # the same turn from proxy and extension: one call
 SHIELD_REFUSED_BACKOFF_S = 600.0  # 401/403: a revoked key, or a Shield without the path
+#: Files and images (docs/specs/device-agent-file-screening.md, task 3): their
+#: own route, budget, cache and back-off, so an upload never uses up the
+#: prompt budget and a Shield without the file route never stops prompt checks.
+FILE_PATH = "/guardrails/file"
+FILE_MAX_BYTES = 10 * 1024 * 1024    # Shield's SHIELD_FILE_MAX_BYTES default
+FILE_PER_MINUTE = 20
+FILE_CACHE_S = 600.0
+FILE_CACHE_MAX = 256
 
 
 def _shield_http(method: str, url: str, headers: dict, body: Optional[bytes],
@@ -68,6 +76,11 @@ class ShieldModel:
                  device_id: Callable[[], str] = lambda: "", http: Http = _shield_http,
                  clock: Callable[[], float] = time.time):
         self.url = shield_url.rstrip("/") + SHIELD_PATH
+        self.file_url = shield_url.rstrip("/") + FILE_PATH
+        self.file_state = "unknown"
+        self._file_calls: deque = deque()
+        self._file_cache: dict[str, tuple] = {}
+        self._file_refused_until = 0.0
         self.key, self.device_id, self.http, self.clock = key, device_id, http, clock
         self.state = "unknown"
         self.samples: deque = deque(maxlen=50)
@@ -147,4 +160,100 @@ class ShieldModel:
                     self._cache.clear()
             self._cache[ckey] = (self.clock() + SHIELD_CACHE_S, ans)
         self.state = "ok"
+        return ans
+
+    # ── files and images (docs/specs/device-agent-file-screening.md) ──
+
+    def _file_fail(self, state: str, detail: str = "") -> ModelUnavailable:
+        self.file_state = state
+        return ModelUnavailable(state, detail)
+
+    def judge_file(self, name: str, mime: str, data: bytes, *, destination: str,
+                   capture: str, timeout_s: float, use_cache: bool = True) -> dict:
+        """The tenant's /guardrails/file on one uploaded file.
+
+        Returns judge()'s answer plus "kind" and "note" from Shield's `file`
+        block, or raises ModelUnavailable with one of: shield_timeout,
+        shield_unreachable (network, 5xx), shield_refused (401/403, file
+        calls only, not retried for 10 minutes), shield_rate_limited (429),
+        shield_file_too_large (over 10 MB here, or 413 from Shield),
+        shield_skipped_rate (over FILE_PER_MINUTE this minute),
+        shield_not_enrolled. Never changes the prompt model's state."""
+        import hashlib
+        import secrets
+        key = self.key()
+        if not key:
+            raise self._file_fail("shield_not_enrolled")
+        if len(data) > FILE_MAX_BYTES:
+            raise ModelUnavailable("shield_file_too_large", f"{len(data)} bytes")
+        digest = hashlib.sha256(data).hexdigest()
+        ckey = hashlib.sha256(f"{destination}|{digest}".encode()).hexdigest()
+        now = self.clock()
+        with self._lock:
+            if use_cache:
+                hit = self._file_cache.get(ckey)
+                if hit and hit[0] > now:
+                    return {**hit[1], "cached": True}
+            if now < self._file_refused_until:
+                raise ModelUnavailable("shield_refused", "refused recently; not asking yet")
+            while self._file_calls and now - self._file_calls[0] >= 60.0:
+                self._file_calls.popleft()
+            if len(self._file_calls) >= FILE_PER_MINUTE:
+                raise ModelUnavailable("shield_skipped_rate", f"over {FILE_PER_MINUTE} files a minute")
+            self._file_calls.append(now)
+        boundary = "votal-" + secrets.token_hex(16)
+        safe_name = (name or "attachment").replace('"', "'").replace("\r", " ").replace("\n", " ")
+        dev = self.device_id()
+        parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{safe_name}"\r\n'
+                 f"Content-Type: {mime or 'application/octet-stream'}\r\n\r\n".encode("utf-8"),
+                 data, b"\r\n"]
+        if dev:
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="device_id"\r\n\r\n'
+                         f"{dev}\r\n".encode("utf-8"))
+        parts.append(f"--{boundary}--\r\n".encode())
+        body = b"".join(parts)
+        headers = {"Content-Type": f"multipart/form-data; boundary={boundary}", "X-API-Key": key,
+                   "X-Shield-Source": "device-agent", "X-Shield-Destination": destination,
+                   "X-Shield-Capture": capture if capture in ("excerpt", "full") else "hash"}
+        if dev:
+            headers["X-Device-Id"] = dev
+        t0 = time.perf_counter()
+        try:
+            status, raw = self.http("POST", self.file_url, headers, body, timeout_s)
+        except TimeoutError as e:
+            raise self._file_fail("shield_timeout", str(e)[:200])
+        except OSError as e:
+            raise self._file_fail("shield_unreachable", str(e)[:200])
+        ms = (time.perf_counter() - t0) * 1000.0
+        if status in (401, 403):
+            with self._lock:
+                self._file_refused_until = self.clock() + SHIELD_REFUSED_BACKOFF_S
+            raise self._file_fail("shield_refused", f"HTTP {status}")
+        if status == 413:
+            raise ModelUnavailable("shield_file_too_large", "HTTP 413")
+        if status == 429:
+            raise self._file_fail("shield_rate_limited", "HTTP 429")
+        if status != 200:
+            raise self._file_fail("shield_unreachable", f"HTTP {status}")
+        try:
+            j = json.loads(raw)
+            results = [g for g in (j.get("guardrail_results") or []) if isinstance(g, dict)]
+            action = str(j.get("action") or ("block" if j.get("safe") is False else "pass"))
+            f = j.get("file") if isinstance(j.get("file"), dict) else {}
+        except (ValueError, TypeError, AttributeError) as e:
+            raise self._file_fail("shield_unreachable", f"unreadable answer: {e}")
+        if action not in ("block", "warn", "pass"):
+            action = "block" if j.get("safe") is False else "pass"
+        failed = [g for g in results if not g.get("passed", True)]
+        ans = {"action": action, "guardrails": [str(g.get("guardrail", "")) for g in failed],
+               "reason": "; ".join(str(g.get("message", "")) for g in failed if g.get("message"))[:300],
+               "ms": round(ms, 1), "sha256": digest,
+               "kind": str(f.get("kind") or ""), "note": str(f.get("note") or "")[:200]}
+        with self._lock:
+            if len(self._file_cache) >= FILE_CACHE_MAX:
+                self._file_cache = {k: v for k, v in self._file_cache.items() if v[0] > now}
+                while len(self._file_cache) >= FILE_CACHE_MAX:
+                    self._file_cache.pop(next(iter(self._file_cache)))
+            self._file_cache[ckey] = (self.clock() + FILE_CACHE_S, ans)
+        self.file_state = "ok"
         return ans
