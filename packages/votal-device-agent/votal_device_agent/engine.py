@@ -133,6 +133,11 @@ GOOGLE_AI_MODE_HOST = "www.google.com"
 #: intercepted too, even on a policy whose ai_hosts predate it. Claude uploads
 #: to claude.ai, an AI host already. Mirrors core/dlp/device_policy.py.
 FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
+#: A service that moved: a policy listing the old host screens the new one too,
+#: so saved policies whose ai_hosts predate the move keep working. Consumer
+#: Copilot moved to copilot.com (copilot.microsoft.com 301s there, 2026-12).
+#: Mirrors core/dlp/device_policy.py.
+HOST_ALIASES = {"copilot.microsoft.com": ("copilot.com",)}
 #: One laptop's own switch, whatever the bundle says: "off" turns screening of
 #: uploads off on this laptop (a broken upload flow before a release).
 FILE_SCREENING_ENV = "VOTAL_FILE_SCREENING"
@@ -211,6 +216,9 @@ class Engine:
         with self._lock:
             self.trust, self.policy, self.rules = trust, p, compiled
             hosts = [h.lower() for h in p.get("ai_hosts") or ()]
+            for old, new in HOST_ALIASES.items():
+                if old in hosts:
+                    hosts.extend(h for h in new if h not in hosts)
             # Google Search AI Mode (docs/specs/device-agent-google-ai-mode.md):
             # www.google.com is routed and intercepted like an AI host, but only
             # its AI Mode GETs are read (capture.screen_url), never its bodies.

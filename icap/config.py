@@ -20,6 +20,8 @@ DEFAULT_AI_HOSTS: tuple[str, ...] = (
     "claude.ai",
     "gemini.google.com",
     "copilot.microsoft.com",
+    # Consumer Copilot moved here: copilot.microsoft.com 301s to it (2026-12).
+    "copilot.com",
     "perplexity.ai",
     "grok.com",
     "deepseek.com",

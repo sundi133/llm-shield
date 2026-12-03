@@ -42,6 +42,7 @@ SERVICES = (
     ("anthropic.com", "Claude"),
     ("gemini.google.com", "Gemini"),
     ("copilot.microsoft.com", "Copilot"),
+    ("copilot.com", "Copilot"),
     ("www.google.com", "Google AI Mode"),
 )
 
