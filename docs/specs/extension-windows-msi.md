@@ -80,9 +80,9 @@ No Redis keys. What the MSI writes, all under `HKLM`:
 |---|---|---|
 | `SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist` | one numbered `REG_SZ`: `gcbcablddjeicimnfipalnckffoiihnb;<update url>` | custom action (free number) |
 | `SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallForcelist` | same | custom action |
-| `SOFTWARE\Policies\Google\Chrome\3rdparty\extensions\<id>\policy` | `shieldUrl`, `tenantKey`, `mode`, `deviceId`, `userId` (only if set) | WiX `RegistryValue` |
-| `SOFTWARE\Policies\Microsoft\Edge\3rdparty\extensions\<id>\policy` | same | WiX `RegistryValue` |
-| `SOFTWARE\Votal\GuardrailsExtension` | `ChromeForcelistName`, `EdgeForcelistName` (the numbers it took) | custom action |
+| `SOFTWARE\Policies\Google\Chrome\3rdparty\extensions\<id>\policy` | `shieldUrl`, `tenantKey`, `mode`, `deviceId`, `userId` (only if set) | custom action |
+| `SOFTWARE\Policies\Microsoft\Edge\3rdparty\extensions\<id>\policy` | same | custom action |
+| `SOFTWARE\Votal\GuardrailsExtension` | `ChromeForcelistName`, `EdgeForcelistName` (the numbers it took), `UpdateUrl` | custom action |
 
 The settings names are the `managed_schema.json` keys. A test holds the two
 equal (section 8).
@@ -129,9 +129,13 @@ the same rule the generated `.ps1` enforces today.
 
 ## 6. Packaging & deploy
 
-- New: `examples/browser-extension/installer/windows/votalai-guardrails.wxs`,
-  `build_msi.ps1`, and `forcelist.ps1`, the custom action, installed to
-  `%ProgramFiles%\Votal\GuardrailsExtension\`. No new Python deps, no admin-plane
+- New, in `examples/browser-extension/policy/windows/installer/`, which the CRX
+  packer already leaves out (`EXCLUDE_DIRS` has `policy`):
+  `votalai-guardrails.wxs`, `build_msi.ps1`, `VERSION`, and
+  `extension-policy.ps1`. That script is the custom action, installed to
+  `%ProgramFiles%\Votal\GuardrailsExtension\`. It writes the forcelist entry
+  and the settings, so a property left out on an upgrade keeps the earlier
+  value. No new Python deps, no admin-plane
   imports, no `Dockerfile.admin` change.
 - CI: `.github/workflows/extension-installer.yml` on `windows-latest`, with WiX
   5.0.2 as in `device-agent-installers.yml`. It runs on PRs that touch the
@@ -173,12 +177,17 @@ the same rule the generated `.ps1` enforces today.
   `3rdparty` value names equal `managed_schema.json`'s string keys used by
   `build_extension_mdm.settings()`. `TENANTKEY` is hidden. The extension ID and
   update URL equal `rollout_kit.VOTAL_EXTENSION_UPDATE_URL` and the packed ID.
-  The forcelist logic (free number, reuse, remove-only-ours) runs against a fake
-  registry, ported from `machine_policies` tests.
+  The tenant key is hidden in the MSI and never printed by the script. Every
+  property reaches a script parameter. Uninstall is skipped on upgrade.
+- CI on `windows-latest`, script against an `HKCU` test root: free number,
+  rerun keeps values, URL change replaces in place, an identical entry someone
+  else wrote is kept and outlives our uninstall, bad input writes nothing.
 - CI e2e on `windows-latest` (admin): seed a foreign forcelist entry `1`.
   Install with `/qn TENANTKEY=test-key`. Assert our entry is `2` for Chrome and
   Edge and all settings are present. Uninstall. Assert ours is gone, `1` is
   untouched, the settings keys are gone, and install without `TENANTKEY` fails.
+  An upgrade to a newer build with no properties keeps the values and the
+  single entry. The tenant key is not in the verbose MSI log.
 - Full pytest suite green in a clean venv. CI `pytest` and the new installer
   job pass.
 
