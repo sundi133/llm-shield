@@ -275,6 +275,47 @@ Copilot prompts were not screened.
    `copilot.com`. The block notification names Copilot, and `agent.log` shows
    `shield: copilot.com ...`.
 
+## AI sites show "502 Bad Gateway" behind a firewall that inspects TLS
+
+**Symptom:** every AI site behind the agent shows `502 Bad Gateway` with
+`Certificate verify failed: self-signed certificate in certificate chain` (or
+`unable to get local issuer certificate`). Other sites work. It starts when the
+network begins inspecting TLS: FortiGate SSL deep inspection, Zscaler,
+Netskope, a Forcepoint proxy.
+
+**Cause:** the firewall re-signs the agent's own connection to the AI site with
+its root. The browsers trust that root (it is in the machine trust store);
+agents before 0.7.2 checked AI sites against their bundled roots only, which
+do not hold it. Agent 0.7.2 and later record a Telemetry row for the site:
+`upstream certificate for chatgpt.com not trusted (issuer: ...)`, naming the
+firewall's root.
+
+1. **Upgrade to agent 0.7.2.** On Windows and macOS it trusts the machine
+   store plus its bundled roots by default, so nothing else is needed when the
+   firewall's root is in the machine store (Windows `LocalMachine\Root`, macOS
+   `System.keychain`, where group policy and MDM put it).
+2. **Root only in a user's store, or agent before 0.7.2:** export the
+   firewall's root to a PEM file on the laptop and set the managed setting
+   `UpstreamCA` to its full path. On Windows, as administrator:
+
+   ```powershell
+   $c = Get-ChildItem Cert:\LocalMachine\Root,Cert:\CurrentUser\Root | ? Subject -like '*Fortinet*' | select -First 1
+   "-----BEGIN CERTIFICATE-----`n" + [Convert]::ToBase64String($c.RawData,'InsertLineBreaks') + "`n-----END CERTIFICATE-----" | Set-Content C:\ProgramData\firewall-ca.pem
+   New-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Votal\DeviceAgent' -Name UpstreamCA -Value C:\ProgramData\firewall-ca.pem -PropertyType String -Force
+   Restart-Service VotalDeviceAgent
+   ```
+
+3. **Or exempt AI sites from inspection on the firewall.** The agent still
+   inspects them on the laptop. If another DLP product reads AI traffic through
+   the firewall's decryption, it stops seeing it.
+4. **Escape hatch:** `UpstreamTrust` = `bundled` restores the 0.7.1 behaviour
+   (bundled roots only). Set it only on laptops already on 0.7.2: older agents
+   reject the value and keep their previous settings.
+
+The agent reads the trust store when it starts: after adding a root, restart
+the agent (`Restart-Service VotalDeviceAgent`, or on a Mac
+`sudo launchctl kickstart -k system/ai.votal.device-agent`).
+
 ## Google Search AI Mode (`google_ai_mode`)
 
 Prompts typed into Google Search AI Mode (`www.google.com/search?udm=50`) are
