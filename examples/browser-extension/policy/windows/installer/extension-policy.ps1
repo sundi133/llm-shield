@@ -58,6 +58,12 @@ function Numbered([string]$Key) {
     return $out
 }
 
+# Never New-Item -Force on a key that exists: the registry provider recreates
+# it and every value in it is lost (other forced extensions included).
+function Ensure-Key([string]$Path) {
+    if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
+}
+
 function Set-String([string]$Key, [string]$Name, [string]$Value) {
     New-ItemProperty -Path $Key -Name $Name -Value $Value -PropertyType String -Force | Out-Null
 }
@@ -85,11 +91,11 @@ function Install {
     if (-not $update) { $update = $DefaultUpdateUrl }
     if ($update -notmatch '^https://[^\s;"]+$') { throw "UPDATEURL must be an https URL." }
 
-    New-Item -Path $State -Force | Out-Null
+    Ensure-Key $State
     $entry = "$ExtId;$update"
     foreach ($b in $Browsers.Keys) {
         $list = List-Key $b
-        New-Item -Path $list -Force | Out-Null
+        Ensure-Key $list
         $cur = Numbered $list
         $recorded = Get-Value $State "${b}ForcelistName"
         $same = @($cur.Keys | Where-Object { $cur[$_] -eq $entry })
@@ -114,7 +120,7 @@ function Install {
         }
 
         $cfg = Settings-Key $b
-        New-Item -Path $cfg -Force | Out-Null
+        Ensure-Key $cfg
         Set-String $cfg "shieldUrl" $shield
         Set-String $cfg "tenantKey" $key
         Set-String $cfg "mode" $mode

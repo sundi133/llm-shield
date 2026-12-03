@@ -58,7 +58,9 @@ foreach ($key in $keys) {
         Write-Host "Removed $target"
         continue
     }
-    New-Item -Path $key -Force | Out-Null
+    # Only if missing: New-Item -Force on an existing key wipes its values
+    # (the tenant key and mode an MDM wrote there).
+    if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
     New-ItemProperty -LiteralPath $key -Name userId -Value $UserId -PropertyType String -Force | Out-Null
     New-ItemProperty -LiteralPath $key -Name deviceId -Value $DeviceId -PropertyType String -Force | Out-Null
     Write-Host "Set $key  userId=$UserId  deviceId=$DeviceId"

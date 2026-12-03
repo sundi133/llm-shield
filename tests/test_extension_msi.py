@@ -12,6 +12,8 @@ import pathlib
 import re
 import xml.etree.ElementTree as ET
 
+import pytest
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EXT = ROOT / "examples" / "browser-extension"
 DIR = EXT / "policy" / "windows" / "installer"
@@ -110,5 +112,44 @@ def test_the_packer_leaves_the_installer_out_of_the_crx():
 def test_ci_builds_and_installs_it():
     wf = WORKFLOW.read_text()
     assert "build_msi.ps1" in wf and "msiexec" in wf and "/x" in wf
-    assert "examples/browser-extension/policy/windows/installer/**" in wf
+    assert "examples/browser-extension/policy/**" in wf and "scripts/build_extension_mdm.py" in wf
     assert re.fullmatch(r"\d+\.\d+\.\d+", (DIR / "VERSION").read_text().strip())
+
+
+def test_no_script_recreates_an_existing_registry_key():
+    """New-Item -Force on a key that exists recreates it and drops its values
+    (another company's forced extension, the settings an MDM wrote). Every
+    New-Item in the extension's Windows scripts must be guarded."""
+    for f in [PS1, EXT / "policy" / "windows" / "set-extension-policy.ps1"]:
+        text = f.read_text()
+        for i, line in enumerate(text.splitlines(), 1):
+            if re.search(r"\bNew-Item\b(?!Property)", line) and not line.lstrip().startswith("#"):
+                assert "Test-Path" in line, f"{f.name}:{i}: {line.strip()}"
+
+
+def test_detection_script_checks_both_browsers_without_printing_the_key():
+    det = (DIR / "detect.ps1").read_text()
+    assert _ps1_const("ExtId") in det
+    assert "Google\\Chrome" in det and "Microsoft\\Edge" in det
+    assert "exit 1" in det and "exit 0" in det
+    for line in re.findall(r"Write-Output (.+)", det):
+        assert "$key" not in line
+
+
+@pytest.mark.skipif(not pathlib.Path("/usr/bin/defaults").exists(), reason="macOS only")
+def test_mac_detection_script(tmp_path):
+    import subprocess
+    sh = EXT / "policy" / "macos" / "detect-macos.sh"
+    run = lambda: subprocess.run(["sh", str(sh)], env={"VOTAL_MANAGED_PREFS": str(tmp_path)},
+                                 capture_output=True, text=True)
+    r = run()
+    assert r.returncode == 1 and "Chrome:not-forced" in r.stdout
+    ext = _ps1_const("ExtId")
+    for d in ("com.google.Chrome", "com.microsoft.Edge"):
+        subprocess.run(["defaults", "write", str(tmp_path / d), "ExtensionInstallForcelist",
+                        "-array", "other;https://x", f"{ext};https://u"], check=True)
+        subprocess.run(["defaults", "write", str(tmp_path / f"{d}.extensions.{ext}"),
+                        "tenantKey", "k-secret"], check=True)
+    r = run()
+    assert r.returncode == 0 and r.stdout.strip() == "<result>installed</result>"
+    assert "k-secret" not in r.stdout

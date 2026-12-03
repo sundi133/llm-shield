@@ -7,7 +7,8 @@ name: Extension installer
 on:
   pull_request:
     paths:
-      - "examples/browser-extension/policy/windows/installer/**"
+      - "examples/browser-extension/policy/**"
+      - "scripts/build_extension_mdm.py"
       - ".github/workflows/extension-installer.yml"
   push:
     tags: ["extension-installer-v*"]
@@ -101,6 +102,7 @@ jobs:
           $next = "$env:RUNNER_TEMP\msi-next\votalai-guardrails-setup-9.9.9.msi"
           $log = "$env:RUNNER_TEMP\install.log"
           function Msi([string]$a) { (Start-Process msiexec.exe -ArgumentList $a -Wait -PassThru).ExitCode }
+          function Detect { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:DIR\detect.ps1" | Out-Host; $LASTEXITCODE }
           function Val($k, $n) { (Get-Item "HKLM:\SOFTWARE\$k" -ErrorAction SilentlyContinue)?.GetValue($n) }
           $browsers = @("Policies\Google\Chrome", "Policies\Microsoft\Edge")
           foreach ($b in $browsers) {
@@ -121,6 +123,7 @@ jobs:
             if ((Val $cfg "shieldUrl") -ne "https://api.guardrails.votal.ai") { throw "$b shieldUrl" }
           }
           if (Select-String -Path $log -Pattern $env:SECRET -SimpleMatch -Quiet) { throw "the tenant key is in the MSI log" }
+          if ((Detect) -ne 0) { throw "detect.ps1 says missing after install" }
 
           # Upgrade with no properties: values and the single entry stay.
           $code = Msi "/i `"$next`" /qn /l*v `"$env:RUNNER_TEMP\upgrade.log`""
@@ -140,7 +143,25 @@ jobs:
           }
           if (Test-Path "HKLM:\SOFTWARE\Votal\GuardrailsExtension") { throw "state left behind" }
           if (Test-Path "$env:ProgramFiles\Votal\GuardrailsExtension\extension-policy.ps1") { throw "files left behind" }
+          if ((Detect) -ne 1) { throw "detect.ps1 says installed after uninstall" }
           "install checks passed"
+
+      - name: The published Intune/GPO script keeps other forced extensions
+        run: |
+          $ErrorActionPreference = "Stop"
+          $out = "$env:RUNNER_TEMP\mdm"
+          python scripts/build_extension_mdm.py --id $env:EXT --update-url https://storage.googleapis.com/votal-public/extension/update.xml --out $out | Out-Null
+          function Val($k, $n) { (Get-Item "HKLM:\SOFTWARE\$k" -ErrorAction SilentlyContinue)?.GetValue($n) }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$out\install-votalai-guardrails.ps1" -TenantKey k-mdm | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "script exit $LASTEXITCODE" }
+          foreach ($b in @("Policies\Google\Chrome", "Policies\Microsoft\Edge")) {
+            if ((Val "$b\ExtensionInstallForcelist" "1") -ne $env:FOREIGN) { throw "$b foreign entry wiped" }
+            if ((Val "$b\ExtensionInstallForcelist" "2") -notlike "$env:EXT;*") { throw "$b not forced" }
+            if ((Val "$b\3rdparty\extensions\$env:EXT\policy" "tenantKey") -ne "k-mdm") { throw "$b settings" }
+          }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$out\detect.ps1" | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "detect.ps1 says missing" }
+          "mdm script checks passed"
 
       - uses: actions/upload-artifact@v4
         with:

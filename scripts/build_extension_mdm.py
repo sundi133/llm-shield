@@ -45,7 +45,20 @@ def settings(user_id: str = USER_ID, device_id: str = DEVICE_ID) -> dict:
             "userId": user_id, "deviceId": device_id}
 
 
-def mobileconfig(ext_id: str, update_url: str) -> bytes:
+#: Ready-made Mac profiles: each MDM fills in who and which Mac by itself, so
+#: the tenant key is the only thing left to replace. Variable names as each
+#: vendor documents them for custom profiles (Intune: tokens are case
+#: sensitive; Kandji: support.kandji.io "Global Variables"; Jamf Pro: payload
+#: variables).
+MAC_MDM_VARIABLES = {
+    "intune": {"user_id": "{{userprincipalname}}", "device_id": "{{serialnumber}}"},
+    "jamf": {"user_id": "$EMAIL", "device_id": "$SERIALNUMBER"},
+    "kandji": {"user_id": "$EMAIL", "device_id": "$SERIAL_NUMBER"},
+}
+
+
+def mobileconfig(ext_id: str, update_url: str, user_id: str = USER_ID,
+                 device_id: str = DEVICE_ID) -> bytes:
     """One profile, four payloads: force-install and settings, for Chrome and Edge."""
     force = f"{ext_id};{update_url}"
     payloads = []
@@ -62,7 +75,7 @@ def mobileconfig(ext_id: str, update_url: str) -> bytes:
             "PayloadIdentifier": f"ai.votal.guardrails.extension.{browser.lower()}.settings",
             "PayloadUUID": _uuid(f"{browser}-settings"),
             "PayloadDisplayName": f"{browser}: VotalAI Guardrails settings",
-            **settings(),
+            **settings(user_id, device_id),
         })
     profile = {
         "PayloadType": "Configuration", "PayloadVersion": 1,
@@ -103,7 +116,8 @@ $Force = "{ext_id};{update_url}"
 foreach ($Browser in @("Google\\Chrome", "Microsoft\\Edge")) {{
   # Force-install, keeping any other forced extensions.
   $Key = "HKLM:\\SOFTWARE\\Policies\\$Browser\\ExtensionInstallForcelist"
-  New-Item -Path $Key -Force | Out-Null
+  # Create only if missing: New-Item -Force on an existing key wipes its values.
+  if (-not (Test-Path $Key)) {{ New-Item -Path $Key -Force | Out-Null }}
   $Current = (Get-ItemProperty -Path $Key).PSObject.Properties | Where-Object {{ $_.Name -match '^\\d+$' }}
   $Mine = $Current | Where-Object {{ $_.Value -like "$Id;*" }}
   if ($Mine) {{
@@ -115,7 +129,7 @@ foreach ($Browser in @("Google\\Chrome", "Microsoft\\Edge")) {{
   }}
   # The extension's settings (managed storage).
   $Cfg = "HKLM:\\SOFTWARE\\Policies\\$Browser\\3rdparty\\extensions\\$Id\\policy"
-  New-Item -Path $Cfg -Force | Out-Null
+  if (-not (Test-Path $Cfg)) {{ New-Item -Path $Cfg -Force | Out-Null }}
   $Values = @{{ shieldUrl = $ShieldUrl; tenantKey = $TenantKey; mode = $Mode; deviceId = $DeviceId }}
   if ($UserId) {{ $Values.userId = $UserId }}
   foreach ($Name in $Values.Keys) {{
@@ -152,57 +166,90 @@ def google_admin(ext_id: str, update_url: str) -> str:
     return json.dumps({k: {"Value": v} for k, v in settings().items()}, indent=2) + "\n"
 
 
+#: The extension-only Windows installer (docs/specs/extension-windows-msi.md),
+#: published next to the package by its release.
+MSI_NAME = "votalai-guardrails-setup.msi"
+
+
 def readme(ext_id: str, update_url: str, version: str) -> str:
-    base = update_url.rsplit("/", 1)[0] + "/mdm"
-    return f"""VotalAI Guardrails {version}: files for your MDM
+    root = update_url.rsplit("/", 1)[0]
+    base = root + "/mdm"
+    return f"""VotalAI Guardrails {version}: install the browser extension
 ========================================================
 
 Extension id:  {ext_id}
 Update URL:    {update_url}
 Force-install: {ext_id};{update_url}
-Package:       {update_url.rsplit("/", 1)[0]}/votalai-guardrails-{version}.crx
+Package:       {root}/votalai-guardrails-{version}.crx
+Windows MSI:   {root}/{MSI_NAME}
 MDM files:     {base}/
 
-Chrome and Edge fetch the package themselves from the update URL, and update
-it when a new version is published there: upload these files once.
+Chrome and Edge fetch the extension themselves from the update URL and keep
+it updated. Deploy once: a new extension version needs no new upload.
+You need one thing from Votal: your tenant key (use one made for this, not an
+admin key: a local administrator can read it).
 
-Every file installs the extension in Chrome and Edge and sets its settings.
-Before uploading, replace:
+WINDOWS (Intune, Kaseya or any RMM, Group Policy)
+-------------------------------------------------
+Use the MSI. Nothing to edit: settings go on the command line.
 
-  REPLACE_WITH_TENANT_KEY   your Shield tenant key (use one made for this,
-                            not an admin key: a local administrator can read it)
-  REPLACE_WITH_USER_ID      who uses the laptop, usually your MDM's email
-                            variable; or delete the line to report the device
-  REPLACE_WITH_DEVICE_ID    the laptop, usually your MDM's device-name or
-                            serial-number variable
+  msiexec /i {MSI_NAME} /qn TENANTKEY=<your key> MODE=enforce
 
-Variable names differ by MDM (Jamf: $EMAIL and $COMPUTERNAME; Kandji and
-Intune have their own). Use the ones your MDM documents for custom profiles.
+  Optional: MODE=monitor (warn only), USERID=<who>, DEVICEID=<laptop>
+  (default: the computer name), SHIELDURL=<your Shield, if not Votal's>.
 
-macOS: Jamf Pro, Kandji, Intune for Mac
-  votalai-guardrails.mobileconfig
-  Jamf: Computers > Configuration Profiles > Upload.
-  Kandji: Library > Add new > Custom Profile.
-  Intune: Devices > macOS > Configuration > Templates > Custom.
-  One profile, four payloads: Chrome and Edge, install and settings.
+  Intune:  Apps > Windows > Add > Line-of-business app, upload the MSI,
+           Command-line arguments: TENANTKEY=<your key> MODE=enforce
+           Assign to a device group.
+  Kaseya:  Agent Procedure, run as System: download the MSI from the URL
+           above, then the msiexec line. Exit code 0 is success.
+  Remove:  msiexec /x {MSI_NAME} /qn (removes only what it added).
 
-Windows: Intune or Group Policy
-  install-votalai-guardrails.ps1   Intune platform script (system, 64-bit),
-                                   or a GPO computer startup script. Set
-                                   $TenantKey at the top first.
-  votalai-guardrails.reg           the same settings as a registry file.
+  Check:   detect.ps1, exit 0 when Chrome and Edge both have it.
+           Intune: a remediation's detection script. Kaseya: a monitor.
 
-Linux
+  Without the MSI: install-votalai-guardrails.ps1 (Intune platform script or
+  GPO startup script, set $TenantKey first) or votalai-guardrails.reg.
+
+MAC (Intune, Jamf Pro, Kandji)
+------------------------------
+Use a configuration profile; macOS lets browsers take this policy only from
+an MDM profile, so there is no .pkg. Pick the file for your MDM: it already
+fills in the user and the serial number. Replace one thing,
+REPLACE_WITH_TENANT_KEY, then upload:
+
+  sed -i '' 's/REPLACE_WITH_TENANT_KEY/<your key>/' votalai-guardrails-intune.mobileconfig
+
+  Intune:  votalai-guardrails-intune.mobileconfig
+           Devices > macOS > Configuration > Create > Templates > Custom.
+  Jamf:    votalai-guardrails-jamf.mobileconfig ($EMAIL, $SERIALNUMBER;
+           check them on your Jamf Pro's "Payload Variables" page)
+           Computers > Configuration Profiles > Upload.
+  Kandji:  votalai-guardrails-kandji.mobileconfig
+           Library > Add new > Custom Profile.
+  Other:   votalai-guardrails.mobileconfig, and also replace
+           REPLACE_WITH_USER_ID (or delete that line) and REPLACE_WITH_DEVICE_ID.
+
+  Check:   detect-macos.sh, exit 0 when Chrome and Edge both have it.
+           Jamf: an extension attribute. Kandji: an audit script.
+  Kaseya on Macs cannot push a profile silently: use your MDM for this one
+  file, or the user must approve it in System Settings and can remove it.
+
+LINUX
+-----
   votalai-guardrails-linux.json   copy to /etc/opt/chrome/policies/managed/
 
-Google Admin console (Chrome Browser Cloud Management)
+GOOGLE ADMIN CONSOLE (Chrome Browser Cloud Management)
+------------------------------------------------------
   Apps & extensions > add by ID {ext_id} with custom URL {update_url},
   Installation policy "Force install", then paste
   google-admin-policy.json into "Policy for extensions".
 
-Check on a test laptop
+CHECK ON ONE LAPTOP FIRST
+-------------------------
   chrome://policy        shows ExtensionInstallForcelist and the settings
   chrome://extensions    VotalAI Guardrails {version}, installed by your organisation
+  Send a prompt your policy blocks on chatgpt.com: the red banner appears.
   Off-store force-install works only on managed machines (MDM, domain-joined,
   or Chrome Browser Cloud Management).
 
@@ -211,8 +258,20 @@ Guide: https://github.com/sundi133/llm-shield/blob/main/docs/enterprise-install.
 """
 
 
+def _mac_for(mdm: str):
+    return lambda ext_id, update_url: mobileconfig(ext_id, update_url, **MAC_MDM_VARIABLES[mdm])
+
+
+def _copy(rel: str):
+    """A script kept in the repo, shipped as it is."""
+    return lambda ext_id, update_url: (ROOT / "examples" / "browser-extension" / "policy" / rel).read_text()
+
+
 FILES = {
     "votalai-guardrails.mobileconfig": mobileconfig,
+    **{f"votalai-guardrails-{m}.mobileconfig": _mac_for(m) for m in MAC_MDM_VARIABLES},
+    "detect-macos.sh": _copy("macos/detect-macos.sh"),
+    "detect.ps1": _copy("windows/installer/detect.ps1"),
     "install-votalai-guardrails.ps1": powershell,
     "votalai-guardrails.reg": reg,
     "votalai-guardrails-linux.json": linux,
