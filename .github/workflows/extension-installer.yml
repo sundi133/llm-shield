@@ -30,7 +30,6 @@ jobs:
       DIR: examples/browser-extension/policy/windows/installer
       EXT: gcbcablddjeicimnfipalnckffoiihnb
       FOREIGN: aaaabbbbccccddddeeeeffffgggghhhh;https://example.com/update.xml
-      SECRET: tk-ci-SECRET-4f9a
     steps:
       - uses: actions/checkout@v4
 
@@ -97,6 +96,8 @@ jobs:
       - name: Install, upgrade and uninstall for real
         run: |
           $ErrorActionPreference = "Stop"
+          # A made-up key per run, to check it never reaches the MSI log.
+          $env:SECRET = "test-" + [guid]::NewGuid().ToString("N")
           trap { foreach ($b in @("Google\Chrome", "Microsoft\Edge")) { Get-ChildItem "HKLM:\SOFTWARE\Policies\$b" -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $k = $_; Write-Host $k.Name; foreach ($n in $k.GetValueNames()) { if ($n -ne "tenantKey") { Write-Host "  [$n] = $($k.GetValue($n))" } } } }; break }
           $ver = (Get-Content "$env:DIR\VERSION" -Raw).Trim()
           $msi = "$env:RUNNER_TEMP\msi\votalai-guardrails-setup-$ver.msi"
