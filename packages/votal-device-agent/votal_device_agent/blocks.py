@@ -19,7 +19,7 @@ from typing import Optional
 
 _OPENAI = ("openai.com", "chatgpt.com")
 _ANTHROPIC = ("anthropic.com", "claude.ai")
-_GOOGLE = ("googleapis.com", "gemini.google.com")
+_GOOGLE = ("googleapis.com", "gemini.google.com", "geminiweb-pa.clients6.google.com")
 
 
 def _is(host: str, domains: tuple) -> bool:

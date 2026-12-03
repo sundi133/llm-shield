@@ -133,6 +133,17 @@ GOOGLE_AI_MODE_HOST = "www.google.com"
 #: intercepted too, even on a policy whose ai_hosts predate it. Claude uploads
 #: to claude.ai, an AI host already. Mirrors core/dlp/device_policy.py.
 FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
+#: Hosts an AI app needs that follow from one already listed
+#: (docs/specs/device-agent-web-app-readers.md): Gemini's prompts go to its own
+#: API host, and copilot.microsoft.com redirects to copilot.com. Routed only
+#: when the laptop's CA covers them, as every host. Mirrors
+#: core/dlp/device_policy.COMPANION_HOSTS (a test holds them equal).
+COMPANION_HOSTS = {
+    "gemini.google.com": ("geminiweb-pa.clients6.google.com",),
+    "copilot.microsoft.com": ("copilot.com",),
+}
+#: One laptop's own switch: "off" keeps the 0.6.2 host set.
+COMPANION_HOSTS_ENV = "VOTAL_COMPANION_HOSTS"
 #: One laptop's own switch, whatever the bundle says: "off" turns screening of
 #: uploads off on this laptop (a broken upload flow before a release).
 FILE_SCREENING_ENV = "VOTAL_FILE_SCREENING"
@@ -236,6 +247,12 @@ class Engine:
                 for h in FILE_UPLOAD_HOSTS:
                     if not any(h == x or h.endswith("." + x) for x in hosts):
                         hosts.append(h)
+            if os.environ.get(COMPANION_HOSTS_ENV, "").strip().lower() not in ("off", "0", "false", "no"):
+                for parent, companions in COMPANION_HOSTS.items():
+                    if any(parent == x or parent.endswith("." + x) for x in hosts):
+                        for h in companions:
+                            if not any(h == x or h.endswith("." + x) for x in hosts):
+                                hosts.append(h)
             self.ai_hosts = tuple(hosts)
             # AI services blocked from the AI inventory (docs/specs/ai-discovery.md,
             # task 5): routed to the proxy by the PAC file and refused there.

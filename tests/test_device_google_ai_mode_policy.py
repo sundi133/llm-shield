@@ -29,7 +29,8 @@ def test_off_by_default_and_absent_from_the_policy():
     p = validate_policy({})
     assert "google_ai_mode" not in p
     assert GOOGLE_AI_MODE_HOST not in effective_ai_hosts(p)
-    assert effective_ai_hosts(p) == p["ai_hosts"]
+    companions = {"geminiweb-pa.clients6.google.com", "copilot.com"}  # web-app-readers spec
+    assert set(effective_ai_hosts(p)) == set(p["ai_hosts"]) | companions
 
 
 def test_an_untouched_policy_keeps_its_hash():
