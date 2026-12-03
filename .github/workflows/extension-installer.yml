@@ -1,0 +1,157 @@
+name: Extension installer
+
+# The extension-only Windows MSI (docs/specs/extension-windows-msi.md): built
+# with WiX on a Windows runner, then installed, upgraded and uninstalled for
+# real, checking the Chrome and Edge policy it writes and takes away. A tag
+# extension-installer-v<VERSION> attaches the MSI to a GitHub release.
+on:
+  pull_request:
+    paths:
+      - "examples/browser-extension/policy/windows/installer/**"
+      - ".github/workflows/extension-installer.yml"
+  push:
+    tags: ["extension-installer-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Extension msi
+    runs-on: windows-latest
+    permissions:
+      contents: write   # the release, on a tag only
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DIR: examples/browser-extension/policy/windows/installer
+      EXT: gcbcablddjeicimnfipalnckffoiihnb
+      FOREIGN: aaaabbbbccccddddeeeeffffgggghhhh;https://example.com/update.xml
+      SECRET: tk-ci-SECRET-4f9a
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Script against a test registry root (HKCU)
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "HKCU:\Software\VotalExtTest"
+          $ps1 = (Resolve-Path "$env:DIR\extension-policy.ps1").Path
+          function Run([string[]]$a) {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps1 @a -Root $root
+            return $LASTEXITCODE
+          }
+          function Val($k, $n) { (Get-Item "$root\$k" -ErrorAction SilentlyContinue)?.GetValue($n) }
+          $list = "Policies\Google\Chrome\ExtensionInstallForcelist"
+          $cfg = "Policies\Google\Chrome\3rdparty\extensions\$env:EXT\policy"
+          New-Item "$root\$list" -Force | Out-Null
+          New-ItemProperty "$root\$list" -Name 1 -Value $env:FOREIGN -Force | Out-Null
+
+          if ((Run @("-Action","Install","-TenantKey","=","-Mode","=")) -eq 0) { throw "installed without a tenant key" }
+          if (Val $cfg "tenantKey") { throw "wrote settings before failing" }
+          if ((Run @("-Action","Install","-TenantKey","=k","-Mode","=off")) -eq 0) { throw "accepted MODE=off" }
+
+          if ((Run @("-Action","Install","-TenantKey","=k1","-Mode","=monitor","-UserId","=asha")) -ne 0) { throw "install failed" }
+          if ((Val $list "2") -notlike "$env:EXT;*") { throw "not at the first free number" }
+          if ((Val $list "1") -ne $env:FOREIGN) { throw "foreign entry changed" }
+          if ((Val $cfg "mode") -ne "monitor" -or (Val $cfg "userId") -ne "asha") { throw "settings" }
+          if ((Val $cfg "deviceId") -ne $env:COMPUTERNAME) { throw "deviceId default" }
+
+          # A rerun with nothing given keeps the earlier values and the entry.
+          if ((Run @("-Action","Install")) -ne 0) { throw "rerun failed" }
+          if ((Val $cfg "tenantKey") -ne "k1" -or (Val $cfg "mode") -ne "monitor") { throw "rerun lost values" }
+          if (Val $list "3") { throw "rerun added a second entry" }
+
+          # A new update URL replaces our entry in place.
+          if ((Run @("-Action","Install","-UpdateUrl","=https://example.org/u.xml")) -ne 0) { throw "url change failed" }
+          if ((Val $list "2") -ne "$env:EXT;https://example.org/u.xml") { throw "url not replaced" }
+
+          if ((Run @("-Action","Uninstall")) -ne 0) { throw "uninstall failed" }
+          if (Val $list "2") { throw "entry left behind" }
+          if ((Val $list "1") -ne $env:FOREIGN) { throw "foreign entry removed" }
+          if (Test-Path "$root\$cfg") { throw "settings left behind" }
+          if (Test-Path "$root\Votal\GuardrailsExtension") { throw "state left behind" }
+
+          # An identical entry someone else wrote is kept, and outlives our uninstall.
+          New-ItemProperty "$root\$list" -Name 2 -Value "$env:EXT;https://storage.googleapis.com/votal-public/extension/update.xml" -Force | Out-Null
+          if ((Run @("-Action","Install","-TenantKey","=k2")) -ne 0) { throw "install over agent entry failed" }
+          if (Val $list "3") { throw "duplicated an existing entry" }
+          if ((Run @("-Action","Uninstall")) -ne 0) { throw "uninstall failed" }
+          if (-not (Val $list "2")) { throw "removed an entry it did not write" }
+          Remove-Item $root -Recurse -Force
+          "script checks passed"
+
+      - name: Install WiX
+        run: dotnet tool install --global wix --version 5.0.2
+
+      - name: Build
+        run: |
+          & "$env:DIR\build_msi.ps1" -Out "$env:RUNNER_TEMP\msi"
+          & "$env:DIR\build_msi.ps1" -Out "$env:RUNNER_TEMP\msi-next" -Version 9.9.9
+
+      - name: Install, upgrade and uninstall for real
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = (Get-Content "$env:DIR\VERSION" -Raw).Trim()
+          $msi = "$env:RUNNER_TEMP\msi\votalai-guardrails-setup-$ver.msi"
+          $next = "$env:RUNNER_TEMP\msi-next\votalai-guardrails-setup-9.9.9.msi"
+          $log = "$env:RUNNER_TEMP\install.log"
+          function Msi([string]$a) { (Start-Process msiexec.exe -ArgumentList $a -Wait -PassThru).ExitCode }
+          function Val($k, $n) { (Get-Item "HKLM:\SOFTWARE\$k" -ErrorAction SilentlyContinue)?.GetValue($n) }
+          $browsers = @("Policies\Google\Chrome", "Policies\Microsoft\Edge")
+          foreach ($b in $browsers) {
+            New-Item "HKLM:\SOFTWARE\$b\ExtensionInstallForcelist" -Force | Out-Null
+            New-ItemProperty "HKLM:\SOFTWARE\$b\ExtensionInstallForcelist" -Name 1 -Value $env:FOREIGN -Force | Out-Null
+          }
+
+          if ((Msi "/i `"$msi`" /qn") -eq 0) { throw "installed without TENANTKEY" }
+
+          $code = Msi "/i `"$msi`" /qn TENANTKEY=$env:SECRET MODE=monitor /l*v `"$log`""
+          if ($code -ne 0) { Get-Content $log -Tail 80; throw "install exit $code" }
+          foreach ($b in $browsers) {
+            if ((Val "$b\ExtensionInstallForcelist" "2") -ne "$env:EXT;https://storage.googleapis.com/votal-public/extension/update.xml") { throw "$b forcelist" }
+            if ((Val "$b\ExtensionInstallForcelist" "1") -ne $env:FOREIGN) { throw "$b foreign entry" }
+            $cfg = "$b\3rdparty\extensions\$env:EXT\policy"
+            if ((Val $cfg "tenantKey") -ne $env:SECRET) { throw "$b tenantKey" }
+            if ((Val $cfg "mode") -ne "monitor") { throw "$b mode" }
+            if ((Val $cfg "shieldUrl") -ne "https://api.guardrails.votal.ai") { throw "$b shieldUrl" }
+          }
+          if (Select-String -Path $log -Pattern $env:SECRET -SimpleMatch -Quiet) { throw "the tenant key is in the MSI log" }
+
+          # Upgrade with no properties: values and the single entry stay.
+          $code = Msi "/i `"$next`" /qn /l*v `"$env:RUNNER_TEMP\upgrade.log`""
+          if ($code -ne 0) { Get-Content "$env:RUNNER_TEMP\upgrade.log" -Tail 80; throw "upgrade exit $code" }
+          foreach ($b in $browsers) {
+            if ((Val "$b\ExtensionInstallForcelist" "2") -notlike "$env:EXT;*") { throw "$b entry lost in upgrade" }
+            if (Val "$b\ExtensionInstallForcelist" "3") { throw "$b entry duplicated in upgrade" }
+            if ((Val "$b\3rdparty\extensions\$env:EXT\policy" "mode") -ne "monitor") { throw "$b mode lost in upgrade" }
+          }
+
+          $code = Msi "/x `"$next`" /qn"
+          if ($code -ne 0) { throw "uninstall exit $code" }
+          foreach ($b in $browsers) {
+            if (Val "$b\ExtensionInstallForcelist" "2") { throw "$b entry left behind" }
+            if ((Val "$b\ExtensionInstallForcelist" "1") -ne $env:FOREIGN) { throw "$b foreign entry removed" }
+            if (Test-Path "HKLM:\SOFTWARE\$b\3rdparty\extensions\$env:EXT") { throw "$b settings left behind" }
+          }
+          if (Test-Path "HKLM:\SOFTWARE\Votal\GuardrailsExtension") { throw "state left behind" }
+          if (Test-Path "$env:ProgramFiles\Votal\GuardrailsExtension\extension-policy.ps1") { throw "files left behind" }
+          "install checks passed"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: votalai-guardrails-setup
+          path: ${{ runner.temp }}/msi/*.msi
+
+      - name: Release (tag only)
+        if: startsWith(github.ref, 'refs/tags/extension-installer-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = (Get-Content "$env:DIR\VERSION" -Raw).Trim()
+          $tag = "$env:GITHUB_REF_NAME"
+          if ($tag -ne "extension-installer-v$ver") { throw "tag $tag does not match VERSION ($ver)" }
+          gh release create $tag "$env:RUNNER_TEMP\msi\votalai-guardrails-setup-$ver.msi" `
+            --prerelease --title "VotalAI Guardrails extension installer $ver (UNSIGNED)" `
+            --notes "Windows MSI that force-installs the VotalAI Guardrails extension in Chrome and Edge, without the device agent. See docs/enterprise-install.md."
