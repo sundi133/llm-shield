@@ -9,7 +9,8 @@ description: Check prompts to AI tools on Mac and Windows laptops before they le
 # Votal device agent: admin guide
 
 The Votal device agent checks what employees send to AI tools (ChatGPT, Claude,
-Gemini, Copilot, API clients and CLIs) on their Mac or Windows laptop, before it
+Gemini, Copilot, Perplexity from agent 0.6.1, API clients and CLIs) on their
+Mac or Windows laptop, before it
 leaves the laptop. It applies your DLP rules first, then your own Shield
 guardrails for what rules cannot see, custom policies included (for example a
 policy against sharing prices or margins): allow, redact or block. The typed

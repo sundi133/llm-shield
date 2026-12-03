@@ -51,6 +51,7 @@ PROVIDER_OPENAI = "openai"
 PROVIDER_ANTHROPIC = "anthropic"
 PROVIDER_GOOGLE = "google"
 PROVIDER_COPILOT = "copilot"
+PROVIDER_PERPLEXITY = "perplexity"
 PROVIDER_JSON = "json"
 PROVIDER_RAW = "raw"
 
@@ -434,8 +435,44 @@ def _copilot_signalr(body: bytes, host: str, path: str, max_chars: int) -> Extra
     return _turn(PROVIDER_COPILOT, turn, body.decode("utf-8", errors="replace"), max_chars)
 
 
-# Web apps whose turn is not JSON at the top level, tried before the JSON path.
-_WEB_APP_TURNS = (_claude_rpc, _gemini_web, _copilot_signalr)
+# perplexity.ai's web app sends each question (first prompt and follow-up) as
+# JSON to this method, and streams the answer back as server-sent events.
+# Measured against real requests on 2026-12-03 (about 1.7 KB):
+#
+#   query_str          the text the user typed           <- the turn
+#   params.dsl_query   the same text again
+#   params.*           ~45 settings: locale, timezone, UUIDs, mode, model,
+#                      and a list of UI block types
+#
+# Without this, the generic path read every string in `params` as the prompt,
+# found no turn, and the device agent never asked Shield about Perplexity.
+_PERPLEXITY_TURN_METHOD = "/rest/sse/perplexity_ask"
+
+
+def _perplexity_ask(body: bytes, host: str, path: str, max_chars: int) -> Extracted | None:
+    """The perplexity.ai turn, or None to let the generic path handle it."""
+    h = (host or "").lower().rstrip(".")
+    if not (h == "perplexity.ai" or h.endswith(".perplexity.ai")):
+        return None
+    if not _method_is(path, _PERPLEXITY_TURN_METHOD):
+        return None
+    try:
+        obj = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    if not isinstance(obj, dict):
+        return None
+    params = obj.get("params") if isinstance(obj.get("params"), dict) else {}
+    turn = next((t for t in (obj.get("query_str"), params.get("dsl_query"))
+                 if isinstance(t, str) and t.strip()), "")
+    if not turn:
+        return None
+    return _turn(PROVIDER_PERPLEXITY, turn, body.decode("utf-8", errors="replace"), max_chars)
+
+
+# Web apps whose turn is not JSON at the top level, or not where the generic
+# JSON path looks, tried before the JSON path.
+_WEB_APP_TURNS = (_claude_rpc, _gemini_web, _copilot_signalr, _perplexity_ask)
 
 
 def extract(
