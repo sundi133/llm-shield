@@ -40,6 +40,12 @@ from votal_device_agent.local_api import LocalApi, load_or_create_secret
 from votal_device_agent.trust import TrustStore
 
 
+#: A proxy restart (CA renewal or rotation) retries a failed start this many
+#: times, waiting PROXY_RETRY_S, then 2x, 3x... (docs/specs/device-agent-proxy-restart.md).
+PROXY_START_TRIES = 4
+PROXY_RETRY_S = 1.0
+
+
 def serial_hash(serial: str) -> str:
     """SHA-256 of the hardware serial, trimmed and uppercased: the same rule
     Shield applies to an MDM's serial export (core/dlp/devices.serial_hash), so
@@ -147,6 +153,10 @@ class Agent:
         self.local_api: Optional[LocalApi] = None
         self.proxy = None
         self.proxy_port: Optional[int] = None
+        self.proxy_error = ""                   # why the proxy is not running, when it should
+        # The sync loop (CA renewal) and the capture loop (heal) both restart
+        # the proxy: one at a time.
+        self._proxy_lock = threading.RLock()
         self.notifier = None                 # created with the proxy (block notifications)
         self.ca_dir = Path(cfg.state_dir) / "ca"
         self.ca_trust_pending = False
@@ -305,8 +315,7 @@ class Agent:
         self.ca_error = ""
         self.ca_trust_pending = False          # the root is trusted through MDM
         if restart and self.proxy is not None:
-            self.proxy.stop()
-            self._start_proxy()
+            self._restart_proxy("the intermediate CA was renewed")
         elif restart and self.proxy is None and self.local_api is not None \
                 and self.cfg.capture == "proxy":
             self._start_proxy()                # first intermediate: capture can begin
@@ -328,9 +337,49 @@ class Agent:
                 except Exception:
                     pass
             if restart and self.proxy is not None:
-                self.proxy.stop()
-                self._start_proxy()
+                self._restart_proxy("the device CA was rotated")
         return rotated
+
+    def _restart_proxy(self, why: str) -> Optional[int]:
+        """Stop the running proxy, wait for its port, then start a new one,
+        retrying a failed start (docs/specs/device-agent-proxy-restart.md).
+        Before 0.7.3 the new proxy raced the old listener for the port, lost,
+        and AI traffic went uninspected (DIRECT, fail_mode allow) until the
+        agent restarted: once a day on Macs, at the intermediate's renewal."""
+        with self._proxy_lock:
+            old, self.proxy = self.proxy, None
+            if old is not None and not old.stop():
+                print("votal-device-agent: the old proxy did not stop in time; starting anyway",
+                      flush=True)
+            last: Optional[BaseException] = None
+            for attempt in range(PROXY_START_TRIES):
+                try:
+                    port = self._start_proxy()
+                    if port:
+                        self.proxy_error = ""
+                        print(f"votal-device-agent: proxy restarted on {port} ({why})", flush=True)
+                    return port
+                except Exception as e:                # the port not free yet, most often
+                    last = e
+                    self.proxy, self.proxy_port = None, None
+                    self._stop.wait(PROXY_RETRY_S * (attempt + 1))
+            self.proxy_error = f"{why}; restart failed: {last}"[:300]
+            print(f"votal-device-agent: proxy restart failed ({self.proxy_error}); "
+                  "retrying every minute", flush=True)
+            return None
+
+    def heal_proxy(self) -> bool:
+        """Start the proxy again when it should run but is not listening (a
+        failed restart, or mitmproxy ended). Runs with the capture check, every
+        minute. True when it restarted one."""
+        with self._proxy_lock:
+            if self.cfg.capture != "proxy" or self.local_api is None or self._stop.is_set():
+                return False
+            if self.proxy is not None and getattr(self.proxy, "alive", True):
+                return False
+            if self.proxy is None and self.proxy_port is None and not self.proxy_error:
+                return False                        # never started (no mitmproxy, no CA yet)
+            return bool(self._restart_proxy("the proxy was not listening"))
 
     def _start_proxy(self) -> Optional[int]:
         try:
@@ -517,6 +566,10 @@ class Agent:
     def check_capture(self) -> dict:
         """Classify the effective system proxy; keep `since` across checks."""
         try:
+            self.heal_proxy()
+        except Exception:                       # the check itself must still run
+            pass
+        try:
             settings = (self.proxy_reader or (lambda: proxy_settings.read_effective(os_system())))()
         except Exception:
             settings = None
@@ -551,7 +604,13 @@ class Agent:
         port = self.local_api.start()
         if self.cfg.capture == "proxy":
             self._ensure_ca()
-            self._start_proxy()
+            try:
+                self._start_proxy()
+            except Exception as e:             # e.g. the previous agent still holds the port
+                self.proxy, self.proxy_port = None, None
+                self.proxy_error = f"start failed: {e}"[:300]
+                print(f"votal-device-agent: proxy {self.proxy_error}; retrying every minute",
+                      flush=True)
 
         def loop(every: float, fn):
             while not self._stop.is_set():
@@ -688,7 +747,11 @@ class Agent:
                           "p95_ms": self.shield.p95(),
                           "wait_ms": self.engine.policy.get("model_timeout_ms")},
                 "counters": dict(self.engine.counters), "last_sync": self.last,
-                "capture": {"proxy_port": self.proxy_port, "ca_trust_pending": self.ca_trust_pending,
+                "capture": {"proxy_port": self.proxy_port,
+                            "proxy_running": bool(self.proxy is not None
+                                                  and getattr(self.proxy, "alive", True)),
+                            "proxy_error": self.proxy_error,
+                            "ca_trust_pending": self.ca_trust_pending,
                             "ca_mode": self.cfg.ca_mode, "ca_valid": self.ca_valid(),
                             "ca_not_after": self._ca_not_after(), "ca_error": self.ca_error,
                             "ai_hosts": list(self.engine.ai_hosts),
