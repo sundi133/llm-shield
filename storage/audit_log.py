@@ -496,6 +496,13 @@ class AuditLogger:
             return await asyncio.to_thread(telemetry_queries.audit_stats, tenant_id, since)
         return await run_read(self._stats_redis, since, tenant_id)
 
+    def get_stats_sync(self, since: Optional[datetime] = None, tenant_id: str | None = None) -> dict:
+        """get_stats() for sync callers already off the event loop (evidence pack)."""
+        if clickhouse_sink.read_enabled():
+            from storage import telemetry_queries
+            return telemetry_queries.audit_stats(tenant_id, since)
+        return self._stats_redis(since, tenant_id)
+
     def _stats_redis(self, since: Optional[datetime], tenant_id: str | None) -> dict:
         """The Redis read behind get_stats(), unchanged; runs on the read pool."""
         r = _get_redis()

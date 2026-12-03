@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from typing import Optional
 
+from storage.audit_log import run_read
 from storage.evidence_pack import FRAMEWORKS, generate_evidence_pack
 
 router = APIRouter(prefix="/v1/tenant/me/compliance", tags=["compliance"])
@@ -22,6 +23,12 @@ def _require_tenant(request: Request) -> str:
     if not tenant_id:
         raise HTTPException(status_code=401, detail="Tenant API key required")
     return tenant_id
+
+
+_HTML_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+}
 
 
 class EvidencePackRequest(BaseModel):
@@ -39,7 +46,10 @@ async def create_evidence_pack(body: EvidencePackRequest, request: Request):
     end_date = body.end_date or datetime.utcnow().strftime("%Y-%m-%d")
     start_date = body.start_date or (datetime.utcnow() - timedelta(days=30)).strftime("%Y-%m-%d")
 
-    result = generate_evidence_pack(
+    # Reads Redis (audit stats, admin audit) synchronously: keep it off the
+    # event loop, on the portal read pool.
+    result = await run_read(
+        generate_evidence_pack,
         tenant_id=tenant_id,
         start_date=start_date,
         end_date=end_date,
@@ -48,7 +58,9 @@ async def create_evidence_pack(body: EvidencePackRequest, request: Request):
     )
 
     if body.format == "html":
-        return HTMLResponse(content=result)
+        # Every value in the pack is escaped by _render_html; the CSP is a
+        # second line: the pack is static (inline CSS only), so no script runs.
+        return HTMLResponse(content=result, headers=_HTML_HEADERS)
     return result
 
 
