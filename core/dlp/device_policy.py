@@ -135,6 +135,11 @@ GOOGLE_AI_MODE_HOST = "www.google.com"
 #: predate it (docs/specs/device-agent-file-screening.md, task 2). Claude
 #: uploads to claude.ai itself, an AI host already.
 FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
+#: When the agent tells the person at the laptop that it blocked something
+#: (docs/specs/device-agent-block-notifications.md). "uploads", the default,
+#: is never stored, so a policy that does not set it keeps its hash.
+BLOCK_NOTIFICATIONS = ("uploads", "all", "off")
+DEFAULT_BLOCK_NOTIFICATIONS = "uploads"
 _HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 _FLEET = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
@@ -358,7 +363,7 @@ def validate_policy(raw: Any) -> dict:
     # so tenants that never use it keep their policy hash and bundles.
     _unknown(raw, {*DEFAULT_POLICY, "agent_hooks", "agent_os_events", "discovery",
                    "builtin_detectors", "capture", "alerts", "google_ai_mode",
-                   "file_screening"}, "", errors)
+                   "file_screening", "block_notifications"}, "", errors)
     p = {**default_policy(), **copy.deepcopy(raw)}
     if "agent_hooks" in p:
         from core.dlp import agent_hooks
@@ -416,6 +421,13 @@ def validate_policy(raw: Any) -> dict:
         errors.append("file_screening: true or false")
     elif p.get("file_screening") is False:
         del p["file_screening"]
+    # block_notifications: optional, stored only when not the default
+    # (docs/specs/device-agent-block-notifications.md).
+    if "block_notifications" in p:
+        if p["block_notifications"] not in BLOCK_NOTIFICATIONS:
+            errors.append("block_notifications: one of " + ", ".join(BLOCK_NOTIFICATIONS))
+        elif p["block_notifications"] == DEFAULT_BLOCK_NOTIFICATIONS:
+            del p["block_notifications"]
     if GOOGLE_AI_MODE_HOST in p["ai_hosts"] and len(p["ai_hosts"]) > 1:
         # www.google.com as a plain AI host would sweep every Google request
         # with the DLP rules. It is the google_ai_mode switch, which screens AI
