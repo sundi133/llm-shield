@@ -57,8 +57,10 @@ class AgentConfig:
     # where only an MDM profile can trust a certificate silently).
     ca_mode: str = "device"
     fallback_path: str = ""
-    # What the local proxy trusts upstream (upstream_trust.py): "" = mitmproxy's
-    # default, "system" = the OS root store; upstream_ca = a PEM added to the default.
+    # What the local proxy trusts upstream (upstream_trust.py): "" = the OS
+    # default (system on Windows and macOS), "system" = the bundled roots plus
+    # the OS root store, "bundled" = the bundled roots only; upstream_ca = a PEM
+    # added to whichever is in use.
     upstream_trust: str = ""
     upstream_ca: str = ""
 
@@ -73,8 +75,8 @@ class AgentConfig:
             raise ValueError("capture: proxy or off")
         if cfg.ca_mode not in ("device", "tenant"):
             raise ValueError("ca_mode: device or tenant")
-        if cfg.upstream_trust not in ("", "system"):
-            raise ValueError("upstream_trust: empty or system")
+        if cfg.upstream_trust not in ("", "system", "bundled"):
+            raise ValueError("upstream_trust: empty, system or bundled")
         cfg.pinned_public_key = key
         return cfg
 

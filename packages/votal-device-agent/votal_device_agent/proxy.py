@@ -47,6 +47,20 @@ TRUST_REFUSED = "The client does not trust the proxy's certificate"
 DROPS_FOR_PIN = 5
 DROP_WINDOW_S = 120.0
 POLICY_CLOSE_CODE = 4403
+#: How mitmproxy's message starts when the upstream certificate did not verify.
+UPSTREAM_UNTRUSTED = "Certificate verify failed"
+
+
+def _issuer(data) -> str:
+    """CN and O of the issuer at the top of the chain the server presented,
+    or "unknown" (the chain is not always readable after a failed handshake)."""
+    try:
+        chain = data.ssl_conn.get_peer_cert_chain() or []
+        name = chain[-1].get_issuer()
+        parts = [v for v in (name.CN, name.O) if v]
+        return ", ".join(parts) or "unknown"
+    except Exception:
+        return "unknown"
 
 
 class DeviceProxyAddon:
@@ -69,6 +83,7 @@ class DeviceProxyAddon:
         self.covers = covers or (lambda host: True)
         self._noted_expired = 0.0
         self._noted_uncovered: dict[str, float] = {}
+        self._noted_upstream: dict[str, float] = {}
         self._passthrough: dict[str, float] = {}      # host -> until (pinned, allow_and_log)
         self._drops: dict[str, list] = {}              # host -> times of dropped handshakes
         self._last_ok: dict[str, float] = {}           # host -> last intercepted handshake
@@ -134,6 +149,27 @@ class DeviceProxyAddon:
             with self._lock:
                 self._last_ok[host] = self.clock()
                 self._drops.pop(host, None)
+
+    def tls_failed_server(self, data: tls.TlsData) -> None:
+        """The AI site's certificate did not verify: almost always a firewall,
+        VPN or DLP product re-signing traffic with a root the agent does not
+        trust (docs/specs/device-agent-upstream-trust-default.md). The user
+        sees mitmproxy's 502; this says why, once an hour per host."""
+        host = (data.conn.sni or "").lower()
+        error = str(getattr(data.conn, "error", "") or "")
+        if not host or not self.engine.is_ai_host(host) or not error.startswith(UPSTREAM_UNTRUSTED):
+            return
+        now = self.clock()
+        with self._lock:
+            last = self._noted_upstream.get(host)
+            if last is not None and now - last < 3600:
+                return
+            self._noted_upstream[host] = now
+        reason = (f"upstream certificate for {host} not trusted (issuer: {_issuer(data)}): the "
+                  "network re-signs AI traffic; put its root in the machine trust store or set "
+                  "UpstreamCA")
+        print(f"votal-device-agent: {reason}", flush=True)
+        self.engine.note(host, "monitor", reason)
 
     def _is_refusal(self, host: str, error: str) -> bool:
         """A certificate alert is a refusal. A dropped handshake is one only when

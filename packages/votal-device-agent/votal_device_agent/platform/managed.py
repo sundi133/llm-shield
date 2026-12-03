@@ -17,7 +17,9 @@ Keys (the same names on both):
   ModelInline       ignored from 0.5.3 (there is no local model); accepted so old profiles still apply
   FallbackRulesPath optional  path to a secrets-only rules file
   TerminalCoverage  optional  true: CLIs and SDKs through the agent (terminal.py)
-  UpstreamTrust     optional  system: the proxy trusts the OS roots upstream (TLS-inspecting VPN)
+  UpstreamTrust     optional  unset or system: the proxy trusts the bundled roots plus the OS
+                              store upstream (unset = system on Windows and macOS); bundled:
+                              the bundled roots only (upstream_trust.py)
   UpstreamCA        optional  path to a PEM added to the proxy's upstream roots
   IncludeProxy      optional  Windows installer: set the machine PAC (machine_policies.py)
   IncludeFirefox    optional  Windows installer: set the Firefox policy
@@ -141,8 +143,8 @@ def validate(m: dict) -> dict:
     upd = str(m.get("ExtensionUpdateURL") or "")
     if upd and not upd.startswith("https://"):
         errors.append("ExtensionUpdateURL: must be https")
-    if m.get("UpstreamTrust", "") not in ("", "system"):
-        errors.append("UpstreamTrust: system or empty")
+    if m.get("UpstreamTrust", "") not in ("", "system", "bundled"):
+        errors.append("UpstreamTrust: system, bundled or empty")
     if m.get("UpstreamCA") and not os.path.isabs(str(m["UpstreamCA"])):
         errors.append("UpstreamCA: an absolute path to a PEM file")
     if errors:

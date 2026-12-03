@@ -12,9 +12,9 @@ Windows, OpenSSL's paths elsewhere, SSL_CERT_FILE when set) and adds:
 
   1. certifi's bundle, which the agent ships (mitmproxy depends on it);
   2. /etc/ssl/cert.pem on macOS, Apple's own bundle;
-  3. the upstream trust file the agent writes for a TLS-inspecting VPN
-     (upstream_trust.py: UpstreamTrust system or UpstreamCA), so Shield is
-     reachable behind the same VPN that the AI hosts are.
+  3. the upstream trust file the agent writes (upstream_trust.py: the OS
+     store by default on Windows and macOS, plus UpstreamCA), so Shield is
+     reachable behind the same inspecting firewall or VPN as the AI hosts.
 
 Adding roots never removes any: a laptop with the VPN off still verifies
 Shield against the public roots.

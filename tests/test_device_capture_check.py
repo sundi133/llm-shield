@@ -188,7 +188,7 @@ def test_the_proxy_gets_the_upstream_bundle(tmp_path, monkeypatch):
                         lambda os_name, run=None: [_roots(1)[:-1] + str(i).encode() + b"\n" for i in range(60)])
     assert agent._start_proxy() == 47824
     assert seen["upstream_ca"].endswith("upstream-ca.pem")
-    agent2 = _agent(tmp_path / "plain")
+    agent2 = _agent(tmp_path / "plain", upstream_trust="bundled")
     assert agent2._start_proxy() == 47824 and seen["upstream_ca"] is None
 
 
@@ -199,24 +199,27 @@ def _roots(n):
                     for i in range(n))
 
 
-def test_upstream_system_needs_a_real_export(tmp_path):
+def test_upstream_system_adds_the_export_to_the_bundled_roots(tmp_path):
+    # 0.7.2 (device-agent-upstream-trust-default): a union, with no minimum.
+    bundled = upstream_trust._certifi().count(b"BEGIN CERTIFICATE")
     path, note = upstream_trust.build(tmp_path, "macos", trust="system", run=_run(_roots(80).decode()))
-    assert path and Path(path).read_bytes().count(b"BEGIN CERTIFICATE") == 80
+    assert path and Path(path).read_bytes().count(b"BEGIN CERTIFICATE") == bundled + 80
     path, note = upstream_trust.build(tmp_path, "macos", trust="system", run=_run(_roots(5).decode()))
-    assert path is None and "keeping the default" in note
+    assert path and Path(path).read_bytes().count(b"BEGIN CERTIFICATE") == bundled + 5
 
 
 def test_upstream_ca_is_added_to_the_default_roots_not_instead(tmp_path):
     vpn = tmp_path / "zscaler-root.pem"
     vpn.write_bytes(_roots(1))
-    path, note = upstream_trust.build(tmp_path, "macos", ca_path=str(vpn))
+    path, note = upstream_trust.build(tmp_path, "macos", trust="bundled", ca_path=str(vpn))
     data = Path(path).read_bytes()
     assert data.endswith(_roots(1)) and data.count(b"BEGIN CERTIFICATE") > 100     # certifi kept
-    assert upstream_trust.build(tmp_path, "macos", ca_path=str(tmp_path / "nope.pem"))[0] is None
+    assert upstream_trust.build(tmp_path, "macos", trust="bundled",
+                                ca_path=str(tmp_path / "nope.pem"))[0] is None
     empty = tmp_path / "empty.pem"
     empty.write_text("nothing")
-    assert upstream_trust.build(tmp_path, "macos", ca_path=str(empty))[0] is None
-    assert upstream_trust.build(tmp_path, "macos") == (None, "")
+    assert upstream_trust.build(tmp_path, "macos", trust="bundled", ca_path=str(empty))[0] is None
+    assert upstream_trust.build(tmp_path, "macos", trust="bundled") == (None, "")
 
 
 def test_managed_upstream_settings():
