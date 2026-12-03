@@ -8,7 +8,8 @@ description: The laptop agent screens files and images uploaded to ChatGPT and C
 
 # Spec: file and image uploads on the device agent
 
-> Status: **DRAFT**, awaiting approval.
+> Status: **APPROVED** (2026-12-02, "approved, build task 0"). Task 0 done
+> except the prod timing (section 10); sections 4, 5 and 9 amended from it.
 > Asked for: "the pii image upload is not blocking in chatgpt.com" and in
 > ChatGPT Desktop.
 > Planes:
@@ -66,9 +67,11 @@ mode the upload goes and the row says what would have happened.
   the image check is a vision-model call. The user sees the app's upload
   spinner for that long. This is why the switch is off by default.
 - **Data plane.** The call is the existing `POST /guardrails/file` with the
-  device key. The only server change is what its audit row keeps for a
-  device-key call (task 1): a header read and a prefix test, no I/O, no new
-  latency on the guard path. Other callers' rows are unchanged.
+  device key. Server changes (task 1), all limited to device-key calls on
+  that route: the route joins `DEVICE_PATHS` (a set member, no cost), a
+  per-device-key minute cap (two Redis round trips on those calls only),
+  and the audit row keeps only what `X-Shield-Capture` allows (a header
+  read). Every other caller and guard route: no change, no added latency.
 - **Admin plane.** One switch in Device DLP > Policy. No new admin imports.
 
 ## 3. Data model
@@ -78,7 +81,10 @@ mode the upload goes and the row says what would have happened.
   bundle like `google_ai_mode`. Validation: true or false; `false` is
   dropped so turning it off restores the policy's original hash (as
   `google_ai_mode`).
-- **Redis:** no new keys.
+- **Redis:** the rate limiter's own counters,
+  `ratelimit:device-file:{tenant_id}:{key_sha256[:16]}:minute:{n}` (120 s
+  TTL) and `:day:{n}` (2 days), written by `check_and_increment`. Day cap
+  set high (100,000) so only the minute cap binds.
 - **Agent memory:** a verdict cache keyed by SHA-256 of the file bytes and
   the destination, 10 minutes, at most 256 entries (the same file re-uploaded
   is not sent twice), and a separate per-minute budget of 20 file calls so
@@ -94,10 +100,18 @@ mode the upload goes and the row says what would have happened.
 
 **Upload matchers** (new `votal_device_agent/uploads.py`, pure functions):
 
-| App | Request (to confirm in task 0) | File bytes |
+| App | Request (measured in task 0, section 10) | File bytes |
 |---|---|---|
-| ChatGPT web and Desktop | `PUT https://files.oaiusercontent.com/...` (a signed blob URL from `POST /backend-api/files`) | the raw body; name from `x-ms-meta-*` or the URL, type from `Content-Type` |
-| Claude web and Desktop | `POST https://claude.ai/api/{org}/upload` (and `/convert_document` if task 0 finds it) | the `file` part of the `multipart/form-data` body |
+| ChatGPT web and Desktop | `PUT https://<region>.oaiusercontent.com/files/<id>/raw?<Azure SAS>` with `x-ms-blob-type: BlockBlob`; the URL comes from the answer to `POST https://chatgpt.com/backend-api/files` | the raw body; type from `Content-Type`; name from the earlier `POST /backend-api/files` (`file_name`), matched by the `<id>` in its `upload_url` |
+| Claude web and Desktop | `POST https://claude.ai/api/<org>/upload`, `multipart/form-data` | the `file` part (name and type in the part headers) |
+
+**ChatGPT's file name.** The PUT carries no name. The proxy already sees
+`POST /backend-api/files` and its answer: when the answer has an
+`upload_url` on `oaiusercontent.com`, the agent remembers `<id> -> file_name`
+for 10 minutes (at most 256 entries). A PUT with no remembered name is
+screened as `attachment` plus its type. This reads a response body, which
+the agent does not do today; it is limited to that one path, JSON, under
+64 KB.
 
 `match_upload(method, host, path, headers) -> Optional[UploadKind]` and
 `extract_upload(kind, headers, body) -> Optional[UploadFile(name, mime, data)]`.
@@ -147,9 +161,22 @@ under Guardrails to check images."
   as prompts do. Task 1 makes Shield keep no file text for a `hash` tenant;
   without it a device upload would store 400 characters, which breaks the
   promise in docs/device-dlp-agent.md. Task 1 ships before the agent change.
-- **Authz.** Unchanged: the device key may call `/guardrails/file` as it may
-  call `/guardrails/input` (task 0 confirms; both are in
-  `_GUARDED_EXACT`, `core/middleware.py`).
+- **Authz.** A device key is refused on `/guardrails/file` today: it may
+  reach only `DEVICE_PATHS` (`core/dlp/devices.py`), which lists
+  `/guardrails/input` but not the file route (prod answers 403
+  `device_key_scope`, checked in task 0). Task 1 adds `("POST",
+  "/guardrails/file")`. That is one member of a frozenset read by a prefix
+  test already on every request: no latency change. What it allows: a
+  laptop's key can send Shield files up to `SHIELD_FILE_MAX_BYTES` (10 MB)
+  for its own tenant, as the extension already can with a tenant key. A
+  stolen device key could spend the tenant's model budget on files; the
+  agent's 20 a minute is client side only, so task 1 adds a server cap of
+  30 file calls a minute per device key with the existing
+  `storage/rate_limiter.check_and_increment` (Redis, in-memory fallback).
+  Only device-key calls to `/guardrails/file` pay its two Redis round
+  trips, which are small against the seconds of a vision-model call; every
+  other caller and route is unchanged. Over the cap: 429, which the agent
+  treats as Shield unavailable (`fail_mode` decides).
 - **Mac certificate.** `files.oaiusercontent.com` is intercepted only after
   PR #589 and a root reissue; until then ChatGPT uploads are tunnelled and
   noted (`uncovered_hosts`). The portal's existing root warning covers it.
@@ -223,8 +250,10 @@ portal help.
    (p50/p95 over 20 calls, same day). Write the findings into this spec.
    Gate: if an app's upload cannot be recognised or is always chunked, that
    app's row is dropped from task 3.
-1. **Data plane:** `/guardrails/file` honours `X-Shield-Capture` for
-   device-key calls (reuse `_device_telemetry`), records `source`. Tests.
+1. **Data plane:** device keys may call `/guardrails/file` (`DEVICE_PATHS`,
+   per-device-key cap); it honours `X-Shield-Capture` for device-key calls
+   (reuse `_device_telemetry`) and records `source`. Tests, including the
+   403 for every other non-device path still holding.
 2. **Admin plane:** `file_screening` in the Device DLP policy and bundle,
    portal checkbox and help line. Tests.
 3. **Agent:** `uploads.py` matchers and extraction, `model.judge_file`.
@@ -235,3 +264,62 @@ portal help.
    dashes), agent version bump and tag, manual Mac test.
 
 Depends on PR #589 (ChatGPT's upload host in the default AI hosts).
+
+## 10. Task 0 findings (2026-12-02)
+
+Measured in Chrome on macOS with synthetic files only (a generated noise PNG
+with the words "shield probe", a one-line PDF, random-letter text files of
+6 MB and 12 MB). No personal data was uploaded and no message was sent.
+
+**ChatGPT web (chatgpt.com).**
+1. `POST https://chatgpt.com/backend-api/files`, JSON: `file_name`,
+   `file_size`, `mime_type`, `use_case`, and flags including
+   `supports_direct_azure_multipart`. Answer: `status`, `file_id`,
+   `upload_url` = `https://<region>.oaiusercontent.com/files/<id>/raw` plus
+   an Azure SAS query (`se, sp, sv, sr, ..., sig`). Regions seen:
+   `sdmntprnortheu`, `sdmntprwestus3`, `sdmntprdenmarkeast`.
+2. `PUT <upload_url>` (XHR from the page), headers `Content-Type: <mime>`,
+   `x-ms-blob-type: BlockBlob`, `x-ms-version: 2020-04-08`,
+   `x-ms-blob-content-type`; body is the file as is. Answer 201.
+3. `POST https://chatgpt.com/backend-api/files/<id>` (processing / done).
+
+One PUT per file at every size tried, 12 MB included: no block-list
+chunking seen. The 12 MB file is over the 10 MB screen cap and would pass
+noted. Images are re-encoded to WebP in the browser before upload (a 3.4 MB
+PNG became `shield-probe.webp`, 325 KB); Shield's image check reads WebP
+(`core/image_normalize.py`). The file name in the PUT is gone, hence the
+`<id> -> file_name` map (section 4).
+
+**ChatGPT Desktop 26.1120.50957 (macOS).** An Electron app (`app.asar`); the
+agent log calls it `Codex Desktop/26.1120.50`. Its bundle has the same flow:
+`POST /files` with `file_name`, `file_size`, `mime_type`, `use_case`, then
+`uploadChatGptFileBytes` (a `PUT` to `upload_url` with
+`x-ms-blob-type: BlockBlob`), then `POST /files/{file_id}/uploaded`. Read
+from the code, not watched on the wire: `oaiusercontent.com` is tunnelled on
+this Mac until PR #589 merges and the root is reissued. Confirm in task 5.
+
+**Claude web (claude.ai).** `POST https://claude.ai/api/<org uuid>/upload`
+(XHR), `multipart/form-data` with parts `file` (original name, type and
+bytes: the PNG was not converted), `client_upload_id`,
+`reuse_first_upload`, and for images `announce_upload`. One request per
+file.
+
+**Claude Desktop.** Electron, loads claude.ai: the agent log shows its
+requests as `claude.ai` with a browser user agent. Same request as the web;
+confirm in task 5.
+
+**Device key on `/guardrails/file`.** Refused: not in `DEVICE_PATHS`. Prod,
+with a made-up `vdk_` key: `/guardrails/file` answers 403
+`device_key_scope`; `/guardrails/input` goes on to the key check (401
+`invalid_tenant_key`). Task 1 now adds the route.
+
+**Also seen (for PR #589).** chatgpt.com now loads its scripts from
+`chatgpt.com/cdn/assets/...`, not `cdn.oaistatic.com`. `oaistatic.com` in
+the default list costs proxy work for little; `oaiusercontent.com` is the
+host that matters.
+
+**Not run: prod timing of `/guardrails/file` for an image.** It needs a
+tenant key on a tenant with Identity Document Images and Read Text in
+Images turned on, and it writes Telemetry rows there. Which tenant to use
+is open; until measured, section 2's 15 s image wait stays the extension's
+figure (`IMAGE_MIN_TIMEOUT_MS`), not a measurement.
