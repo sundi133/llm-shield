@@ -37,6 +37,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $root = "HKCU:\Software\VotalExtTest"
+          trap { Write-Host "--- registry under $root"; Get-ChildItem $root -Recurse | ForEach-Object { $k = $_; Write-Host $k.Name; foreach ($n in $k.GetValueNames()) { Write-Host "  [$n] = $($k.GetValue($n))" } }; break }
           $ps1 = (Resolve-Path "$env:DIR\extension-policy.ps1").Path
           function Run([string[]]$a) {
             # Out-Host: the script's own output must not become this function's return value.
@@ -94,6 +95,7 @@ jobs:
       - name: Install, upgrade and uninstall for real
         run: |
           $ErrorActionPreference = "Stop"
+          trap { foreach ($b in @("Google\Chrome", "Microsoft\Edge")) { Get-ChildItem "HKLM:\SOFTWARE\Policies\$b" -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $k = $_; Write-Host $k.Name; foreach ($n in $k.GetValueNames()) { if ($n -ne "tenantKey") { Write-Host "  [$n] = $($k.GetValue($n))" } } } }; break }
           $ver = (Get-Content "$env:DIR\VERSION" -Raw).Trim()
           $msi = "$env:RUNNER_TEMP\msi\votalai-guardrails-setup-$ver.msi"
           $next = "$env:RUNNER_TEMP\msi-next\votalai-guardrails-setup-9.9.9.msi"
