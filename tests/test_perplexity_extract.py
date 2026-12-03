@@ -1,4 +1,4 @@
-"""Perplexity on the device agent and the ICAP gateway (agent 0.6.1).
+"""Perplexity on the device agent and the ICAP gateway (agent 0.6.2).
 
 perplexity.ai sends each question as JSON to POST /rest/sse/perplexity_ask,
 with the typed text in `query_str` (and again in `params.dsl_query`) beside
