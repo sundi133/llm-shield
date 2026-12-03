@@ -130,6 +130,11 @@ SHIELD_MIN_WAIT_MS = 5000
 #: Google Search AI Mode (www.google.com/search?udm=50): only through the
 #: google_ai_mode switch, never as a plain AI host.
 GOOGLE_AI_MODE_HOST = "www.google.com"
+#: Where ChatGPT (web and Desktop) uploads files: routed and covered by the
+#: laptop's CA whenever file_screening is on, even on a policy whose ai_hosts
+#: predate it (docs/specs/device-agent-file-screening.md, task 2). Claude
+#: uploads to claude.ai itself, an AI host already.
+FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
 _HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 _FLEET = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
@@ -352,7 +357,8 @@ def validate_policy(raw: Any) -> dict:
     # agent_hooks is optional and stored only when set (core/dlp/agent_hooks.py),
     # so tenants that never use it keep their policy hash and bundles.
     _unknown(raw, {*DEFAULT_POLICY, "agent_hooks", "agent_os_events", "discovery",
-                   "builtin_detectors", "capture", "alerts", "google_ai_mode"}, "", errors)
+                   "builtin_detectors", "capture", "alerts", "google_ai_mode",
+                   "file_screening"}, "", errors)
     p = {**default_policy(), **copy.deepcopy(raw)}
     if "agent_hooks" in p:
         from core.dlp import agent_hooks
@@ -404,6 +410,12 @@ def validate_policy(raw: Any) -> dict:
         errors.append("google_ai_mode: true or false")
     elif p.get("google_ai_mode") is False:
         del p["google_ai_mode"]
+    # file_screening: optional, stored only when on, as google_ai_mode
+    # (docs/specs/device-agent-file-screening.md).
+    if "file_screening" in p and not isinstance(p["file_screening"], bool):
+        errors.append("file_screening: true or false")
+    elif p.get("file_screening") is False:
+        del p["file_screening"]
     if GOOGLE_AI_MODE_HOST in p["ai_hosts"] and len(p["ai_hosts"]) > 1:
         # www.google.com as a plain AI host would sweep every Google request
         # with the DLP rules. It is the google_ai_mode switch, which screens AI
@@ -530,10 +542,16 @@ def validate_policy(raw: Any) -> dict:
 def effective_ai_hosts(policy: dict) -> list[str]:
     """The hosts laptops send to their proxy, and the tenant root and each
     laptop's CA must cover: `ai_hosts`, plus www.google.com when
-    google_ai_mode is on (docs/specs/device-agent-google-ai-mode.md)."""
+    google_ai_mode is on (docs/specs/device-agent-google-ai-mode.md), and the
+    upload hosts when file_screening is on (docs/specs/device-agent-file-
+    screening.md). A host already covered by a listed parent is not repeated."""
     hosts = set(policy.get("ai_hosts") or [])
     if policy.get("google_ai_mode") is True:
         hosts.add(GOOGLE_AI_MODE_HOST)
+    if policy.get("file_screening") is True:
+        for h in FILE_UPLOAD_HOSTS:
+            if not any(h == x or h.endswith("." + x) for x in hosts):
+                hosts.add(h)
     return sorted(hosts)
 
 
