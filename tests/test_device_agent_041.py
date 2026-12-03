@@ -121,9 +121,9 @@ def test_test_profile_is_the_mdm_profile_without_the_login_item(root_pem):
     files = rk.files(req)
     mdm = files[f"macos/{rk.PROFILE_NAME}"]
     test = files[f"macos/{rk.TEST_PROFILE_NAME}"]
-    assert "com.apple.servicemanagement" in _types(mdm)
-    assert "com.apple.servicemanagement" not in _types(test)
-    assert [t for t in _types(mdm) if t != "com.apple.servicemanagement"] == _types(test)
+    mdm_only = ("com.apple.servicemanagement", "com.apple.notificationsettings")
+    assert all(x in _types(mdm) and x not in _types(test) for x in mdm_only)
+    assert [t for t in _types(mdm) if t not in mdm_only] == _types(test)
     m, t = plistlib.loads(mdm), plistlib.loads(test)
     # Same identifier: the MDM profile replaces the test one later.
     assert m["PayloadIdentifier"] == t["PayloadIdentifier"]

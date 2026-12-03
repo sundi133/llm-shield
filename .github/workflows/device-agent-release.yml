@@ -136,6 +136,8 @@ jobs:
           # The Claude Code hook scripts are in the frozen binary (agent_hooks.py).
           GOT=$("$BASE/bin/votal-device-agent" claude-code-hook | python3 -c "import json,sys; print(json.load(sys.stdin)['sh_sha256'])")
           test "$GOT" = "$(shasum -a 256 core/runtime_policy/hook_scripts/claude_code_hook.sh | cut -d' ' -f1)"
+          # Block notifications (docs/specs/device-agent-block-notifications.md).
+          "$BASE/bin/votal-device-agent" notify-check | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['sender'] == 'macos' and d['api_ok'], d"
           # Built on a newer runner than the oldest macOS we support (14).
           packages/votal-device-agent/packaging/macos/check_minos.sh "$BASE"
           if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
@@ -196,6 +198,10 @@ jobs:
           $text = [IO.File]::ReadAllText("core/runtime_policy/hook_scripts/claude_code_hook.ps1").Replace("`r`n", "`n")
           $want = -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text)) | ForEach-Object { $_.ToString("x2") })
           if ((& $exe.FullName claude-code-hook | ConvertFrom-Json).ps1_sha256 -ne $want) { throw "Claude Code hook script not bundled" }
+          # Block notifications need win32ts in the frozen service
+          # (docs/specs/device-agent-block-notifications.md).
+          $nc = & $exe.FullName notify-check | ConvertFrom-Json
+          if (-not $nc.api_ok -or $nc.sender -ne "windows") { throw "win32ts not bundled: block notifications would not show" }
           # No local model in the installer (docs/specs/device-agent-no-local-model.md).
           if (Get-ChildItem -Recurse C:\votal-extract -Filter "ollama*") { throw "the installer bundles Ollama" }
           if ("${{ steps.sign.outputs.signed }}" -eq "true") {

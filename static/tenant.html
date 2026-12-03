@@ -6233,6 +6233,7 @@ if __name__ == "__main__":
         <div id="dd-detectors" style="margin-bottom:0.75rem;"></div>
         <div id="dd-google" style="margin-bottom:0.75rem;"></div>
         <div id="dd-files" style="margin-bottom:0.75rem;"></div>
+        <div id="dd-notify" style="margin-bottom:0.75rem;"></div>
         <textarea id="dd-policy" spellcheck="false" style="width:100%;min-height:320px;"></textarea>
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.75rem;">
           <button class="small" onclick="ddValidate()">Validate</button>
@@ -23201,6 +23202,7 @@ async function ddPolicy() {
     ddRenderDetectors();
     ddRenderGoogle();
     ddRenderFiles();
+    ddRenderNotify();
     xfMsg('dd-msg', p.stored ? `Saved policy ${xfEsc(p.hash.slice(0, 12))}, updated by ${xfEsc(p.updated_by || '?')}.`
                              : 'Defaults (nothing saved yet).');
   } catch (e) { xfMsg('dd-msg', xfErrors(e), 'error'); }
@@ -23517,6 +23519,32 @@ function ddSetFiles(on) {
   xfMsg('dd-msg', (on ? 'Turned on file and image screening.' : 'Turned off file and image screening.') + ' Save the policy to apply it.');
   ddRenderFiles();
 }
+// Block notifications (docs/specs/device-agent-block-notifications.md): the
+// optional block_notifications setting. "uploads" is the default and writes
+// nothing (Shield drops it), so an untouched policy keeps its hash.
+const DD_NOTIFY = [['uploads', 'Blocked uploads (default)'], ['all', 'Blocked uploads and prompts'],
+                   ['off', 'Off']];
+function ddRenderNotify() {
+  const pol = ddPolicyJson();
+  const box = document.getElementById('dd-notify');
+  if (!pol) { box.innerHTML = ''; return; }
+  const cur = DD_NOTIFY.some(o => o[0] === pol.block_notifications) ? pol.block_notifications : 'uploads';
+  box.innerHTML = '<div style="border:1px solid var(--border);border-radius:8px;padding:0.75rem;">'
+    + '<div style="font-weight:600;margin-bottom:0.25rem;">Tell people when something is blocked</div>'
+    + '<select data-config-write onchange="ddSetNotify(this.value)">'
+    + DD_NOTIFY.map(o => `<option value="${o[0]}"${o[0] === cur ? ' selected' : ''}>${o[1]}</option>`).join('')
+    + '</select>'
+    + '<div class="muted" style="font-size:12px;margin-top:0.4rem;">Agent 0.7.0 or later. When the agent blocks, the person at the laptop sees a notification (Mac) or a small message box (Windows) with your policy\'s reason, never the file name or what they typed. Apps such as ChatGPT show only "Upload failed because of a network issue" for a blocked upload, so this is how people learn why. Notifications can appear on a locked screen, depending on the laptop\'s settings.</div></div>';
+}
+function ddSetNotify(value) {
+  const pol = ddPolicyJson();
+  if (!pol) return xfMsg('dd-msg', 'Fix the policy JSON first.', 'error');
+  if (value === 'uploads') delete pol.block_notifications; else pol.block_notifications = value;
+  document.getElementById('dd-policy').value = JSON.stringify(pol, null, 2);
+  const label = (DD_NOTIFY.find(o => o[0] === value) || DD_NOTIFY[0])[1];
+  xfMsg('dd-msg', `Block notifications: ${label}. Save the policy to apply it.`);
+  ddRenderNotify();
+}
 function ddEditor() {
   try { return JSON.parse(document.getElementById('dd-policy').value); }
   catch (e) { throw Object.assign(new Error('Policy is not valid JSON: ' + e.message), { errors: [] }); }
@@ -23539,6 +23567,7 @@ async function ddSave() {
     ddRenderDetectors();
     ddRenderGoogle();
     ddRenderFiles();
+    ddRenderNotify();
     xfMsg('dd-msg', `Saved (${xfEsc(r.hash.slice(0, 12))}). Laptops pick it up on their next bundle poll.`, 'ok');
   } catch (e) { xfMsg('dd-msg', xfErrors(e), 'error'); }
 }

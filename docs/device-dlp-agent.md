@@ -177,7 +177,8 @@ small model on the laptop (Tev1 0.8B, through Ollama). From 0.5.3:
 | Nothing sensitive | Nothing. The prompt is sent as typed. |
 | A secret your rules redact | The value is replaced (for example with `[AWS_KEY]`) and the prompt is sent. |
 | Blocked | The AI tool shows an error: "Blocked by your company's AI data policy", with the reason. |
-| A blocked file or image (with upload screening on) | The upload fails in the AI app; the file is not sent. |
+| A blocked file or image (with upload screening on) | The upload fails in the AI app; the file is not sent. ChatGPT says "Upload failed because of a network issue", so from agent 0.7.0 a desktop notification gives the reason (see "Block notifications"). |
+| A blocked prompt in the ChatGPT desktop app | The app shows a generic error. With **Blocked uploads and prompts** set, a desktop notification gives the reason. |
 
 ## Alerts
 
@@ -327,6 +328,64 @@ verdict recorded.
   off.
 
 See the runbook, "Screening uploads", for checking a laptop.
+
+## Block notifications
+
+Some AI apps hide the reason for a block. ChatGPT shows "Upload failed because
+of a network issue" for any upload that does not go through, and its desktop
+app shows a generic error for a dropped message. From agent 0.7.0 the agent
+tells the person itself, with a desktop notification within a second of the
+block:
+
+> **Votal: upload to ChatGPT blocked**
+> Blocked by your company's AI data policy: Custom input policy 'PII data
+> block policy': ...
+
+Choose what is notified under Device DLP > Policy, **Tell people when
+something is blocked**:
+
+| Setting | Notifies on |
+|---|---|
+| Blocked uploads (default) | files and images the agent blocked |
+| Blocked uploads and prompts | the above, plus prompts the agent blocked (web requests, Google AI Mode, ChatGPT desktop messages) |
+| Off | nothing |
+
+- **What it shows.** The service name and the same reason the app shows
+  inline for a blocked prompt, at most 200 characters. Never the file name
+  (a name such as "Aadhaar of Ravi.png" can itself be sensitive) and never
+  the prompt text.
+- **What it does not show.** Blocks the browser extension reports (it shows
+  its own banner), coding-agent hooks and command-line tools (they print the
+  reason), redactions, and anything in monitor mode (nothing was blocked).
+- **How often.** At most one notification every 10 seconds per laptop; the
+  next one says "...and N more blocked in the last minute". The same file to
+  the same service is notified once per 2 minutes, because ChatGPT retries a
+  failed upload.
+- **On a Mac** the notification is listed under **Script Editor** in
+  Notification Center (the agent posts it with the system's `osascript`). The
+  kit's MDM profile allows Script Editor notifications, as banners, hidden on
+  the lock screen, so no Mac asks first. Without that profile, macOS uses the
+  person's own Script Editor settings, which may show the text on a locked
+  screen.
+- **On Windows** it is a small dialog box with a warning icon and an OK
+  button, on top of other windows, not a toast in the corner (the agent runs
+  as a service, outside the person's session, and a toast needs a program
+  inside it). It does not wait for the click and closes itself after 20
+  seconds. Nothing needs to be allowed first.
+- **Nobody at the screen.** When no one is logged in at the console (login
+  window, fast user switching), nothing is shown and `notify_no_user` is
+  counted.
+- **Turning it off on one laptop.** Set `VOTAL_BLOCK_NOTIFICATIONS=off` in
+  the agent's environment and restart it. That setting can only turn
+  notifications off.
+- **Upgrading.** Nothing changes until a laptop runs agent 0.7.0 and blocks an
+  upload, which needs upload screening turned on. Choose **Off** first if you
+  do not want notifications. Older agents ignore the setting.
+
+Each laptop's heartbeat counts `notify_shown`, `notify_coalesced`,
+`notify_no_user`, `notify_failed` and `notify_unsupported` (the device's
+`counters` in `GET /v1/tenant/me/devices`). `votal-device-agent notify-check`
+on a laptop says whether the build can show them (`api_ok`).
 
 ## Firefox
 

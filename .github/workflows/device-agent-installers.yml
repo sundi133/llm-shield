@@ -51,6 +51,8 @@ jobs:
           # a module: PyInstaller does not collect data files).
           GOT=$("$BIN" claude-code-hook | python3 -c "import json,sys; print(json.load(sys.stdin)['sh_sha256'])")
           test "$GOT" = "$(shasum -a 256 core/runtime_policy/hook_scripts/claude_code_hook.sh | cut -d' ' -f1)"
+          # Block notifications (docs/specs/device-agent-block-notifications.md).
+          "$BIN" notify-check | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['sender'] == 'macos' and d['api_ok'], d"
           # Built on a newer runner than the oldest macOS we support (14).
           packages/votal-device-agent/packaging/macos/check_minos.sh "/tmp/pkg/Payload/Library/Application Support/Votal/DeviceAgent"
       - name: Upgrade keeps the enrollment (install, then install again)
@@ -103,6 +105,10 @@ jobs:
           $text = [IO.File]::ReadAllText("core/runtime_policy/hook_scripts/claude_code_hook.ps1").Replace("`r`n", "`n")
           $want = -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text)) | ForEach-Object { $_.ToString("x2") })
           if ($got -ne $want) { Write-Error "bundled ps1 $got != repo $want"; exit 1 }
+          # Block notifications need win32ts in the frozen service
+          # (docs/specs/device-agent-block-notifications.md).
+          $nc = & $exe.FullName notify-check | ConvertFrom-Json
+          if (-not $nc.api_ok -or $nc.sender -ne "windows") { throw "win32ts not bundled: block notifications would not show" }
       - uses: actions/upload-artifact@v4
         with:
           name: votal-device-agent-windows
