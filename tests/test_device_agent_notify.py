@@ -4,6 +4,7 @@ No OS calls: a fake runner records what would run, a fake clock drives the
 limits."""
 from __future__ import annotations
 
+import json
 import subprocess
 import threading
 import time
@@ -402,9 +403,133 @@ def test_the_platform_picks_the_sender(monkeypatch):
     assert isinstance(notify.default_sender(), MacSender)
     monkeypatch.setattr(notify, "_euid", lambda: 501)      # not the installed daemon
     assert notify.default_sender() is None
+    monkeypatch.setattr(notify.sys, "platform", "win32")
+    monkeypatch.setattr(notify, "_windows_system", lambda: True)
+    assert isinstance(notify.default_sender(), notify.WindowsSender)
+    monkeypatch.setattr(notify, "_windows_system", lambda: False)   # a user's own run
+    assert notify.default_sender() is None
     monkeypatch.setattr(notify, "_euid", lambda: 0)
     monkeypatch.setattr(notify.sys, "platform", "linux")
     assert notify.default_sender() is None
+
+
+def test_not_local_system_off_windows():
+    assert notify._windows_system() is False                # no pywin32 here: never raises
+
+
+# ── the Windows sender ───────────────────────────────────────────────
+
+
+class FakeTS:
+    """win32ts as pywin32 exposes it, recording the calls."""
+    WTS_CURRENT_SERVER_HANDLE = 0
+    WTSUserName = 5
+
+    def __init__(self, session=2, user="alice", raise_on=None):
+        self.session, self.user, self.raise_on = session, user, raise_on
+        self.calls: list = []
+
+    def WTSGetActiveConsoleSessionId(self):
+        self.calls.append(("console",))
+        if self.raise_on == "console":
+            raise OSError("no wts")
+        return self.session
+
+    def WTSQuerySessionInformation(self, server, sid, cls):
+        self.calls.append(("query", server, sid, cls))
+        return self.user
+
+    def WTSSendMessage(self, *args):
+        self.calls.append(("send",) + args)
+        if self.raise_on == "send":
+            raise OSError(5, "WTSSendMessage", "Access is denied.")
+        return 32000                                        # IDTIMEOUT-like, ignored
+
+
+def test_windows_call_exactly_as_specified_with_hostile_text():
+    ts = FakeTS()
+    assert notify.WindowsSender(ts=ts).send(HOSTILE_TITLE, HOSTILE_BODY) == "shown"
+    assert ts.calls[:2] == [("console",), ("query", 0, 2, 5)]
+    assert ts.calls[2] == ("send", 0, 2, HOSTILE_TITLE, HOSTILE_BODY,
+                           0x30 | 0x10000 | 0x40000, 20, False)
+    assert notify.WINDOWS_TIMEOUT == 20
+
+
+@pytest.mark.parametrize("session,user", [
+    (0xFFFFFFFF, "alice"),       # no session attached to the console
+    (0, "alice"),                # session 0 is services, never a person
+    (None, "alice"),
+    (2, ""),                     # the sign-in screen
+    (2, None),
+    (2, "   "),
+])
+def test_windows_no_one_to_tell(session, user):
+    ts = FakeTS(session=session, user=user)
+    assert notify.WindowsSender(ts=ts).send("t", "b") == "no_user"
+    assert not any(c[0] == "send" for c in ts.calls)
+
+
+@pytest.mark.parametrize("where", ["console", "send"])
+def test_windows_api_errors_are_failed_never_raised(where):
+    assert notify.WindowsSender(ts=FakeTS(raise_on=where)).send("t", "b") == "failed"
+
+
+def test_windows_without_pywin32_is_failed():
+    # This test machine has no win32ts: the lazy import fails inside send().
+    assert notify.WindowsSender().send("t", "b") == "failed"
+
+
+def test_windows_through_the_notifier_counts_the_result():
+    counters: dict = {}
+    n = Notifier(policy=dict, count=lambda k: counters.update({k: counters.get(k, 0) + 1}),
+                 sender=notify.WindowsSender(ts=FakeTS()), clock=Clock(), env={},
+                 start_thread=False)
+    n.blocked(_d())
+    n.drain()
+    assert counters == {"notify_shown": 1}
+    n2 = Notifier(policy=dict, count=lambda k: counters.update({k: counters.get(k, 0) + 1}),
+                  sender=notify.WindowsSender(ts=FakeTS(user="")), clock=Clock(), env={},
+                  start_thread=False)
+    n2.blocked(_d())
+    n2.drain()
+    assert counters["notify_no_user"] == 1
+
+
+# ── notify-check (the installer smoke test) ──────────────────────────
+
+
+def test_check_reports_the_api_and_whether_this_process_would_show(monkeypatch):
+    monkeypatch.setattr(notify.sys, "platform", "darwin")
+    monkeypatch.setattr(notify.os.path, "exists", lambda p: p == "/usr/bin/osascript")
+    monkeypatch.setattr(notify, "_euid", lambda: 501)
+    assert notify.check() == {"sender": "macos", "api_ok": True, "active": False}
+    monkeypatch.setattr(notify.sys, "platform", "win32")
+    monkeypatch.setattr(notify, "_windows_system", lambda: False)
+    assert notify.check() == {"sender": "windows", "api_ok": False, "active": False}
+    import sys as _sys
+    import types as _types
+    monkeypatch.setitem(_sys.modules, "win32ts", _types.ModuleType("win32ts"))
+    assert notify.check()["api_ok"] is True
+    monkeypatch.setattr(notify.sys, "platform", "linux")
+    assert notify.check() == {"sender": None, "api_ok": False, "active": False}
+
+
+def test_the_cli_prints_the_check(capsys):
+    from votal_device_agent.__main__ import _main
+    assert _main(["notify-check"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert set(out) == {"sender", "api_ok", "active"}
+
+
+def test_the_installers_bundle_win32ts_and_ci_checks_it():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    ps1 = (root / "packages/votal-device-agent/packaging/windows/build_msi.ps1").read_text()
+    for mod in ("win32ts", "win32api", "win32security", "win32con"):
+        assert f"--hidden-import {mod}" in ps1
+    for wf in ("device-agent-installers.yml", "device-agent-release.yml"):
+        text = (root / ".github/workflows" / wf).read_text()
+        assert text.count("notify-check") == 2, wf          # the msi and the pkg
 
 
 # ── task 3: the proxy calls it after the block is set ────────────────

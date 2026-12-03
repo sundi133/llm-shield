@@ -46,7 +46,7 @@ def _main(argv=None) -> int:
     ap.add_argument("--config", help="agent.json (default: the installed location)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("service", "install-hooks", "uninstall-hooks", "upgrade-restore", "verify",
-                 "version", "run", "sync", "verify-audit", "claude-code-hook"):
+                 "version", "run", "sync", "verify-audit", "claude-code-hook", "notify-check"):
         sub.add_parser(name)
     st = sub.add_parser("status")
     st.add_argument("--offline", action="store_true",
@@ -63,6 +63,12 @@ def _main(argv=None) -> int:
 
     if args.cmd == "version":
         print(VERSION)
+        return 0
+    if args.cmd == "notify-check":
+        # Block notifications (docs/specs/device-agent-block-notifications.md):
+        # the installer smoke test checks that the OS API made it into the build.
+        from votal_device_agent import notify
+        print(json.dumps(notify.check(), indent=2))
         return 0
     if args.cmd == "claude-code-hook":
         # What this build installs for Claude Code (agent_hooks.py): the hook

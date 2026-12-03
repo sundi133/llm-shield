@@ -9,9 +9,10 @@ description: The laptop agent tells the person why something was blocked with a 
 # Spec: desktop notifications when the device agent blocks
 
 > Status: **APPROVED** (2026-12-03, "approved, build task 0"). Task 0: macOS
-> done and passed (section 10); Windows not run yet. Tasks 1 to 4 built for
-> macOS (agent 0.7.0): the Windows sender follows in its own change once the
-> Windows half of task 0 has run ("build for mac first then for windows").
+> done and passed (section 10); Windows not run on a laptop yet. Tasks 1 to 4
+> built for macOS and Windows (agent 0.7.0; "build for mac first then for
+> windows", then "now do for windows as well"). The Windows sender is built to
+> the documented API; the release check on a Windows 11 laptop confirms it.
 > Asked for: "Upload failed because of a network issue will be gone now and
 > policy msg will be shown?" The agent cannot change what ChatGPT shows, so the
 > agent shows the reason itself.
@@ -273,8 +274,21 @@ no injection: /tmp/votal-injected absent
   created, so text passed as `on run argv` arguments is not run.
 - The test scripts are kept outside the repo (task 0 merges no code).
 
-**Windows.** Not run yet. `notify-test-windows.ps1` (kept with the macOS test
-scripts) makes the same `WTSSendMessage` call from SYSTEM through a one-time
-scheduled task. Needs a Windows 11 laptop; until it runs, the Windows sender
-in task 2 is built to the documented API and confirmed in task 4.
+**Windows.** Not run on a laptop yet. `notify-test-windows.ps1` (kept with
+the macOS test scripts) makes the same `WTSSendMessage` call from SYSTEM
+through a one-time scheduled task. The Windows sender was built to the
+documented API without it:
+
+- console session from `WTSGetActiveConsoleSessionId`; none (`0xFFFFFFFF`),
+  session 0 or an empty `WTSUserName` (the sign-in screen) is no one to tell;
+- only the installed service notifies: the process token's user is
+  LocalSystem (`S-1-5-18`, the same in every language); a person running the
+  agent by hand shows nothing;
+- `win32ts`, `win32api`, `win32security` and `win32con` are hidden imports in
+  `build_msi.ps1`, and both installer workflows run
+  `votal-device-agent notify-check` on the built exe and fail when `win32ts`
+  is missing.
+
+What is still unproven until a laptop runs it: that Windows 11 draws the box
+from session 0 without a prompt, and how it looks.
 

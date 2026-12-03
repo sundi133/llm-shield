@@ -41,7 +41,9 @@ python -m PyInstaller --noconfirm --clean --onedir --name votal-device-agent `
   --collect-submodules votal_device_agent --collect-submodules icap `
   --collect-submodules shield_mavlink --collect-all mitmproxy `
   --collect-data certifi `
-  --hidden-import win32timezone "$Here\..\entry.py"
+  --hidden-import win32timezone --hidden-import win32ts --hidden-import win32api `
+  --hidden-import win32security --hidden-import win32con `
+  "$Here\..\entry.py"
 $Dist = "$Work\dist\votal-device-agent"
 
 if ($env:SIGN_CERT_THUMBPRINT) { Sign-File "$Dist\votal-device-agent.exe" }

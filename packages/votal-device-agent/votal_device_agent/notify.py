@@ -142,18 +142,106 @@ class MacSender:
             return "failed"
 
 
-def default_sender():
-    """The sender for this OS, or None where there is none yet.
+# MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST
+WINDOWS_STYLE = 0x0 | 0x30 | 0x10000 | 0x40000
+WINDOWS_TIMEOUT = 20           # seconds the dialog stays before it closes itself
+NO_SESSION = 0xFFFFFFFF        # WTSGetActiveConsoleSessionId: no one attached
+WTS_USER_NAME = 5              # WTS_INFO_CLASS WTSUserName
 
-    macOS needs root (`launchctl asuser`): the installed agent is a root
-    LaunchDaemon. A developer or test run as a normal user shows nothing."""
+
+class WindowsSender:
+    """Windows: the agent is a LocalSystem service in session 0, outside the
+    person's session. WTSSendMessage asks Windows to draw a small message box
+    in the console session: a dialog with OK, not a toast (a toast needs a
+    process in the person's session). It does not wait for the click, and the
+    box closes itself after 20 seconds. Title and body go to the API as
+    strings; nothing is run."""
+
+    def __init__(self, ts=None):
+        self._ts = ts
+
+    @property
+    def ts(self):
+        if self._ts is None:
+            import win32ts  # type: ignore  (pywin32; bundled with --hidden-import win32ts)
+            self._ts = win32ts
+        return self._ts
+
+    def console_session(self) -> Optional[int]:
+        """The console session with someone signed in, or None."""
+        ts = self.ts
+        sid = ts.WTSGetActiveConsoleSessionId()
+        if sid is None or sid == NO_SESSION or sid == 0:
+            return None
+        server = getattr(ts, "WTS_CURRENT_SERVER_HANDLE", 0)
+        user = ts.WTSQuerySessionInformation(server, sid, getattr(ts, "WTSUserName",
+                                                                    WTS_USER_NAME))
+        return sid if str(user or "").strip() else None     # empty: the sign-in screen
+
+    def send(self, title: str, body: str) -> str:
+        try:
+            sid = self.console_session()
+            if sid is None:
+                return "no_user"
+            server = getattr(self.ts, "WTS_CURRENT_SERVER_HANDLE", 0)
+            self.ts.WTSSendMessage(server, sid, title, body, WINDOWS_STYLE, WINDOWS_TIMEOUT,
+                                   False)
+            return "shown"
+        except Exception:  # pywintypes.error, ImportError, anything
+            return "failed"
+
+
+def default_sender():
+    """The sender for this OS, or None.
+
+    Only the installed agent shows notifications: root on macOS (`launchctl
+    asuser` needs it), LocalSystem on Windows. A developer or test run as a
+    normal user shows nothing."""
     if sys.platform == "darwin" and _euid() == 0:
         return MacSender()
+    if sys.platform == "win32" and _windows_system():
+        return WindowsSender()
     return None
 
 
 def _euid() -> int:
     return os.geteuid() if hasattr(os, "geteuid") else -1
+
+
+LOCAL_SYSTEM_SID = "S-1-5-18"   # the same on every Windows, whatever the language
+
+
+def _windows_system() -> bool:
+    """Whether this process runs as LocalSystem (the installed service)."""
+    try:
+        import win32api  # type: ignore
+        import win32con  # type: ignore
+        import win32security  # type: ignore
+        token = win32security.OpenProcessToken(win32api.GetCurrentProcess(),
+                                               win32con.TOKEN_QUERY)
+        sid = win32security.GetTokenInformation(token, win32security.TokenUser)[0]
+        return win32security.ConvertSidToStringSid(sid) == LOCAL_SYSTEM_SID
+    except Exception:
+        return False
+
+
+def check() -> dict:
+    """What this build can do here, for the installer smoke test and the
+    runbook: whether the OS API is present, and whether this process would
+    show notifications (only as root or LocalSystem)."""
+    if sys.platform == "win32":
+        try:
+            import win32ts  # type: ignore  # noqa: F401
+            api_ok = True
+        except Exception:
+            api_ok = False
+        sender = "windows"
+    elif sys.platform == "darwin":
+        api_ok = os.path.exists("/usr/bin/osascript")
+        sender = "macos"
+    else:
+        api_ok, sender = False, None
+    return {"sender": sender, "api_ok": api_ok, "active": default_sender() is not None}
 
 
 # ── the notifier ─────────────────────────────────────────────────────

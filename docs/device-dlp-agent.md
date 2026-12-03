@@ -367,10 +367,11 @@ something is blocked**:
   the lock screen, so no Mac asks first. Without that profile, macOS uses the
   person's own Script Editor settings, which may show the text on a locked
   screen.
-- **On Windows** it is a small dialog box with an OK button, not a toast (the
-  agent runs as a service, outside the person's session). Windows support
-  follows in a later agent release; until then Windows laptops show nothing
-  and count `notify_unsupported`.
+- **On Windows** it is a small dialog box with a warning icon and an OK
+  button, on top of other windows, not a toast in the corner (the agent runs
+  as a service, outside the person's session, and a toast needs a program
+  inside it). It does not wait for the click and closes itself after 20
+  seconds. Nothing needs to be allowed first.
 - **Nobody at the screen.** When no one is logged in at the console (login
   window, fast user switching), nothing is shown and `notify_no_user` is
   counted.
@@ -383,7 +384,8 @@ something is blocked**:
 
 Each laptop's heartbeat counts `notify_shown`, `notify_coalesced`,
 `notify_no_user`, `notify_failed` and `notify_unsupported` (the device's
-`counters` in `GET /v1/tenant/me/devices`).
+`counters` in `GET /v1/tenant/me/devices`). `votal-device-agent notify-check`
+on a laptop says whether the build can show them (`api_ok`).
 
 ## Firefox
 

@@ -353,14 +353,20 @@ a blocked upload.
 4. Attach the same file again within 2 minutes: no second notification (the
    same file to the same service is notified once per 2 minutes).
 
+**Check one Windows laptop.** The same steps, signed in at the laptop (not
+over Remote Desktop to another session). A small "Votal: upload to ChatGPT
+blocked" box with a warning icon and OK appears on top and closes itself
+after 20 seconds. `votal-device-agent notify-check` in an administrator
+prompt prints `"api_ok": true`.
+
 **Nothing appears.**
 
 | Check | What it means |
 |---|---|
 | The device's `notify_shown` counter went up | The agent posted it: macOS dropped it. Look in System Settings > Notifications > Script Editor (allowed, banners), and Focus / Do Not Disturb. The kit's MDM profile sets this for you. |
 | `notify_no_user` went up | No one was logged in at the console, or another user was (fast user switching). |
-| `notify_failed` went up | `osascript` failed or took over 5 seconds. Run the agent's command by hand as root to see the error (spec section 4 of `docs/specs/device-agent-block-notifications.md`). |
-| `notify_unsupported` went up | The laptop runs Windows; its notifications come in a later release. |
+| `notify_failed` went up | macOS: `osascript` failed or took over 5 seconds; run the agent's command by hand as root to see the error (section 4 of `docs/specs/device-agent-block-notifications.md`). Windows: `WTSSendMessage` failed; run `votal-device-agent notify-check` and check `api_ok`. |
+| `notify_unsupported` went up | The agent is not running as the installed service (root on macOS, LocalSystem on Windows), or the OS is not macOS or Windows. |
 | No counter moved | The block was not an upload by the agent (the extension shows its own banner), the setting is Off, the laptop has `VOTAL_BLOCK_NOTIFICATIONS=off`, the fleet is in monitor mode, or the agent is older than 0.7.0. |
 
 **Turn it off.** Choose Off and save; laptops stop on their next policy sync.
