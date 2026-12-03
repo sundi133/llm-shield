@@ -167,7 +167,9 @@ $proxyJson = (@{ ProxyMode = 'pac_script'; ProxyPacUrl = $PacUrl } | ConvertTo-J
 foreach ($vendor in $vendors) {
     Do-Step "set $vendor ProxySettings (PAC) and QuicAllowed=0" {
         $key = "HKLM:\SOFTWARE\Policies\$vendor"
-        New-Item -Path $key -Force | Out-Null
+        # Only if missing: New-Item -Force on an existing key wipes its values,
+        # and this is the browser's whole policy key.
+        if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
         New-ItemProperty -Path $key -Name 'ProxySettings' -Value $proxyJson -PropertyType String -Force | Out-Null
         New-ItemProperty -Path $key -Name 'QuicAllowed'   -Value 0          -PropertyType DWord  -Force | Out-Null
     }
@@ -176,9 +178,9 @@ foreach ($vendor in $vendors) {
 Write-Host "==> 4/6 Firefox (shares neither the trust store nor the proxy)"
 Do-Step "set Firefox ImportEnterpriseRoots and the PAC" {
     $ff = 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox'
-    New-Item -Path "$ff\Certificates" -Force | Out-Null
+    if (-not (Test-Path "$ff\Certificates")) { New-Item -Path "$ff\Certificates" -Force | Out-Null }
     New-ItemProperty -Path "$ff\Certificates" -Name 'ImportEnterpriseRoots' -Value 1 -PropertyType DWord -Force | Out-Null
-    New-Item -Path "$ff\Proxy" -Force | Out-Null
+    if (-not (Test-Path "$ff\Proxy")) { New-Item -Path "$ff\Proxy" -Force | Out-Null }
     New-ItemProperty -Path "$ff\Proxy" -Name 'Mode'          -Value 'autoConfig' -PropertyType String -Force | Out-Null
     New-ItemProperty -Path "$ff\Proxy" -Name 'AutoConfigURL' -Value $PacUrl       -PropertyType String -Force | Out-Null
     New-ItemProperty -Path "$ff\Proxy" -Name 'Locked'        -Value 1             -PropertyType DWord  -Force | Out-Null

@@ -2,7 +2,8 @@
 # Votal device agent, machine-wide. Everything else keeps its current route.
 $ErrorActionPreference = "Stop"
 $Policy = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings"
-New-Item -Path $Policy -Force | Out-Null
+# Only if missing: New-Item -Force on an existing key wipes its values.
+if (-not (Test-Path $Policy)) { New-Item -Path $Policy -Force | Out-Null }
 # One proxy configuration for the machine, not per user.
 Set-ItemProperty -Path $Policy -Name "ProxySettingsPerUser" -Type DWord -Value 0
 $Machine = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings"
