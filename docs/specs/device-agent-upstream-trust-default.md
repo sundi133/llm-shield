@@ -11,7 +11,7 @@ description: The device agent's local proxy verifies AI sites against the OS roo
 > Status: **APPROVED 2026-12-03** (user: "yes write the spec and build it").
 > Planes: the **device agent** package only. Nothing in the data plane or the
 > admin plane changes, apart from the rollout kits pinning the new version.
-> Follows [device-agent-vpn-validation](/specs/device-agent-vpn-validation/)
+> Follows `docs/specs/device-agent-vpn-validation.md`
 > (R5), which added `UpstreamTrust` and `UpstreamCA` as opt-in settings.
 
 ## 1. Problem & outcome
