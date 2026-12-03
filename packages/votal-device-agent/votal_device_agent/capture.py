@@ -105,7 +105,8 @@ def screen_http(engine: Engine, *, method: str, host: str, path: str, headers: d
     ex = extract(body, host, path)
     if not ex.text:
         return Outcome("pass", reason="no readable text")
-    d = engine.check(ex.text, host, app=app, source="proxy", last_user=_newest_turn(ex))
+    d = engine.check(ex.text, host, app=app, source="proxy", last_user=_newest_turn(ex),
+                     request=f"{method.upper()} {path}")
     if d.action == "allow":
         return Outcome("pass", d)
     if d.action == "redact":

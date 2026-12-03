@@ -156,6 +156,18 @@ def _norm_sha(text: str) -> str:
 
 
 
+#: How much of a request line a log line keeps.
+REQUEST_LINE_MAX = 120
+
+
+def request_line(request: str) -> str:
+    """"METHOD /path" with the query and fragment cut off, one line, capped.
+    Paths carry ids, never typed text; query strings can carry anything."""
+    line = " ".join(str(request or "").split())
+    line = line.split("?", 1)[0].split("#", 1)[0]
+    return line[:REQUEST_LINE_MAX]
+
+
 def _newest_turn(ex) -> Optional[str]:
     """The turn Shield is asked about for an intercepted body: only what the
     person typed in the newest message (docs/specs/device-full-prompt-capture.md),
@@ -328,7 +340,11 @@ class Engine:
     # ── deciding ───────────────────────────────────────────────────────
 
     def check(self, text: str, destination: str, app: str = "", source: str = "proxy",
-              last_user: Optional[str] = None) -> Decision:
+              last_user: Optional[str] = None, request: str = "") -> Decision:
+        """`request` is the method and path the proxy saw ("POST /v1/x"), never
+        the query: named on a "no typed message" log line, so an app that moves
+        its prompt is found from a laptop's log
+        (docs/specs/device-agent-web-app-readers.md, task 1)."""
         t0 = time.perf_counter()
         text = text or ""
         host = _host(destination)
@@ -339,6 +355,7 @@ class Engine:
                      source=source, prompt_sha256=hashlib.sha256(text.encode()).hexdigest(),
                      prompt_len=len(text), mode=mode, trust=self.trust.status,
                      bundle_version=self.trust.bundle_version)
+        d._request = request_line(request)
         if not self.is_ai_host(host):
             d.reason = "not an AI host: passed through untouched"
             return self._done(d, t0, record=False)
@@ -422,7 +439,9 @@ class Engine:
         if not (turn or "").strip():
             d.model_state = "shield_no_turn"
             self._count("shield_no_turn")
-            self._shield_log(d, "no typed message found in this request: not sent")
+            req = getattr(d, "_request", "")
+            self._shield_log(d, "no typed message found in this request"
+                                + (f" ({req})" if req else "") + ": not sent")
             return self._finish(d, t0)
         if red_hits:
             try:
