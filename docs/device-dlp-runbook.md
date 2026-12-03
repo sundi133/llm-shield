@@ -314,9 +314,12 @@ agents ignore the switch.
    next policy sync.
 4. **Check one laptop.** Attach a test image or file your policies block (for
    example an image of the text `PAN ABCDE1234F`, with Read Text in Images
-   on). In enforce mode the upload fails in the app. `agent.log` shows a
-   `shield: <host> ... image ...` line, without the file name, and Telemetry
-   shows the row with the file name and verdict.
+   on). In enforce mode the upload fails in the app: ChatGPT says "Upload
+   failed because of a network issue" (it does not show the policy message).
+   `agent.log` shows a `shield: <host> ... block ... image ...` line, without
+   the file name, and Telemetry shows the row with the file name and verdict.
+   Agent 0.6.1 and later always write a block to `agent.log`; on 0.6.0 the
+   line can be missing on a busy laptop, so check Telemetry.
 
 What to know:
 

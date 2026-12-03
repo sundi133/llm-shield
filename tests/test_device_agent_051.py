@@ -152,10 +152,76 @@ def test_shield_answers_are_logged_without_text():
     assert "shield_ok block" in lines[0] and "62%" not in lines[0] and "AED" not in lines[0]
 
 
-def test_the_log_is_rate_limited():
+def _decision(state="shield_ok", verdict="pass"):
+    from votal_device_agent.engine import Decision
+    return Decision(action="allow", verdict="allow", enforced=True, destination="chatgpt.com",
+                    app="", source="proxy", prompt_sha256="0" * 64, prompt_len=10,
+                    mode="enforce", trust="verified", model_state=state, model_verdict=verdict)
+
+
+def _logged_engine(now=None):
     eng = shield_engine(FakeShield("pass"))
     lines = []
     eng.log = lines.append
-    for i in range(eng.SHIELD_LOG_PER_HOUR + 30):
+    if now is not None:
+        eng.clock = lambda: now[0]
+    return eng, lines
+
+
+def test_the_caps_are_per_laptop_and_10x_the_old_one():
+    eng, _ = _logged_engine()
+    assert (eng.SHIELD_LOG_PER_HOUR, eng.NO_TURN_LOG_PER_HOUR) == (1200, 120)
+
+
+def test_requests_with_no_typed_message_have_their_own_cap():
+    eng, lines = _logged_engine()
+    for i in range(eng.NO_TURN_LOG_PER_HOUR + 30):
         eng.check(f'{{"n": {i}}}', "chatgpt.com", source="proxy")
+    assert len(lines) == eng.NO_TURN_LOG_PER_HOUR
+    assert all("shield_no_turn" in ln for ln in lines)
+
+
+def test_background_requests_cannot_crowd_out_decisions():
+    # The bug seen on a Mac: 118 of 120 lines in the hour were Claude Code's
+    # background requests, so the upload blocks that followed were not written.
+    eng, lines = _logged_engine()
+    for i in range(eng.NO_TURN_LOG_PER_HOUR * 3):
+        eng.check(f'{{"n": {i}}}', "chatgpt.com", source="proxy")
+    before = len(lines)
+    eng.check("write a haiku about rain", "chatgpt.com", source="extension")
+    assert len(lines) == before + 1 and "shield_ok pass" in lines[-1]
+
+
+def test_decisions_are_capped_at_the_hourly_budget():
+    eng, lines = _logged_engine()
+    for _ in range(eng.SHIELD_LOG_PER_HOUR + 50):
+        eng._shield_log(_decision(), "1 ms")
     assert len(lines) == eng.SHIELD_LOG_PER_HOUR
+
+
+def test_a_block_is_always_written():
+    eng, lines = _logged_engine()
+    for _ in range(eng.SHIELD_LOG_PER_HOUR):
+        eng._shield_log(_decision(), "1 ms")
+    for _ in range(eng.NO_TURN_LOG_PER_HOUR):
+        eng._shield_log(_decision("shield_no_turn", None), "not sent")
+    n = len(lines)
+    eng._shield_log(_decision(verdict="block"), "image image/webp 1400 ms")
+    eng.shield = shield_engine(FakeShield("block")).shield
+    eng.check(MARGIN, "chatgpt.com", source="extension")
+    assert len(lines) == n + 2 and all("shield_ok block" in ln for ln in lines[-2:])
+
+
+def test_each_budget_refills_after_an_hour():
+    now = [1000.0]
+    eng, lines = _logged_engine(now)
+    for _ in range(eng.SHIELD_LOG_PER_HOUR + 5):
+        eng._shield_log(_decision(), "1 ms")
+    for _ in range(eng.NO_TURN_LOG_PER_HOUR + 5):
+        eng._shield_log(_decision("shield_no_turn", None), "not sent")
+    full = len(lines)
+    assert full == eng.SHIELD_LOG_PER_HOUR + eng.NO_TURN_LOG_PER_HOUR
+    now[0] += 3600
+    eng._shield_log(_decision(), "1 ms")
+    eng._shield_log(_decision("shield_no_turn", None), "not sent")
+    assert len(lines) == full + 2
