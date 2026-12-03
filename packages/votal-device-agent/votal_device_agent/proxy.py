@@ -311,14 +311,25 @@ class LocalProxy:
         self.bound_port: Optional[int] = None
         self._ready = threading.Event()
         self._error: Optional[BaseException] = None
+        self._thread: Optional[threading.Thread] = None
 
     def start(self, timeout: float = 15.0) -> int:
-        threading.Thread(target=self._run, daemon=True, name="votal-proxy").start()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="votal-proxy")
+        self._thread.start()
         if not self._ready.wait(timeout):
             raise RuntimeError("the local proxy did not start")
         if self._error:
-            raise RuntimeError(f"the local proxy failed to start: {self._error}")
+            raise RuntimeError(f"the local proxy failed to start: {self._error!r}")
+        if not self.bound_port:
+            raise RuntimeError("the local proxy did not bind its port")
         return self.bound_port
+
+    @property
+    def alive(self) -> bool:
+        """Listening now: started, bound, and its thread has not ended (a
+        failed bind or a crash ends it; docs/specs/device-agent-proxy-restart.md)."""
+        t = self._thread
+        return bool(t is not None and t.is_alive() and self.bound_port and self._error is None)
 
     def _run(self) -> None:
         async def main():
@@ -347,6 +358,31 @@ class LocalProxy:
             self._error = e
             self._ready.set()
 
-    def stop(self) -> None:
-        if self.master and self.loop:
-            self.loop.call_soon_threadsafe(self.master.shutdown)
+    def stop(self, timeout: float = 10.0) -> bool:
+        """Shut mitmproxy down and WAIT until its thread has ended, so the port
+        is free for the next proxy. Before 0.7.3 this only scheduled the
+        shutdown: a restart then raced the old listener for the port, lost,
+        and left the laptop with no proxy until the agent restarted. True
+        when the old proxy is gone."""
+        master, loop = self.master, self.loop
+        if master and loop and not loop.is_closed():
+            async def close():
+                # mitmproxy's shutdown does not close its listening socket;
+                # only an update to no servers does ("free ports"). Without
+                # this the port stays taken after the thread has ended.
+                try:
+                    await master.addons.get("proxyserver").servers.update([])
+                finally:
+                    master.shutdown()
+            try:
+                asyncio.run_coroutine_threadsafe(close(), loop).result(timeout)
+            except Exception:                    # loop closed, or close() failed: shut down anyway
+                try:
+                    loop.call_soon_threadsafe(master.shutdown)
+                except RuntimeError:
+                    pass
+        t = self._thread
+        if t is None or t is threading.current_thread():
+            return True
+        t.join(timeout)
+        return not t.is_alive()

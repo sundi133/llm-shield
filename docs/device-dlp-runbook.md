@@ -186,6 +186,20 @@ The decision model is your Shield's `/guardrails/input`. A laptop reports
    app, scoped as before. Profiles do not need to change.
 4. **Check** the Agent column under Devices as laptops update.
 
+### AI sites stop being inspected after a day (agents before 0.7.3)
+
+Before 0.7.3, a restart of the agent's local proxy could fail: on Macs once a
+day when the laptop's certificate is renewed, on Windows when the policy adds
+an AI service. The agent kept running, but AI traffic went straight to the
+sites, uninspected, until the agent restarted. The agent log shows
+`Error logged during startup, exiting...` with no later `proxy restarted` line.
+
+Upgrade to 0.7.3. It frees the port before restarting, retries, and restarts
+the proxy within a minute if it is ever down. To check a laptop:
+`votal-device-agent status` shows `"proxy_running": true`. On an older agent,
+restart it (`sudo launchctl kickstart -k system/ai.votal.device-agent` on a
+Mac, `Restart-Service VotalDeviceAgent` on Windows).
+
 ## Rotate the enrollment token
 
 Kits last up to 365 days. Before a kit expires or runs out:
