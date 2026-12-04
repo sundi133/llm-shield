@@ -132,3 +132,114 @@ def test_the_mac_service_entry_timestamps_and_logs_a_crash(monkeypatch):
     text = out.getvalue()
     assert "votal-device-agent: service crashed: ValueError('bad settings')" in text
     assert text[10] == "T"
+
+
+# ── task 2: a failed connection to an AI site is logged ───────────────
+
+class _Engine:
+    policy: dict = {}
+
+    def is_ai_host(self, host):
+        return host in ("chatgpt.com", "claude.ai")
+
+    def is_blocked_host(self, host):
+        return False
+
+
+def _addon():
+    pytest.importorskip("mitmproxy")
+    from votal_device_agent import proxy
+    now = [1000.0]
+    return proxy.DeviceProxyAddon(_Engine(), clock=lambda: now[0]), now
+
+
+def _failed(host, error="[WinError 121] The semaphore timeout period has expired", *,
+            sni=None, peer=None, took=21.0):
+    import time as _time
+    server = types.SimpleNamespace(address=(host, 443), sni=sni, peername=peer, error=error,
+                                   timestamp_start=_time.time() - took)
+    return types.SimpleNamespace(server=server, client=None)
+
+
+def _run(coro):
+    import asyncio
+    return asyncio.run(coro)
+
+
+def test_a_failed_connection_is_logged_with_host_ip_time_and_error(capsys):
+    a, _ = _addon()
+    _run(a.server_connect_error(_failed("chatgpt.com", peer=("104.18.32.47", 443))))
+    line = capsys.readouterr().out.strip()
+    assert line.startswith("votal-device-agent: upstream connect failed: chatgpt.com:443 "
+                           "(104.18.32.47) after 21.")
+    assert line.endswith("s: [WinError 121] The semaphore timeout period has expired")
+
+
+def test_without_a_peer_the_line_names_the_resolved_addresses(capsys, monkeypatch):
+    a, _ = _addon()
+    import asyncio
+    import socket
+
+    async def fake(self, host, port, **kw):
+        return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2606:4700::6812:2030", port, 0, 0)),
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("104.18.32.47", port)),
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("104.18.32.47", port))]
+
+    monkeypatch.setattr(asyncio.BaseEventLoop, "getaddrinfo", fake)
+    _run(a.server_connect_error(_failed("chatgpt.com")))
+    assert "(2606:4700::6812:2030, 104.18.32.47) after" in capsys.readouterr().out
+
+
+def test_an_unresolvable_host_says_so(capsys, monkeypatch):
+    a, _ = _addon()
+    import asyncio
+    import socket
+
+    async def fail(self, *a, **k):
+        raise socket.gaierror(11001, "getaddrinfo failed")
+
+    monkeypatch.setattr(asyncio.BaseEventLoop, "getaddrinfo", fail)
+    _run(a.server_connect_error(_failed("chatgpt.com", error="[Errno 11001] getaddrinfo failed")))
+    assert "chatgpt.com:443 (unresolved)" in capsys.readouterr().out
+
+
+def test_one_line_per_host_per_minute_then_the_count(capsys):
+    a, now = _addon()
+    peer = ("104.18.32.47", 443)
+    for _ in range(4):
+        _run(a.server_connect_error(_failed("chatgpt.com", peer=peer)))
+    _run(a.server_connect_error(_failed("claude.ai", peer=("160.79.104.10", 443))))
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 2 and "chatgpt.com" in lines[0] and "claude.ai" in lines[1]
+    now[0] += 61
+    _run(a.server_connect_error(_failed("chatgpt.com", peer=peer)))
+    line = capsys.readouterr().out.strip()
+    assert "; 3 more since " in line
+    now[0] += 61
+    _run(a.server_connect_error(_failed("chatgpt.com", peer=peer)))
+    assert "more since" not in capsys.readouterr().out
+
+
+def test_only_ai_hosts_are_logged_and_sni_names_the_host(capsys):
+    a, _ = _addon()
+    _run(a.server_connect_error(_failed("example.com", peer=("1.2.3.4", 443))))
+    _run(a.server_connect_error(_failed("", peer=("1.2.3.4", 443))))
+    assert capsys.readouterr().out == ""
+    _run(a.server_connect_error(_failed("104.18.32.47", sni="chatgpt.com", peer=("104.18.32.47", 443))))
+    assert "upstream connect failed: chatgpt.com:443" in capsys.readouterr().out
+
+
+def test_the_host_table_is_bounded():
+    a, _ = _addon()
+    from votal_device_agent import proxy
+    for i in range(proxy.CONNECT_FAIL_HOSTS + 10):
+        a._connect_failure_line(f"h{i}.chatgpt.com", 1000.0)
+    assert len(a._connect_failures) == proxy.CONNECT_FAIL_HOSTS
+    assert "h0.chatgpt.com" not in a._connect_failures
+
+
+def test_the_addon_answers_mitmproxys_hook_name():
+    pytest.importorskip("mitmproxy")
+    from mitmproxy.proxy import server_hooks
+    from votal_device_agent import proxy
+    assert hasattr(proxy.DeviceProxyAddon, server_hooks.ServerConnectErrorHook.name)

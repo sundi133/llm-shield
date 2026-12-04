@@ -25,6 +25,7 @@ without it.
 from __future__ import annotations
 
 import asyncio
+import socket
 import threading
 import time
 from pathlib import Path
@@ -49,6 +50,30 @@ DROP_WINDOW_S = 120.0
 POLICY_CLOSE_CODE = 4403
 #: How mitmproxy's message starts when the upstream certificate did not verify.
 UPSTREAM_UNTRUSTED = "Certificate verify failed"
+
+
+#: A failed connection to an AI site is logged once a minute per host, and
+#: for at most this many hosts at a time.
+CONNECT_FAIL_LOG_EVERY_S = 60.0
+CONNECT_FAIL_HOSTS = 256
+
+
+async def _addresses(host: str, port: int, peer=None, timeout: float = 2.0) -> str:
+    """The address a failed connection went to, or the ones the host resolves
+    to (a failed connection has no peer), for the connect-failure line."""
+    if peer:
+        return str(peer[0])
+    try:
+        infos = await asyncio.wait_for(
+            asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM), timeout)
+    except Exception:
+        return "unresolved"
+    seen: list[str] = []
+    for info in infos:
+        ip = str(info[4][0])
+        if ip not in seen:
+            seen.append(ip)
+    return ", ".join(seen[:4]) or "unresolved"
 
 
 def _issuer(data) -> str:
@@ -84,6 +109,7 @@ class DeviceProxyAddon:
         self._noted_expired = 0.0
         self._noted_uncovered: dict[str, float] = {}
         self._noted_upstream: dict[str, float] = {}
+        self._connect_failures: dict[str, tuple] = {}  # host -> (last logged, not logged since)
         self._passthrough: dict[str, float] = {}      # host -> until (pinned, allow_and_log)
         self._drops: dict[str, list] = {}              # host -> times of dropped handshakes
         self._last_ok: dict[str, float] = {}           # host -> last intercepted handshake
@@ -170,6 +196,47 @@ class DeviceProxyAddon:
                   "UpstreamCA")
         print(f"votal-device-agent: {reason}", flush=True)
         self.engine.note(host, "monitor", reason)
+
+    # ── the AI site could not be reached ───────────────────────────────
+
+    def _connect_failure_line(self, host: str, now: float) -> Optional[str]:
+        """None when this host was logged in the last minute (counted then).
+        Otherwise the suffix naming how many were not written since."""
+        with self._lock:
+            last, suppressed = self._connect_failures.get(host, (None, 0))
+            if last is not None and now - last < CONNECT_FAIL_LOG_EVERY_S:
+                self._connect_failures[host] = (last, suppressed + 1)
+                return None
+            self._connect_failures.pop(host, None)
+            self._connect_failures[host] = (now, 0)
+            while len(self._connect_failures) > CONNECT_FAIL_HOSTS:
+                self._connect_failures.pop(next(iter(self._connect_failures)))
+        if not suppressed:
+            return ""
+        return f"; {suppressed} more since {time.strftime('%H:%M:%S', time.localtime(last))}"
+
+    async def server_connect_error(self, data) -> None:
+        """The agent could not open its connection to an AI site; the browser
+        gets mitmproxy's 502 (at a customer: "[WinError 121] The semaphore
+        timeout period has expired" for 30 minutes, and nothing in the log).
+        One line per host per minute (docs/specs/device-agent-074-diagnostics.md)."""
+        server = data.server
+        try:
+            host, port = server.address[0], int(server.address[1])
+        except (TypeError, IndexError, ValueError):
+            return
+        name = (server.sni or host or "").lower()
+        if not name or not self.engine.is_ai_host(name):
+            return
+        suffix = self._connect_failure_line(name, self.clock())
+        if suffix is None:
+            return
+        started = getattr(server, "timestamp_start", None)
+        took = f"{max(0.0, time.time() - started):.1f} s" if started else "? s"
+        ips = await _addresses(host, port, server.peername)
+        error = str(server.error or "connection failed")[:300]
+        print(f"votal-device-agent: upstream connect failed: {name}:{port} ({ips}) after {took}: "
+              f"{error}{suffix}", flush=True)
 
     def _is_refusal(self, host: str, error: str) -> bool:
         """A certificate alert is a refusal. A dropped handshake is one only when
