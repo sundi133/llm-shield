@@ -8,7 +8,7 @@ description: Timestamps on every agent log line, a log line for every failed con
 
 # Spec: Device agent 0.7.4: a log that explains outages, and connections that survive a dead address
 
-> Status: **DRAFT 2026-12-04, awaiting approval.** Plane: the **device agent**
+> Status: **APPROVED 2026-12-04** (user: "approved, build it and release 0.7.4"). Plane: the **device agent**
 > package only; the rollout kits pin the new version.
 
 ## 1. Problem & outcome

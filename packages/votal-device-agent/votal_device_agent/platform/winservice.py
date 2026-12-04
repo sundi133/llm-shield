@@ -31,14 +31,22 @@ class VotalDeviceAgentService(win32serviceutil.ServiceFramework):
 
     def SvcDoRun(self):
         import sys
+        from votal_device_agent import logstamp
         from votal_device_agent.installed import open_service_log, os_paths, run_installed
         # The SCM keeps no output: send it to logs\agent.log, as launchd does on macOS.
         try:
-            sys.stdout = sys.stderr = open_service_log(os_paths("windows").log_dir)
+            sys.stdout = sys.stderr = logstamp.Timestamped(
+                open_service_log(os_paths("windows").log_dir))
         except OSError:
             pass                            # no log is better than no service
         self.ReportServiceStatus(win32service.SERVICE_RUNNING)
-        run_installed("windows", stop=self.stop_event)
+        try:
+            run_installed("windows", stop=self.stop_event)
+        except BaseException as e:
+            # pywin32 reports it only to the Application event log (Event 7024,
+            # 0x20000001): put it in agent.log too (device-agent-074-diagnostics).
+            logstamp.log_crash(e)
+            raise
 
 
 def dispatch() -> int:

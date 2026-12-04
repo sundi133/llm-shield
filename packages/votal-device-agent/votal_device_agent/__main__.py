@@ -105,8 +105,15 @@ def _main(argv=None) -> int:
         if system() == "windows":
             from votal_device_agent.platform.winservice import dispatch
             return dispatch()
+        from votal_device_agent import logstamp
         from votal_device_agent.installed import run_installed
-        return run_installed()
+        logstamp.install()                  # launchd writes stdout to agent.log
+        try:
+            return run_installed()
+        except BaseException as e:
+            if not isinstance(e, (KeyboardInterrupt, SystemExit)):
+                logstamp.log_crash(e)
+            raise
     if args.cmd == "verify":
         from votal_device_agent.installed import verify
         ok, checks = verify()
