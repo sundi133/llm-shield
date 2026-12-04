@@ -89,7 +89,7 @@ Log format only; `status` and the loopback API are unchanged.
 | Line | When |
 |---|---|
 | `<ts> votal-device-agent: ...` | every line, both OSes |
-| `<ts> votal-device-agent: upstream connect failed: <host>:<port> (<ip or "unresolved">) after <s> s: <error>[; <n> more since <ts>]` | a failed connection to an AI host |
+| `<ts> votal-device-agent: upstream connect failed: <host>:<port> (<addresses>) after <s> s: <error>[; <n> more since <time>]`, where `<addresses>` is the peer, else up to 4 addresses the host resolves to, else `unresolved` | a failed connection to an AI host |
 | `<ts> votal-device-agent: service crashed: <exception>` followed by the traceback | Windows, an exception out of the service body |
 
 ## 5. Security & backward compatibility
