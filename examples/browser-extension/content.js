@@ -1,5 +1,5 @@
 // Content script injected into supported public-AI sites (Claude, ChatGPT,
-// Gemini, Copilot, Perplexity). Intercepts the "send" action (Enter key + send button),
+// Gemini, Copilot, Perplexity, Grok). Intercepts the "send" action (Enter key + send button),
 // screens the composer text through Shield (via the background worker), and
 // blocks/warns/allows.
 //
@@ -62,6 +62,14 @@
     // gets its own key so each reports its own destination.
     "www.perplexity.ai": PERPLEXITY,
     "perplexity.ai": PERPLEXITY,
+    // Grok: a TipTap/ProseMirror contenteditable ("Message Grok") in a form
+    // with a type=submit "Send" button. The page also has a hidden
+    // aria-hidden textarea, so the contenteditable comes first. Grok inside
+    // x.com is not covered: generic fallbacks there would catch the post box.
+    "grok.com": {
+      composer: ['div.ProseMirror[contenteditable="true"][aria-label*="Grok" i]', 'div.ProseMirror[contenteditable="true"]', 'div[contenteditable="true"]'],
+      send: ['form button[type="submit"][aria-label="Send"]', 'button[aria-label="Send"]'],
+    },
   };
 
   function siteConfig() {

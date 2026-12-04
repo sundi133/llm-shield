@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "VotalAI Guardrails",
   "version": "1.6.2",
-  "description": "Screens prompts and file attachments to Claude, ChatGPT, Gemini, Google AI Mode, Copilot and Perplexity through your organization's Votal Shield guardrails, or the Votal device agent on managed laptops.",
+  "description": "Screens prompts and file attachments to Claude, ChatGPT, Gemini, Google AI Mode, Copilot, Perplexity and Grok through your organization's Votal Shield guardrails, or the Votal device agent on managed laptops.",
   "permissions": [
     "storage",
     "nativeMessaging",
@@ -21,6 +21,7 @@
     "https://copilot.com/*",
     "https://www.perplexity.ai/*",
     "https://perplexity.ai/*",
+    "https://grok.com/*",
     "https://api.guardrails.votal.ai/*",
     "http://127.0.0.1/*"
   ],
@@ -38,7 +39,8 @@
         "https://copilot.microsoft.com/*",
         "https://copilot.com/*",
         "https://www.perplexity.ai/*",
-        "https://perplexity.ai/*"
+        "https://perplexity.ai/*",
+        "https://grok.com/*"
       ],
       "js": [
         "fail_policy.js",
