@@ -90,8 +90,8 @@ A device shows as stale after an hour without a heartbeat.
    troubleshooting table.
 3. **Logs:**
    - macOS: `/Library/Logs/Votal/agent.log`.
-   - Windows: `C:\ProgramData\Votal\DeviceAgent\logs\`, and the Votal Device
-     Agent service in Services.
+   - Windows: `C:\ProgramData\Votal\DeviceAgent\logs\agent.log`, and the
+     Votal Device Agent service in Services.
 4. **Reinstall if needed.** If it reported in the last 24 hours, revoke the old
    device first, then reinstall through the MDM.
 
@@ -329,6 +329,51 @@ firewall's root.
 The agent reads the trust store when it starts: after adding a root, restart
 the agent (`Restart-Service VotalDeviceAgent`, or on a Mac
 `sudo launchctl kickstart -k system/ai.votal.device-agent`).
+
+## AI sites show "502 Bad Gateway" with a timeout, then recover
+
+**Symptom:** an AI site shows `502 Bad Gateway` with
+`[WinError 121] The semaphore timeout period has expired` (Windows) or
+`timed out` (macOS) for a while, then works again by itself.
+
+**Cause:** the agent could not open its own connection to the AI site. Common
+causes: an endpoint DLP or firewall product (for example Forcepoint DLP on the
+laptop) holding or dropping connections from the agent, which it sees as an
+unknown app; or one dead address for the site (often its IPv6 route).
+Browsers race a site's addresses and skip a dead one; agents before 0.7.4
+tried them one at a time and waited about 21 seconds on each.
+
+1. **Upgrade to agent 0.7.4.** It races the addresses like a browser, and it
+   logs every failed connection to an AI site, once a minute per site:
+
+   ```
+   2026-12-04T12:15:23+05:30 votal-device-agent: upstream connect failed: chatgpt.com:443 (104.18.32.47) after 21.0 s: [WinError 121] The semaphore timeout period has expired
+   ```
+
+2. **Read the log** next time it happens. Every line has a timestamp from
+   0.7.4, so it can be matched to the time a user saw the 502:
+   - Windows: `C:\ProgramData\Votal\DeviceAgent\logs\agent.log` (older lines
+     in `agent.log.1`):
+
+     ```powershell
+     Select-String -Path C:\ProgramData\Votal\DeviceAgent\logs\agent.log* -Pattern "connect failed|crashed|shield_timeout" | Select-Object -Last 20
+     ```
+
+   - macOS: `grep -E "connect failed|crashed|shield_timeout" /Library/Logs/Votal/agent.log | tail -20`
+
+   `shield_timeout` lines at the same time mean the agent could not reach
+   Shield either: the laptop's network, not the AI site.
+3. **Endpoint DLP or firewall software on the laptop:** ask its admin to
+   exclude `C:\Program Files\Votal\DeviceAgent\votal-device-agent.exe` (macOS:
+   `/Library/Application Support/Votal/DeviceAgent/bin/votal-device-agent`)
+   from network inspection. The agent already applies your AI policy to this
+   traffic.
+
+**The Windows service stops with Event 7024** (`terminated with the following
+service-specific error: %%536870913`): the agent raised an error while
+starting. From 0.7.4 the error and its traceback are in agent.log
+(`service crashed: ...`); before 0.7.4 they are only in the Windows Event
+Viewer, under Windows Logs > Application.
 
 ## Google Search AI Mode (`google_ai_mode`)
 
