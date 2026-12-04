@@ -58,6 +58,54 @@ CONNECT_FAIL_LOG_EVERY_S = 60.0
 CONNECT_FAIL_HOSTS = 256
 
 
+#: Happy Eyeballs (RFC 8305), as browsers do: start the next address after
+#: 250 ms instead of waiting for the first to time out.
+HAPPY_EYEBALLS_DELAY = 0.25
+
+
+class _AsyncioWithHappyEyeballs:
+    """asyncio for mitmproxy's server module, except that open_connection
+    races the resolved addresses (docs/specs/device-agent-074-diagnostics.md).
+    mitmproxy calls asyncio.open_connection(host, port), which tries the
+    addresses one at a time: a dead one (often an IPv6 route) cost about 21 s
+    on Windows per connection, and a 502 when all timed out, while Chrome,
+    racing them, never noticed."""
+
+    def __getattr__(self, name):
+        return getattr(asyncio, name)
+
+    @staticmethod
+    async def open_connection(host=None, port=None, **kw):
+        kw.setdefault("happy_eyeballs_delay", HAPPY_EYEBALLS_DELAY)
+        kw.setdefault("interleave", 1)
+        return await asyncio.open_connection(host, port, **kw)
+
+
+_happy_eyeballs_noted = False
+
+
+def install_happy_eyeballs() -> bool:
+    """Make mitmproxy's upstream connections race their addresses. False (and
+    one log line) when mitmproxy no longer connects through its module's
+    asyncio: the agent then connects as before."""
+    global _happy_eyeballs_noted
+    try:
+        from mitmproxy.proxy import server as mitm_server
+    except ImportError:
+        return False
+    current = getattr(mitm_server, "asyncio", None)
+    if isinstance(current, _AsyncioWithHappyEyeballs):
+        return True
+    if current is not asyncio or not hasattr(asyncio, "open_connection"):
+        if not _happy_eyeballs_noted:
+            _happy_eyeballs_noted = True
+            print("votal-device-agent: Happy Eyeballs off: this mitmproxy connects another way",
+                  flush=True)
+        return False
+    mitm_server.asyncio = _AsyncioWithHappyEyeballs()
+    return True
+
+
 async def _addresses(host: str, port: int, peer=None, timeout: float = 2.0) -> str:
     """The address a failed connection went to, or the ones the host resolves
     to (a failed connection has no peer), for the connect-failure line."""
@@ -381,6 +429,7 @@ class LocalProxy:
         self._thread: Optional[threading.Thread] = None
 
     def start(self, timeout: float = 15.0) -> int:
+        install_happy_eyeballs()
         self._thread = threading.Thread(target=self._run, daemon=True, name="votal-proxy")
         self._thread.start()
         if not self._ready.wait(timeout):

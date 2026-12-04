@@ -243,3 +243,96 @@ def test_the_addon_answers_mitmproxys_hook_name():
     from mitmproxy.proxy import server_hooks
     from votal_device_agent import proxy
     assert hasattr(proxy.DeviceProxyAddon, server_hooks.ServerConnectErrorHook.name)
+
+
+# ── task 3: Happy Eyeballs for the agent's upstream connections ───────
+
+DEAD = "192.0.2.1"        # TEST-NET-1: never answers (or is unreachable at once)
+
+
+async def _connect_with_a_dead_address_first(open_connection, monkeypatch):
+    import asyncio
+    import socket
+    import time as _time
+
+    async def handle(reader, writer):
+        writer.write(b"hello")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+
+    async def resolve(self, host, p, **kw):
+        assert host == "chatgpt.test"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (DEAD, p)),
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", p))]
+
+    monkeypatch.setattr(asyncio.BaseEventLoop, "getaddrinfo", resolve)
+    t0 = _time.monotonic()
+    try:
+        reader, writer = await asyncio.wait_for(open_connection("chatgpt.test", port), 10)
+        data = await reader.read(5)
+        writer.close()
+    finally:
+        server.close()
+    return data, _time.monotonic() - t0
+
+
+def test_a_dead_first_address_costs_a_quarter_second_not_the_timeout(monkeypatch):
+    pytest.importorskip("mitmproxy")
+    from votal_device_agent import proxy
+    data, took = _run(_connect_with_a_dead_address_first(
+        proxy._AsyncioWithHappyEyeballs().open_connection, monkeypatch))
+    assert data == b"hello" and took < 2.0
+
+
+def test_the_shim_is_installed_into_mitmproxys_server_module(monkeypatch):
+    pytest.importorskip("mitmproxy")
+    import asyncio
+    from mitmproxy.proxy import server as mitm_server
+    from votal_device_agent import proxy
+    monkeypatch.setattr(mitm_server, "asyncio", asyncio)      # restored after the test
+    assert proxy.install_happy_eyeballs() is True
+    assert isinstance(mitm_server.asyncio, proxy._AsyncioWithHappyEyeballs)
+    assert proxy.install_happy_eyeballs() is True             # idempotent
+    # everything else is asyncio's own
+    assert mitm_server.asyncio.CancelledError is asyncio.CancelledError
+    assert mitm_server.asyncio.create_task is asyncio.create_task
+
+
+def test_mitmproxy_still_connects_through_its_modules_asyncio():
+    """Guard: the shim works only while mitmproxy's server module calls
+    asyncio.open_connection. A mitmproxy upgrade that changes it fails here."""
+    pytest.importorskip("mitmproxy")
+    import inspect
+    from mitmproxy.proxy import server as mitm_server
+    src = inspect.getsource(mitm_server)
+    assert "await asyncio.open_connection(" in src
+    assert "import asyncio" in src
+
+
+def test_a_changed_mitmproxy_turns_it_off_with_one_line(monkeypatch, capsys):
+    pytest.importorskip("mitmproxy")
+    from mitmproxy.proxy import server as mitm_server
+    from votal_device_agent import proxy
+    monkeypatch.setattr(mitm_server, "asyncio", types.SimpleNamespace())
+    monkeypatch.setattr(proxy, "_happy_eyeballs_noted", False)
+    assert proxy.install_happy_eyeballs() is False
+    assert proxy.install_happy_eyeballs() is False
+    assert capsys.readouterr().out.count("Happy Eyeballs off") == 1
+
+
+def test_the_real_proxy_installs_it_when_it_starts(tmp_path, monkeypatch):
+    pytest.importorskip("mitmproxy")
+    import asyncio
+    from mitmproxy.proxy import server as mitm_server
+    from votal_device_agent.proxy import LocalProxy, _AsyncioWithHappyEyeballs
+    monkeypatch.setattr(mitm_server, "asyncio", asyncio)
+    from tests.test_device_agent_proxy_restart import _Engine as RestartEngine, _free_port
+    p = LocalProxy(RestartEngine(), port=_free_port(), confdir=tmp_path)
+    try:
+        p.start()
+        assert isinstance(mitm_server.asyncio, _AsyncioWithHappyEyeballs)
+    finally:
+        p.stop()
