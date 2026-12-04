@@ -336,3 +336,64 @@ def test_the_real_proxy_installs_it_when_it_starts(tmp_path, monkeypatch):
         assert isinstance(mitm_server.asyncio, _AsyncioWithHappyEyeballs)
     finally:
         p.stop()
+
+
+# ── task 4: terminal coverage with few OS roots ───────────────────────
+
+def _term_paths(tmp_path):
+    from tests.test_device_terminal import _paths
+    return _paths(tmp_path)
+
+
+def _roots_run(n, code=0):
+    from tests.test_device_terminal import _run_roots
+    return _run_roots(n, code)
+
+
+def _certifi_blocks(n=3):
+    return [f"-----BEGIN CERTIFICATE-----\nMIIBcertifi{i:03d}A\n-----END CERTIFICATE-----\n".encode()
+            for i in range(n)]
+
+
+def test_49_os_roots_plus_the_bundled_roots_make_a_bundle(tmp_path, monkeypatch):
+    from votal_device_agent import terminal
+    from tests.test_device_terminal import CA_PEM, _pem
+    monkeypatch.setattr(terminal, "bundled_roots", lambda: _certifi_blocks())
+    out = terminal.write_trust(_term_paths(tmp_path), "windows", _roots_run(49))
+    assert out["reason"] == "" and out["roots"] == 49 and out["bundle"]
+    bundle = open(out["bundle"], "rb").read()
+    assert bundle.startswith(_pem(0)) and bundle.endswith(CA_PEM)      # OS first, the CA last
+    assert all(b in bundle for b in _certifi_blocks())
+    assert bundle.count(b"BEGIN CERTIFICATE") == 49 + 3 + 1
+    env = terminal.variables(47824, out)
+    assert all(env[k] == out["bundle"] for k in terminal.REPLACING)
+
+
+def test_a_failed_export_still_gets_the_bundled_roots(tmp_path, monkeypatch):
+    from votal_device_agent import terminal
+    monkeypatch.setattr(terminal, "bundled_roots", lambda: _certifi_blocks())
+    out = terminal.write_trust(_term_paths(tmp_path), "windows", _roots_run(200, code=1))
+    assert out["roots"] == 0 and out["bundle"]
+    assert open(out["bundle"], "rb").read().count(b"BEGIN CERTIFICATE") == 3 + 1
+
+
+def test_no_bundled_roots_and_an_empty_export_set_nothing(tmp_path, monkeypatch):
+    from votal_device_agent import terminal
+    monkeypatch.setattr(terminal, "bundled_roots", lambda: [])
+    out = terminal.write_trust(_term_paths(tmp_path), "windows", _roots_run(0))
+    assert out["bundle"] is None and "no bundled roots" in out["reason"]
+    assert not set(terminal.REPLACING) & set(terminal.variables(47824, out))
+
+
+def test_a_root_in_both_sets_is_written_once(tmp_path, monkeypatch):
+    from votal_device_agent import terminal
+    from tests.test_device_terminal import _pem
+    monkeypatch.setattr(terminal, "bundled_roots", lambda: [_pem(1), *_certifi_blocks(1)])
+    out = terminal.write_trust(_term_paths(tmp_path), "macos", _roots_run(5))
+    assert open(out["bundle"], "rb").read().count(_pem(1)) == 1
+
+
+def test_the_real_bundled_roots_are_certifis():
+    pytest.importorskip("certifi")
+    from votal_device_agent import terminal
+    assert len(terminal.bundled_roots()) > 100
