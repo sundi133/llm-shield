@@ -64,7 +64,10 @@ def test_windows_exports_localmachine_root(tmp_path):
     assert run.calls[0][0] == "powershell" and "LocalMachine\\Root" in run.calls[0][-1]
 
 
-def test_a_tiny_export_writes_no_bundle(tmp_path):
+def test_a_tiny_export_writes_no_bundle_without_bundled_roots(tmp_path, monkeypatch):
+    # With certifi's roots (every build) a short export is fine: see
+    # tests/test_device_agent_074_diagnostics.py.
+    monkeypatch.setattr(terminal, "bundled_roots", lambda: [])
     p = _paths(tmp_path)
     terminal.write_trust(p, "macos", _run_roots(120))
     out = terminal.write_trust(p, "macos", _run_roots(10))
@@ -171,7 +174,8 @@ def test_open_port_exports_and_respects_existing_values_and_the_off_switch():
         srv.close()
 
 
-def test_apply_and_remove_on_macos(tmp_path):
+def test_apply_and_remove_on_macos(tmp_path, monkeypatch):
+    monkeypatch.setattr(terminal, "bundled_roots", lambda: [])       # an exact count below
     p = _paths(tmp_path)
     files = (tmp_path / "zshenv", tmp_path / "profile")
     out = terminal.apply(p, "macos", 47824, run=_run_roots(100), mac_files=files)
@@ -226,7 +230,8 @@ def test_windows_sets_then_clears_only_its_own(tmp_path):
     assert win.env == {"CURL_CA_BUNDLE": "C:\\corp\\bundle.pem", "PATH": "x", "NO_PROXY": "changed-by-admin"}
 
 
-def test_windows_drops_bundle_variables_when_the_export_fails(tmp_path):
+def test_windows_drops_bundle_variables_when_the_export_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(terminal, "bundled_roots", lambda: [])       # no certifi to fall back on
     p = _paths(tmp_path)
     win = FakeWin()
     terminal.apply(p, "windows", 47824, run=_run_roots(100), win=win)

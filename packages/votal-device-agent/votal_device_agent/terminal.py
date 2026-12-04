@@ -72,13 +72,31 @@ def export_roots(os_name: str, run: Run = _run) -> list[bytes]:
         return []
     if code != 0 or not out:
         return []
+    return _blocks(out)
+
+
+def _blocks(data: bytes) -> list[bytes]:
+    """PEM certificate blocks, normalized and deduplicated, in order."""
     seen, roots = set(), []
-    for m in _PEM.finditer(out):
+    for m in _PEM.finditer(data or b""):
         block = b"\n".join(line.strip() for line in m.group(0).splitlines() if line.strip()) + b"\n"
         if block not in seen:
             seen.add(block)
             roots.append(block)
     return roots
+
+
+def bundled_roots() -> list[bytes]:
+    """certifi's roots, which every agent build ships. With them the bundle is
+    complete however few roots the OS store exports: Windows downloads roots
+    on demand, so a managed laptop's LocalMachine\\Root often holds fewer than
+    50 (a customer's had 49, and terminal coverage was skipped;
+    docs/specs/device-agent-074-diagnostics.md)."""
+    try:
+        import certifi
+        return _blocks(Path(certifi.where()).read_bytes())
+    except Exception:
+        return []
 
 
 def _write(path: Path, data: bytes) -> None:
@@ -100,12 +118,16 @@ def write_trust(p: Paths, os_name: str, run: Run = _run) -> dict:
     ca = src.read_bytes().strip() + b"\n"
     _write(td / DEVICE_CA, ca)
     roots = export_roots(os_name, run)
-    if len(roots) < MIN_ROOTS:
+    bundled = bundled_roots()
+    if not bundled and len(roots) < MIN_ROOTS:
+        # Without certifi's roots only a full OS export is a complete set: a
+        # short bundle in REQUESTS_CA_BUNDLE would break HTTPS to other sites.
         (td / BUNDLE).unlink(missing_ok=True)
         return {"device_ca": str(td / DEVICE_CA), "bundle": None, "roots": len(roots),
-                "reason": f"the OS trust store exported {len(roots)} roots (fewer than {MIN_ROOTS}): "
-                          "CA bundle variables not set"}
-    _write(td / BUNDLE, b"".join(roots) + ca)
+                "reason": f"the OS trust store exported {len(roots)} roots (fewer than {MIN_ROOTS}) "
+                          "and no bundled roots: CA bundle variables not set"}
+    merged = _blocks(b"".join(roots) + b"".join(bundled))     # OS roots first, then certifi's
+    _write(td / BUNDLE, b"".join(merged) + ca)
     return {"device_ca": str(td / DEVICE_CA), "bundle": str(td / BUNDLE), "roots": len(roots),
             "reason": ""}
 
