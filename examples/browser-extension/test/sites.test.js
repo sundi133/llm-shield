@@ -67,6 +67,22 @@ test("perplexity.ai resolves to the Perplexity selectors on both hosts", () => {
   }
 });
 
+test("grok.com resolves to the Grok selectors, and x.com is not covered", () => {
+  const g = configFor("grok.com");
+  assert.ok(known(g), "grok.com has no SITES entry");
+  assert.strictEqual(g.name, "grok.com");
+  // The live composer is a ProseMirror contenteditable; a hidden textarea
+  // must not win, so a contenteditable selector comes before "textarea".
+  assert.ok(g.composer[0].includes("ProseMirror"));
+  assert.ok(g.composer.indexOf("textarea") > g.composer.indexOf('div[contenteditable="true"]'));
+  assert.ok(g.send.includes('button[aria-label="Send"]'));
+  assert.ok(matches.includes("https://grok.com/*"));
+  assert.ok(manifest.host_permissions.includes("https://grok.com/*"));
+  for (const m of [...matches, ...manifest.host_permissions]) {
+    assert.ok(!/x\.com\//.test(m), m + ": x.com would put the generic fallbacks on the post box");
+  }
+});
+
 test("every content-script host has its own SITES entry", () => {
   for (const m of matches) {
     const host = /^https:\/\/([^/]+)\//.exec(m)[1];
