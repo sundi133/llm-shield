@@ -200,6 +200,22 @@ the proxy within a minute if it is ever down. To check a laptop:
 restart it (`sudo launchctl kickstart -k system/ai.votal.device-agent` on a
 Mac, `Restart-Service VotalDeviceAgent` on Windows).
 
+### Signing in to an AI service fails with the agent on (agents before 0.7.5)
+
+Before 0.7.5, the agent ran the policy's redact rules on the AI service's own
+sign-in requests. A rule that masks emails, JWTs or phone numbers rewrote the
+account email, the Google sign-in token or the number for a code, so the
+service refused the sign-in (ChatGPT, Claude, Codex and Claude Code logins
+included). Prompts were unaffected.
+
+Upgrade to 0.7.5. Sign-in requests (an `auth.`, `auth0.`, `login.`,
+`accounts.` or `sso.` host, or a path with an `auth`, `oauth`, `login`,
+`signin` or `signup` segment) are passed untouched, not recorded and not sent
+to Shield. On an older agent, sign in once with the agent stopped, or remove
+the email, JWT and phone redact rules from the fleet's policy. To screen
+sign-in requests again on one laptop, set `VOTAL_SCREEN_SIGN_IN=on` in the
+agent's environment.
+
 ## Rotate the enrollment token
 
 Kits last up to 365 days. Before a kit expires or runs out:

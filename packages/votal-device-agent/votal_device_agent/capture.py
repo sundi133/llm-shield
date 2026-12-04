@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from typing import Optional
@@ -35,6 +36,32 @@ AI_MODE_PAGE, AI_MODE_FOLLOW_UP = "/search", "/async/folif"
 MAX_URL_PROMPT = 8000       # the full-capture cap
 URL_REDACT_NOTICE = ("Blocked by your company's AI data policy: sensitive values cannot be "
                      "removed from a prompt already in the address.")
+#: Signing in to the AI service itself (docs/specs/device-agent-sign-in.md).
+#: Its body is the account's own email, password, Google ID token, phone number
+#: or OAuth code: not a prompt, and a redact rule that rewrites it (an email or
+#: JWT rule) breaks the sign-in. Such a request is passed untouched, unrecorded
+#: and never sent to Shield. A request is a sign-in when its host's first label
+#: is one of SIGN_IN_HOST_LABELS (auth.openai.com) or a segment of its path is
+#: one of SIGN_IN_PATH_SEGMENTS (claude.ai/api/auth/..., .../oauth/token).
+SIGN_IN_HOST_LABELS = frozenset({"auth", "auth0", "login", "accounts", "sso"})
+SIGN_IN_PATH_SEGMENTS = frozenset({"auth", "oauth", "oauth2", "login", "log-in", "signin",
+                                   "sign-in", "signup", "sign-up", "logout", "sso"})
+#: One laptop's own switch: "on" screens sign-in requests again, as before 0.7.5.
+SCREEN_SIGN_IN_ENV = "VOTAL_SCREEN_SIGN_IN"
+
+
+def is_sign_in(host: str, path: str) -> bool:
+    """Whether a request to an AI host is the service's own sign-in."""
+    if os.environ.get(SCREEN_SIGN_IN_ENV, "").strip().lower() in ("on", "1", "true", "yes"):
+        return False
+    h = (host or "").strip().lower().split(":", 1)[0]
+    if h.count(".") >= 2 and h.split(".", 1)[0] in SIGN_IN_HOST_LABELS:
+        return True
+    try:
+        p = urlsplit(path or "").path
+    except ValueError:
+        return False
+    return any(seg.lower() in SIGN_IN_PATH_SEGMENTS for seg in p.split("/"))
 
 
 @dataclass
@@ -98,6 +125,9 @@ def screen_http(engine: Engine, *, method: str, host: str, path: str, headers: d
         return Outcome("pass")              # screen_url's: Google bodies are never read
     if method.upper() not in BODY_METHODS or not engine.is_ai_host(host) or not raw_body:
         return Outcome("pass")
+    if is_sign_in(host, path):
+        engine._count("sign_in_passed")
+        return Outcome("pass", reason="sign-in request: not screened")
     if len(raw_body) > MAX_BODY:
         engine.note(host, "monitor", f"request body over {MAX_BODY} bytes was not screened")
         return Outcome("pass", reason="too large to screen")
