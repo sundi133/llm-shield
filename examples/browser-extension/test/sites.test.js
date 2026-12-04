@@ -51,6 +51,22 @@ test("copilot.com is in the content-script matches and host permissions", () => 
   }
 });
 
+test("perplexity.ai resolves to the Perplexity selectors on both hosts", () => {
+  const www = configFor("www.perplexity.ai");
+  const bare = configFor("perplexity.ai");
+  assert.ok(known(www) && known(bare), "perplexity.ai has no SITES entry");
+  assert.strictEqual(www.name, "www.perplexity.ai");
+  assert.strictEqual(bare.name, "perplexity.ai");
+  // The live composer is a Lexical contenteditable; send is "Submit".
+  assert.ok(www.composer.includes('div[contenteditable="true"][data-lexical-editor="true"]'));
+  assert.ok(www.send.includes('button[aria-label="Submit"]'));
+  assert.deepStrictEqual([www.composer, www.send], [bare.composer, bare.send]);
+  for (const host of ["https://www.perplexity.ai/*", "https://perplexity.ai/*"]) {
+    assert.ok(matches.includes(host), host + " missing from content_scripts matches");
+    assert.ok(manifest.host_permissions.includes(host), host + " missing from host_permissions");
+  }
+});
+
 test("every content-script host has its own SITES entry", () => {
   for (const m of matches) {
     const host = /^https:\/\/([^/]+)\//.exec(m)[1];

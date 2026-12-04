@@ -1,5 +1,5 @@
 // Content script injected into supported public-AI sites (Claude, ChatGPT,
-// Gemini, Copilot). Intercepts the "send" action (Enter key + send button),
+// Gemini, Copilot, Perplexity). Intercepts the "send" action (Enter key + send button),
 // screens the composer text through Shield (via the background worker), and
 // blocks/warns/allows.
 //
@@ -20,6 +20,11 @@
   const COPILOT = {
     composer: ['textarea#userInput', 'textarea[data-testid="composer-input"]', 'div[contenteditable="true"]', "textarea"],
     send: ['button[data-testid="submit-button"]', 'button[aria-label*="submit" i]', 'button[aria-label*="send" i]'],
+  };
+
+  const PERPLEXITY = {
+    composer: ['div[contenteditable="true"][data-lexical-editor="true"]', 'div[role="textbox"][contenteditable="true"]', "textarea"],
+    send: ['button[aria-label="Submit"]', 'button[aria-label*="submit" i]'],
   };
 
   const SITES = {
@@ -52,6 +57,11 @@
     // Consumer Copilot moved here (copilot.microsoft.com 301s to copilot.com
     // since 2026-12). Hosts match by suffix, so it needs its own key.
     "copilot.com": COPILOT,
+    // Perplexity: a Lexical contenteditable ("Ask anything…") and a "Submit"
+    // button that appears once there is text. Served on www.; the bare host
+    // gets its own key so each reports its own destination.
+    "www.perplexity.ai": PERPLEXITY,
+    "perplexity.ai": PERPLEXITY,
   };
 
   function siteConfig() {

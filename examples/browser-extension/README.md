@@ -13,6 +13,7 @@ disable it).
 | Gemini | `gemini.google.com` |
 | Google Search AI Mode | `www.google.com/search?udm=50` only |
 | Microsoft Copilot | `copilot.com` (and the old `copilot.microsoft.com`, which now redirects there) |
+| Perplexity | `www.perplexity.ai`, `perplexity.ai` |
 
 Selectors are per-site (see `SITES` in `content.js`); adding another site is a
 few lines. Generic fallbacks are appended so a minor markup change still has a
