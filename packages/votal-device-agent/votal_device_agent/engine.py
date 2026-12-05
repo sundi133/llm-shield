@@ -34,6 +34,7 @@ from typing import Optional
 from votal_device_agent._deps import compile_bundle, evaluate, observe, redact
 from votal_device_agent.model import (FILE_MAX_BYTES, SHIELD_MAX_CHARS, ModelUnavailable,
                                       ShieldModel)
+from votal_device_agent.exceptions import prompt_sha
 from votal_device_agent.trust import Trust
 
 # Shield's custom-policy answer starts "1 custom input policy violation(s).
@@ -113,11 +114,13 @@ class Decision:
     evaluated_ms: float = 0.0
     excerpt: Optional[str] = None         # masked; recorded only with capture_excerpt
     justify_token: Optional[str] = None   # one-time, for the reason page (action justify)
+    exception_token: Optional[str] = None  # a Shield block the person may ask about
 
     def public(self) -> dict:
         """For the loopback API: never the prompt, only the redacted text to send."""
         out = asdict(self)
         out.pop("excerpt")
+        out.pop("exception_token")
         if self.action != "justify":
             out.pop("justify_token")
         if self.action != "redact":
@@ -181,6 +184,11 @@ class Engine:
         # Shield's model: the only one (docs/specs/device-agent-no-local-model.md).
         # Asked whatever the bundle's model.source says. None only in tests.
         self.shield = shield
+        # Exception requests (docs/specs/prompt-exception-always.md, task 4):
+        # set by the agent; None in tests that do not care. exception_base is
+        # the loopback address the block message links to.
+        self.exceptions = None
+        self.exception_base = ""
         # One line per Shield decision for the agent's log (host, app, state,
         # length; never text). Set by the agent; None in tests that do not care.
         # Two hourly budgets so an app's background requests ("no typed
@@ -440,9 +448,11 @@ class Engine:
                 return self._finish(d, t0)
         truncated = len(turn) > SHIELD_MAX_CHARS
         turn = turn[:SHIELD_MAX_CHARS]
+        grant = self._exception_grant(prompt_sha(turn), d.destination)
         try:
             ans = self.shield.judge(turn, destination=d.destination, capture=self._shield_capture(),
-                                    timeout_s=p.get("model_timeout_ms", 5000) / 1000.0)
+                                    timeout_s=p.get("model_timeout_ms", 5000) / 1000.0,
+                                    **({"grant": grant} if grant else {}))
         except ModelUnavailable as e:
             d.model_state = e.state
             self._count(e.state)
@@ -454,6 +464,8 @@ class Engine:
                 d.reason = f"Shield could not answer ({e.state}) and fail_mode is block"
             return self._finish(d, t0)
         self._apply_shield(d, ans, truncated)
+        if ans["action"] == "block":
+            d._exc = {"kind": "prompt", "text": turn}
         self._count("shield_" + ans["action"])
         self._shield_log(d, f"{ans.get('ms')} ms" + (" (cached)" if ans.get("cached") else ""))
         return self._finish(d, t0)
@@ -487,8 +499,10 @@ class Engine:
         try:
             if len(data) > FILE_MAX_BYTES:
                 raise ModelUnavailable("shield_file_too_large", f"{len(data)} bytes")
+            grant = self._exception_grant(d.prompt_sha256, host)
             ans = self.shield.judge_file(name, mime, data, destination=host,
-                                         capture=self._shield_capture(), timeout_s=wait)
+                                         capture=self._shield_capture(), timeout_s=wait,
+                                         **({"grant": grant} if grant else {}))
         except ModelUnavailable as e:
             d.model_state = e.state
             self._count("file_unscreened")
@@ -504,6 +518,8 @@ class Engine:
             self._shield_log(d, f"{kind} {mime or '-'} {str(e)[:60]}")
             return self._finish(d, t0)
         self._apply_shield(d, ans)
+        if ans["action"] == "block":
+            d._exc = {"kind": "file", "data": data, "name": name, "mime": mime}
         if ans.get("note"):
             d.reason = (d.reason + "; " if d.reason else "") + "Shield: " + ans["note"]
         self._count("file_" + ans["action"])
@@ -603,6 +619,13 @@ class Engine:
                 self._pending[key] = (self.clock() + self.pending_ttl_s, token, also)
                 self._tokens[token] = key
             d.justify_token = token
+        exc = getattr(d, "_exc", None)
+        if d.action == "block" and exc and self.exceptions is not None:
+            why = getattr(d, "_shield_reason", None)
+            d.exception_token = self.exceptions.note_block(
+                exc["kind"], d.destination, shield_notice_reason(why) if why else d.reason,
+                text=exc.get("text"), data=exc.get("data"), name=exc.get("name", ""),
+                mime=exc.get("mime", ""))
         d.notice = self._notice(d)
         self._count({"allow": "allowed", "redact": "redacted", "block": "blocked",
                      "justify": "justify_asked"}[d.action])
@@ -637,10 +660,25 @@ class Engine:
             except Exception:
                 pass
 
+    def exception_url(self, d: Decision) -> str:
+        if not (d.exception_token and self.exception_base):
+            return ""
+        return f"{self.exception_base.rstrip('/')}/exception/{d.exception_token}"
+
+    def _exception_grant(self, sha: str, destination: str) -> Optional[str]:
+        if self.exceptions is None:
+            return None
+        try:
+            return self.exceptions.grant_for(sha, destination)
+        except Exception:
+            return None
+
     def _notice(self, d: Decision) -> str:
         shield_reason = getattr(d, "_shield_reason", None)
         if d.action == "block" and shield_reason:
-            return "Blocked by your company's AI data policy: " + shield_notice_reason(shield_reason)
+            ask = self.exception_url(d)
+            return ("Blocked by your company's AI data policy: " + shield_notice_reason(shield_reason)
+                    + (f" Ask for an exception at {ask}" if ask else ""))
         if d.action == "block":
             return ("Blocked by your company's AI data policy: "
                     + (f"this matches rule {d.rule_ids[0]}." if d.rule_ids and not d.category

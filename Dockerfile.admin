@@ -44,6 +44,7 @@ COPY core/policy_mode.py core/
 # imported at module load by api/routes_policy_scopes.py. Stdlib only.
 COPY core/policy_scopes.py core/
 COPY core/prompt_exceptions.py core/
+COPY core/prompt_exception_rules.py core/
 COPY core/run_context.py core/
 # Shared redaction contract (modified_text / usable_redaction), imported at
 # module load by guardrails/agentic/tool/tool_output_sanitization.py via

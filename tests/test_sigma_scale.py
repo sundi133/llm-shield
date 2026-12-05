@@ -283,6 +283,38 @@ def test_stage_budget_turns_overflow_into_errors_not_passes():
     assert all(o.error and "budget" in o.error for o in outcomes[1:])
 
 
+def _time_out(monkeypatch, target):
+    """Make one compiled rule raise the regex engine's TimeoutError at once."""
+    real = sigma.CompiledRule.evaluate
+
+    def evaluate(self, event, dl, cache):
+        if self is target:
+            raise TimeoutError("regex timed out")
+        return real(self, event, dl, cache)
+    monkeypatch.setattr(sigma.CompiledRule, "evaluate", evaluate)
+
+
+def test_a_rule_cut_by_the_stage_budget_spends_the_stage(monkeypatch):
+    """The regex engine's timer can fire just before stage_end (seen on CI):
+    the rules after it must still error, not start with microseconds left."""
+    slow = load_rule({"title": "early-timer", "detection": {"s": {"message|re": "zz+"}, "condition": "s"}})
+    _time_out(monkeypatch, compile_rule(slow))
+    later = [load_rule(SSN) for _ in range(3)]
+    outcomes = evaluate_rules([slow] + later, policy_event("123-45-6789", {}, "input"),
+                              rule_timeout_s=60.0, stage_budget_s=30.0, use_prefilter=False)
+    assert outcomes[0].error and not outcomes[0].matched
+    assert all(o.error and "budget" in o.error and not o.matched for o in outcomes[1:])
+
+
+def test_a_rule_hitting_only_its_own_limit_leaves_the_stage_running(monkeypatch):
+    slow = load_rule({"title": "own-limit", "detection": {"s": {"message|re": "yy+"}, "condition": "s"}})
+    _time_out(monkeypatch, compile_rule(slow))
+    outcomes = evaluate_rules([slow, load_rule(SSN)], policy_event("123-45-6789", {}, "input"),
+                              rule_timeout_s=1.0, stage_budget_s=30.0, use_prefilter=False)
+    assert outcomes[0].error
+    assert outcomes[1].matched and not outcomes[1].error
+
+
 @pytest.mark.asyncio
 async def test_all_sigma_policies_share_one_worker_thread_hop(monkeypatch):
     import guardrails.input.custom_policy as mod

@@ -6248,7 +6248,7 @@ if __name__ == "__main__":
     <div id="tab-exception-requests" class="tab-pane hidden">
       <div class="page-header">
         <div class="page-title">Exception Requests</div>
-        <div class="page-desc">When Shield blocks a prompt, the user can ask for an exception and say why. You see the prompt, the reason and the policy that blocked it. Approving lets that exact prompt through once, for that user and that AI tool. Nothing else is released.</div>
+        <div class="page-desc">When Shield blocks a prompt, the user can ask for an exception and say why. You see the prompt, the reason and the policy that blocked it. Approving lets that prompt through for that user and that AI tool: every time from now on (the default), or once. You can also allow anything the same policy blocks for that user and tool. Nothing else is released.</div>
       </div>
 
       <div id="ex-lead"></div>
@@ -6284,6 +6284,15 @@ if __name__ == "__main__":
           <button id="ex-more" class="small" style="display:none;" onclick="exList(false)">Load more</button>
           <span id="ex-foot" class="muted"></span>
         </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><div><div class="card-title">Standing exceptions</div>
+          <div class="card-desc">Approvals that apply every time, for one user and one AI tool. <b>This prompt</b> lets the same text through; <b>this policy</b> lets through anything that policy blocks. A revoke takes effect within 15 seconds. Users are identified as their browser extension or device agent reports them.</div></div>
+          <button class="small" onclick="exRules()">Refresh</button></div>
+        <div id="ex-rules" style="font-size:13px;overflow-x:auto;">Loading...</div>
+        <div id="ex-rules-foot" class="muted" style="margin-top:0.5rem;font-size:13px;"></div>
+        <div id="ex-rules-msg" style="margin-top:0.4rem;font-size:13px;"></div>
       </div>
 
       <div class="card">
@@ -23635,7 +23644,7 @@ function exClearFilters() {
   for (const id of ['ex-f-policy', 'ex-f-user', 'ex-f-site', 'ex-f-q']) document.getElementById(id).value = '';
   exList(true);
 }
-async function exLoad() { exSettings(); exCounts(); exTab(EX.status); }
+async function exLoad() { exSettings(); exCounts(); exRules(); exTab(EX.status); }
 async function exCounts() {
   try {
     const c = await ddApi('/exceptions/counts');
@@ -23681,8 +23690,8 @@ function exRow(rec) {
     ? `<input type="checkbox" class="ex-pick" data-id="${rec.request_id}" ${EX.selected.has(rec.request_id) ? 'checked' : ''} onclick="event.stopPropagation();exPick(this)">` : '';
   return `<tr class="ex-row" data-id="${rec.request_id}" onclick="exToggle('${rec.request_id}')" style="cursor:pointer;border-top:1px solid var(--border);">
       <td style="${DD_TD}width:28px;">${pick}</td>
-      <td style="${DD_TD}"><b>${xfEsc(rec.user_id)}</b></td>
-      <td style="${DD_TD}">${xfEsc(rec.destination)}</td>
+      <td style="${DD_TD}"><b>${xfEsc(rec.device_name || rec.user_id)}</b>${rec.device_name ? `<div class="muted">${xfEsc(rec.user_id)}</div>` : ''}</td>
+      <td style="${DD_TD}">${xfEsc(rec.destination)}${rec.kind === 'file' ? ' <span class="badge">File</span>' : ''}</td>
       <td style="${DD_TD}">${xfEsc(policies)}</td>
       <td style="${DD_TD}white-space:nowrap;" class="muted">${ddAgo(rec.created_at)}</td>
       <td style="${DD_TD}max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${xfEsc(first)}</td>
@@ -23692,26 +23701,44 @@ function exRow(rec) {
 }
 function exDetail(rec) {
   const d = rec.decision;
+  // A file request (docs/specs/prompt-exception-always.md §1a): its identity is
+  // the file's bytes, and the text shown is what Shield read from it.
+  const isFile = rec.kind === 'file';
+  const what = isFile ? 'file' : 'prompt';
+  const fileLine = isFile
+    ? `<div style="margin-top:0.4rem;"><span class="muted">File</span> <b>${xfEsc(rec.file_name)}</b> <span class="muted">(${Math.max(1, Math.round((rec.file_size || 0) / 1024)).toLocaleString()} KB)</span></div>` : '';
   const blocked = (rec.blocked_by || []).map(b =>
     `<div><b>${xfEsc(exPolicyName(b))}</b>${b.policy ? ` <span class="muted">(${xfEsc(b.guardrail)})</span>` : ''}: ${xfEsc(exReason(b.message))}</div>`).join('');
   const left = rec.expires_at - Date.now() / 1000;
   const waits = rec.status === 'pending'
-    ? `<div class="muted">From ${xfEsc(rec.device_id || 'an unknown device')}; expires in ${left > 3600 ? Math.round(left / 3600) + 'h' : Math.max(1, Math.round(left / 60)) + 'm'}.</div>` : '';
-  const decided = d ? `<div class="muted" style="margin-top:0.5rem;">${rec.status === 'denied' ? 'Denied' : 'Approved'} by ${xfEsc(exWho(d.approver))} ${ddAgo(rec.decided_at)}${d.reason ? ': ' + xfEsc(d.reason.replace(/[.\s]+$/, '')) : ''}.${rec.status === 'used' ? ' The user has sent it.' : rec.status === 'approved' ? ' Waiting for the user to send it.' : ''}${d.false_positive ? ' <span class="badge badge-warn">Policy was wrong</span>' : ''}</div>` : '';
+    ? `<div class="muted">From ${xfEsc(rec.device_name ? `${rec.device_name} (${rec.device_id})` : (rec.device_id || 'an unknown device'))}; expires in ${left > 3600 ? Math.round(left / 3600) + 'h' : Math.max(1, Math.round(left / 60)) + 'm'}.</div>` : '';
+  const decided = d ? `<div class="muted" style="margin-top:0.5rem;">${rec.status === 'denied' ? 'Denied' : 'Approved'} by ${xfEsc(exWho(d.approver))} ${ddAgo(rec.decided_at)}${d.reason ? ': ' + xfEsc(d.reason.replace(/[.\s]+$/, '')) : ''}.${d.always ? '' : rec.status === 'used' ? ' The user has sent it.' : rec.status === 'approved' ? ' Waiting for the user to send it.' : ''}${d.false_positive ? ' <span class="badge badge-warn">Policy was wrong</span>' : ''}${d.always ? ` <span class="badge badge-success">${d.always.scope === 'policy' ? 'Every time, this policy' : 'Every time, this prompt'}${d.always.expires_at ? ', until ' + new Date(d.always.expires_at * 1000).toLocaleDateString() : ''}</span>` : ''}</div>` : '';
   const cut = rec.prompt_len > rec.prompt.length
     ? `<div class="muted">Showing the first ${rec.prompt.length.toLocaleString()} of ${rec.prompt_len.toLocaleString()} characters. The approval covers the whole prompt.</div>` : '';
   const actions = rec.status !== 'pending' ? '' : `
     <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-top:0.6rem;">
-      <input id="ex-r-${rec.request_id}" type="text" maxlength="500" placeholder="Note for the user (optional for approve)" style="flex:1;min-width:220px;">
+      <input id="ex-r-${rec.request_id}" type="text" maxlength="500" placeholder="Reason (needed to deny or to allow every time)" style="flex:1;min-width:220px;">
       <label style="white-space:nowrap;"><input type="checkbox" id="ex-fp-${rec.request_id}"> policy was wrong</label>
-      <button class="primary small" onclick="exDecide('${rec.request_id}', true)">Approve once</button>
+    </div>
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-top:0.4rem;">
+      <label>Allow <select id="ex-scope-${rec.request_id}" onchange="exScopeChanged('${rec.request_id}')">
+        <option value="prompt" selected>this ${what}, every time</option>
+        <option value="policy">anything ${xfEsc((rec.blocked_by || []).map(exPolicyName).join(', ') || 'this policy')} blocks, every time</option>
+        <option value="once">this ${what}, once</option>
+      </select></label>
+      <label id="ex-days-l-${rec.request_id}">for <select id="ex-days-${rec.request_id}">
+        <option value="" selected>until revoked</option><option value="30">30 days</option>
+        <option value="90">90 days</option><option value="365">365 days</option>
+      </select></label>
+      <span class="muted">for ${xfEsc(rec.user_id)} on ${xfEsc(rec.destination)}</span>
+      <button class="primary small" onclick="exDecide('${rec.request_id}', true)">Approve</button>
       <button class="small danger" onclick="exDecide('${rec.request_id}', false)">Deny</button>
     </div>
     <div id="ex-e-${rec.request_id}" style="margin-top:0.4rem;"></div>`;
   return `${waits}
-    <div style="margin-top:0.4rem;"><span class="muted">Blocked by</span>${blocked}</div>
+    ${fileLine}<div style="margin-top:0.4rem;"><span class="muted">Blocked by</span>${blocked}</div>
     <div style="margin-top:0.5rem;"><span class="muted">Their reason</span><div style="white-space:pre-wrap;">${xfEsc(rec.reason)}</div></div>
-    <div style="margin-top:0.5rem;"><span class="muted">Prompt</span>
+    <div style="margin-top:0.5rem;"><span class="muted">${isFile ? 'Text read from the file' : 'Prompt'}</span>
       <pre style="white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;margin:0.2rem 0 0;padding:0.6rem;background:var(--bg, rgba(127,127,127,0.08));border-radius:6px;font-size:12.5px;">${xfEsc(rec.prompt)}</pre>${cut}</div>
     ${decided}${actions}`;
 }
@@ -23758,13 +23785,34 @@ async function exList(reset) {
     exBulkBar();
   } catch (e) { xfMsg('ex-list', xfErrors(e), 'error'); }
 }
+function exScopeChanged(id) {
+  const once = document.getElementById('ex-scope-' + id).value === 'once';
+  document.getElementById('ex-days-l-' + id).style.display = once ? 'none' : '';
+}
+// The approve body: once, or every time (docs/specs/prompt-exception-always.md).
+function exApproveBody(id, reason) {
+  const body = { reason, false_positive: document.getElementById('ex-fp-' + id).checked };
+  const scope = document.getElementById('ex-scope-' + id).value;
+  if (scope !== 'once') {
+    const days = document.getElementById('ex-days-' + id).value;
+    body.always = { scope, days: days ? parseInt(days, 10) : null };
+  }
+  return body;
+}
 async function exDecide(id, approve) {
   const reason = document.getElementById('ex-r-' + id).value.trim();
   if (!approve && !reason) { xfMsg('ex-e-' + id, 'Tell the user why it is denied.', 'error'); return; }
+  const body = approve ? exApproveBody(id, reason)
+    : { reason, false_positive: document.getElementById('ex-fp-' + id).checked };
+  if (body.always && reason.length < 3) {
+    xfMsg('ex-e-' + id, 'Give a reason to allow it every time; it is kept with the standing exception.', 'error');
+    return;
+  }
   try {
     await ddApi(`/exceptions/${id}/${approve ? 'approve' : 'deny'}`, { method: 'POST',
-      body: JSON.stringify({ reason, false_positive: document.getElementById('ex-fp-' + id).checked }) });
+      body: JSON.stringify(body) });
     exCounts(); exList(true);
+    if (body.always) exRules();
   } catch (e) {
     xfMsg('ex-e-' + id, xfErrors(e), 'error');
     if (/already/i.test(e.message || '')) setTimeout(() => exList(true), 1500);
@@ -23795,17 +23843,35 @@ function exBadge(n) {
   el.style.display = n ? 'inline-flex' : 'none';
   el.textContent = n;
 }
-async function exDecide(id, approve) {
-  const reason = document.getElementById('ex-r-' + id).value.trim();
-  if (!approve && !reason) { xfMsg('ex-e-' + id, 'Tell the user why it is denied.', 'error'); return; }
+// Standing exceptions: list and revoke.
+let EX_RULES = { rows: [], next: null };
+async function exRules(more) {
   try {
-    await ddApi(`/exceptions/${id}/${approve ? 'approve' : 'deny'}`, { method: 'POST',
-      body: JSON.stringify({ reason, false_positive: document.getElementById('ex-fp-' + id).checked }) });
-    exList();
-  } catch (e) {
-    xfMsg('ex-e-' + id, xfErrors(e), 'error');
-    if (/already/i.test(e.message || '')) setTimeout(exList, 1500);
-  }
+    const off = more ? (EX_RULES.next || 0) : 0;
+    const r = await ddApi(`/exceptions/allow-rules?limit=100&offset=${off}`);
+    EX_RULES = { rows: (more ? EX_RULES.rows : []).concat(r.rules), next: r.next_offset };
+    const rows = EX_RULES.rows.map(x => `<tr style="border-top:1px solid var(--border);">
+        <td style="${DD_TD}"><b>${xfEsc(x.device_name || x.user_id)}</b>${x.device_name ? `<div class="muted">${xfEsc(x.user_id)}</div>` : ''}</td>
+        <td style="${DD_TD}">${xfEsc(x.destination)}</td>
+        <td style="${DD_TD}">${x.scope === 'policy' ? 'Anything ' + xfEsc((x.policy_names.length ? x.policy_names : x.guardrails).join(', ')) + ' blocks' : (x.kind === 'file' ? 'This file: ' + xfEsc(x.file_name || '') : 'This prompt')}</td>
+        <td style="${DD_TD}">${xfEsc(exWho(x.approver))} <span class="muted">${ddAgo(x.created_at)}</span><div class="muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${xfEsc(x.reason)}">${xfEsc(x.reason)}</div></td>
+        <td style="${DD_TD}white-space:nowrap;">${x.expires_at ? new Date(x.expires_at * 1000).toLocaleDateString() : 'Until revoked'}</td>
+        <td style="${DD_TD}text-align:right;">${x.uses}${x.last_used_at ? ` <span class="muted">(last ${ddAgo(x.last_used_at)})</span>` : ''}</td>
+        <td style="${DD_TD}"><button class="small danger" onclick="exRevoke('${xfEsc(x.rule_id)}')">Revoke</button></td></tr>`).join('');
+    document.getElementById('ex-rules').innerHTML = rows
+      ? `<table style="border-collapse:collapse;width:100%;"><tr class="muted"><td style="${DD_TD}">User</td><td style="${DD_TD}">AI site</td><td style="${DD_TD}">Allows</td><td style="${DD_TD}">Approved by</td><td style="${DD_TD}">Ends</td><td style="${DD_TD}text-align:right;">Used</td><td style="${DD_TD}"></td></tr>${rows}</table>`
+      : '<div class="muted">None. Choose "every time" when you approve a request.</div>';
+    document.getElementById('ex-rules-foot').innerHTML = EX_RULES.rows.length
+      ? `Showing ${EX_RULES.rows.length.toLocaleString()} of ${r.total.toLocaleString()}. Up to ${r.max_per_user} per person.${EX_RULES.next !== null ? ' <button class="small" onclick="exRules(true)">Load more</button>' : ''}` : '';
+  } catch (e) { xfMsg('ex-rules', xfErrors(e), 'error'); }
+}
+async function exRevoke(ruleId) {
+  if (!confirm('Revoke this standing exception? The user is blocked again within 15 seconds.')) return;
+  try {
+    await ddApi(`/exceptions/allow-rules/${ruleId}`, { method: 'DELETE' });
+    xfMsg('ex-rules-msg', 'Revoked.', 'ok');
+    exRules();
+  } catch (e) { xfMsg('ex-rules-msg', xfErrors(e), 'error'); }
 }
 
 // ── Traces and Analytics (ClickHouse only) ──────────────────────────────

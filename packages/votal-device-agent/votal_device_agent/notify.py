@@ -75,16 +75,31 @@ def wants(setting: Optional[str], d) -> bool:
     source = getattr(d, "source", "")
     if source == "proxy-file":
         return True
+    # A block the person can ask about is notified whatever the setting
+    # (except off): the notification is where desktop apps' users learn the
+    # address (docs/specs/prompt-exception-always.md, task 4).
+    if source == "proxy" and getattr(d, "exception_token", None):
+        return True
     return source == "proxy" and setting == "all"
 
 
+_ASK = re.compile(r" Ask for an exception at http://([^/\s]+)/exception/\S+")
+
+
 def text(d, coalesced: int = 0) -> tuple:
-    """(title, body) for a blocked decision."""
+    """(title, body) for a blocked decision. A block the person may ask about
+    names the short address of the list of blocks instead of its long link,
+    which a notification cannot open and would cut."""
     kind = "upload" if d.source == "proxy-file" else "message"
     title = f"Votal: {kind} to {service_name(d.destination)} blocked"
     notice = _clean(d.notice) or "Blocked by your company's AI data policy."
+    ask = ""
+    m = _ASK.search(notice)
+    if m:
+        notice = _ASK.sub("", notice)
+        ask = f" To ask for an exception, open {m.group(1)}/blocked"
     more = f" ...and {coalesced} more blocked in the last minute." if coalesced > 0 else ""
-    body = shorten(notice, max(40, BODY_LIMIT - len(more.encode()))) + more
+    body = shorten(notice, max(40, BODY_LIMIT - len(more.encode()) - len(ask.encode()))) + ask + more
     return title, body
 
 

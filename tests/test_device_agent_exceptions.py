@@ -1,0 +1,341 @@
+"""Device agent 0.8.0: ask for an exception from a desktop app.
+
+docs/specs/prompt-exception-always.md, task 4. The agent against the real
+Shield app (exception routes, device keys, standing exceptions, grants); only
+the guardrail pipeline is scripted: CREDS blocks, anything else passes.
+"""
+import http.client
+import json
+import time
+from unittest.mock import patch
+from urllib.parse import urlencode
+
+import pytest
+
+from tests.test_device_agent import LAPTOP, SK, pub  # noqa: F401
+from tests.test_device_agent import shield, shield_app  # noqa: F401  (fixtures)
+from votal_device_agent import exceptions as vexc
+from votal_device_agent import notify
+from votal_device_agent.engine import Decision
+from votal_device_agent.local_api import LocalApi
+
+PROMPT = "summarise these CREDS for the audit"
+OTHER = "and these CREDS too"
+DEST = "chatgpt.com"
+SETTINGS = "/v1/tenant/me/exceptions/settings"
+REVIEW = "/v1/tenant/me/exceptions"
+
+
+@pytest.fixture
+def scripted(monkeypatch):
+    """The pipeline: CREDS blocks with a custom policy, anything else passes."""
+    import api.routes_classify as rc
+
+    async def verdict(message, *a, **k):
+        blocked = "CREDS" in message
+        return {"safe": not blocked, "action": "block" if blocked else "pass",
+                "inference_time_ms": 1, "guardrail_results": [
+                    {"guardrail": "custom_policy_input", "passed": not blocked,
+                     "action": "block" if blocked else "pass",
+                     "message": "shares credentials" if blocked else "",
+                     "details": {"policy_id": "pol_creds", "policy_name": "Credentials"}}]}
+    monkeypatch.setattr(rc, "_classify_with_defaults", lambda m, c, s: verdict(m))
+    monkeypatch.setattr(rc, "_classify_tenant", lambda m, g, c, s: verdict(m))
+    monkeypatch.setenv("SHIELD_APPROVAL_TOKEN_PRIVATE_KEY", "11" * 32)
+    from core import prompt_exception_rules as pxr
+    pxr.reset_caches()
+    yield
+    pxr.reset_caches()
+
+
+def _agent(tmp_path, shield, *, requests_on=True):
+    from votal_device_agent import sync as vsync
+    from votal_device_agent.agent import Agent
+    shield.put("/v1/tenant/me/dlp-policy", json={"fleet_modes": {"sales": "enforce"},
+                                                 "file_screening": True})
+    if requests_on:
+        assert shield.put(SETTINGS, json={"enabled": True}).status_code == 200
+    token = shield.post("/v1/tenant/me/devices/enrollment-tokens",
+                        json={"fleet": "sales"}).json()["enrollment_token"]
+    cfg = vsync.AgentConfig(shield_url="https://shield.test", tenant_id=shield.tenant_id,
+                            fleet="sales", pinned_public_key=pub(SK),
+                            state_dir=str(tmp_path / "agent"))
+
+    def shield_http(method, url, headers, body, timeout):
+        status, _h, raw = shield.http(method, url, headers, body)
+        return status, raw
+
+    agent = Agent(cfg, http=shield.http, shield_http=shield_http)
+    agent.enroll_if_needed(token, LAPTOP)
+    agent.sync_once()
+    return agent
+
+
+@pytest.fixture
+def world(tmp_path, shield, scripted):
+    agent = _agent(tmp_path, shield)
+    api = LocalApi(agent, secret="s" * 43, port=0)
+    port = api.start()
+    agent.engine.exception_base = f"http://127.0.0.1:{port}"
+    agent.port = port
+    yield agent
+    api.stop()
+
+
+def _page(port, method, path, form=None, headers=None):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    h = {"Host": f"127.0.0.1:{port}", **(headers or {})}
+    body = None
+    if form is not None:
+        body = urlencode(form).encode()
+        h["Content-Type"] = "application/x-www-form-urlencoded"
+    c.request(method, path, body=body, headers=h)
+    r = c.getresponse()
+    out = (r.status, r.read().decode(), dict(r.getheaders()))
+    c.close()
+    return out
+
+
+def _ask(agent, token, reason="The auditor asked for it"):
+    return _page(agent.port, "POST", f"/exception/{token}", {"reason": reason},
+                 {"Origin": f"http://127.0.0.1:{agent.port}"})
+
+
+def _pending(shield):
+    return shield.get(REVIEW).json()["requests"]
+
+
+def _check(agent, text=PROMPT):
+    return agent.engine.check(text, DEST, source="extension")
+
+
+# ── the loop the user asked for: approved, then every time ─────────────
+
+def test_a_blocked_prompt_links_to_its_exception_page(world, shield):
+    d = _check(world)
+    assert d.action == "block" and d.exception_token
+    assert f"Ask for an exception at http://127.0.0.1:{world.port}/exception/{d.exception_token}" \
+        in d.notice
+    assert "exception_token" not in d.public()
+    s, body, _h = _page(world.port, "GET", "/blocked")
+    assert s == 200 and DEST in body and "shares credentials" in body
+    assert "CREDS" not in body                                    # no prompt text on the list
+    s, body, h = _page(world.port, "GET", f"/exception/{d.exception_token}")
+    assert s == 200 and "summarise these CREDS" in body and "Send for review" in body
+    assert h["X-Frame-Options"] == "DENY" and "frame-ancestors 'none'" in h["Content-Security-Policy"]
+
+
+def test_asked_and_approved_every_time_the_prompt_passes_every_time(world, shield):
+    d = _check(world)
+    s, body, _h = _ask(world, d.exception_token)
+    assert s == 200 and "Sent for review" in body
+    [req] = _pending(shield)
+    assert req["user_id"].startswith("device:dev_") and req["device_name"] == "ana-mbp"
+    assert req["prompt"] == PROMPT and req["destination"] == DEST
+    r = shield.post(f"{REVIEW}/{req['request_id']}/approve",
+                    json={"reason": "Audit season", "always": {"scope": "prompt"}})
+    assert r.status_code == 200, r.text
+
+    assert world.exceptions.poll_once() == 1
+    s, body, _h = _page(world.port, "GET", f"/exception/{d.exception_token}")
+    assert "Approved, every time" in body and "Audit season" in body
+    for _ in range(4):
+        assert _check(world).action == "allow"
+    assert _check(world, OTHER).action == "block"                 # another prompt
+
+
+def test_approved_once_passes_once(world, shield):
+    d = _check(world)
+    _ask(world, d.exception_token)
+    [req] = _pending(shield)
+    shield.post(f"{REVIEW}/{req['request_id']}/approve", json={})
+    world.exceptions.poll_once()
+    assert _check(world).action == "allow"
+    assert _check(world).action == "block"
+
+
+def test_approved_for_the_policy_releases_other_prompts(world, shield):
+    d = _check(world)
+    _ask(world, d.exception_token)
+    [req] = _pending(shield)
+    shield.post(f"{REVIEW}/{req['request_id']}/approve",
+                json={"reason": "Security team", "always": {"scope": "policy"}})
+    world.exceptions.poll_once()
+    assert _check(world, OTHER).action == "allow"
+
+
+def test_approval_clears_a_cached_block(world, shield):
+    d = _check(world)
+    assert _check(world).action == "block"                       # cached by the agent
+    _ask(world, d.exception_token)
+    [req] = _pending(shield)
+    shield.post(f"{REVIEW}/{req['request_id']}/approve",
+                json={"reason": "ok then", "always": {"scope": "prompt"}})
+    world.exceptions.poll_once()
+    world.exceptions.grant_for(vexc.prompt_sha(PROMPT), DEST)     # drop the grant: the rule alone
+    assert _check(world).action == "allow"
+
+
+def test_denied_says_so(world, shield):
+    d = _check(world)
+    _ask(world, d.exception_token)
+    [req] = _pending(shield)
+    shield.post(f"{REVIEW}/{req['request_id']}/deny", json={"reason": "Not for ChatGPT"})
+    world.exceptions.poll_once()
+    _s, body, _h = _page(world.port, "GET", f"/exception/{d.exception_token}")
+    assert "Not approved" in body and "Not for ChatGPT" in body
+    assert _check(world).action == "block"
+
+
+# ── uploads ─────────────────────────────────────────────────────────────
+
+def test_a_blocked_upload_can_be_asked_for_and_approved_every_time(world, shield):
+    data = b"vendor list with CREDS inside"
+    d = world.engine.check_file("vendors.txt", "text/plain", data, DEST)
+    assert d.action == "block" and d.exception_token
+    _s, body, _h = _page(world.port, "GET", "/blocked")
+    assert "Upload vendors.txt" in body
+    s, body, _h = _ask(world, d.exception_token, "Vendor review")
+    assert s == 200, body
+    [req] = _pending(shield)
+    assert req["kind"] == "file" and req["file_name"] == "vendors.txt"
+    shield.post(f"{REVIEW}/{req['request_id']}/approve",
+                json={"reason": "Vendor review", "always": {"scope": "prompt"}})
+    world.exceptions.poll_once()
+    for _ in range(3):
+        assert world.engine.check_file("vendors.txt", "text/plain", data, DEST).action == "allow"
+    assert world.engine.check_file("x.txt", "text/plain", data + b"!", DEST).action == "block"
+
+
+# ── off, and the page's protections ─────────────────────────────────────
+
+def test_nothing_is_offered_when_requests_are_off(tmp_path, shield, scripted):
+    agent = _agent(tmp_path, shield, requests_on=False)
+    agent.engine.exception_base = "http://127.0.0.1:47823"
+    d = _check(agent)
+    assert d.action == "block" and d.exception_token is None
+    assert "exception" not in d.notice
+    assert agent.exceptions.recent() == []
+
+
+def test_the_pages_refuse_other_hosts_and_origins(world):
+    d = _check(world)
+    s, _b, _h = _page(world.port, "GET", "/blocked", headers={"Host": "evil.example"})
+    assert s == 403
+    s, _b, _h = _page(world.port, "GET", f"/exception/{d.exception_token}",
+                      headers={"Host": "evil.example"})
+    assert s == 403
+    s, body, _h = _page(world.port, "POST", f"/exception/{d.exception_token}", {"reason": "x y z"},
+                        {"Origin": "https://evil.example"})
+    assert s == 403 and world.exceptions.get(d.exception_token).status == "blocked"
+    assert _page(world.port, "GET", "/exception/nope")[0] == 404
+
+
+def test_a_short_reason_is_refused_on_the_page(world):
+    d = _check(world)
+    s, body, _h = _ask(world, d.exception_token, "no")
+    assert s == 409 and "at least 3 characters" in body
+
+
+# ── notifications ───────────────────────────────────────────────────────
+
+def _decision(**over):
+    base = dict(action="block", verdict="block", enforced=True, destination=DEST, app="",
+                source="proxy", prompt_sha256="x", prompt_len=1, mode="enforce", trust="verified",
+                notice="Blocked by your company's AI data policy: shares credentials. Ask for an "
+                       "exception at http://127.0.0.1:47823/exception/abcDEF123",
+                exception_token="abcDEF123")
+    base.update(over)
+    return Decision(**base)
+
+
+def test_the_notification_names_the_short_address_not_the_token():
+    title, body = notify.text(_decision())
+    assert "open 127.0.0.1:47823/blocked" in body and "abcDEF123" not in body
+    assert body.startswith("Blocked by your company's AI data policy: shares credentials.")
+
+
+def test_a_block_the_person_can_ask_about_is_notified_under_the_default():
+    assert notify.wants("uploads", _decision())
+    assert not notify.wants("uploads", _decision(exception_token=None))
+    assert not notify.wants("off", _decision())
+
+
+# ── what the agent keeps ────────────────────────────────────────────────
+
+class _Model:
+    url = "https://shield.test/guardrails/input"
+
+    def __init__(self):
+        self.cleared = 0
+
+    def device_id(self):
+        return "dev_1"
+
+    def key(self):
+        return "vdk_x"
+
+    def clear_caches(self):
+        self.cleared += 1
+
+
+def _exc(clock=None):
+    return vexc.Exceptions(_Model(), policy=lambda: {"exception_requests": True},
+                           clock=clock or time.time)
+
+
+def test_kept_blocks_are_bounded_and_expire():
+    now = [1000.0]
+    e = _exc(lambda: now[0])
+    tokens = []
+    for i in range(vexc.MAX_BLOCKS + 5):
+        now[0] += 1
+        tokens.append(e.note_block("prompt", DEST, "r", text=f"prompt {i}"))
+    assert len(e.recent()) == vexc.MAX_BLOCKS
+    assert e.get(tokens[0]) is None and e.get(tokens[-1])          # the oldest went first
+    now[0] += 1
+    assert e.note_block("prompt", DEST, "r", text="prompt 10") == tokens[10]   # the same block
+    big = b"x" * (vexc.MAX_FILE_BYTES // 2 + 1)
+    for i in range(3):
+        now[0] += 1
+        e.note_block("file", DEST, "r", data=big + bytes([i]), name=f"f{i}")
+    kept = [b for b in e.recent() if b.kind == "file" and b.data is not None]
+    assert len(kept) == 1 and kept[0].name == "f2"
+    now[0] += vexc.KEEP_S + 1
+    assert e.recent() == []
+
+
+def test_a_grant_is_used_once_and_expires():
+    now = [1000.0]
+    e = _exc(lambda: now[0])
+    e._grants[("s", DEST)] = ("g1", 1500.0)
+    assert e.grant_for("s", DEST) == "g1" and e.grant_for("s", DEST) is None
+    e._grants[("s", DEST)] = ("g2", 900.0)
+    assert e.grant_for("s", DEST) is None
+
+
+def test_submit_explains_what_shield_said():
+    e = _exc()
+    tok = e.note_block("prompt", DEST, "r", text="hello CREDS")
+    for status, body, want in [
+        (404, {}, "does not accept exception requests"),
+        (409, {"detail": {"message": "This prompt is not blocked"}}, "not blocked"),
+        (429, {"detail": {"message": "You already have 3 requests"}}, "already have 3"),
+        (500, {}, "HTTP 500"),
+    ]:
+        e.shield.http = lambda *a, s=status, b=body: (s, json.dumps(b).encode())
+        ok, why = e.submit(tok, "a good reason")
+        assert not ok and want in why
+    e.shield.http = lambda *a: (_ for _ in ()).throw(OSError("down"))
+    assert "could not be reached" in e.submit(tok, "a good reason")[1]
+
+
+def test_off_keeps_nothing():
+    e = vexc.Exceptions(_Model(), policy=lambda: {})
+    assert e.note_block("prompt", DEST, "r", text="x") is None and e.recent() == []
+
+
+def test_prompt_identity_matches_shields():
+    from core.prompt_exceptions import prompt_sha256
+    for text in ("  hello\n", "Café au lait", PROMPT):
+        assert vexc.prompt_sha(text) == prompt_sha256(text)

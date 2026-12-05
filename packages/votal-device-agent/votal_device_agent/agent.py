@@ -143,6 +143,11 @@ class Agent:
             **({"http": shield_http} if shield_http else {}))
         self.engine = Engine(self.store.load(), audit=self.audit, shield=self.shield)
         self.engine.log = lambda line: print(f"votal-device-agent: {line}", flush=True)
+        # Exception requests for blocks Shield decided, offered only when the
+        # bundle says the tenant accepts them (docs/specs/prompt-exception-always.md).
+        from votal_device_agent.exceptions import Exceptions
+        self.exceptions = Exceptions(self.shield, policy=lambda: self.engine.policy)
+        self.engine.exceptions = self.exceptions
         self.revoked = False
         # Set by the installed service: run after a new bundle loads.
         self.on_policy_loaded = None
@@ -602,6 +607,7 @@ class Agent:
         self.local_api = LocalApi(self, load_or_create_secret(self.cfg.state_dir),
                                   port=self.cfg.local_port)
         port = self.local_api.start()
+        self.engine.exception_base = f"http://127.0.0.1:{port}"
         if self.cfg.capture == "proxy":
             self._ensure_ca()
             try:
@@ -620,7 +626,9 @@ class Agent:
                     pass
                 self._stop.wait(every)
 
-        for every, fn in ((sync_every_s, self.sync_once), (capture_every_s, self.check_capture)):
+        from votal_device_agent.exceptions import POLL_S
+        for every, fn in ((sync_every_s, self.sync_once), (capture_every_s, self.check_capture),
+                          (POLL_S, self.exceptions.poll_once)):
             t = threading.Thread(target=loop, args=(every, fn), daemon=True)
             t.start()
             self._threads.append(t)
