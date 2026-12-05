@@ -83,6 +83,24 @@ test("grok.com resolves to the Grok selectors, and x.com is not covered", () => 
   }
 });
 
+test("chat.deepseek.com resolves to DeepSeek selectors and catches role=button clicks", () => {
+  const d = configFor("chat.deepseek.com");
+  assert.ok(known(d), "chat.deepseek.com has no SITES entry");
+  assert.strictEqual(d.name, "chat.deepseek.com");
+  assert.ok(d.composer[0].startsWith("textarea"));
+  // DeepSeek has no <button>: send is a div role=button, the filled circle.
+  assert.ok(d.send[0].includes('[role="button"]') && d.send[0].includes("ds-button--circle"));
+  assert.strictEqual(d.clickTargets, 'button, [role="button"]');
+  assert.ok(matches.includes("https://chat.deepseek.com/*"));
+  assert.ok(manifest.host_permissions.includes("https://chat.deepseek.com/*"));
+});
+
+test("only sites that opt in look at role=button clicks", () => {
+  for (const host of ["chatgpt.com", "claude.ai", "grok.com", "www.perplexity.ai", "copilot.com", "example.com"]) {
+    assert.strictEqual(configFor(host).clickTargets, "button", host);
+  }
+});
+
 test("every content-script host has its own SITES entry", () => {
   for (const m of matches) {
     const host = /^https:\/\/([^/]+)\//.exec(m)[1];

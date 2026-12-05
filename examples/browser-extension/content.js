@@ -1,5 +1,5 @@
 // Content script injected into supported public-AI sites (Claude, ChatGPT,
-// Gemini, Copilot, Perplexity, Grok). Intercepts the "send" action (Enter key + send button),
+// Gemini, Copilot, Perplexity, Grok, DeepSeek). Intercepts the "send" action (Enter key + send button),
 // screens the composer text through Shield (via the background worker), and
 // blocks/warns/allows.
 //
@@ -70,6 +70,15 @@
       composer: ['div.ProseMirror[contenteditable="true"][aria-label*="Grok" i]', 'div.ProseMirror[contenteditable="true"]', 'div[contenteditable="true"]'],
       send: ['form button[type="submit"][aria-label="Send"]', 'button[aria-label="Send"]'],
     },
+    // DeepSeek: a plain textarea ("Message DeepSeek"). The page has no
+    // <button> at all: every control is a <div role="button">, and send is
+    // the filled circle (marked ds-button--disabled while the box is empty).
+    // roleButtons lets the click interceptor see role=button elements here.
+    "chat.deepseek.com": {
+      composer: ['textarea[placeholder*="DeepSeek" i]', "textarea"],
+      send: ['[role="button"].ds-button--primary.ds-button--filled.ds-button--circle'],
+      roleButtons: true,
+    },
   };
 
   function siteConfig() {
@@ -82,6 +91,9 @@
       composer: [...(cfg.composer || []), ...(cfg.noGeneric ? [] : GENERIC_COMPOSER)],
       send: [...(cfg.send || []), ...(cfg.noGeneric ? [] : GENERIC_SEND)],
       strict: !!cfg.noGeneric,
+      // What a click can land on to count as a send control. Only sites that
+      // opt in also look at role=button elements, so nothing changes elsewhere.
+      clickTargets: cfg.roleButtons ? 'button, [role="button"]' : "button",
     };
   }
 
@@ -441,7 +453,7 @@
   document.addEventListener(
     "click",
     async (e) => {
-      const btn = e.target && e.target.closest && e.target.closest("button");
+      const btn = e.target && e.target.closest && e.target.closest(CFG.clickTargets);
       if (inBanner(btn) || !isSendButton(btn)) return;
       if (bypassNext) { bypassNext = false; return; }
       e.preventDefault();
