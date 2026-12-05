@@ -656,6 +656,8 @@ def for_requester(rec: dict) -> dict:
         "created_at": rec["created_at"], "expires_at": rec["expires_at"],
         "decided_at": rec.get("decided_at"), "destination": rec["destination"],
         "prompt_sha256": rec["prompt_sha256"], "blocked_by": rec["blocked_by"],
+        **({"kind": "file", "file_name": rec.get("file_name", "")}
+           if rec.get("kind") == "file" else {}),
         "decision": {"reason": decision.get("reason", ""),
                      "approver": decision.get("approver", ""),
                      **({"always": True} if decision.get("always") else {})}
@@ -681,24 +683,25 @@ def _block_key(tenant_id: str, user_id: str, destination: str, sha: str) -> str:
 
 
 def remember_block(tenant_id: str, user_id: str, destination: str, message: str,
-                   blocked_by: list[dict]) -> None:
-    """Never raises: this runs after the verdict, in the background."""
+                   blocked_by: list[dict], sha: Optional[str] = None) -> None:
+    """Never raises: this runs after the verdict, in the background. `sha`:
+    a file's hash, in place of the prompt's (docs/specs/prompt-exception-always.md §1a)."""
     if not (tenant_id and user_id and blocked_by):
         return
     try:
         from storage.tenant_store import kv_set
-        kv_set(_block_key(tenant_id, user_id, destination, prompt_sha256(message)),
+        kv_set(_block_key(tenant_id, user_id, destination, sha or prompt_sha256(message)),
                {"at": int(time.time()), "blocked_by": blocked_by}, ttl=BLOCK_MEMORY_S)
     except Exception:
         pass
 
 
 def recent_block(tenant_id: str, user_id: str, destination: str, prompt: str,
-                 now: Optional[float] = None) -> Optional[list[dict]]:
+                 now: Optional[float] = None, sha: Optional[str] = None) -> Optional[list[dict]]:
     """What blocked this exact prompt for this user and destination in the last
     BLOCK_MEMORY_S, or None. The value's own time decides, not a Redis TTL."""
     from storage.tenant_store import kv_get
-    rec = kv_get(_block_key(tenant_id, user_id, destination, prompt_sha256(prompt)))
+    rec = kv_get(_block_key(tenant_id, user_id, destination, sha or prompt_sha256(prompt)))
     now = time.time() if now is None else now
     if not isinstance(rec, dict) or now - rec.get("at", 0) > BLOCK_MEMORY_S:
         return None
@@ -804,7 +807,7 @@ def mint_for(rec: dict, settings: dict) -> tuple[str, int]:
 # ── redeeming a grant (called by /guardrails/input on a blocked resend) ──
 
 def redeem(token: str, *, tenant_id: str, user_id: str, destination: str, message: str,
-           result: dict) -> tuple[Optional[dict], str]:
+           result: dict, sha: Optional[str] = None) -> tuple[Optional[dict], str]:
     """(request, "") when the grant releases this exact blocked prompt, once;
     (None, why) otherwise, and the block stands.
 
@@ -822,7 +825,7 @@ def redeem(token: str, *, tenant_id: str, user_id: str, destination: str, messag
     try:
         claims = verify_grant(
             token, expected_tool=GRANT_TOOL,
-            expected_resource=grant_resource(prompt_sha256(message), destination),
+            expected_resource=grant_resource(sha or prompt_sha256(message), destination),
             allow_breakglass=False, burn_nonce=False)
     except ApprovalError as e:
         text = str(e).lower()

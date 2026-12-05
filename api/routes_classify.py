@@ -326,7 +326,7 @@ async def _device_file_allowed(device_key: str, tenant_id: str) -> tuple[bool, O
         return True, None
 
 
-def _remember_block_bg(request, message: str, result: dict) -> None:
+def _remember_block_bg(request, message: str, result: dict, sha: Optional[str] = None) -> None:
     try:
         import asyncio
         from core import prompt_exceptions as pe
@@ -337,12 +337,12 @@ def _remember_block_bg(request, message: str, result: dict) -> None:
         user_id, _device = pe.requester(request)
         destination = (request.headers.get("x-shield-destination") or "").strip()
         asyncio.get_running_loop().run_in_executor(
-            None, pe.remember_block, tenant_id, user_id, destination, message, blocked_by)
+            None, pe.remember_block, tenant_id, user_id, destination, message, blocked_by, sha)
     except Exception:
         pass
 
 
-def _apply_allow_rule(request, message: str, result: dict) -> dict:
+def _apply_allow_rule(request, message: str, result: dict, sha: Optional[str] = None) -> dict:
     """Release a blocked prompt that a standing exception covers for this
     person and AI app. No rule: the result unchanged. The store failing: the
     block stands and says why (fail closed). Never raises."""
@@ -354,7 +354,7 @@ def _apply_allow_rule(request, message: str, result: dict) -> dict:
             return result
         user_id, _device = pe.requester(request)
         destination = (request.headers.get("x-shield-destination") or "").strip()
-        rule = pxr.match(tenant_id, user_id, destination, message, result)
+        rule = pxr.match(tenant_id, user_id, destination, message, result, sha=sha)
         if rule is None:
             return result
         try:
@@ -368,7 +368,8 @@ def _apply_allow_rule(request, message: str, result: dict) -> dict:
         return {**result, "exception_error": "rule_check_failed"}
 
 
-def _apply_exception_grant(request, message: str, result: dict, token: str) -> dict:
+def _apply_exception_grant(request, message: str, result: dict, token: str,
+                           sha: Optional[str] = None) -> dict:
     """Release a blocked prompt that carries a valid, unused grant for exactly
     this prompt, user and destination. Anything else leaves the block in place
     and says why. Never raises: a broken grant must not turn a block into a 500."""
@@ -378,7 +379,7 @@ def _apply_exception_grant(request, message: str, result: dict, token: str) -> d
         user_id, _device = pe.requester(request)
         rec, why = pe.redeem(token, tenant_id=tenant_id or "", user_id=user_id,
                              destination=(request.headers.get("x-shield-destination") or "").strip(),
-                             message=message, result=result)
+                             message=message, result=result, sha=sha)
         if rec is not None:
             return pe.release(result, rec)
     except Exception:
@@ -731,6 +732,20 @@ def _extract_file_text(filename: str, content_type: str, data: bytes,
         return "", f"extraction failed ({type(e).__name__})"
 
 
+async def screen_file_text(request, screened: str) -> dict:
+    """The verdict /guardrails/file gives on this extracted text, without the
+    image checks. For an exception request on an upload whose block Shield no
+    longer remembers (docs/specs/prompt-exception-always.md §1a)."""
+    start = datetime.now()
+    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
+    if tenant_config and "input_guardrails" in tenant_config:
+        result = await _classify_tenant(screened, tenant_config["input_guardrails"], {}, start)
+    else:
+        result = await _classify_with_defaults(screened, {}, start)
+    result = _demote_file_verdicts(result)
+    return apply_policy_mode(result, resolve_mode(tenant_config))
+
+
 @router.post("/guardrails/file")
 async def screen_file(
     request: Request,
@@ -830,6 +845,21 @@ async def screen_file(
         merge_image_outcome(result, image_outcome)
         merge_ocr_outcome(result, ocr_outcome)
     result = apply_policy_mode(result, resolve_mode(tenant_config))
+
+    # Exceptions for uploads (docs/specs/prompt-exception-always.md §1a), the
+    # same three steps as /guardrails/input, on blocks only and keyed by the
+    # hash of the file's bytes: a one-time grant, a standing exception, and
+    # remembering what blocked it so the person can ask.
+    if result.get("safe") is False or result.get("action") == "block":
+        import hashlib as _hl
+        _file_sha = _hl.sha256(data).hexdigest()
+        _grant = request.headers.get("x-shield-exception-grant")
+        if _grant:
+            result = _apply_exception_grant(request, screened, result, _grant, sha=_file_sha)
+        if result.get("safe") is False or result.get("action") == "block":
+            result = _apply_allow_rule(request, screened, result, sha=_file_sha)
+        if result.get("safe") is False or result.get("action") == "block":
+            _remember_block_bg(request, screened, result, sha=_file_sha)
 
     from storage.tenant_store import resolve_request_tenant_id
     tenant_id = resolve_request_tenant_id(request)

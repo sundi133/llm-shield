@@ -90,7 +90,7 @@ def test_everything_a_user_typed_is_escaped():
     safe = re.compile(
         r"^(xfEsc\(|ddAgo\(|DD_TD$|EX_STATUS\[|EX_LABEL\[|p\.(pending|requested|approved|false_positive)( \?|$)"
         r"|rec\.prompt(_len)?\.(length\.)?toLocaleString\(\)$|Math\.|rows$|empty$|decided$|actions$|cut$"
-        r"|waits$|blocked$|pick(All)?$|head$|left > |rec\.request_id$|rec\.status === |d\.(reason|false_positive|always) \?"
+        r"|waits$|blocked$|pick(All)?$|head$|left > |rec\.request_id$|rec\.status === |d\.(reason|false_positive|always) \?|fileLine$|what$|isFile \?|rec\.kind === "
         r"|b\.policy \?|p\.policy \?|EX\.selected\.has|EX\.rows\.map\(exRow\)|exDetail\(|EX\.rows\.length|top\.pending$"
         r"|ids\.length|EX\.selected\.size|r\.(searched|total)|searched|EX\.rows\.length\.|EX\.cursor \?)")
     unsafe = [m.group(1) for m in re.finditer(r"\$\{((?:[^{}]|\{[^{}]*\})+)\}", body)
@@ -134,9 +134,10 @@ def test_standing_exceptions_card_and_routes_are_wired():
 def test_every_time_this_prompt_is_the_default_choice():
     """The user's ask: an approved prompt passes every time, not once."""
     detail = SCRIPT[SCRIPT.index("function exDetail"):SCRIPT.index("function exToggle")]
-    assert '<option value="prompt" selected>this prompt, every time</option>' in detail
+    assert '<option value="prompt" selected>this ${what}, every time</option>' in detail
     assert '<option value="" selected>until revoked</option>' in detail
-    assert '<option value="once">this prompt, once</option>' in detail
+    assert '<option value="once">this ${what}, once</option>' in detail
+    assert "const what = isFile ? 'file' : 'prompt';" in detail
     assert SCRIPT.count("async function exDecide") == 1          # no stale duplicate
 
 

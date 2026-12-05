@@ -23690,7 +23690,7 @@ function exRow(rec) {
   return `<tr class="ex-row" data-id="${rec.request_id}" onclick="exToggle('${rec.request_id}')" style="cursor:pointer;border-top:1px solid var(--border);">
       <td style="${DD_TD}width:28px;">${pick}</td>
       <td style="${DD_TD}"><b>${xfEsc(rec.user_id)}</b></td>
-      <td style="${DD_TD}">${xfEsc(rec.destination)}</td>
+      <td style="${DD_TD}">${xfEsc(rec.destination)}${rec.kind === 'file' ? ' <span class="badge">File</span>' : ''}</td>
       <td style="${DD_TD}">${xfEsc(policies)}</td>
       <td style="${DD_TD}white-space:nowrap;" class="muted">${ddAgo(rec.created_at)}</td>
       <td style="${DD_TD}max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${xfEsc(first)}</td>
@@ -23700,6 +23700,12 @@ function exRow(rec) {
 }
 function exDetail(rec) {
   const d = rec.decision;
+  // A file request (docs/specs/prompt-exception-always.md §1a): its identity is
+  // the file's bytes, and the text shown is what Shield read from it.
+  const isFile = rec.kind === 'file';
+  const what = isFile ? 'file' : 'prompt';
+  const fileLine = isFile
+    ? `<div style="margin-top:0.4rem;"><span class="muted">File</span> <b>${xfEsc(rec.file_name)}</b> <span class="muted">(${Math.max(1, Math.round((rec.file_size || 0) / 1024)).toLocaleString()} KB)</span></div>` : '';
   const blocked = (rec.blocked_by || []).map(b =>
     `<div><b>${xfEsc(exPolicyName(b))}</b>${b.policy ? ` <span class="muted">(${xfEsc(b.guardrail)})</span>` : ''}: ${xfEsc(exReason(b.message))}</div>`).join('');
   const left = rec.expires_at - Date.now() / 1000;
@@ -23715,9 +23721,9 @@ function exDetail(rec) {
     </div>
     <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-top:0.4rem;">
       <label>Allow <select id="ex-scope-${rec.request_id}" onchange="exScopeChanged('${rec.request_id}')">
-        <option value="prompt" selected>this prompt, every time</option>
+        <option value="prompt" selected>this ${what}, every time</option>
         <option value="policy">anything ${xfEsc((rec.blocked_by || []).map(exPolicyName).join(', ') || 'this policy')} blocks, every time</option>
-        <option value="once">this prompt, once</option>
+        <option value="once">this ${what}, once</option>
       </select></label>
       <label id="ex-days-l-${rec.request_id}">for <select id="ex-days-${rec.request_id}">
         <option value="" selected>until revoked</option><option value="30">30 days</option>
@@ -23729,9 +23735,9 @@ function exDetail(rec) {
     </div>
     <div id="ex-e-${rec.request_id}" style="margin-top:0.4rem;"></div>`;
   return `${waits}
-    <div style="margin-top:0.4rem;"><span class="muted">Blocked by</span>${blocked}</div>
+    ${fileLine}<div style="margin-top:0.4rem;"><span class="muted">Blocked by</span>${blocked}</div>
     <div style="margin-top:0.5rem;"><span class="muted">Their reason</span><div style="white-space:pre-wrap;">${xfEsc(rec.reason)}</div></div>
-    <div style="margin-top:0.5rem;"><span class="muted">Prompt</span>
+    <div style="margin-top:0.5rem;"><span class="muted">${isFile ? 'Text read from the file' : 'Prompt'}</span>
       <pre style="white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;margin:0.2rem 0 0;padding:0.6rem;background:var(--bg, rgba(127,127,127,0.08));border-radius:6px;font-size:12.5px;">${xfEsc(rec.prompt)}</pre>${cut}</div>
     ${decided}${actions}`;
 }
@@ -23843,7 +23849,7 @@ async function exRules() {
     const rows = r.rules.map(x => `<tr style="border-top:1px solid var(--border);">
         <td style="${DD_TD}"><b>${xfEsc(x.user_id)}</b></td>
         <td style="${DD_TD}">${xfEsc(x.destination)}</td>
-        <td style="${DD_TD}">${x.scope === 'policy' ? 'Anything ' + xfEsc((x.policy_names.length ? x.policy_names : x.guardrails).join(', ')) + ' blocks' : 'This prompt'}</td>
+        <td style="${DD_TD}">${x.scope === 'policy' ? 'Anything ' + xfEsc((x.policy_names.length ? x.policy_names : x.guardrails).join(', ')) + ' blocks' : (x.kind === 'file' ? 'This file: ' + xfEsc(x.file_name || '') : 'This prompt')}</td>
         <td style="${DD_TD}">${xfEsc(exWho(x.approver))} <span class="muted">${ddAgo(x.created_at)}</span><div class="muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${xfEsc(x.reason)}">${xfEsc(x.reason)}</div></td>
         <td style="${DD_TD}white-space:nowrap;">${x.expires_at ? new Date(x.expires_at * 1000).toLocaleDateString() : 'Until revoked'}</td>
         <td style="${DD_TD}text-align:right;">${x.uses}${x.last_used_at ? ` <span class="muted">(last ${ddAgo(x.last_used_at)})</span>` : ''}</td>

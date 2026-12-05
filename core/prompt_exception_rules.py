@@ -171,6 +171,8 @@ def build(rec: dict, *, scope: str, days: Optional[int], approver: str, reason: 
     }
     if scope == "prompt":
         rule["prompt_sha256"] = rec["prompt_sha256"]
+    if rec.get("kind") == "file":
+        rule.update(kind="file", file_name=rec.get("file_name", ""))
     return rule
 
 
@@ -249,9 +251,10 @@ def _covered(b: dict, rule: dict) -> bool:
 
 
 def match(tenant_id: str, user_id: str, destination: str, message: str, result: dict,
-          now: Optional[float] = None) -> Optional[dict]:
-    """The rule that releases this blocked prompt, or None. Raises if the store
-    cannot be read: the caller keeps the block (fail closed)."""
+          now: Optional[float] = None, sha: Optional[str] = None) -> Optional[dict]:
+    """The rule that releases this blocked prompt (or file: `sha` is the hash
+    of its bytes), or None. Raises if the store cannot be read: the caller
+    keeps the block (fail closed)."""
     if not tenant_id or not user_id:
         return None
     now = time.time() if now is None else now
@@ -267,7 +270,6 @@ def match(tenant_id: str, user_id: str, destination: str, message: str, result: 
     if not rules:
         return None
     user_id = user_id[:256]
-    sha = None
     for rule in rules.values():
         if rule.get("user_id") != user_id or rule.get("destination") != destination:
             continue
