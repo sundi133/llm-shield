@@ -90,7 +90,7 @@ def test_everything_a_user_typed_is_escaped():
     safe = re.compile(
         r"^(xfEsc\(|ddAgo\(|DD_TD$|EX_STATUS\[|EX_LABEL\[|p\.(pending|requested|approved|false_positive)( \?|$)"
         r"|rec\.prompt(_len)?\.(length\.)?toLocaleString\(\)$|Math\.|rows$|empty$|decided$|actions$|cut$"
-        r"|waits$|blocked$|pick(All)?$|head$|left > |rec\.request_id$|rec\.status === |d\.(reason|false_positive|always) \?|fileLine$|what$|isFile \?|rec\.kind === "
+        r"|waits$|blocked$|pick(All)?$|head$|left > |rec\.request_id$|rec\.status === |d\.(reason|false_positive|always) \?|fileLine$|what$|isFile \?|rec\.kind === |rec\.device_name \? `<div class=.muted.>\$\{xfEsc\(rec\.user_id\)\}</div>` : ''$"
         r"|b\.policy \?|p\.policy \?|EX\.selected\.has|EX\.rows\.map\(exRow\)|exDetail\(|EX\.rows\.length|top\.pending$"
         r"|ids\.length|EX\.selected\.size|r\.(searched|total)|searched|EX\.rows\.length\.|EX\.cursor \?)")
     unsafe = [m.group(1) for m in re.finditer(r"\$\{((?:[^{}]|\{[^{}]*\})+)\}", body)
@@ -169,3 +169,4 @@ def test_standing_exception_rows_escape_what_users_typed():
     for field in ("x.user_id", "x.destination", "x.reason", "x.rule_id"):
         assert f"xfEsc({field})" in body, field
     assert "${x.user_id}" not in body and "${x.reason}" not in body
+    assert "xfEsc(x.device_name || x.user_id)" in body

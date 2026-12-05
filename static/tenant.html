@@ -23689,7 +23689,7 @@ function exRow(rec) {
     ? `<input type="checkbox" class="ex-pick" data-id="${rec.request_id}" ${EX.selected.has(rec.request_id) ? 'checked' : ''} onclick="event.stopPropagation();exPick(this)">` : '';
   return `<tr class="ex-row" data-id="${rec.request_id}" onclick="exToggle('${rec.request_id}')" style="cursor:pointer;border-top:1px solid var(--border);">
       <td style="${DD_TD}width:28px;">${pick}</td>
-      <td style="${DD_TD}"><b>${xfEsc(rec.user_id)}</b></td>
+      <td style="${DD_TD}"><b>${xfEsc(rec.device_name || rec.user_id)}</b>${rec.device_name ? `<div class="muted">${xfEsc(rec.user_id)}</div>` : ''}</td>
       <td style="${DD_TD}">${xfEsc(rec.destination)}${rec.kind === 'file' ? ' <span class="badge">File</span>' : ''}</td>
       <td style="${DD_TD}">${xfEsc(policies)}</td>
       <td style="${DD_TD}white-space:nowrap;" class="muted">${ddAgo(rec.created_at)}</td>
@@ -23710,7 +23710,7 @@ function exDetail(rec) {
     `<div><b>${xfEsc(exPolicyName(b))}</b>${b.policy ? ` <span class="muted">(${xfEsc(b.guardrail)})</span>` : ''}: ${xfEsc(exReason(b.message))}</div>`).join('');
   const left = rec.expires_at - Date.now() / 1000;
   const waits = rec.status === 'pending'
-    ? `<div class="muted">From ${xfEsc(rec.device_id || 'an unknown device')}; expires in ${left > 3600 ? Math.round(left / 3600) + 'h' : Math.max(1, Math.round(left / 60)) + 'm'}.</div>` : '';
+    ? `<div class="muted">From ${xfEsc(rec.device_name ? `${rec.device_name} (${rec.device_id})` : (rec.device_id || 'an unknown device'))}; expires in ${left > 3600 ? Math.round(left / 3600) + 'h' : Math.max(1, Math.round(left / 60)) + 'm'}.</div>` : '';
   const decided = d ? `<div class="muted" style="margin-top:0.5rem;">${rec.status === 'denied' ? 'Denied' : 'Approved'} by ${xfEsc(exWho(d.approver))} ${ddAgo(rec.decided_at)}${d.reason ? ': ' + xfEsc(d.reason.replace(/[.\s]+$/, '')) : ''}.${d.always ? '' : rec.status === 'used' ? ' The user has sent it.' : rec.status === 'approved' ? ' Waiting for the user to send it.' : ''}${d.false_positive ? ' <span class="badge badge-warn">Policy was wrong</span>' : ''}${d.always ? ` <span class="badge badge-success">${d.always.scope === 'policy' ? 'Every time, this policy' : 'Every time, this prompt'}${d.always.expires_at ? ', until ' + new Date(d.always.expires_at * 1000).toLocaleDateString() : ''}</span>` : ''}</div>` : '';
   const cut = rec.prompt_len > rec.prompt.length
     ? `<div class="muted">Showing the first ${rec.prompt.length.toLocaleString()} of ${rec.prompt_len.toLocaleString()} characters. The approval covers the whole prompt.</div>` : '';
@@ -23847,7 +23847,7 @@ async function exRules() {
   try {
     const r = await ddApi('/exceptions/allow-rules');
     const rows = r.rules.map(x => `<tr style="border-top:1px solid var(--border);">
-        <td style="${DD_TD}"><b>${xfEsc(x.user_id)}</b></td>
+        <td style="${DD_TD}"><b>${xfEsc(x.device_name || x.user_id)}</b>${x.device_name ? `<div class="muted">${xfEsc(x.user_id)}</div>` : ''}</td>
         <td style="${DD_TD}">${xfEsc(x.destination)}</td>
         <td style="${DD_TD}">${x.scope === 'policy' ? 'Anything ' + xfEsc((x.policy_names.length ? x.policy_names : x.guardrails).join(', ')) + ' blocks' : (x.kind === 'file' ? 'This file: ' + xfEsc(x.file_name || '') : 'This prompt')}</td>
         <td style="${DD_TD}">${xfEsc(exWho(x.approver))} <span class="muted">${ddAgo(x.created_at)}</span><div class="muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${xfEsc(x.reason)}">${xfEsc(x.reason)}</div></td>

@@ -159,6 +159,7 @@ def build(rec: dict, *, scope: str, days: Optional[int], approver: str, reason: 
         "scope": scope,
         "user_id": rec["user_id"],
         "device_id": rec.get("device_id", ""),
+        "device_name": rec.get("device_name", ""),
         "destination": rec["destination"],
         "guardrails": sorted({b.get("guardrail", "") for b in blocked} - {""}),
         "policy_ids": sorted({b.get("policy_id", "") for b in blocked} - {""}),
