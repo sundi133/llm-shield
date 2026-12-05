@@ -14,7 +14,8 @@ secret's SHA-256 is stored. Each device gets its own key (`vdk_...`, scope
 `device`); Shield keeps only its hash, in the key store and in the device
 record, which is what revoke removes.
 
-A device key may reach seven endpoints and nothing else (DEVICE_PATHS). The
+A device key may reach the endpoints in DEVICE_PATHS and DEVICE_PATH_PATTERNS
+and nothing else. The
 check is a prefix test on the presented key, run inside ShieldMiddleware, so
 it adds no Redis read and no middleware layer to any other request, including
 the guard path. Each of those endpoints also checks the device record, so a
@@ -57,7 +58,15 @@ DEVICE_PATHS = frozenset({
     # Files and images uploaded to an AI app (docs/specs/device-agent-file-
     # screening.md, task 1). Nothing else on the guard path.
     ("POST", "/guardrails/file"),
+    # Asking for an exception to a block Shield decided
+    # (docs/specs/prompt-exception-always.md, tasks 3 and 5).
+    ("POST", "/v1/shield/exceptions"),
+    ("POST", "/v1/shield/exceptions/file"),
 })
+#: Paths with an id in them: method -> the whole path, matched exactly.
+DEVICE_PATH_PATTERNS = (
+    ("GET", re.compile(r"^/v1/shield/exceptions/pex_[0-9a-f]{20}$")),     # its own request
+)
 STATES = ("ok", "no_bundle", "stale_bundle", "model_unavailable", "model_unsupported",
           "model_mismatch", "degraded")
 OS_NAMES = ("macos", "windows")
@@ -589,7 +598,9 @@ def is_device_key(api_key: Optional[str]) -> bool:
 
 
 def path_allowed(method: str, path: str) -> bool:
-    return (method.upper(), path.rstrip("/") or "/") in DEVICE_PATHS
+    method, path = method.upper(), path.rstrip("/") or "/"
+    return (method, path) in DEVICE_PATHS or any(
+        m == method and rx.match(path) for m, rx in DEVICE_PATH_PATTERNS)
 
 
 def caller_device(request) -> Optional[tuple[str, str, dict]]:

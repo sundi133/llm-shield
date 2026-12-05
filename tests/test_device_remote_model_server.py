@@ -31,7 +31,13 @@ def test_device_paths_are_exactly_these():
         ("POST", "/guardrails/input"),
         # docs/specs/device-agent-file-screening.md, task 1
         ("POST", "/guardrails/file"),
+        # docs/specs/prompt-exception-always.md, tasks 3 and 5
+        ("POST", "/v1/shield/exceptions"),
+        ("POST", "/v1/shield/exceptions/file"),
     }
+    from core.dlp.devices import DEVICE_PATH_PATTERNS
+    assert [(m, rx.pattern) for m, rx in DEVICE_PATH_PATTERNS] == [
+        ("GET", r"^/v1/shield/exceptions/pex_[0-9a-f]{20}$")]
 
 
 @pytest.mark.parametrize("path", ["/guardrails/output", "/classify",

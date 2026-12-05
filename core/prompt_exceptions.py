@@ -451,7 +451,9 @@ def check_limit(tenant_id: str, user_id: str, settings: dict) -> None:
 
 
 def create(tenant_id: str, *, user_id: str, device_id: str, destination: str, prompt: str,
-           reason: str, blocked_by: list[dict], settings: dict) -> dict:
+           reason: str, blocked_by: list[dict], settings: dict, device_name: str = "",
+           kind: str = "prompt", file_name: str = "", file_size: int = 0,
+           sha: Optional[str] = None) -> dict:
     """Store a new pending request. The caller has already established that
     the prompt is blocked, by what, and that the user is under the limit."""
     from storage.tenant_store import kv_get, kv_set
@@ -466,7 +468,7 @@ def create(tenant_id: str, *, user_id: str, device_id: str, destination: str, pr
         "user_id": user_id[:256],
         "device_id": device_id[:256],
         "destination": destination,
-        "prompt_sha256": prompt_sha256(prompt),
+        "prompt_sha256": sha or prompt_sha256(prompt),
         "prompt": prompt[:PROMPT_STORE_MAX],
         "prompt_len": len(prompt),
         "reason": reason[:REASON_MAX],
@@ -474,6 +476,12 @@ def create(tenant_id: str, *, user_id: str, device_id: str, destination: str, pr
         "decision": None,
         "grant_id": None,
     }
+    if device_name:
+        rec["device_name"] = device_name[:255]
+    if kind == "file":
+        # docs/specs/prompt-exception-always.md §1a: prompt_sha256 is the hash
+        # of the file's bytes, prompt the text extracted from it.
+        rec.update(kind="file", file_name=file_name[:255], file_size=int(file_size))
     _save(rec)
     _index_add(tenant_id, rec["request_id"], now)
     try:

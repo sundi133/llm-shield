@@ -35,6 +35,23 @@ PROMPT_MAX = 200_000
 _DESTINATION = re.compile(r"^[\w .:/@-]{1,100}$")
 
 
+def _who(request: Request) -> tuple[str, str, str]:
+    """(user id, device id, device name). A device key is checked against its
+    device record on every call here, so a revoked laptop gets 401 at once,
+    and its identity is `device:{device_id}` from the key, never a header
+    (docs/specs/prompt-exception-always.md, task 3)."""
+    from core.dlp import devices as dv
+    try:
+        found = dv.caller_device(request)
+    except dv.DeviceError as e:
+        raise HTTPException(status_code=e.status, detail={"error": "device_key",
+                                                          "message": str(e)})
+    if found:
+        return f"device:{found[1]}"[:256], found[1][:256], str(found[2].get("hostname") or "")[:255]
+    user_id, device_id = pe.requester(request)
+    return user_id, device_id, ""
+
+
 def _settings_or_404(tenant_id: str) -> dict:
     settings = pe.get_settings(tenant_id)
     if not settings["enabled"]:
@@ -85,7 +102,7 @@ async def request_exception(request: Request, body: dict = Body(...)):
         errors.append(f"reason: at most {pe.REASON_MAX} characters")
     if not _DESTINATION.match(destination):
         errors.append("destination: the AI tool the prompt was going to (up to 100 characters)")
-    user_id, device_id = pe.requester(request)
+    user_id, device_id, device_name = _who(request)
     if not user_id:
         errors.append("X-Agent-Key or X-Device-Id: who is asking")
     if errors:
@@ -123,7 +140,7 @@ async def request_exception(request: Request, body: dict = Body(...)):
 
     rec = pe.create(tenant_id, user_id=user_id, device_id=device_id, destination=destination,
                     prompt=prompt, reason=reason.strip(), blocked_by=blocked_by,
-                    settings=settings)
+                    settings=settings, device_name=device_name)
     _audit(request, "prompt_exception_requested", tenant_id, f"user:{user_id}", {
         "request_id": rec["request_id"], "destination": destination,
         "prompt_sha256": rec["prompt_sha256"],
@@ -136,7 +153,7 @@ async def request_exception(request: Request, body: dict = Body(...)):
 async def exception_status(request_id: str, request: Request):
     tenant_id = _tenant(request)
     _settings_or_404(tenant_id)
-    user_id, _device = pe.requester(request)
+    user_id, _device, _name = _who(request)
     rec = pe.get(tenant_id, request_id)
     # One answer for "no such request" and "not yours": no oracle for ids.
     if not rec or not user_id or rec["user_id"] != user_id[:256]:

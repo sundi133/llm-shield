@@ -46,7 +46,9 @@ another AI app, or another policy still blocks.
 
 - Exceptions for a whole team, fleet or the tenant. The way to do that is to
   change the policy or use policy scopes.
-- Uploads (`/guardrails/file`). Prompts only, as today.
+- A "Request exception" form for uploads in the browser extension (needs an
+  extension release; a follow-up). Its uploads are still covered by a standing
+  exception once one exists, and any client can call the file request API.
 - Blocks the agent decides locally from its bundle (keyword lists, detectors).
   Those never reach Shield; the agent's "justify" action covers them. Only
   blocks that Shield decided on `/guardrails/input` can be appealed.
@@ -54,6 +56,33 @@ another AI app, or another policy still blocks.
   `WTSSendMessage` dialog cannot open a link; the notification names the
   address instead.
 - A second-opinion model (task 6 of the earlier spec). Unchanged.
+
+## 1a. File uploads (added 2026-12-05 at the user's request)
+
+"Same for file uploads": a blocked upload can be requested, and once approved
+every time, the same file passes every time for that person and AI app.
+
+- A file's identity is the SHA-256 of its bytes (what `/guardrails/file`
+  already records for device uploads). Scope "prompt" means "this file" for a
+  file request; scope "policy" means anything that policy blocks, in prompts or
+  files, for that person and AI app.
+- `/guardrails/file` gets the same three steps as `/guardrails/input`, blocks
+  only: remember what blocked the file (keyed by the file hash), honour a
+  one-time grant in `X-Shield-Exception-Grant`, and apply a standing exception.
+- `POST /v1/shield/exceptions/file` (data plane, multipart: `file`, `reason`,
+  `destination`) creates a request for a blocked upload. Shield hashes the
+  bytes, uses the remembered block (or screens the file again), and stores the
+  file name, size and the first 4,000 characters of the extracted text for the
+  reviewer. The bytes are not kept. Same limits, settings and identity rules as
+  prompt requests; a device key may call it.
+- Request records gain `kind: "prompt" | "file"`, and for files `file_name`
+  and `file_size`; `prompt` holds the extracted text, `prompt_sha256` the file
+  hash. The portal shows "File: name (size)" for these.
+- The device agent keeps the bytes of an upload Shield blocked (in memory, one
+  hour, at most 5 files and 20 MB) so the person can request it from the same
+  local pages.
+- Guard path cost is the same as for prompts: nothing on a pass; on a block,
+  the cached settings and rules.
 
 ## 2. Plane & latency contract
 
@@ -275,7 +304,10 @@ Device agent (`127.0.0.1:47823`, the loopback API that already serves
 3. **Server: device keys may ask.** `DEVICE_PATHS` for the two exception
    routes, identity from the key, hostname on the request, `exception_requests`
    in the synced policy, tests.
+5. **Server: file uploads.** Remember, grant and standing exception on
+   `/guardrails/file`; `POST /v1/shield/exceptions/file`; request `kind`, file
+   name and size; portal shows files; tests.
 4. **Device agent 0.8.0.** Remember Shield blocks, `/blocked` and
    `/exception/{token}` pages, block message and notification text, submit and
    poll, grant on resend, cache clearing; version, kits pin, installer table,
-   runbook.
+   runbook. Includes blocked uploads (task 5 lands before this one).
