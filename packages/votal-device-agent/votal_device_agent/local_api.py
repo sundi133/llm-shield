@@ -2,6 +2,9 @@
 
   POST /v1/local/check    {text, destination, app?, last_user?}  -> decision
   POST /v1/local/justify  {prompt_sha256, destination, reason}   -> {granted}
+  POST /v1/local/uploads  {destination}                          -> {screens}: whether the agent
+                          checks uploads made there, so the extension leaves them to it
+                          (docs/specs/agent-extension-one-upload-check.md)
   POST /v1/local/claude-code/hook  Claude Code's hook input (tool call or prompt) -> its answer
   POST /v1/local/codex/hook        Codex's hook input (tool call or prompt) -> its answer
                           (asked of Shield with the device key; agent_hooks.py)
@@ -334,6 +337,12 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                                                last_user=body.get("last_user")
                                                if isinstance(body.get("last_user"), str) else None)
                     return self._send(200, d.public())
+                if self.path == "/v1/local/uploads":
+                    dest = body.get("destination")
+                    if not isinstance(dest, str) or not dest:
+                        return self._send(400, {"error": "destination is required"})
+                    return self._send(200, {"screens": bool(
+                        api.agent.engine.screens_uploads(dest[:255]))})
                 if self.path == "/v1/local/justify":
                     ok = api.agent.engine.justify(str(body.get("prompt_sha256") or ""),
                                                   str(body.get("destination") or ""),

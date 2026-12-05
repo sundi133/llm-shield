@@ -367,3 +367,39 @@ def test_a_chatgpt_upload_is_recorded_and_approved_under_chatgpt_com(world, shie
     for region in ("sdmntprcentralus", "sdmntpreastus2", "sdmntprwestus"):
         assert world.engine.check_file("vendors.txt", "text/plain", data,
                                        f"{region}.oaiusercontent.com").action == "allow", region
+
+
+def _local(port, path, body, secret="s" * 43):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    h = {"Host": f"127.0.0.1:{port}", "Content-Type": "application/json"}
+    if secret:
+        h["X-Votal-Local-Secret"] = secret
+    c.request("POST", path, body=json.dumps(body), headers=h)
+    r = c.getresponse()
+    out = (r.status, json.loads(r.read() or b"{}"))
+    c.close()
+    return out
+
+
+def test_the_agent_says_which_sites_uploads_it_checks(world, monkeypatch):
+    """Task 2: the extension leaves an upload to the agent only on yes."""
+    for site in ("chatgpt.com", "claude.ai"):
+        assert _local(world.port, "/v1/local/uploads", {"destination": site}) == (200, {"screens": True})
+    for site in ("gemini.google.com", "www.perplexity.ai", "example.com"):
+        assert _local(world.port, "/v1/local/uploads", {"destination": site}) == (200, {"screens": False})
+    assert _local(world.port, "/v1/local/uploads", {})[0] == 400
+    assert _local(world.port, "/v1/local/uploads", {"destination": "chatgpt.com"}, secret="")[0] == 401
+    # This laptop's switch, or no Shield to ask: the extension keeps checking.
+    world.engine.file_screening = False
+    assert _local(world.port, "/v1/local/uploads", {"destination": "chatgpt.com"})[1] == {"screens": False}
+    world.engine.file_screening = True
+    monkeypatch.setattr(world.engine, "uses_shield", lambda: False)
+    assert _local(world.port, "/v1/local/uploads", {"destination": "chatgpt.com"})[1] == {"screens": False}
+
+
+def test_no_upload_screening_in_the_bundle_means_no(tmp_path, shield, scripted):
+    agent = _agent(tmp_path, shield)
+    shield.put("/v1/tenant/me/dlp-policy", json={"fleet_modes": {"sales": "enforce"},
+                                                 "file_screening": False})
+    agent.sync_once()
+    assert agent.engine.screens_uploads("chatgpt.com") is False

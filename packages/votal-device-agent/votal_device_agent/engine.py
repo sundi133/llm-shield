@@ -141,6 +141,11 @@ FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
 #: recorded, asked about and approved under the app's own name, so an approval
 #: holds whichever region ChatGPT picks (docs/specs/agent-extension-one-upload-check.md).
 UPLOAD_DESTINATIONS = (("oaiusercontent.com", "chatgpt.com"),)
+#: The sites whose uploads the agent can read (uploads.match_upload), and the
+#: hosts the proxy must intercept for that: the site the person uses -> where
+#: its upload goes.
+UPLOAD_SITES = (("chatgpt.com", "oaiusercontent.com"), ("chat.openai.com", "oaiusercontent.com"),
+                ("claude.ai", "claude.ai"))
 #: A service that moved: a policy listing the old host screens the new one too,
 #: so saved policies whose ai_hosts predate the move keep working. Consumer
 #: Copilot moved to copilot.com (copilot.microsoft.com 301s there, 2026-12).
@@ -264,6 +269,21 @@ class Engine:
     def is_ai_host(self, host: str) -> bool:
         h = _host(host)
         return bool(h) and any(h == e or h.endswith("." + e) for e in self.ai_hosts)
+
+    def screens_uploads(self, destination: str) -> bool:
+        """Whether this agent checks uploads made on `destination` (the site the
+        person uses). The extension then leaves them to the agent, so a file is
+        checked once, under one identity (docs/specs/agent-extension-one-upload-check.md).
+        False whenever the proxy would not read the upload: screening off (bundle
+        or this laptop's switch), no trusted policy, or a site whose uploads the
+        agent cannot read."""
+        if not (getattr(self, "file_screening", False) and self.uses_shield()):
+            return False
+        site = _host(destination)
+        for name, upload_host in UPLOAD_SITES:
+            if site == name or site.endswith("." + name):
+                return self.is_ai_host(site) and self.is_ai_host(upload_host)
+        return False
 
     def reads_urls(self, host: str) -> bool:
         """Whether this host's prompts are in the URL (Google AI Mode) rather
