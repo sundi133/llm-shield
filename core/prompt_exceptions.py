@@ -649,7 +649,9 @@ def for_requester(rec: dict) -> dict:
         "decided_at": rec.get("decided_at"), "destination": rec["destination"],
         "prompt_sha256": rec["prompt_sha256"], "blocked_by": rec["blocked_by"],
         "decision": {"reason": decision.get("reason", ""),
-                     "approver": decision.get("approver", "")} if decision else None,
+                     "approver": decision.get("approver", ""),
+                     **({"always": True} if decision.get("always") else {})}
+                    if decision else None,
     }
 
 
@@ -699,8 +701,28 @@ def recent_block(tenant_id: str, user_id: str, destination: str, prompt: str,
 # ── who is asking ────────────────────────────────────────────────────
 
 def requester(request) -> tuple[str, str]:
-    """(user id, device id) as the extension sends them. The user id ties a
-    request, and later its grant, to one person."""
+    """(user id, device id). The user id ties a request, its grant and any
+    standing exception to one person.
+
+    A device key (the device agent) is its own identity: `device:{device_id}`
+    from the verified key, whatever headers say
+    (docs/specs/prompt-exception-always.md §4). A device key that cannot be
+    resolved has no identity. Anything else: as the extension sends them."""
+    from core.dlp.devices import is_device_key
+    from core.auth import _extract_api_key
+    try:
+        presented = _extract_api_key(request)
+    except Exception:
+        presented = None
+    if presented and is_device_key(presented):
+        try:
+            from core.dlp.devices import caller_device_cached
+            found = caller_device_cached(request)
+        except Exception:
+            found = None
+        if not found:
+            return "", ""
+        return f"device:{found[1]}"[:256], found[1][:256]
     state = getattr(request, "state", None)
     user = (getattr(state, "agent_key", None) or request.headers.get("x-agent-key") or "").strip()
     device = (request.headers.get("x-device-id") or "").strip()
@@ -724,9 +746,11 @@ def _waived_hash(blocked_by: list[dict]) -> str:
 
 
 def decide(tenant_id: str, request_id: str, *, approve: bool, approver: str, method: str,
-           reason: str = "", false_positive: bool = False) -> dict:
+           reason: str = "", false_positive: bool = False,
+           always: Optional[dict] = None) -> dict:
     """Approve or deny a pending request. The first decision stands: a request
-    that is no longer pending is returned as it is, with `changed: False`."""
+    that is no longer pending is returned as it is, with `changed: False`.
+    `always` (approve only) records the standing exception it created."""
     rec = get(tenant_id, request_id)
     if rec is None:
         raise ExceptionError(404, "not_found", "No such exception request.")
@@ -741,6 +765,8 @@ def decide(tenant_id: str, request_id: str, *, approve: bool, approver: str, met
     _index_move(rec, "pending", rec["status"])
     rec["decision"] = {"approver": approver[:200], "method": method, "reason": reason[:REASON_MAX],
                        "false_positive": bool(false_positive)}
+    if approve and always:
+        rec["decision"]["always"] = always
     _save(rec)
     if approve:
         count(tenant_id, rec["blocked_by"], "approved")

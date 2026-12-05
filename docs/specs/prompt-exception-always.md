@@ -1,6 +1,8 @@
 # Spec: "Approve always" for exception requests, and exception requests from desktop apps
 
-Status: DRAFT, awaiting approval (2026-12-05)
+Status: APPROVED 2026-12-05. Clarified by the user the same day: an approved
+prompt must pass every time in future, not once, so the portal defaults to
+Approve always, this prompt, until revoked.
 Builds on: `docs/specs/prompt-exception-requests.md` (one-time exceptions),
 `docs/specs/device-remote-model.md` (the agent asks Shield about prompts).
 
@@ -27,7 +29,8 @@ Outcome:
   - **this prompt**: the same text, from this person, to this AI app; or
   - **this policy**: anything the same policy blocks, from this person, to this
     AI app.
-  It lasts 30, 90 or 365 days or until revoked (default 90), and is listed on
+  It lasts 30, 90 or 365 days or until revoked (default: until revoked;
+  default scope: this prompt), and is listed on
   the Exception Requests page with its use count and a **Revoke** button.
 - A person using a desktop app behind the device agent can open a local page,
   see their recent blocked prompts, and ask for an exception with a reason.
@@ -36,7 +39,7 @@ Outcome:
 
 Success: Siddhesh approves a request "always, this policy", and the same person
 sends different prompts that the policy blocks to the same AI app; each passes,
-and each shows as "Allowed by standing exception" in Telemetry. Another person,
+and each response names the standing exception that allowed it. Another person,
 another AI app, or another policy still blocks.
 
 **Non-goals**

@@ -342,6 +342,32 @@ def _remember_block_bg(request, message: str, result: dict) -> None:
         pass
 
 
+def _apply_allow_rule(request, message: str, result: dict) -> dict:
+    """Release a blocked prompt that a standing exception covers for this
+    person and AI app. No rule: the result unchanged. The store failing: the
+    block stands and says why (fail closed). Never raises."""
+    try:
+        from core import prompt_exception_rules as pxr
+        from core import prompt_exceptions as pe
+        tenant_id = getattr(request.state, "tenant_id", None) if hasattr(request, "state") else None
+        if not tenant_id:
+            return result
+        user_id, _device = pe.requester(request)
+        destination = (request.headers.get("x-shield-destination") or "").strip()
+        rule = pxr.match(tenant_id, user_id, destination, message, result)
+        if rule is None:
+            return result
+        try:
+            import asyncio
+            asyncio.get_running_loop().run_in_executor(
+                None, pxr.record_use, tenant_id, rule["rule_id"])
+        except Exception:
+            pass
+        return pxr.release(result, rule)
+    except Exception:
+        return {**result, "exception_error": "rule_check_failed"}
+
+
 def _apply_exception_grant(request, message: str, result: dict, token: str) -> dict:
     """Release a blocked prompt that carries a valid, unused grant for exactly
     this prompt, user and destination. Anything else leaves the block in place
@@ -419,6 +445,11 @@ async def classify(request: Request, body: dict):
     _grant = request.headers.get("x-shield-exception-grant") if hasattr(request, "headers") else None
     if _grant and (result.get("safe") is False or result.get("action") == "block"):
         result = _apply_exception_grant(request, message, result, _grant)
+    # A standing exception ("Approve always", docs/specs/prompt-exception-always.md).
+    # Blocks only: a pass does no new work. Settings and rules are cached per
+    # process for 15 s, so this is at most one store read per tenant per worker.
+    if result.get("safe") is False or result.get("action") == "block":
+        result = _apply_allow_rule(request, message, result)
     # Remember what blocked it, so an exception request can name the block even
     # if a model-judged policy would answer differently a moment later. Written
     # in the background: the response does not wait for the store.

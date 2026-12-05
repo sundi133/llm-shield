@@ -10,7 +10,9 @@ asking and polling live in api/routes_exceptions.py (data plane).
   GET  /v1/tenant/me/exceptions/counts            requests per status, pending per policy
   POST /v1/tenant/me/exceptions/deny              deny up to 100 at once, one reason
   GET  /v1/tenant/me/exceptions/{id}
-  POST /v1/tenant/me/exceptions/{id}/approve      {reason?, false_positive?}
+  POST /v1/tenant/me/exceptions/{id}/approve      {reason?, false_positive?, always?}
+  GET  /v1/tenant/me/exceptions/allow-rules       standing exceptions ("Approve always")
+  DELETE /v1/tenant/me/exceptions/allow-rules/{rule_id}
   POST /v1/tenant/me/exceptions/{id}/deny         {reason?, false_positive?}
 
 Approving records the decision. The signed grant is minted on the data plane
@@ -24,7 +26,9 @@ import os
 import asyncio
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
+from fastapi.responses import Response
 
+from core import prompt_exception_rules as pxr
 from core import prompt_exceptions as pe
 from core.auth import get_tenant_from_request, require_registry_write
 from storage.admin_audit import log_admin_action
@@ -88,6 +92,7 @@ async def put_exception_settings(request: Request, body: dict = Body(...)):
         settings = pe.save_settings(tenant_id, body)
     except pe.ExceptionError as e:
         fail(e)
+    pxr.invalidate(tenant_id)
     audit(request, "tenant_set_prompt_exception_settings", tenant_id,
            _actor(request, tenant_id), {"settings": settings})
     return {"tenant_id": tenant_id, "settings": settings}
@@ -181,6 +186,32 @@ async def deny_exception_requests(request: Request, body: dict = Body(...)):
     return {"tenant_id": tenant_id, "denied": denied, "skipped": skipped}
 
 
+# ── standing exceptions (docs/specs/prompt-exception-always.md) ──────
+# Declared before /{request_id} so "allow-rules" is not read as a request id.
+
+@tenant_router.get("/allow-rules")
+async def list_allow_rules(request: Request, user: str = Query(None, max_length=256),
+                           destination: str = Query(None, max_length=100)):
+    tenant_id = tenant_of(request)
+    rules = pxr.list_rules(tenant_id, user=user or None, destination=destination or None)
+    return {"tenant_id": tenant_id, "rules": rules, "total": len(rules),
+            "max": pxr.MAX_RULES, "revoke_applies_within_s": int(pxr.CACHE_S)}
+
+
+@tenant_router.delete("/allow-rules/{rule_id}", status_code=204)
+async def revoke_allow_rule(rule_id: str, request: Request):
+    tenant_id = tenant_of(request)
+    require_registry_write(request, tenant_id, "revoke a standing prompt exception")
+    rule = pxr.revoke(tenant_id, rule_id)
+    if rule is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found",
+                                                     "message": "No such standing exception."})
+    audit(request, "prompt_exception_rule_revoked", tenant_id, _actor(request, tenant_id), {
+        "rule_id": rule_id, "request_id": rule.get("request_id", ""), "scope": rule["scope"],
+        "user_id": rule["user_id"], "destination": rule["destination"]})
+    return Response(status_code=204)
+
+
 @tenant_router.get("/{request_id}")
 async def get_exception_request(request_id: str, request: Request):
     tenant_id = tenant_of(request)
@@ -199,10 +230,29 @@ async def _decide(request_id: str, request: Request, body: dict, approve: bool):
         raise HTTPException(status_code=400,
                             detail=f"reason: text of at most {pe.REASON_MAX} characters")
     actor = _actor(request, tenant_id)
+    # "Approve always" (docs/specs/prompt-exception-always.md): everything that
+    # can refuse is checked before the request is decided, so a refusal leaves
+    # it pending. The rule is saved only if this decision is the one that stands.
+    rule = None
+    if approve and body.get("always") is not None:
+        try:
+            scope, days = pxr.validate_always(body.get("always"))
+            if len(reason.strip()) < 3:
+                raise pe.ExceptionError(400, "invalid_always",
+                                        "reason: why this is allowed every time (at least 3 characters)")
+            current = pe.get(tenant_id, request_id)
+            if current is None:
+                raise pe.ExceptionError(404, "not_found", "No such exception request.")
+            if current["status"] == "pending":
+                rule = pxr.build(current, scope=scope, days=days, approver=actor,
+                                 reason=reason.strip())
+        except pe.ExceptionError as e:
+            fail(e)
     try:
         rec = pe.decide(tenant_id, request_id, approve=approve, approver=actor,
                         method="portal" if actor.startswith("user:") else "tenant_key",
-                        reason=reason, false_positive=body.get("false_positive") is True)
+                        reason=reason, false_positive=body.get("false_positive") is True,
+                        always=pxr.summary(rule) if rule else None)
     except pe.ExceptionError as e:
         fail(e)
     if not rec["changed"]:
@@ -210,10 +260,17 @@ async def _decide(request_id: str, request: Request, body: dict, approve: bool):
         raise HTTPException(status_code=409, detail={
             "error": "not_pending", "status": rec["status"],
             "message": f"This request is already {rec['status']}."})
+    if rule:
+        pxr.save(rule, tenant_id)
+        audit(request, "prompt_exception_rule_created", tenant_id, actor, {
+            "rule_id": rule["rule_id"], "request_id": request_id, "scope": rule["scope"],
+            "user_id": rule["user_id"], "destination": rule["destination"],
+            "guardrails": rule["guardrails"], "expires_at": rule["expires_at"]})
     audit(request, "prompt_exception_approved" if approve else "prompt_exception_denied",
           tenant_id, actor, {"request_id": request_id, "user_id": rec["user_id"],
                              "prompt_sha256": rec["prompt_sha256"],
                              "false_positive": rec["decision"]["false_positive"],
+                             **({"always": rule["scope"]} if rule else {}),
                              "blocked_by": [b["guardrail"] for b in rec["blocked_by"]]})
     _notify_decided(tenant_id, rec)
     return _for_reviewer(rec)
