@@ -268,12 +268,15 @@
     });
   }
 
-  // The block banner, with what the user can do next about this prompt.
-  function blockBanner(text, v) {
+  // The block banner, with what the user can do next about this prompt, or
+  // about this upload when `file` is given (docs/specs/extension-upload-exception.md).
+  function blockBanner(text, v, file) {
     const title = "Blocked by Shield.";
-    const why = sentence(v.reason || "This prompt breaks your organisation's AI policy");
+    const why = file
+      ? "Attachment '" + file.name + "': " + sentence(v.reason || "policy violation")
+      : sentence(v.reason || "This prompt breaks your organisation's AI policy");
     const ex = v.exception || {};
-    const ask = { label: "Request exception", primary: true, onClick: () => askForm(text) };
+    const ask = { label: "Request exception", primary: true, onClick: () => askForm(text, file) };
     if (ex.error === "new_violation") {
       return banner("block", { title, detail: why + " Your approved exception does not cover this." }, { sticky: true });
     }
@@ -288,10 +291,13 @@
     return banner("block", { title, detail: why }, { sticky: true, actions: [ask] });
   }
 
-  // The reason form, in the banner itself.
-  function askForm(text) {
-    const el = banner("block", { title: "Request an exception.",
-                                 detail: "Say why this prompt should be sent. Reviewers will see the prompt and your reason." },
+  // The reason form, in the banner itself. For an upload, the request carries
+  // the same bytes that were blocked, read again from the File the page holds.
+  function askForm(text, file) {
+    const detail = file
+      ? "Say why '" + file.name + "' should be uploaded. Reviewers will see the file's name, its text and your reason."
+      : "Say why this prompt should be sent. Reviewers will see the prompt and your reason.";
+    const el = banner("block", { title: "Request an exception.", detail },
                       { sticky: true, dismissLabel: "Cancel" });
     const k = BANNER_KINDS.block;
     const input = document.createElement("input");
@@ -307,10 +313,22 @@
       const reason = input.value.trim();
       if (reason.length < 3) { input.focus(); input.style.borderColor = k.button; return; }
       banner("warn", { title: "Sending your request..." }, { sticky: true, noDismiss: true });
-      const r = await excSend({ type: "shield-exception-request", text, origin: CFG.name, reason });
+      let r;
+      if (file) {
+        let dataB64 = "";
+        try { dataB64 = await readAsB64(file); } catch (_) {}
+        r = dataB64
+          ? await excSend({ type: "shield-exception-request-file", origin: CFG.name, reason,
+                            file: { name: file.name, mime: file.type, size: file.size, dataB64 } })
+          : { ok: false, message: "The file could not be read again. Attach it again and retry" };
+      } else {
+        r = await excSend({ type: "shield-exception-request", text, origin: CFG.name, reason });
+      }
       if (r && r.ok) {
         banner("warn", { title: "Request sent.",
-                         detail: "You will see the answer here. You can also come back later and send the same prompt again." },
+                         detail: file
+                           ? "You will see the answer here. You can also come back later and attach the same file again."
+                           : "You will see the answer here. You can also come back later and send the same prompt again." },
                { sticky: true });
       } else {
         banner("block", { title: "Request not sent.", detail: sentence((r && r.message) || "Try again") },
@@ -331,7 +349,7 @@
     const changes = await excSend({ type: "shield-exception-poll", origin: CFG.name });
     for (const c of changes || []) {
       if (c.status === "approved") {
-        banner("ok", { title: "Exception approved.", detail: "Send the same prompt again to send it once." }, { sticky: true });
+        banner("ok", { title: "Exception approved.", detail: approvedDetail(c) }, { sticky: true });
       } else if (c.status === "denied") {
         const note = c.decision && c.decision.reason ? c.decision.reason : "No reason was given";
         banner("block", { title: "Exception denied.", detail: sentence(note) }, { sticky: true });
@@ -341,6 +359,16 @@
       }
     }
   };
+  // What to do after an approval: send or attach again; once, or every time.
+  function approvedDetail(c) {
+    const always = !!(c.decision && c.decision.always);
+    if (c.kind === "file") {
+      return "Attach '" + (c.file_name || "the file") + "' again to upload it" +
+        (always ? ". It is allowed every time from now on." : " once.");
+    }
+    return always ? "Send the same prompt again. It is allowed every time from now on."
+                  : "Send the same prompt again to send it once.";
+  }
   setTimeout(pollExceptions, 1500);
   setInterval(pollExceptions, 30000);
 
@@ -546,9 +574,14 @@
         return { allow: false };
       }
       if (v.block) {
-        banner("block", { title: "Blocked by Shield.", detail: "Attachment '" + f.name + "': " + sentence(v.reason || "policy violation") });
+        blockBanner("", v, f);
         return { allow: false };
       }
+    }
+    const released = list.filter((f, i) => verdicts[i].exception && verdicts[i].exception.released);
+    if (released.length) {
+      banner("ok", { title: "Uploaded with your approved exception.",
+                     detail: released.map((f) => "'" + f.name + "'").join(", ") + "." });
     }
     for (let i = 0; i < list.length; i++) {
       const f = list[i], v = verdicts[i];

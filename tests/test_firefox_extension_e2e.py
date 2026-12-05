@@ -13,7 +13,9 @@ button and Enter) and passes clean prompts; the file picker and drag-and-drop
 block a card file and deliver a clean one (the Firefox replay fix); monitor
 flags and sends; no verdict holds in enforce and sends in monitor; withdrawn
 site access leaves the page unscreened and is reported, and Allow access
-restores it. Paste is not here: Firefox drops clipboardData from a paste
+restores it. A blocked upload's Request exception sends the same file, and
+once approved the same bytes upload with the grant
+(docs/specs/extension-upload-exception.md). Paste is not here: Firefox drops clipboardData from a paste
 event made by script.
 
 Needs Firefox, geckodriver (or Selenium Manager to fetch it) and
@@ -77,9 +79,18 @@ def _verdict(flagged):
         "message": "Sensitive identifiers found: card_number"}]}
 
 
+GRANT = "g-e2e-upload"
+REQUEST_ID = "pex_" + "e2e0" * 5
+
+
 class _Handler(http.server.BaseHTTPRequestHandler):
     """GET / is the chat page; POST /guardrails/input|file is the fake Shield,
-    which blocks anything carrying the test card number."""
+    which blocks anything carrying the test card number unless it carries the
+    exception grant. POST /v1/shield/exceptions/file takes a request, and
+    GET /v1/shield/exceptions/{id} answers it approved, with the grant."""
+
+    exception_requests: list = []      # (headers, body) of each file request
+    grants_seen: list = []
 
     def _send(self, code, body, ctype="application/json"):
         self.send_response(code)
@@ -91,6 +102,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == f"/v1/shield/exceptions/{REQUEST_ID}":
+            self._send(200, json.dumps({
+                "request_id": REQUEST_ID, "status": "approved", "grant": GRANT,
+                "grant_expires_at": time.time() + 600,
+                "decision": {"reason": "ok", "approver": "user:admin", "always": True}}).encode())
+            return
         self._send(200, PAGE, "text/html")
 
     def do_OPTIONS(self):
@@ -98,7 +115,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("content-length", 0)))
-        if self.path.startswith("/guardrails/"):
+        grant = self.headers.get("x-shield-exception-grant")
+        if self.path == "/v1/shield/exceptions/file":
+            _Handler.exception_requests.append((dict(self.headers), body))
+            self._send(201, json.dumps({"request_id": REQUEST_ID, "status": "pending",
+                                        "expires_at": time.time() + 3600}).encode())
+        elif self.path == "/guardrails/file" and grant:
+            _Handler.grants_seen.append(grant)
+            ok = grant == GRANT
+            self._send(200, json.dumps({**_verdict(not ok and b"4111" in body),
+                                        **({"exception": {"request_id": REQUEST_ID}} if ok else {})}).encode())
+        elif self.path.startswith("/guardrails/"):
             self._send(200, json.dumps(_verdict(b"4111" in body)).encode())
         else:
             self._send(404, b"{}")
@@ -130,6 +157,8 @@ def extension(tmp_path_factory):
     files.mkdir()
     (files / "customer_export.csv").write_text(f"name,card\nAsha,{CARD}\n")
     (files / "agenda.txt").write_text(CLEAN + "\n")
+    # The same bytes under another name: an approval binds to the bytes.
+    (files / "customer_export_copy.csv").write_text(f"name,card\nAsha,{CARD}\n")
     return ext, files
 
 
@@ -316,3 +345,45 @@ def test_withdrawn_site_access_is_reported_and_can_be_restored(extension, server
         time.sleep(2.5)
         assert _ext(d, "async () => api.permissions.contains({origins: ['https://chatgpt.com/*']})") is True
         assert _ext(d, "async () => api.action.getBadgeText({})") == ""
+
+
+def _click_banner_button(d, label):
+    d.execute_script("""const b = [...document.querySelectorAll('#shield-guard-banner button')]
+        .find(x => x.textContent === arguments[0]); if (!b) throw new Error('no button ' + arguments[0]); b.click();""",
+                     label)
+
+
+def _wait_banner(d, prefix, timeout=20):
+    end = time.time() + timeout
+    while time.time() < end:
+        if _banner(d).startswith(prefix):
+            return _banner(d)
+        time.sleep(0.2)
+    raise AssertionError(f"banner never said {prefix!r}; it says {_banner(d)!r}")
+
+
+def test_a_blocked_upload_can_ask_for_an_exception_and_then_uploads(extension, server):
+    """docs/specs/extension-upload-exception.md: the banner's Request exception
+    sends the blocked file's bytes with the reason; once approved, the same
+    bytes (here under another name) upload, carrying the grant."""
+    _, files = extension
+    _Handler.exception_requests.clear()
+    _Handler.grants_seen.clear()
+    with firefox(extension, server, mode="enforce") as d:
+        assert _pick(d, files / "customer_export.csv")[0] is False
+        assert "Request exception" in _banner(d)
+        _click_banner_button(d, "Request exception")
+        box = d.find_element(By.CSS_SELECTOR, "#shield-guard-banner input")
+        box.send_keys("Monthly reconciliation for finance")
+        _click_banner_button(d, "Send request")
+        _wait_banner(d, "Request sent.")
+        assert len(_Handler.exception_requests) == 1
+        headers, body = _Handler.exception_requests[0]
+        assert CARD.encode() in body and b"Monthly reconciliation for finance" in body
+        assert b'name="destination"' in body and b"customer_export.csv" in body
+        assert {k.lower() for k in headers} >= {"x-api-key", "x-agent-key"}
+
+        assert _pick(d, files / "customer_export_copy.csv") == (True, ["customer_export_copy.csv"])
+        assert _Handler.grants_seen == [GRANT]
+        # A different file is still screened on its own.
+        assert _drop(d, "other.csv", f"x,{CARD}2\n")[0] is False

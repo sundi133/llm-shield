@@ -43,9 +43,14 @@ navigations through `ai_mode_check.html` first (spec:
   turned on exception requests, it also has **Request exception**: the user
   gives a reason, an admin approves or denies it in the portal
   (Enterprise Controls, then Exception Requests), and the answer appears in the
-  banner. An approval lets that exact prompt through once, for that user and
-  that site, when they send it again. Reviewers see the prompt; the form says
-  so before anything is sent.
+  banner. An approval lets that exact prompt through, for that user and that
+  site, when they send it again: once, or every time if the admin chose
+  "every time". Reviewers see the prompt; the form says so before anything is
+  sent.
+- A blocked upload has **Request exception** too (1.6.4). The request carries
+  the same file; reviewers see its name, size and text. Once approved, the
+  same file (same bytes) uploads to that site again, once or every time; a
+  changed file is screened as new.
 - **If Shield is unreachable or slow** (45s timeout for text, `timeoutMs`;
   files get 2s more per MB, up to 18s more): in **monitor** mode the content
   sends unscreened with a banner saying so; in **enforce** mode it is blocked

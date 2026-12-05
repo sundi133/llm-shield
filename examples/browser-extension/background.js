@@ -199,11 +199,11 @@ async function screen(text, origin) {
 // ── file attachment screening ─────────────────────────────────────────────
 const FILE_MAX_BYTES = 10 * 1024 * 1024; // keep in sync with SHIELD_FILE_MAX_BYTES
 
-function b64ToBlob(b64, type) {
+function b64ToBytes(b64) {
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new Blob([bytes], { type: type || "application/octet-stream" });
+  return bytes;
 }
 
 // Returns { block, warn, reason, error?, note?, mode, identity }
@@ -216,17 +216,24 @@ async function screenFile(meta) {
     return { block: false, warn: false, reason: "", note: "too large to screen", mode: cfg.mode, identity };
   }
 
-  const headers = {};
-  if (cfg.tenantKey) headers["X-API-Key"] = cfg.tenantKey;
-  if (cfg.proxyToken) headers["Authorization"] = "Bearer " + cfg.proxyToken;
-  const who = identity.userId || identity.deviceId;
-  if (who) headers["X-Agent-Key"] = who;
-  if (identity.deviceId) headers["X-Device-Id"] = identity.deviceId;
-  if (meta.origin) headers["X-Shield-Destination"] = meta.origin;
+  const headers = shieldHeaders(cfg, identity, meta.origin);
   // NOTE: no Content-Type header — fetch sets the multipart boundary itself.
 
+  const bytes = b64ToBytes(meta.dataB64);
+  // An approved exception for exactly these bytes and site travels with them
+  // (docs/specs/extension-upload-exception.md). A failure here only means no
+  // grant is attached: the file is screened as before.
+  const deps = { fetch: (...a) => fetch(...a), store: excStore, base: cfg.shieldUrl,
+                 headers: shieldHeaders(cfg, identity, meta.origin), now: () => Date.now() / 1000 };
+  let hash = "", exc = { grant: "", rec: null };
+  try {
+    hash = await bytesHash(bytes);
+    exc = await grantForHash(deps, hash, meta.origin || "");
+  } catch (_) {}
+  if (exc.grant) headers[GRANT_HEADER] = exc.grant;
+
   const form = new FormData();
-  form.append("file", b64ToBlob(meta.dataB64, meta.mime), meta.name || "attachment");
+  form.append("file", new Blob([bytes], { type: meta.mime || "application/octet-stream" }), meta.name || "attachment");
   if (identity.deviceId) form.append("device_id", identity.deviceId);
 
   const url = cfg.shieldUrl.replace(/\/+$/, "") + "/guardrails/file";
@@ -245,8 +252,16 @@ async function screenFile(meta) {
     const note = data.file && data.file.note ? data.file.note : undefined;
     // "image" when Shield ran its image check on this upload (banner wording).
     const kind = data.file && data.file.kind ? data.file.kind : undefined;
-    if (cfg.mode === "monitor") return { block: false, warn: flagged, reason, blocked_by, note, kind, mode: "monitor", identity };
-    return { block: flagged, warn: false, reason, blocked_by, note, kind, mode: "enforce", identity };
+    let outcome = "";
+    if (exc.grant) { try { outcome = await afterSendHash(deps, hash, meta.origin || "", data); } catch (_) {} }
+    const exception = {
+      released: outcome === "released" || !!(data.exception && data.exception.rule_id),
+      error: outcome && outcome !== "released" ? outcome : "",
+      status: exc.rec && outcome !== "released" ? exc.rec.status : "",   // earlier request for this file
+      decision: (exc.rec && exc.rec.decision) || null,
+    };
+    if (cfg.mode === "monitor") return { block: false, warn: flagged, reason, blocked_by, note, kind, exception, mode: "monitor", identity };
+    return { block: flagged, warn: false, reason, blocked_by, note, kind, exception, mode: "enforce", identity };
   } catch (e) {
     const timedOut = e && (e.name === "AbortError" || String(e).includes("aborted"));
     return unavailableVerdict(cfg, timedOut ? "Shield did not respond in time" : String(e), identity);
@@ -271,6 +286,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       .then((deps) => requestException(deps, { text: String(msg.text || ""), destination: String(msg.origin || ""),
                                                reason: String(msg.reason || "") }))
       .then(sendResponse, () => sendResponse({ ok: false, message: "The request could not be sent." }));
+    return true;
+  }
+  if (msg && msg.type === "shield-exception-request-file") {
+    // The blocked upload's bytes again, read from the File the page still holds.
+    const f = msg.file || {};
+    const run = async () => {
+      if ((f.size || 0) > FILE_MAX_BYTES) return explainError(413, {}, "file");
+      const deps = await excDeps(msg.origin);
+      return requestFileException(deps, { bytes: b64ToBytes(String(f.dataB64 || "")), name: String(f.name || ""),
+                                          mime: String(f.mime || ""), destination: String(msg.origin || ""),
+                                          reason: String(msg.reason || "") });
+    };
+    run().then((r) => sendResponse(r.ok === undefined ? { ok: false, ...r } : r),
+               () => sendResponse({ ok: false, message: "The request could not be sent." }));
     return true;
   }
   if (msg && msg.type === "shield-exception-poll") {
