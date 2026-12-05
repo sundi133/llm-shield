@@ -1,6 +1,6 @@
 # Spec: "Request exception" for blocked uploads in the browser extension
 
-Status: DRAFT, awaiting approval (2026-12-05)
+Status: APPROVED (2026-12-05)
 Follows: docs/specs/prompt-exception-always.md (its non-goal "A Request exception
 form for uploads in the browser extension ... a follow-up").
 

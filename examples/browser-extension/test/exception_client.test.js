@@ -20,7 +20,8 @@ function deps(responses, now = 1000) {
       async all() { return { ...data }; },
     },
     async fetch(url, opts) {
-      calls.push({ url, method: opts.method, headers: opts.headers, body: opts.body && JSON.parse(opts.body) });
+      calls.push({ url, method: opts.method, headers: opts.headers,
+                   body: typeof opts.body === "string" ? JSON.parse(opts.body) : opts.body });
       const next = responses.shift();
       if (next instanceof Error) throw next;
       return { status: next.status || 200, ok: (next.status || 200) < 400, json: async () => next.body };
@@ -120,7 +121,8 @@ test("polling reports decisions for this site only and keeps a denial to show la
   d.data["unrelated"] = { status: "pending", destination: "ChatGPT" };
   const changes = await ex.poll(d, "ChatGPT");
   assert.deepStrictEqual(changes, [{ request_id: "pex_1", status: "denied",
-                                     decision: { reason: "No NDA on file", approver: "carol" } }]);
+                                     decision: { reason: "No NDA on file", approver: "carol" },
+                                     kind: "prompt", file_name: "" }]);
   assert.deepStrictEqual(d.calls.map((c) => c.url.split("/").pop()), ["pex_1", "pex_2"]);
   assert.strictEqual(d.data[ex.keyFor(sha("a"), "ChatGPT")].status, "denied");   // kept for the banner
 });
@@ -180,4 +182,78 @@ test("requests past their expiry are dropped from storage, for every site", asyn
   assert.deepStrictEqual(Object.keys(d.data).sort(),
                          [ex.keyFor(sha("live"), "chatgpt.com"), "tenantKey"].sort());
   assert.strictEqual(d.calls.length, 0);                    // nothing pending: no call to Shield
+});
+
+
+// ── uploads (docs/specs/extension-upload-exception.md, task 1) ──
+
+const FILE = new TextEncoder().encode("Vendor, Account\nAcme Ltd, 4417-2210-889\n");
+const fileSha = () => crypto.createHash("sha256").update(Buffer.from(FILE)).digest("hex");
+
+test("a file's hash is the SHA-256 of its bytes, as the server computes it", async () => {
+  assert.strictEqual(await ex.bytesHash(FILE), fileSha());
+  // Fixed vector, also checked against hashlib in tests/test_extension_upload_exception.py.
+  assert.strictEqual(await ex.bytesHash(new TextEncoder().encode("abc")),
+                     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+});
+
+test("asking for a file posts multipart with the identity headers and remembers it by file hash", async () => {
+  const d = deps([{ status: 201, body: { request_id: "pex_f1", status: "pending", expires_at: 5000 } }]);
+  const r = await ex.requestFileException(d, { bytes: FILE, name: "vendors.csv", mime: "text/csv",
+                                               destination: "chatgpt.com", reason: "Monthly reconciliation" });
+  assert.deepStrictEqual(r, { ok: true, status: "pending", request_id: "pex_f1" });
+  const c = d.calls[0];
+  assert.strictEqual(c.url, "https://shield.example/v1/shield/exceptions/file");
+  assert.strictEqual(c.method, "POST");
+  assert.strictEqual(c.headers["X-Agent-Key"], d.headers["X-Agent-Key"]);
+  assert.strictEqual(c.headers["Content-Type"], undefined);   // fetch sets the boundary
+  assert.ok(c.body instanceof FormData);
+  assert.strictEqual(c.body.get("reason"), "Monthly reconciliation");
+  assert.strictEqual(c.body.get("destination"), "chatgpt.com");
+  const f = c.body.get("file");
+  assert.strictEqual(f.name, "vendors.csv");
+  assert.deepStrictEqual(new Uint8Array(await f.arrayBuffer()), FILE);
+  const rec = d.data[ex.keyFor(fileSha(), "chatgpt.com")];
+  assert.deepStrictEqual(rec, { request_id: "pex_f1", status: "pending", destination: "chatgpt.com",
+                                hash: fileSha(), expires_at: 5000, kind: "file", file_name: "vendors.csv" });
+});
+
+test("file request errors use file wording; nothing is remembered", async () => {
+  let d = deps([{ status: 409, body: { detail: { error: "not_blocked" } } }]);
+  let r = await ex.requestFileException(d, { bytes: FILE, name: "a.csv", destination: "x", reason: "why" });
+  assert.deepStrictEqual(r, { ok: false, code: "not_blocked", message: "This file is no longer blocked. Attach it again." });
+  d = deps([{ status: 413, body: { detail: "file exceeds 10 byte limit" } }]);
+  r = await ex.requestFileException(d, { bytes: FILE, name: "a.csv", destination: "x", reason: "why" });
+  assert.deepStrictEqual(r, { ok: false, code: "too_large", message: "This file is too large to ask for an exception." });
+  d = deps([new Error("offline")]);
+  r = await ex.requestFileException(d, { bytes: FILE, name: "a.csv", destination: "x", reason: "why" });
+  assert.strictEqual(r.code, "unreachable");
+  assert.deepStrictEqual(d.data, {});
+  // The prompt wording is unchanged.
+  assert.strictEqual(ex.explainError(409, { detail: { error: "not_blocked" } }).message,
+                     "This prompt is no longer blocked. Send it again.");
+});
+
+test("an approved file request's grant is collected by hash and forgotten once used", async () => {
+  const hash = fileSha();
+  const key = ex.keyFor(hash, "chatgpt.com");
+  const d = deps([{ body: { status: "approved", grant: "g.f", grant_expires_at: 2000 } }]);
+  d.data[key] = { request_id: "pex_f1", status: "pending", destination: "chatgpt.com", hash,
+                  kind: "file", file_name: "vendors.csv" };
+  const got = await ex.grantForHash(d, hash, "chatgpt.com");
+  assert.strictEqual(got.grant, "g.f");
+  assert.strictEqual(got.rec.kind, "file");
+  assert.strictEqual(await ex.grantForHash(d, "0".repeat(64), "chatgpt.com").then((x) => x.grant), "");
+  assert.strictEqual(await ex.afterSendHash(d, hash, "chatgpt.com", { exception: { request_id: "pex_f1" } }),
+                     "released");
+  assert.deepStrictEqual(d.data, {});
+});
+
+test("polling names the file whose request was decided", async () => {
+  const hash = fileSha();
+  const d = deps([{ body: { status: "approved", grant: "g", grant_expires_at: 9000 } }]);
+  d.data[ex.keyFor(hash, "chatgpt.com")] = { request_id: "pex_f1", status: "pending", destination: "chatgpt.com",
+                                             hash, kind: "file", file_name: "vendors.csv" };
+  assert.deepStrictEqual(await ex.poll(d, "chatgpt.com"),
+    [{ request_id: "pex_f1", status: "approved", decision: null, kind: "file", file_name: "vendors.csv" }]);
 });
