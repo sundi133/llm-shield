@@ -200,6 +200,32 @@ the proxy within a minute if it is ever down. To check a laptop:
 restart it (`sudo launchctl kickstart -k system/ai.votal.device-agent` on a
 Mac, `Restart-Service VotalDeviceAgent` on Windows).
 
+### The proxy restarts every 5 minutes on Macs (agents before 0.7.6)
+
+**Symptom:** on a Mac, agent.log has
+`proxy restarted on 47824 (the intermediate CA was renewed)` every 5 minutes,
+and a `not inspecting <host>: this laptop's CA does not cover them yet` line.
+Each restart drops the browser's connections to AI sites; a request in flight
+fails, and the browser may go straight to the site, uninspected, for a few
+minutes.
+
+**Cause:** the policy lists an AI host that the tenant root (in the MDM
+profile) does not. Agents before 0.7.6 renewed their certificate at every sync
+to cover it, but Shield can only issue certificates for hosts the root lists,
+so the renewal never covered it and repeated forever.
+
+1. **Upgrade to 0.7.6.** It renews for a new host only when the root covers
+   it; otherwise the host stays uninspected with the `not inspecting` line,
+   and the certificate is renewed once a day as normal.
+2. **To inspect the new host:** reissue the tenant root (the portal shows
+   "The policy has AI hosts this root does not cover" with a **Reissue root**
+   button), then push the new MDM profile. Macs pick up the new root at their
+   next daily renewal.
+3. **On an older agent, until then:** reissue the root as above, or remove
+   the host from the fleet's AI hosts.
+
+Windows laptops (device CA mode) are not affected.
+
 ### Signing in to an AI service fails with the agent on (agents before 0.7.5)
 
 Before 0.7.5, the agent ran the policy's redact rules on the AI service's own
