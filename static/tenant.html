@@ -6291,6 +6291,7 @@ if __name__ == "__main__":
           <div class="card-desc">Approvals that apply every time, for one user and one AI tool. <b>This prompt</b> lets the same text through; <b>this policy</b> lets through anything that policy blocks. A revoke takes effect within 15 seconds. Users are identified as their browser extension or device agent reports them.</div></div>
           <button class="small" onclick="exRules()">Refresh</button></div>
         <div id="ex-rules" style="font-size:13px;overflow-x:auto;">Loading...</div>
+        <div id="ex-rules-foot" class="muted" style="margin-top:0.5rem;font-size:13px;"></div>
         <div id="ex-rules-msg" style="margin-top:0.4rem;font-size:13px;"></div>
       </div>
 
@@ -23843,10 +23844,13 @@ function exBadge(n) {
   el.textContent = n;
 }
 // Standing exceptions: list and revoke.
-async function exRules() {
+let EX_RULES = { rows: [], next: null };
+async function exRules(more) {
   try {
-    const r = await ddApi('/exceptions/allow-rules');
-    const rows = r.rules.map(x => `<tr style="border-top:1px solid var(--border);">
+    const off = more ? (EX_RULES.next || 0) : 0;
+    const r = await ddApi(`/exceptions/allow-rules?limit=100&offset=${off}`);
+    EX_RULES = { rows: (more ? EX_RULES.rows : []).concat(r.rules), next: r.next_offset };
+    const rows = EX_RULES.rows.map(x => `<tr style="border-top:1px solid var(--border);">
         <td style="${DD_TD}"><b>${xfEsc(x.device_name || x.user_id)}</b>${x.device_name ? `<div class="muted">${xfEsc(x.user_id)}</div>` : ''}</td>
         <td style="${DD_TD}">${xfEsc(x.destination)}</td>
         <td style="${DD_TD}">${x.scope === 'policy' ? 'Anything ' + xfEsc((x.policy_names.length ? x.policy_names : x.guardrails).join(', ')) + ' blocks' : (x.kind === 'file' ? 'This file: ' + xfEsc(x.file_name || '') : 'This prompt')}</td>
@@ -23857,6 +23861,8 @@ async function exRules() {
     document.getElementById('ex-rules').innerHTML = rows
       ? `<table style="border-collapse:collapse;width:100%;"><tr class="muted"><td style="${DD_TD}">User</td><td style="${DD_TD}">AI site</td><td style="${DD_TD}">Allows</td><td style="${DD_TD}">Approved by</td><td style="${DD_TD}">Ends</td><td style="${DD_TD}text-align:right;">Used</td><td style="${DD_TD}"></td></tr>${rows}</table>`
       : '<div class="muted">None. Choose "every time" when you approve a request.</div>';
+    document.getElementById('ex-rules-foot').innerHTML = EX_RULES.rows.length
+      ? `Showing ${EX_RULES.rows.length.toLocaleString()} of ${r.total.toLocaleString()}. Up to ${r.max_per_user} per person.${EX_RULES.next !== null ? ' <button class="small" onclick="exRules(true)">Load more</button>' : ''}` : '';
   } catch (e) { xfMsg('ex-rules', xfErrors(e), 'error'); }
 }
 async function exRevoke(ruleId) {

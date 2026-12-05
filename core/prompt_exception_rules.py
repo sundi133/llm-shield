@@ -5,13 +5,16 @@ a rule that releases, for the same person and AI app, either the same prompt
 (scope "prompt") or anything the same policy blocks (scope "policy"), every
 time, until it expires or is revoked.
 
-  prompt_exc_allow:{tenant}       HASH rule_id -> rule JSON
-  prompt_exc_allow_use:{tenant}   HASH "{rule_id}|n" -> uses, "{rule_id}|at" -> last use
+  prompt_exc_allow:{tenant}                 HASH rule_id -> rule JSON (all: list, revoke, cap)
+  prompt_exc_allow_u:{tenant}:{user_hash}   HASH rule_id -> rule JSON (one person's: the guard path)
+  prompt_exc_allow_use:{tenant}             HASH "{rule_id}|n" -> uses, "{rule_id}|at" -> last use
 
-Guard path: `match` runs on /guardrails/input only when the verdict is a block.
-The tenant's settings and rules are each cached per process for CACHE_S, so a
-blocked prompt costs at most one store read per tenant per worker per CACHE_S.
-A write on this worker (create, revoke, settings) drops the cache at once.
+Guard path: `match` runs on /guardrails/input and /guardrails/file only when
+the verdict is a block, and reads only the blocked person's rules: its cost
+does not grow with the tenant's total (at most MAX_PER_USER). The tenant's settings
+and each person's rules are cached per process for CACHE_S, so a block costs
+at most one store read per person per worker per CACHE_S. A write on this
+worker (create, revoke, settings) drops the tenant's cache at once.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ from typing import Optional
 
 from core import prompt_exceptions as pe
 
-MAX_RULES = 500
+MAX_PER_USER = 500           # per person: also bounds what a blocked prompt reads
 CACHE_S = 15.0
 SCOPES = ("prompt", "policy")
 DAYS = (30, 90, 365)          # or None: until revoked
@@ -56,9 +59,22 @@ def _hgetall_raw(key: str) -> dict[str, str]:
     return {pe._decode(k): pe._decode(v) for k, v in raw.items()}
 
 
+def _user_key(tenant_id: str, user_id: str) -> str:
+    return f"prompt_exc_allow_u:{tenant_id}:{pe._user_hash(user_id[:256])}"
+
+
 def _read_rules(tenant_id: str) -> dict[str, dict]:
+    return _parse(_hgetall_raw(_key(tenant_id)))
+
+
+def _read_user_rules(tenant_id: str, user_id: str) -> dict[str, dict]:
+    """One person's rules: what a blocked prompt reads."""
+    return _parse(_hgetall_raw(_user_key(tenant_id, user_id)))
+
+
+def _parse(raw: dict) -> dict[str, dict]:
     out = {}
-    for rid, v in _hgetall_raw(_key(tenant_id)).items():
+    for rid, v in raw.items():
         try:
             rule = json.loads(v)
         except ValueError:
@@ -88,8 +104,10 @@ def _hdel(key: str, *fields: str) -> int:
 
 def invalidate(tenant_id: str) -> None:
     """Drop this worker's cached rules and settings for the tenant."""
+    prefix = tenant_id + "\x00"
     with _lock:
-        _rules_cache.pop(tenant_id, None)
+        for k in [k for k in _rules_cache if k.startswith(prefix)]:
+            del _rules_cache[k]
         _settings_cache.pop(tenant_id, None)
 
 
@@ -99,16 +117,16 @@ def reset_caches() -> None:
         _settings_cache.clear()
 
 
-def _cached(cache: dict, tenant_id: str, load, now: float):
+def _cached(cache: dict, key: str, load, now: float):
     with _lock:
-        hit = cache.get(tenant_id)
+        hit = cache.get(key)
         if hit and now - hit[0] < CACHE_S:
             return hit[1]
-    value = load(tenant_id)
+    value = load()
     with _lock:
         if len(cache) >= _CACHE_MAX:
             cache.clear()
-        cache[tenant_id] = (now, value)
+        cache[key] = (now, value)
     return value
 
 
@@ -139,6 +157,8 @@ def live_rules(tenant_id: str, now: Optional[float] = None) -> dict[str, dict]:
                if r.get("expires_at") is not None and now >= r["expires_at"]]
     if expired:
         _hdel(_key(tenant_id), *expired)
+        for rid in expired:
+            _hdel(_user_key(tenant_id, rules[rid].get("user_id", "")), rid)
         _hdel(_use_key(tenant_id), *[f"{rid}|{f}" for rid in expired for f in ("n", "at")])
         invalidate(tenant_id)
     return {rid: r for rid, r in rules.items() if rid not in expired}
@@ -146,13 +166,15 @@ def live_rules(tenant_id: str, now: Optional[float] = None) -> dict[str, dict]:
 
 def build(rec: dict, *, scope: str, days: Optional[int], approver: str, reason: str,
           now: Optional[float] = None) -> dict:
-    """A rule for an approved request, not yet saved. Refuses when the tenant
-    already has MAX_RULES, before anything is decided."""
+    """A rule for an approved request, not yet saved. Refuses when the person
+    already has MAX_PER_USER, before anything is decided. No limit per tenant."""
     now = time.time() if now is None else now
-    if len(live_rules(rec["tenant_id"], now)) >= MAX_RULES:
+    mine = [r for r in _read_user_rules(rec["tenant_id"], rec["user_id"]).values()
+            if r.get("expires_at") is None or now < r["expires_at"]]
+    if len(mine) >= MAX_PER_USER:
         raise pe.ExceptionError(409, "too_many_rules",
-                                f"This workspace already has {MAX_RULES} standing exceptions. "
-                                f"Revoke some first.")
+                                f"{rec['user_id']} already has {MAX_PER_USER} standing exceptions. "
+                                f"Revoke some of theirs first, or allow anything the policy blocks.")
     blocked = rec.get("blocked_by") or []
     rule = {
         "rule_id": "pxa_" + secrets.token_hex(10),
@@ -178,7 +200,9 @@ def build(rec: dict, *, scope: str, days: Optional[int], approver: str, reason: 
 
 
 def save(rule: dict, tenant_id: str) -> None:
-    _hset(_key(tenant_id), rule["rule_id"], json.dumps(rule))
+    value = json.dumps(rule)
+    _hset(_user_key(tenant_id, rule["user_id"]), rule["rule_id"], value)
+    _hset(_key(tenant_id), rule["rule_id"], value)
     invalidate(tenant_id)
 
 
@@ -191,7 +215,8 @@ def summary(rule: dict) -> dict:
 
 def list_rules(tenant_id: str, *, user: Optional[str] = None,
                destination: Optional[str] = None) -> list[dict]:
-    """Newest first, each with uses and last_used_at."""
+    """Newest first, each with uses and last_used_at. Off the guard path; the
+    route pages the result."""
     rules = live_rules(tenant_id)
     use = _hgetall_raw(_use_key(tenant_id))
     out = []
@@ -220,6 +245,7 @@ def revoke(tenant_id: str, rule_id: str) -> Optional[dict]:
     rule = get_rule(tenant_id, rule_id)
     if rule is None:
         return None
+    _hdel(_user_key(tenant_id, rule.get("user_id", "")), rule_id)
     _hdel(_key(tenant_id), rule_id)
     _hdel(_use_key(tenant_id), f"{rule_id}|n", f"{rule_id}|at")
     invalidate(tenant_id)
@@ -259,7 +285,7 @@ def match(tenant_id: str, user_id: str, destination: str, message: str, result: 
     if not tenant_id or not user_id:
         return None
     now = time.time() if now is None else now
-    settings = _cached(_settings_cache, tenant_id, pe.get_settings, now)
+    settings = _cached(_settings_cache, tenant_id, lambda: pe.get_settings(tenant_id), now)
     if not settings.get("enabled"):
         return None
     blocking = pe.blocking_results(result)
@@ -267,10 +293,11 @@ def match(tenant_id: str, user_id: str, destination: str, message: str, result: 
         return None
     if {b["guardrail"] for b in blocking} & set(settings.get("non_appealable") or ()):
         return None
-    rules = _cached(_rules_cache, tenant_id, _read_rules, now)
+    user_id = user_id[:256]
+    rules = _cached(_rules_cache, f"{tenant_id}\x00{pe._user_hash(user_id)}",
+                    lambda: _read_user_rules(tenant_id, user_id), now)
     if not rules:
         return None
-    user_id = user_id[:256]
     for rule in rules.values():
         if rule.get("user_id") != user_id or rule.get("destination") != destination:
             continue

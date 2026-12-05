@@ -125,9 +125,10 @@ def test_standing_exceptions_card_and_routes_are_wired():
     served = {(m, r.path) for r in tenant_router.routes for m in r.methods}
     assert ("GET", "/v1/tenant/me/exceptions/allow-rules") in served
     assert ("DELETE", "/v1/tenant/me/exceptions/allow-rules/{rule_id}") in served
-    assert "ddApi('/exceptions/allow-rules')" in SCRIPT
+    assert "ddApi(`/exceptions/allow-rules?limit=100&offset=${off}`)" in SCRIPT
     assert "ddApi(`/exceptions/allow-rules/${ruleId}`, { method: 'DELETE' })" in SCRIPT
     assert 'id="ex-rules"' in PANE and 'id="ex-rules-msg"' in PANE
+    assert 'id="ex-rules-foot"' in PANE
     assert "exRules();" in SCRIPT[SCRIPT.index("async function exLoad"):]
 
 

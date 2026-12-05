@@ -100,11 +100,12 @@ every time, the same file passes every time for that person and AI app.
 - A block for a tenant with exception requests off: one settings read, cached
   per process for 15 s, so at most one store read per tenant per worker every
   15 s.
-- A block for a tenant with requests on: the tenant's standing exceptions,
-  read once (one `HGETALL`, at most 500 entries) and cached per process for
-  15 s, then matched in memory (user, AI app, guardrails). Budget: under 1 ms on
-  a cache hit; one store round trip on a miss, at most once per tenant per
-  worker every 15 s.
+- A block for a tenant with requests on: only the blocked person's standing
+  exceptions, read once (one `HGETALL` of that person's hash, at most 500
+  entries) and cached per process for 15 s, then matched in memory (AI app,
+  guardrails). Budget: under 1 ms on a cache hit; one store round trip on a
+  miss, at most once per person per worker every 15 s. The tenant's total does
+  not change what a block reads.
 - The use counter is written in the background; the response does not wait.
 - `cap/mint` and `tools/call` are untouched.
 
@@ -138,8 +139,12 @@ Rule:
 }
 ```
 
-- At most 500 rules per tenant (`409 too_many_rules`). Expired rules are ignored
-  when matching and removed when the list is read.
+- At most 500 live rules per person (`409 too_many_rules`); no cap per tenant
+  (decided 2026-12-05). Each rule is stored twice: in the tenant hash
+  `prompt_exc_allow:{tenant}` (list and revoke) and in the person's hash
+  `prompt_exc_allow_u:{tenant}:{user_hash}` (the guard path). The portal list is
+  paged (100 a page). Expired rules are ignored when matching and removed when
+  the list is read.
 - No Redis TTL on the hash: each rule's own `expires_at` decides.
 - With no Redis configured (dev and tests), the module's in-memory fallback is
   used, as `prompt_exceptions` does now.
@@ -272,7 +277,7 @@ Device agent (`127.0.0.1:47823`, the loopback API that already serves
 ## 8. Test plan (Definition of Done)
 
 - Rules: create from an approval (both scopes, each duration), list, revoke,
-  500 cap, expiry ignored and pruned, self-approval refused, `409` on a second
+  500-per-person cap (none per tenant), paged list, expiry ignored and pruned, self-approval refused, `409` on a second
   decision with no rule created.
 - Guard path: a block released by a "policy" rule for a different prompt; a
   "prompt" rule does not release a different prompt; another person, another AI

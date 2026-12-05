@@ -191,11 +191,15 @@ async def deny_exception_requests(request: Request, body: dict = Body(...)):
 
 @tenant_router.get("/allow-rules")
 async def list_allow_rules(request: Request, user: str = Query(None, max_length=256),
-                           destination: str = Query(None, max_length=100)):
+                           destination: str = Query(None, max_length=100),
+                           limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0)):
+    """Newest first, one page. `total` counts the matching rules."""
     tenant_id = tenant_of(request)
     rules = pxr.list_rules(tenant_id, user=user or None, destination=destination or None)
-    return {"tenant_id": tenant_id, "rules": rules, "total": len(rules),
-            "max": pxr.MAX_RULES, "revoke_applies_within_s": int(pxr.CACHE_S)}
+    page = rules[offset:offset + limit]
+    return {"tenant_id": tenant_id, "rules": page, "total": len(rules),
+            "next_offset": offset + len(page) if offset + len(page) < len(rules) else None,
+            "max_per_user": pxr.MAX_PER_USER, "revoke_applies_within_s": int(pxr.CACHE_S)}
 
 
 @tenant_router.delete("/allow-rules/{rule_id}", status_code=204)

@@ -119,6 +119,7 @@ def _with(rule, settings=None):
     from core import prompt_exception_rules as pxr
     import json
     pxr._mem_h.setdefault(pxr._key("t"), {})[rule["rule_id"]] = json.dumps(rule)
+    pxr._mem_h.setdefault(pxr._user_key("t", rule["user_id"]), {})[rule["rule_id"]] = json.dumps(rule)
     pxr.reset_caches()
     return patch("core.prompt_exceptions.get_settings",
                  return_value={"enabled": True, "non_appealable": [], **(settings or {})})
@@ -214,13 +215,61 @@ def test_the_person_who_asked_cannot_approve_it_always(client, enabled):
     assert _rules(client) == []
 
 
-def test_the_rule_cap(client, enabled, monkeypatch):
+def test_the_cap_is_per_person_not_per_tenant(client, enabled, monkeypatch):
     from core import prompt_exception_rules as pxr
-    monkeypatch.setattr(pxr, "MAX_RULES", 1)
+    assert pxr.MAX_PER_USER == 500 and not hasattr(pxr, "MAX_RULES")
+    monkeypatch.setattr(pxr, "MAX_PER_USER", 1)
     assert _approve_always(client)[1].status_code == 200
     rid, r = _approve_always(client, prompt=OTHER)
     assert r.status_code == 409 and r.json()["detail"]["error"] == "too_many_rules"
+    assert ALICE["x-agent-key"] in r.json()["detail"]["message"]
     assert client.get(f"{REVIEW}/{rid}", headers=KEY).json()["status"] == "pending"
+    # Someone else in the same tenant is not affected.
+    assert _approve_always(client, headers=BOB)[1].status_code == 200
+
+
+def test_an_expired_rule_does_not_count_toward_the_cap(client, enabled, monkeypatch):
+    from core import prompt_exception_rules as pxr
+    monkeypatch.setattr(pxr, "MAX_PER_USER", 1)
+    _approve_always(client, days=30)
+    with patch("core.prompt_exception_rules.time.time", return_value=time.time() + 31 * 86400):
+        assert _approve_always(client, prompt=OTHER)[1].status_code == 200
+
+
+def test_a_block_reads_only_that_persons_rules(client, enabled):
+    from core import prompt_exception_rules as pxr
+    _approve_always(client, headers=BOB)
+    _approve_always(client)
+    pxr.reset_caches()
+    real = pxr._read_user_rules
+    seen = []
+    with patch("core.prompt_exception_rules._read_user_rules",
+               side_effect=lambda t, u: seen.append(u) or real(t, u)), \
+            patch("core.prompt_exception_rules._read_rules",
+                  side_effect=AssertionError("the guard path must not read every rule")):
+        assert _send(client)["action"] == "pass"
+    assert seen == [ALICE["x-agent-key"]]
+    assert set(pxr._read_user_rules(TENANT, ALICE["x-agent-key"])) == {
+        r["rule_id"] for r in _rules(client, user=ALICE["x-agent-key"])}
+
+
+def test_revoke_removes_the_rule_from_the_persons_list_too(client, enabled):
+    from core import prompt_exception_rules as pxr
+    _approve_always(client)
+    rule_id = _rules(client)[0]["rule_id"]
+    client.delete(f"{RULES}/{rule_id}", headers=KEY)
+    assert pxr._read_user_rules(TENANT, ALICE["x-agent-key"]) == {}
+
+
+def test_the_list_is_paged(client, enabled):
+    _approve_always(client)
+    _approve_always(client, prompt=OTHER)
+    _approve_always(client, headers=BOB)
+    first = client.get(RULES, params={"limit": 2}, headers=KEY).json()
+    assert len(first["rules"]) == 2 and first["total"] == 3 and first["next_offset"] == 2
+    assert first["max_per_user"] == 500
+    rest = client.get(RULES, params={"limit": 2, "offset": 2}, headers=KEY).json()
+    assert len(rest["rules"]) == 1 and rest["next_offset"] is None
 
 
 def test_list_filters_and_revoke(client, enabled):
@@ -255,7 +304,7 @@ def test_audit_records_creation_and_revocation(client, enabled):
 # ── the guard path ──────────────────────────────────────────────────────
 
 def test_a_pass_verdict_reads_nothing(client, enabled):
-    with patch("core.prompt_exception_rules._read_rules") as read, \
+    with patch("core.prompt_exception_rules._read_user_rules") as read, \
             patch("core.prompt_exception_rules._cached") as cached:
         out = _send(client, prompt="what is the capital of France?")
     assert out["action"] == "pass"
@@ -266,8 +315,8 @@ def test_a_pass_verdict_reads_nothing(client, enabled):
 def test_rules_are_read_once_per_15_seconds_per_worker(client, enabled):
     from core import prompt_exception_rules as pxr
     _approve_always(client)
-    real = pxr._read_rules
-    with patch("core.prompt_exception_rules._read_rules", side_effect=real) as read:
+    real = pxr._read_user_rules
+    with patch("core.prompt_exception_rules._read_user_rules", side_effect=real) as read:
         for _ in range(4):
             assert _send(client)["action"] == "pass"
         assert read.call_count == 1
@@ -284,6 +333,7 @@ def test_a_rule_written_by_another_worker_applies_within_15_seconds(client, enab
     other = pxr.build({**rec, "prompt_sha256": pxr.pe.prompt_sha256(PROMPT)},
                       scope="prompt", days=None, approver="user:admin", reason="x")
     pxr._hset(pxr._key(TENANT), other["rule_id"], __import__("json").dumps(other))
+    pxr._hset(pxr._user_key(TENANT, other["user_id"]), other["rule_id"], __import__("json").dumps(other))
     assert _send(client)["action"] == "block"                 # still cached
     with patch("core.prompt_exception_rules.time.time", return_value=time.time() + 16):
         assert _send(client)["action"] == "pass"
@@ -293,7 +343,7 @@ def test_store_down_keeps_the_block_and_says_why(client, enabled):
     _approve_always(client)
     from core import prompt_exception_rules as pxr
     pxr.reset_caches()
-    with patch("core.prompt_exception_rules._read_rules", side_effect=ConnectionError("down")):
+    with patch("core.prompt_exception_rules._read_user_rules", side_effect=ConnectionError("down")):
         out = _send(client)
     assert out["action"] == "block" and out["exception_error"] == "rule_check_failed"
 
@@ -302,7 +352,7 @@ def test_feature_off_tenant_pays_one_cached_settings_read(client):
     from core import prompt_exceptions as pe
     real = pe.get_settings
     with patch("core.prompt_exceptions.get_settings", side_effect=real) as gs, \
-            patch("core.prompt_exception_rules._read_rules") as read:
+            patch("core.prompt_exception_rules._read_user_rules") as read:
         for _ in range(3):
             assert _send(client)["action"] == "block"
     assert gs.call_count == 1
