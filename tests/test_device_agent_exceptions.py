@@ -339,3 +339,31 @@ def test_prompt_identity_matches_shields():
     from core.prompt_exceptions import prompt_sha256
     for text in ("  hello\n", "Café au lait", PROMPT):
         assert vexc.prompt_sha(text) == prompt_sha256(text)
+
+
+# ── one check per upload (docs/specs/agent-extension-one-upload-check.md, task 1) ──
+
+def test_a_chatgpt_upload_is_recorded_and_approved_under_chatgpt_com(world, shield):
+    """ChatGPT's bytes go to a regional storage host; the request, the block
+    list and the standing exception say chatgpt.com, so an approval holds
+    whichever region the next upload goes to."""
+    from votal_device_agent.engine import upload_destination
+    assert upload_destination("sdmntprcentralus.oaiusercontent.com") == DEST
+    assert upload_destination("files.oaiusercontent.com:443") == DEST
+    assert upload_destination("claude.ai") == "claude.ai"
+    assert upload_destination("notoaiusercontent.com") == "notoaiusercontent.com"
+
+    data = b"vendor list with CREDS inside"
+    d = world.engine.check_file("vendors.txt", "text/plain", data, "sdmntprcentralus.oaiusercontent.com")
+    assert d.action == "block" and d.destination == DEST
+    _s, body, _h = _page(world.port, "GET", "/blocked")
+    assert f"Upload vendors.txt to <b>{DEST}</b>" in body and "oaiusercontent" not in body
+    _ask(world, d.exception_token, "Vendor review")
+    [req] = _pending(shield)
+    assert req["destination"] == DEST
+    shield.post(f"{REVIEW}/{req['request_id']}/approve",
+                json={"reason": "Vendor review", "always": {"scope": "prompt"}})
+    world.exceptions.poll_once()
+    for region in ("sdmntprcentralus", "sdmntpreastus2", "sdmntprwestus"):
+        assert world.engine.check_file("vendors.txt", "text/plain", data,
+                                       f"{region}.oaiusercontent.com").action == "allow", region

@@ -1,6 +1,6 @@
-# Spec: one upload check on laptops with both the agent and the extension
+# Spec: one check, one request, one approval on laptops with both the agent and the extension
 
-Status: DRAFT, awaiting approval (2026-12-05)
+Status: APPROVED (2026-12-05); section 9 (prompts) added at the user's request the same day
 Follows: docs/specs/extension-upload-exception.md, docs/specs/prompt-exception-always.md,
 docs/specs/device-agent-file-screening.md.
 
@@ -49,8 +49,8 @@ is handed to the agent, or says nothing (see section 4).
 **Non-goals**
 
 - Merging the two identities in Shield (mapping a device to an MDM user).
-- Prompts: the extension already defers prompts to the agent
-  (`agentScreen` in `agent_client.js`).
+- (Prompts were a non-goal in the first draft; the user asked for them too:
+  see section 9.)
 - Upload screening for more sites in the agent.
 - The developer case of an unpacked extension whose id is not in the native
   host's `allowed_origins`: it cannot reach the agent, so it keeps screening
@@ -166,10 +166,64 @@ test row, runbook note).
 - Manual on the user's Mac with the signed extension: one block, one request,
   one approval, upload passes.
 
+## 9. Prompts (added 2026-12-05)
+
+The extension already asks the agent about a prompt first (`agentScreen` ->
+`POST /v1/local/check`) and shows the agent's verdict. Three gaps:
+
+1. **Wrong identity on the request.** For a block the agent decided, the
+   extension's Request exception goes to Shield under the extension's identity
+   (`X-Agent-Key`). The agent checks as `device:...`, so the approval never
+   matches and the prompt stays blocked.
+2. **"Once" approvals block on the second check.** The agent takes its
+   one-time grant on the extension's check (`/v1/local/check`); Shield
+   releases the prompt; the proxy then checks the same turn in the request to
+   ChatGPT, has no grant left, asks Shield again and blocks it.
+3. No agent reachable (unpacked dev copy, native host not installed): both
+   check under two identities, as for uploads. Not changed here.
+
+Fix:
+
+- `Decision.public()` (loopback only, behind the per-install secret) carries
+  `exception_token` for a block the person may ask about. The same token is
+  already listed on `127.0.0.1:47823/blocked`.
+- New loopback route, secret-protected:
+  ```
+  POST /v1/local/exception  {token, reason?}
+  -> 200 {status, always, answer}   status: blocked | pending | approved | denied | expired | used | error
+  -> 409 {status, message}          reason too short, block no longer kept, not enrolled
+  -> 404                            unknown token
+  ```
+  With `reason` it submits the request (`Exceptions.submit`); without, it only
+  reports the status.
+- Extension: for a block with `source: "agent"` and an `exception_token`,
+  Request exception goes to that route (message
+  `shield-exception-request-agent`), and the record is kept under
+  `agentexc:<site>:<token>` in local storage. `pollExceptions` also asks the
+  agent about those tokens (status only) and shows the same approved / denied /
+  expired banners. Blocks decided by the extension itself keep the Shield
+  route.
+- Agent: when a grant releases a turn (Shield passes it with the grant), the
+  agent remembers `(normalised turn hash, site)` for 60 s, single use. The next
+  check of that turn on the other path (proxy after extension, or the
+  reverse) passes without asking Shield, recorded as "sent with an approved
+  exception". "Every time" approvals need nothing: the standing exception
+  matches on both checks.
+
+Tests: public() has the token only on such blocks; the route submits, reports,
+refuses without the secret, 404 on an unknown token; a grant used on the
+extension's check lets the proxy's check of the same turn pass once, not
+twice, not after 60 s, not for another site; extension node tests for the
+agent request, storage and poll.
+
 ## Tasks (one PR, one commit each)
 
 1. Agent: ChatGPT upload destination mapped to `chatgpt.com`; tests.
-2. Agent: `POST /v1/local/uploads`; version 0.8.1; tests, runbook.
-3. Extension: `agentScreensUploads`, deferral in `screenFile`/`guardFiles`,
-   managed `deferUploadsToAgent`; version 1.6.5; tests.
-4. After merge: tag `device-agent-v0.8.1`, release extension 1.6.5.
+2. Agent: `POST /v1/local/uploads`; tests.
+3. Agent: prompts (section 9): `exception_token` on the loopback,
+   `POST /v1/local/exception`, released turn honoured once on the other path;
+   version 0.8.1, runbook; tests.
+4. Extension: `agentScreensUploads` and deferral in `screenFile`/`guardFiles`,
+   managed `deferUploadsToAgent`; agent-decided prompt blocks request through
+   the agent; version 1.6.5; tests.
+5. After merge: tag `device-agent-v0.8.1`, release extension 1.6.5.

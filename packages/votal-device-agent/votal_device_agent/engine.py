@@ -136,6 +136,11 @@ GOOGLE_AI_MODE_HOST = "www.google.com"
 #: intercepted too, even on a policy whose ai_hosts predate it. Claude uploads
 #: to claude.ai, an AI host already. Mirrors core/dlp/device_policy.py.
 FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
+#: Where an upload's bytes go is not the AI app the person chose: ChatGPT
+#: stores files on a regional host (<region>.oaiusercontent.com). A file is
+#: recorded, asked about and approved under the app's own name, so an approval
+#: holds whichever region ChatGPT picks (docs/specs/agent-extension-one-upload-check.md).
+UPLOAD_DESTINATIONS = (("oaiusercontent.com", "chatgpt.com"),)
 #: A service that moved: a policy listing the old host screens the new one too,
 #: so saved policies whose ai_hosts predate the move keep working. Consumer
 #: Copilot moved to copilot.com (copilot.microsoft.com 301s there, 2026-12).
@@ -155,6 +160,16 @@ def _host(h: str) -> str:
     if h.startswith("["):
         return h[1:].split("]", 1)[0]
     return h.split(":", 1)[0] if h.count(":") == 1 else h
+
+
+def upload_destination(host: str) -> str:
+    """The AI app an upload to `host` is for: chatgpt.com for ChatGPT's
+    storage hosts, else the host itself."""
+    h = _host(host)
+    for suffix, app in UPLOAD_DESTINATIONS:
+        if h == suffix or h.endswith("." + suffix):
+            return app
+    return h
 
 
 def _norm_sha(text: str) -> str:
@@ -479,7 +494,7 @@ class Engine:
         except a file over the size cap, which is always sent (it cannot be
         screened at all) and recorded."""
         t0 = time.perf_counter()
-        host = _host(destination)
+        host = upload_destination(destination)
         p = self.policy
         mode = p.get("mode", "monitor")
         d = Decision(action="allow", verdict="allow", enforced=mode == "enforce", destination=host,
