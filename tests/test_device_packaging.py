@@ -258,6 +258,13 @@ def test_verify_reports_every_check(tmp_path, monkeypatch):
     ok, checks = installed.verify(os_name="other", p=p, run=Recorder(),
                                   local=lambda *a: (200, json.dumps(refused).encode()))
     assert {n: d for n, _, d in checks}["enrolled"] == refused["enroll_error"]
+    # Windows: an administrator cannot decrypt the LocalSystem DPAPI key; the
+    # running agent's own device id counts as enrolled.
+    running = {**status, "device_id": "dev_0123456789abcdef", "enroll_error": ""}
+    ok, checks = installed.verify(os_name="other", p=p, run=Recorder(),
+                                  local=lambda *a: (200, json.dumps(running).encode()))
+    by = {n: (passed, d) for n, passed, d in checks}
+    assert by["enrolled"] == (True, "dev_0123456789abcdef (reported by the agent)")
 
 
 # ── what old installs left behind (docs/specs/device-agent-no-local-model.md) ──
