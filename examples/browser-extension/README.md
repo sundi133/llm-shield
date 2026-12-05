@@ -15,6 +15,7 @@ disable it).
 | Microsoft Copilot | `copilot.com` (and the old `copilot.microsoft.com`, which now redirects there) |
 | Perplexity | `www.perplexity.ai`, `perplexity.ai` |
 | Grok | `grok.com` (not Grok inside x.com) |
+| DeepSeek | `chat.deepseek.com` |
 
 Selectors are per-site (see `SITES` in `content.js`); adding another site is a
 few lines. Generic fallbacks are appended so a minor markup change still has a
