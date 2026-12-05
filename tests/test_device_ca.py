@@ -188,7 +188,10 @@ def test_install_and_renewal_schedule(tmp_path):
     assert vca.status(tmp_path, ["chatgpt.com"], now) == "ok"
     assert vca.status(tmp_path, ["chatgpt.com"], now + 1.5 * 86400) == "renew"   # daily
     assert vca.status(tmp_path, ["chatgpt.com"], now + 8 * 86400) == "expired"
-    assert vca.status(tmp_path, ["grok.com"], now) == "renew"                    # new host
+    # A host outside the tenant root: a renewal could not cover it, so no
+    # renewal (it renewed and restarted the proxy every sync before 0.7.6;
+    # docs/specs/device-agent-ca-renew-loop.md).
+    assert vca.status(tmp_path, ["grok.com"], now) == "ok"
     other = _issue("acme-x", "dev_2", _csr()[1], ["chatgpt.com"])
     with pytest.raises(ValueError, match="not for this laptop"):
         vca.install_intermediate(tmp_path, other["certificate_pem"], other["root_pem"])
