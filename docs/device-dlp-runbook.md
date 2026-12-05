@@ -112,6 +112,36 @@ same way. The heartbeat is how you see it: this is detection, not prevention.
 
 The policy editor validates every change before saving.
 
+## Users ask for an exception (agent 0.8.0)
+
+When **Let users request exceptions** is on (Enterprise Controls, Exception
+Requests), a person whose message or upload Shield blocked can ask for an
+exception from the laptop:
+
+- The block message in the app ends with "Ask for an exception at
+  http://127.0.0.1:47823/exception/...", for apps that show it.
+- The notification says "To ask for an exception, open 127.0.0.1:47823/blocked".
+  That page lists what Shield blocked on this computer in the last hour, with a
+  reason box for each. Notifications cannot hold a link, so the person types
+  the address into a browser.
+
+Requests arrive on the Exception Requests page with the laptop's name
+(`device:dev_...`, and its hostname). When you approve, choose:
+
+- **This prompt (or file), every time** (the default): the same text, or the
+  same file, passes for that laptop and AI app from now on.
+- **Anything this policy blocks, every time**: for that laptop and AI app.
+- **Once**: the next send only.
+
+Every-time approvals are listed under **Standing exceptions**, with how often
+each was used, and can be revoked there (within 15 seconds). Turning
+exception requests off pauses them all.
+
+Only blocks Shield decided can be asked about. A block by a rule in the
+laptop's own policy (the reason names the rule) is fixed in Data Policies.
+The agent keeps blocked prompts and uploads in memory for an hour, and sends
+them to Shield only when the person submits the form.
+
 ## Turn enforcement off now
 
 When blocking is disrupting work and you need it off before you understand

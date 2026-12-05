@@ -99,9 +99,21 @@ class ShieldModel:
             self.state = state
         return ModelUnavailable(state, detail)
 
+    def clear_caches(self) -> None:
+        """Forget cached verdicts: an approved exception applies at the next send
+        (docs/specs/prompt-exception-always.md, task 4)."""
+        with self._lock:
+            self._cache.clear()
+            self._file_cache.clear()
+
     def judge(self, text: str, *, destination: str, capture: str, timeout_s: float,
-              use_cache: bool = True) -> dict:
+              use_cache: bool = True, grant: Optional[str] = None) -> dict:
+        """`grant`: an approved exception's one-time grant, sent as
+        X-Shield-Exception-Grant. Its answer is neither read from nor written to
+        the cache: a once-only release must not pass the prompt again."""
         import hashlib
+        if grant:
+            use_cache = False
         key = self.key()
         if not key:
             raise self._fail("shield_not_enrolled")
@@ -125,6 +137,8 @@ class ShieldModel:
         dev = self.device_id()
         if dev:
             headers["X-Device-Id"] = dev
+        if grant:
+            headers["X-Shield-Exception-Grant"] = grant
         body = json.dumps({"message": text[:SHIELD_MAX_CHARS], "session_id": dev}).encode()
         t0 = time.perf_counter()
         try:
@@ -158,7 +172,8 @@ class ShieldModel:
                 self._cache = {k: v for k, v in self._cache.items() if v[0] > now}
                 if len(self._cache) >= 512:
                     self._cache.clear()
-            self._cache[ckey] = (self.clock() + SHIELD_CACHE_S, ans)
+            if not grant:
+                self._cache[ckey] = (self.clock() + SHIELD_CACHE_S, ans)
         self.state = "ok"
         return ans
 
@@ -169,8 +184,10 @@ class ShieldModel:
         return ModelUnavailable(state, detail)
 
     def judge_file(self, name: str, mime: str, data: bytes, *, destination: str,
-                   capture: str, timeout_s: float, use_cache: bool = True) -> dict:
-        """The tenant's /guardrails/file on one uploaded file.
+                   capture: str, timeout_s: float, use_cache: bool = True,
+                   grant: Optional[str] = None) -> dict:
+        """The tenant's /guardrails/file on one uploaded file. `grant`: as for
+        judge(), sent with the upload and never cached.
 
         Returns judge()'s answer plus "kind" and "note" from Shield's `file`
         block, or raises ModelUnavailable with one of: shield_timeout,
@@ -181,6 +198,8 @@ class ShieldModel:
         shield_not_enrolled. Never changes the prompt model's state."""
         import hashlib
         import secrets
+        if grant:
+            use_cache = False
         key = self.key()
         if not key:
             raise self._file_fail("shield_not_enrolled")
@@ -217,6 +236,8 @@ class ShieldModel:
                    "X-Shield-Capture": capture if capture in ("excerpt", "full") else "hash"}
         if dev:
             headers["X-Device-Id"] = dev
+        if grant:
+            headers["X-Shield-Exception-Grant"] = grant
         t0 = time.perf_counter()
         try:
             status, raw = self.http("POST", self.file_url, headers, body, timeout_s)
@@ -254,6 +275,7 @@ class ShieldModel:
                 self._file_cache = {k: v for k, v in self._file_cache.items() if v[0] > now}
                 while len(self._file_cache) >= FILE_CACHE_MAX:
                     self._file_cache.pop(next(iter(self._file_cache)))
-            self._file_cache[ckey] = (self.clock() + FILE_CACHE_S, ans)
+            if not grant:
+                self._file_cache[ckey] = (self.clock() + FILE_CACHE_S, ans)
         self.file_state = "ok"
         return ans
