@@ -116,7 +116,9 @@ def test_a_blocked_prompt_links_to_its_exception_page(world, shield):
     assert d.action == "block" and d.exception_token
     assert f"Ask for an exception at http://127.0.0.1:{world.port}/exception/{d.exception_token}" \
         in d.notice
-    assert "exception_token" not in d.public()
+    # On the loopback (behind the secret), so the extension asks through the
+    # agent (docs/specs/agent-extension-one-upload-check.md, section 9).
+    assert d.public()["exception_token"] == d.exception_token
     s, body, _h = _page(world.port, "GET", "/blocked")
     assert s == 200 and DEST in body and "shares credentials" in body
     assert "CREDS" not in body                                    # no prompt text on the list
@@ -403,3 +405,75 @@ def test_no_upload_screening_in_the_bundle_means_no(tmp_path, shield, scripted):
                                                  "file_screening": False})
     agent.sync_once()
     assert agent.engine.screens_uploads("chatgpt.com") is False
+
+
+
+# ── prompts: one identity, one approval (same spec, section 9) ──────────
+
+def test_the_extension_asks_through_the_agent_under_the_laptops_identity(world, shield):
+    d = _check(world)
+    tok = d.public()["exception_token"]
+    assert _local(world.port, "/v1/local/exception", {"token": tok}) == \
+        (200, {"status": "blocked", "always": False, "answer": ""})
+    s, j = _local(world.port, "/v1/local/exception", {"token": tok, "reason": "x"})
+    assert s == 409 and "3 characters" in j["message"]
+    s, j = _local(world.port, "/v1/local/exception", {"token": tok, "reason": "Audit season"})
+    assert s == 200 and j["status"] == "pending"
+    [req] = _pending(shield)
+    assert req["user_id"].startswith("device:dev_") and req["prompt"] == PROMPT
+    shield.post(f"{REVIEW}/{req['request_id']}/approve",
+                json={"reason": "Audit season", "always": {"scope": "prompt"}})
+    world.exceptions.poll_once()
+    assert _local(world.port, "/v1/local/exception", {"token": tok}) == \
+        (200, {"status": "approved", "always": True, "answer": "Audit season"})
+    assert _local(world.port, "/v1/local/exception", {"token": "nope"})[0] == 404
+    assert _local(world.port, "/v1/local/exception", {"token": tok}, secret="")[0] == 401
+    assert "exception_token" not in _check(world, "nothing to see here").public()
+
+
+def _proxy(agent, turn=PROMPT, dest=DEST):
+    body = json.dumps({"messages": [{"role": "user", "content": turn}]})
+    return agent.engine.check(body, dest, source="proxy", last_user=turn)
+
+
+def test_a_once_approval_covers_the_extension_check_and_the_send(world, shield, monkeypatch):
+    """The extension's check spends the grant; the proxy then sees the same
+    message going out. It must pass once more, not block, and only then."""
+    now = [1000.0]
+    monkeypatch.setattr(world.engine, "clock", lambda: now[0])
+    d = _check(world)
+    _local(world.port, "/v1/local/exception", {"token": d.exception_token, "reason": "Just this once"})
+    [req] = _pending(shield)
+    shield.post(f"{REVIEW}/{req['request_id']}/approve", json={"reason": "once"})
+    world.exceptions.poll_once()
+    assert _check(world).action == "allow"                       # extension, with the grant
+    p = _proxy(world)
+    assert p.action == "allow" and "approved exception" in p.reason   # the send itself
+    assert _proxy(world).action == "block"                       # once, not twice
+    assert _check(world).action == "block"
+
+
+def test_a_released_turn_is_not_honoured_late_or_elsewhere(world, shield, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(world.engine, "clock", lambda: now[0])
+    d = _check(world)
+    _local(world.port, "/v1/local/exception", {"token": d.exception_token, "reason": "Just this once"})
+    [req] = _pending(shield)
+    shield.post(f"{REVIEW}/{req['request_id']}/approve", json={"reason": "once"})
+    world.exceptions.poll_once()
+    assert _check(world).action == "allow"
+    assert _proxy(world, dest="claude.ai").action == "block"     # another site
+    now[0] += 61
+    assert _proxy(world).action == "block"                       # too late
+
+
+def test_a_once_approval_also_works_proxy_first(world, shield, monkeypatch):
+    """A desktop app has no extension: the proxy alone spends the grant."""
+    d = _proxy(world)
+    assert d.action == "block" and d.exception_token
+    _local(world.port, "/v1/local/exception", {"token": d.exception_token, "reason": "Just this once"})
+    [req] = _pending(shield)
+    shield.post(f"{REVIEW}/{req['request_id']}/approve", json={"reason": "once"})
+    world.exceptions.poll_once()
+    assert _proxy(world).action == "allow"
+    assert _proxy(world).action == "block"

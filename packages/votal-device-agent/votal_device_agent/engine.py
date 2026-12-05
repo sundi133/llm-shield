@@ -117,10 +117,14 @@ class Decision:
     exception_token: Optional[str] = None  # a Shield block the person may ask about
 
     def public(self) -> dict:
-        """For the loopback API: never the prompt, only the redacted text to send."""
+        """For the loopback API: never the prompt, only the redacted text to send.
+        A block the person may ask about carries its exception_token, so the
+        extension asks through the agent, under the laptop's identity
+        (docs/specs/agent-extension-one-upload-check.md, section 9)."""
         out = asdict(self)
         out.pop("excerpt")
-        out.pop("exception_token")
+        if not (self.action == "block" and self.exception_token):
+            out.pop("exception_token")
         if self.action != "justify":
             out.pop("justify_token")
         if self.action != "redact":
@@ -141,6 +145,9 @@ FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
 #: recorded, asked about and approved under the app's own name, so an approval
 #: holds whichever region ChatGPT picks (docs/specs/agent-extension-one-upload-check.md).
 UPLOAD_DESTINATIONS = (("oaiusercontent.com", "chatgpt.com"),)
+#: How long a turn released by an exception grant on one path is honoured on
+#: the other (the extension checks before the send, the proxy as it goes out).
+RELEASED_TTL_S = 60.0
 #: The sites whose uploads the agent can read (uploads.match_upload), and the
 #: hosts the proxy must intercept for that: the site the person uses -> where
 #: its upload goes.
@@ -165,6 +172,12 @@ def _host(h: str) -> str:
     if h.startswith("["):
         return h[1:].split("]", 1)[0]
     return h.split(":", 1)[0] if h.count(":") == 1 else h
+
+
+def _path_of(source: str) -> str:
+    """Which of the two checks a prompt passes: "proxy" (the request going out)
+    or "extension" (the composer, before the send)."""
+    return "proxy" if source == "proxy" else "extension"
 
 
 def upload_destination(host: str) -> str:
@@ -229,6 +242,12 @@ class Engine:
         # the same turn inside the request body. Single use through either key.
         self._grants: dict[tuple, int] = {}
         self._grant_data: dict[int, tuple] = {}    # id -> (expires, reason, keys)
+        # A turn an exception grant released on one path (the extension's check
+        # or the proxy's), honoured once more on the other path: (turn, host) ->
+        # expires. Without it a "once" approval is spent by the first check and
+        # the second blocks the same message. Value: (expires, the path that
+        # spent the grant); only the other path may use it.
+        self._released: dict[tuple, tuple] = {}
         self._grant_seq = 0
         self._executor = after_send_executor
         self.counters: dict[str, int] = {}
@@ -351,6 +370,17 @@ class Engine:
                     self._grants.pop(k, None)
             for k in [k for k, (exp, _t, _a) in self._pending.items() if exp <= now]:
                 self._tokens.pop(self._pending.pop(k)[1], None)
+
+    def _take_released(self, key: tuple, path: str) -> bool:
+        now = self.clock()
+        with self._lock:
+            for k in [k for k, (exp, _p) in self._released.items() if exp <= now]:
+                self._released.pop(k, None)
+            got = self._released.get(key)
+            if got is None or got[1] == path:
+                return False
+            del self._released[key]
+            return True
 
     def _take_grant(self, *keys: tuple) -> Optional[str]:
         self._expire()
@@ -483,6 +513,13 @@ class Engine:
                 return self._finish(d, t0)
         truncated = len(turn) > SHIELD_MAX_CHARS
         turn = turn[:SHIELD_MAX_CHARS]
+        released_key = (_norm_sha(turn), d.destination)
+        if self._take_released(released_key, _path_of(source)):
+            d.model_state, d.model_verdict = "shield_ok", "pass"
+            d.reason = "sent with an approved exception (already checked on the other path)"
+            self._count("exception_released")
+            self._shield_log(d, "approved exception, checked once already")
+            return self._finish(d, t0)
         grant = self._exception_grant(prompt_sha(turn), d.destination)
         try:
             ans = self.shield.judge(turn, destination=d.destination, capture=self._shield_capture(),
@@ -499,6 +536,9 @@ class Engine:
                 d.reason = f"Shield could not answer ({e.state}) and fail_mode is block"
             return self._finish(d, t0)
         self._apply_shield(d, ans, truncated)
+        if grant and ans["action"] != "block":
+            with self._lock:
+                self._released[released_key] = (self.clock() + RELEASED_TTL_S, _path_of(source))
         if ans["action"] == "block":
             d._exc = {"kind": "prompt", "text": turn}
         self._count("shield_" + ans["action"])
