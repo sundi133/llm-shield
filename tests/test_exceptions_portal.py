@@ -90,7 +90,7 @@ def test_everything_a_user_typed_is_escaped():
     safe = re.compile(
         r"^(xfEsc\(|ddAgo\(|DD_TD$|EX_STATUS\[|EX_LABEL\[|p\.(pending|requested|approved|false_positive)( \?|$)"
         r"|rec\.prompt(_len)?\.(length\.)?toLocaleString\(\)$|Math\.|rows$|empty$|decided$|actions$|cut$"
-        r"|waits$|blocked$|pick(All)?$|head$|left > |rec\.request_id$|rec\.status === |d\.(reason|false_positive) \?"
+        r"|waits$|blocked$|pick(All)?$|head$|left > |rec\.request_id$|rec\.status === |d\.(reason|false_positive|always) \?"
         r"|b\.policy \?|p\.policy \?|EX\.selected\.has|EX\.rows\.map\(exRow\)|exDetail\(|EX\.rows\.length|top\.pending$"
         r"|ids\.length|EX\.selected\.size|r\.(searched|total)|searched|EX\.rows\.length\.|EX\.cursor \?)")
     unsafe = [m.group(1) for m in re.finditer(r"\$\{((?:[^{}]|\{[^{}]*\})+)\}", body)
@@ -116,3 +116,55 @@ def test_request_ids_used_in_markup_are_server_generated():
 
     assert pe._ID.pattern == r"^pex_[0-9a-f]{20}$"
     assert pe.get("t", "pex_'><script>") is None
+
+
+# ── standing exceptions (docs/specs/prompt-exception-always.md, task 2) ──
+
+def test_standing_exceptions_card_and_routes_are_wired():
+    from api.routes_exception_review import tenant_router
+    served = {(m, r.path) for r in tenant_router.routes for m in r.methods}
+    assert ("GET", "/v1/tenant/me/exceptions/allow-rules") in served
+    assert ("DELETE", "/v1/tenant/me/exceptions/allow-rules/{rule_id}") in served
+    assert "ddApi('/exceptions/allow-rules')" in SCRIPT
+    assert "ddApi(`/exceptions/allow-rules/${ruleId}`, { method: 'DELETE' })" in SCRIPT
+    assert 'id="ex-rules"' in PANE and 'id="ex-rules-msg"' in PANE
+    assert "exRules();" in SCRIPT[SCRIPT.index("async function exLoad"):]
+
+
+def test_every_time_this_prompt_is_the_default_choice():
+    """The user's ask: an approved prompt passes every time, not once."""
+    detail = SCRIPT[SCRIPT.index("function exDetail"):SCRIPT.index("function exToggle")]
+    assert '<option value="prompt" selected>this prompt, every time</option>' in detail
+    assert '<option value="" selected>until revoked</option>' in detail
+    assert '<option value="once">this prompt, once</option>' in detail
+    assert SCRIPT.count("async function exDecide") == 1          # no stale duplicate
+
+
+def test_the_approve_body_matches_the_api():
+    import subprocess
+    fn = SCRIPT[SCRIPT.index("function exApproveBody"):SCRIPT.index("async function exDecide")]
+    js = """
+const V = {};
+const document = { getElementById: id => V[id] };
+""" + fn + """
+for (const [scope, days] of [['prompt', ''], ['policy', '90'], ['once', '30']]) {
+  V['ex-fp-r'] = { checked: false }; V['ex-scope-r'] = { value: scope }; V['ex-days-r'] = { value: days };
+  console.log(JSON.stringify(exApproveBody('r', 'why')));
+}"""
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=10).stdout
+    import json
+    got = [json.loads(line) for line in out.splitlines()]
+    assert got == [
+        {"reason": "why", "false_positive": False, "always": {"scope": "prompt", "days": None}},
+        {"reason": "why", "false_positive": False, "always": {"scope": "policy", "days": 90}},
+        {"reason": "why", "false_positive": False}]
+    from core import prompt_exception_rules as pxr
+    for g in got[:2]:
+        pxr.validate_always(g["always"])                     # the server accepts it
+
+
+def test_standing_exception_rows_escape_what_users_typed():
+    body = SCRIPT[SCRIPT.index("async function exRules"):SCRIPT.index("async function exRevoke")]
+    for field in ("x.user_id", "x.destination", "x.reason", "x.rule_id"):
+        assert f"xfEsc({field})" in body, field
+    assert "${x.user_id}" not in body and "${x.reason}" not in body
