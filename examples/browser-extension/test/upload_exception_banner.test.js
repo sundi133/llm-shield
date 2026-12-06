@@ -24,7 +24,7 @@ function load(verdicts) {
   const ctx = { shown: [], asked: [], verdicts: verdicts || [] };
   vm.runInNewContext(`
     function banner(kind, msg, opts) { shown.push({ kind, msg, actions: ((opts || {}).actions || []) }); }
-    function askForm(text, file) { asked.push({ text, file }); }
+    function askForm(text, file, agentToken) { asked.push({ text, file, agentToken }); }
     function unavailableNotice() { return { kind: "block", title: "Unavailable.", detail: "" }; }
     let i = 0;
     async function screenOneFile() { return verdicts[i++]; }
@@ -81,7 +81,9 @@ test("a text block still offers the same request for the prompt", () => {
   vm.runInContext("blockBanner('the prompt', { reason: 'r' })", ctx);
   same(ctx.shown[0].msg, { title: "Blocked by Shield.", detail: "r." });
   ctx.shown[0].actions[0].onClick();
-  assert.deepStrictEqual({ ...ctx.asked[0] }, { text: "the prompt", file: undefined });
+  assert.strictEqual(ctx.asked[0].text, "the prompt");
+  assert.strictEqual(ctx.asked[0].file, undefined);
+  assert.strictEqual(ctx.asked[0].agentToken, null);
 });
 
 test("the approval notice says what to do: attach again, once or every time", () => {
@@ -93,4 +95,25 @@ test("the approval notice says what to do: attach again, once or every time", ()
   assert.strictEqual(say({ kind: "prompt", decision: null }), "Send the same prompt again to send it once.");
   assert.strictEqual(say({ kind: "prompt", decision: { always: true } }),
                      "Send the same prompt again. It is allowed every time from now on.");
+});
+
+// ── blocks the device agent decided (docs/specs/agent-extension-one-upload-check.md) ──
+
+test("an agent block with a token asks through the agent; without one there is nothing to ask", () => {
+  const ctx = load();
+  vm.runInContext("blockBanner('p', { reason: 'r', source: 'agent', exception_token: 'tok1' })", ctx);
+  same(ctx.shown[0].actions.map((a) => a.label), ["Request exception"]);
+  ctx.shown[0].actions[0].onClick();
+  assert.strictEqual(ctx.asked[0].text, "p");
+  assert.strictEqual(ctx.asked[0].agentToken, "tok1");
+  vm.runInContext("blockBanner('p', { reason: 'r', source: 'agent', exception_token: '' })", ctx);
+  same(ctx.shown[1].actions, []);
+  vm.runInContext("blockBanner('p', { reason: 'r', source: 'agent', exception_token: 'tok1', exception: { status: 'pending' } })", ctx);
+  assert.match(ctx.shown[2].msg.detail, /waiting for review\.$/);
+});
+
+test("an upload left to the agent passes with no banner", async () => {
+  const ctx = load([{ block: false, warn: false, reason: "", deferred: "agent" }]);
+  assert.strictEqual((await ctx.guardFiles([FILE])).allow, true);
+  same(ctx.shown, []);
 });

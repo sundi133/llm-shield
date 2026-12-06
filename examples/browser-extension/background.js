@@ -105,6 +105,40 @@ const excStore = {
   async all() { return (await EXC_AREA.get(null)) || {}; },
 };
 
+// Requests asked through the device agent, for blocks it decided: kept by
+// token so the banner and the poll can say where each stands.
+const AGENT_EXC_PREFIX = "agentexc:";
+const AGENT_EXC_TTL_S = 7 * 24 * 3600;
+function agentExcKey(origin, token) { return AGENT_EXC_PREFIX + origin + ":" + token; }
+
+async function agentExceptionRequest(origin, token, reason) {
+  const r = await agentException(token, reason);
+  if (!r) return { ok: false, message: "The device agent no longer has this block. Send the prompt again and retry." };
+  if (r.message) return { ok: false, message: r.message };
+  await excStore.set(agentExcKey(origin, token), { token, destination: origin, status: r.status,
+                                                   expires_at: Date.now() / 1000 + AGENT_EXC_TTL_S });
+  return { ok: true, status: r.status };
+}
+
+// The agent's answers for this site's waiting requests. Same shape as poll().
+async function agentExceptionPoll(origin) {
+  const all = await excStore.all();
+  const now = Date.now() / 1000;
+  const changed = [];
+  for (const [key, rec] of Object.entries(all || {})) {
+    if (!key.startsWith(AGENT_EXC_PREFIX) || !rec) continue;
+    if (rec.expires_at && now > rec.expires_at) { await excStore.remove(key); continue; }
+    if (rec.destination !== origin || rec.status !== "pending") continue;
+    const r = await agentException(rec.token);
+    if (!r) { await excStore.remove(key); continue; }     // the agent restarted or forgot it
+    if (r.status === rec.status) continue;
+    const decision = { reason: r.answer || "", always: !!r.always };
+    await excStore.set(key, { ...rec, status: r.status, decision });
+    changed.push({ request_id: rec.token, status: r.status, decision, kind: "prompt", file_name: "" });
+  }
+  return changed;
+}
+
 // The headers every call to Shield carries: tenant key, proxy bearer, and who
 // is asking from where. An exception request is bound to the same identity.
 function shieldHeaders(cfg, identity, origin) {
@@ -143,7 +177,17 @@ async function screen(text, origin) {
   // A managed laptop with the Votal device agent decides locally, on the
   // tenant's signed policy: the prompt does not leave the laptop to be judged.
   const local = await agentScreen(text, origin);
-  if (local) return { ...local, identity };
+  if (local) {
+    // An earlier request for this block, asked through the agent: its state.
+    let exception = {};
+    if (local.block && local.exception_token) {
+      try {
+        const rec = await excStore.get(agentExcKey(origin, local.exception_token));
+        if (rec) exception = { status: rec.status, decision: rec.decision || null };
+      } catch (_) {}
+    }
+    return { ...local, exception, identity };
+  }
   if (!cfg.shieldUrl) return unavailableVerdict(cfg, "no shieldUrl configured", identity);
 
   // Attribution: X-Agent-Key drives the Telemetry "agent" column; device and
@@ -210,6 +254,14 @@ function b64ToBytes(b64) {
 async function screenFile(meta) {
   const cfg = await getConfig();
   const identity = await resolveIdentity();
+  // The device agent checks this site's uploads as they go out: leave them to
+  // it, so the file is checked once, under the laptop's identity, and one
+  // approval releases it (docs/specs/agent-extension-one-upload-check.md).
+  // Only on a yes from the agent; managed deferUploadsToAgent=false opts out.
+  if ((await getManaged()).deferUploadsToAgent !== false && meta.origin &&
+      (await agentScreensUploads(meta.origin)) === true) {
+    return { block: false, warn: false, reason: "", deferred: "agent", mode: cfg.mode, identity };
+  }
   if (!cfg.shieldUrl) return unavailableVerdict(cfg, "no shieldUrl configured", identity);
   if (meta.size > FILE_MAX_BYTES) {
     // fail-open above the cap — the server would 413 anyway; skip the upload
@@ -302,8 +354,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                () => sendResponse({ ok: false, message: "The request could not be sent." }));
     return true;
   }
+  if (msg && msg.type === "shield-exception-request-agent") {
+    agentExceptionRequest(String(msg.origin || ""), String(msg.token || ""), String(msg.reason || ""))
+      .then(sendResponse, () => sendResponse({ ok: false, message: "The request could not be sent." }));
+    return true;
+  }
   if (msg && msg.type === "shield-exception-poll") {
-    excDeps(msg.origin).then((deps) => poll(deps, String(msg.origin || ""))).then(sendResponse, () => sendResponse([]));
+    const origin = String(msg.origin || "");
+    Promise.all([
+      excDeps(origin).then((deps) => poll(deps, origin)).catch(() => []),
+      agentExceptionPoll(origin).catch(() => []),
+    ]).then(([a, b]) => sendResponse([...a, ...b]), () => sendResponse([]));
     return true;
   }
   if (msg && msg.type === "shield-justify") {

@@ -51,6 +51,13 @@ navigations through `ai_mode_check.html` first (spec:
   the same file; reviewers see its name, size and text. Once approved, the
   same file (same bytes) uploads to that site again, once or every time; a
   changed file is screened as new.
+- On a laptop with the Votal device agent (1.6.5, agent 0.8.1), each prompt
+  and upload is checked once: the agent checks prompts, and uploads on the
+  sites whose uploads it reads (ChatGPT, Claude); the extension checks
+  uploads elsewhere. Request exception for a block the agent decided is sent
+  through the agent, so the laptop's approval is the one that counts. Managed
+  policy `deferUploadsToAgent: false` keeps the extension checking uploads
+  too.
 - **If Shield is unreachable or slow** (45s timeout for text, `timeoutMs`;
   files get 2s more per MB, up to 18s more): in **monitor** mode the content
   sends unscreened with a banner saying so; in **enforce** mode it is blocked

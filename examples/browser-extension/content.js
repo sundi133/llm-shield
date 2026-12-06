@@ -276,7 +276,12 @@
       ? "Attachment '" + file.name + "': " + sentence(v.reason || "policy violation")
       : sentence(v.reason || "This prompt breaks your organisation's AI policy");
     const ex = v.exception || {};
-    const ask = { label: "Request exception", primary: true, onClick: () => askForm(text, file) };
+    // A block the device agent decided is asked about through the agent (its
+    // token); one it decided with no token cannot be asked about (a rule in
+    // the laptop's own policy, or requests off).
+    const agentToken = v.source === "agent" ? v.exception_token || "" : null;
+    if (agentToken === "") return banner("block", { title, detail: why }, { sticky: true });
+    const ask = { label: "Request exception", primary: true, onClick: () => askForm(text, file, agentToken) };
     if (ex.error === "new_violation") {
       return banner("block", { title, detail: why + " Your approved exception does not cover this." }, { sticky: true });
     }
@@ -293,7 +298,7 @@
 
   // The reason form, in the banner itself. For an upload, the request carries
   // the same bytes that were blocked, read again from the File the page holds.
-  function askForm(text, file) {
+  function askForm(text, file, agentToken) {
     const detail = file
       ? "Say why '" + file.name + "' should be uploaded. Reviewers will see the file's name, its text and your reason."
       : "Say why this prompt should be sent. Reviewers will see the prompt and your reason.";
@@ -314,7 +319,9 @@
       if (reason.length < 3) { input.focus(); input.style.borderColor = k.button; return; }
       banner("warn", { title: "Sending your request..." }, { sticky: true, noDismiss: true });
       let r;
-      if (file) {
+      if (agentToken) {
+        r = await excSend({ type: "shield-exception-request-agent", token: agentToken, origin: CFG.name, reason });
+      } else if (file) {
         let dataB64 = "";
         try { dataB64 = await readAsB64(file); } catch (_) {}
         r = dataB64

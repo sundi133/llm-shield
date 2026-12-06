@@ -6,6 +6,7 @@ the grant header drifts from the routes it calls.
 """
 
 import hashlib
+import json
 import inspect
 import os
 import re
@@ -71,3 +72,31 @@ def test_the_request_and_the_screen_carry_the_same_identity():
     assert "const headers = shieldHeaders(cfg, identity, meta.origin);" in screen_file
     handler = BACKGROUND[BACKGROUND.index('"shield-exception-request-file"'):]
     assert "await excDeps(msg.origin)" in handler[:handler.index("return true;")]
+
+
+# ── docs/specs/agent-extension-one-upload-check.md: the extension <-> agent contract ──
+
+AGENT_CLIENT = _read("agent_client.js")
+LOCAL_API = open(os.path.join(ROOT, "packages", "votal-device-agent", "votal_device_agent",
+                              "local_api.py")).read()
+
+
+def test_the_routes_the_extension_calls_are_the_agents():
+    for path in ("/v1/local/uploads", "/v1/local/exception", "/v1/local/check"):
+        assert f'agentCall("{path}"' in AGENT_CLIENT, path
+        assert f'self.path == "{path}"' in LOCAL_API, path
+    # The fields each route reads are the ones sent.
+    assert 'agentCall("/v1/local/uploads", { destination })' in AGENT_CLIENT
+    assert 'dest = body.get("destination")' in LOCAL_API
+    assert "{ token, reason }" in AGENT_CLIENT and "{ token }" in AGENT_CLIENT
+    assert 'token, reason = body.get("token"), body.get("reason")' in LOCAL_API
+
+
+def test_uploads_are_left_to_the_agent_only_on_its_yes_and_can_be_opted_out():
+    screen_file = BACKGROUND[BACKGROUND.index("async function screenFile"):]
+    head = screen_file[:screen_file.index("if (!cfg.shieldUrl)")]
+    assert "(await agentScreensUploads(meta.origin)) === true" in head
+    assert "deferUploadsToAgent !== false" in head
+    schema = json.load(open(os.path.join(EXT, "managed_schema.json")))
+    assert schema["properties"]["deferUploadsToAgent"]["type"] == "boolean"
+
