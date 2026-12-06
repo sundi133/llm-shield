@@ -39,7 +39,7 @@ msiexec /i votalai-guardrails-setup.msi /qn TENANTKEY=<your key> MODE=enforce
 - `FAILOPEN` and `TIMEOUTMS` are always written, so users cannot change them
   in the extension's Settings page. To also stop Guest and private windows,
   see "Stop users working around it" in
-  [the SecOps guide](browser-extension-secops-install.md).
+  [the SecOps guide](/browser-extension-secops-install/).
 - Upgrades need no properties: an earlier install's values are kept.
 - Remove: `msiexec /x votalai-guardrails-setup.msi /qn`. It removes only what
   it added; other forced extensions stay.
