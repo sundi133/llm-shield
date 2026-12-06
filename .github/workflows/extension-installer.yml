@@ -59,10 +59,18 @@ jobs:
           if ((Val $list "1") -ne $env:FOREIGN) { throw "foreign entry changed" }
           if ((Val $cfg "mode") -ne "monitor" -or (Val $cfg "userId") -ne "asha") { throw "settings" }
           if ((Val $cfg "deviceId") -ne $env:COMPUTERNAME) { throw "deviceId default" }
+          # Always written, as REG_DWORD, so the Settings page cannot change them.
+          if ((Get-Item "$root\$cfg").GetValueKind("failOpen") -ne "DWord") { throw "failOpen not a DWORD" }
+          if ((Val $cfg "failOpen") -ne 0 -or (Val $cfg "timeoutMs") -ne 45000) { throw "lock defaults" }
+          if ((Run @("-Action","Install","-FailOpen","=yes")) -eq 0) { throw "accepted FAILOPEN=yes" }
+          if ((Run @("-Action","Install","-TimeoutMs","=500")) -eq 0) { throw "accepted TIMEOUTMS=500" }
+          if ((Run @("-Action","Install","-FailOpen","=1","-TimeoutMs","=20000")) -ne 0) { throw "lock values failed" }
+          if ((Val $cfg "failOpen") -ne 1 -or (Val $cfg "timeoutMs") -ne 20000) { throw "lock values" }
 
           # A rerun with nothing given keeps the earlier values and the entry.
           if ((Run @("-Action","Install")) -ne 0) { throw "rerun failed" }
           if ((Val $cfg "tenantKey") -ne "k1" -or (Val $cfg "mode") -ne "monitor") { throw "rerun lost values" }
+          if ((Val $cfg "failOpen") -ne 1 -or (Val $cfg "timeoutMs") -ne 20000) { throw "rerun lost the lock values" }
           if (Val $list "3") { throw "rerun added a second entry" }
 
           # A new update URL replaces our entry in place.
@@ -113,6 +121,7 @@ jobs:
           }
 
           if ((Msi "/i `"$msi`" /qn") -eq 0) { throw "installed without TENANTKEY" }
+          if ((Msi "/i `"$msi`" /qn TENANTKEY=k FAILOPEN=maybe") -eq 0) { throw "accepted FAILOPEN=maybe" }
 
           $code = Msi "/i `"$msi`" /qn TENANTKEY=$env:SECRET MODE=monitor /l*v `"$log`""
           if ($code -ne 0) { Get-Content $log -Tail 80; throw "install exit $code" }
@@ -123,6 +132,7 @@ jobs:
             if ((Val $cfg "tenantKey") -ne $env:SECRET) { throw "$b tenantKey" }
             if ((Val $cfg "mode") -ne "monitor") { throw "$b mode" }
             if ((Val $cfg "shieldUrl") -ne "https://api.guardrails.votal.ai") { throw "$b shieldUrl" }
+            if ((Val $cfg "failOpen") -ne 0 -or (Val $cfg "timeoutMs") -ne 45000) { throw "$b lock values" }
           }
           if (Select-String -Path $log -Pattern $env:SECRET -SimpleMatch -Quiet) { throw "the tenant key is in the MSI log" }
           if ((Detect) -ne 0) { throw "detect.ps1 says missing after install" }
@@ -161,6 +171,7 @@ jobs:
             if ((Val "$b\ExtensionInstallForcelist" "1") -ne $env:FOREIGN) { throw "$b foreign entry wiped" }
             if ((Val "$b\ExtensionInstallForcelist" "2") -notlike "$env:EXT;*") { throw "$b not forced" }
             if ((Val "$b\3rdparty\extensions\$env:EXT\policy" "tenantKey") -ne "k-mdm") { throw "$b settings" }
+            if ((Val "$b\3rdparty\extensions\$env:EXT\policy" "timeoutMs") -ne 45000) { throw "$b timeoutMs" }
           }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$out\detect.ps1" | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "detect.ps1 says missing" }

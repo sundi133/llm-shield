@@ -39,10 +39,18 @@ def _uuid(name: str) -> str:
     return str(uuid.uuid5(_NS, name)).upper()
 
 
+#: Pushed so a user cannot change them in the extension's Settings page (policy
+#: wins): fail closed when Shield cannot be reached, and the 45 s default
+#: timeout, so a short timeout cannot let prompts through unscreened.
+FAIL_OPEN = False
+TIMEOUT_MS = 45000
+
+
 def settings(user_id: str = USER_ID, device_id: str = DEVICE_ID) -> dict:
     """The managed settings every platform pushes (managed_schema.json)."""
     return {"shieldUrl": SHIELD_URL, "tenantKey": TENANT_KEY, "mode": "enforce",
-            "userId": user_id, "deviceId": device_id}
+            "userId": user_id, "deviceId": device_id,
+            "failOpen": FAIL_OPEN, "timeoutMs": TIMEOUT_MS}
 
 
 #: Ready-made Mac profiles: each MDM fills in who and which Mac by itself, so
@@ -135,6 +143,9 @@ foreach ($Browser in @("Google\\Chrome", "Microsoft\\Edge")) {{
   foreach ($Name in $Values.Keys) {{
     New-ItemProperty -Path $Cfg -Name $Name -Value $Values[$Name] -PropertyType String -Force | Out-Null
   }}
+  # Locked so users cannot change them in the extension's Settings page.
+  New-ItemProperty -Path $Cfg -Name failOpen -Value {int(s["failOpen"])} -PropertyType DWord -Force | Out-Null
+  New-ItemProperty -Path $Cfg -Name timeoutMs -Value {s["timeoutMs"]} -PropertyType DWord -Force | Out-Null
 }}
 Write-Output "VotalAI Guardrails set for Chrome and Edge"
 '''
@@ -150,8 +161,15 @@ def reg(ext_id: str, update_url: str) -> str:
         base = f"HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\{browser}"
         lines += [f"[{base}\\ExtensionInstallForcelist]", f'"1"="{ext_id};{update_url}"', "",
                   f"[{base}\\3rdparty\\extensions\\{ext_id}\\policy]"]
-        lines += [f'"{k}"="{v}"' for k, v in s.items()] + [""]
+        lines += [_reg_value(k, v) for k, v in s.items()] + [""]
     return "\r\n".join(lines)
+
+
+def _reg_value(name: str, value) -> str:
+    """A .reg line: booleans and integers are REG_DWORD, as Chrome reads them."""
+    if isinstance(value, bool) or isinstance(value, int):
+        return f'"{name}"=dword:{int(value):08x}'
+    return f'"{name}"="{value}"'
 
 
 def linux(ext_id: str, update_url: str) -> str:
@@ -196,7 +214,9 @@ Use the MSI. Nothing to edit: settings go on the command line.
   msiexec /i {MSI_NAME} /qn TENANTKEY=<your key> MODE=enforce
 
   Optional: MODE=monitor (warn only), USERID=<who>, DEVICEID=<laptop>
-  (default: the computer name), SHIELDURL=<your Shield, if not Votal's>.
+  (default: the computer name), SHIELDURL=<your Shield, if not Votal's>,
+  FAILOPEN=1 (send unscreened when Shield cannot be reached; default 0
+  blocks), TIMEOUTMS=<ms> (default 45000).
 
   Intune:  Apps > Windows > Add > Line-of-business app, upload the MSI,
            Command-line arguments: TENANTKEY=<your key> MODE=enforce
@@ -252,6 +272,18 @@ CHECK ON ONE LAPTOP FIRST
   Send a prompt your policy blocks on chatgpt.com: the red banner appears.
   Off-store force-install works only on managed machines (MDM, domain-joined,
   or Chrome Browser Cloud Management).
+
+LOCK IT DOWN
+------------
+  Every file here sets failOpen and timeoutMs as well as the key and mode:
+  a value set by policy cannot be changed in the extension's Settings page.
+  A force-installed extension has no Remove or Turn off. Extensions do not
+  run in Guest windows, and the user may be able to keep it out of
+  InPrivate/Incognito, so also set these browser policies (same names in
+  Chrome and Edge): BrowserGuestModeEnabled = 0 and
+  IncognitoModeAvailability = 1 (Edge: InPrivateModeAvailability = 1).
+  Block or manage other browsers, and users must not be local
+  administrators (an administrator can delete the policy).
 
 Files: {base}/
 Guide: https://github.com/sundi133/llm-shield/blob/main/docs/enterprise-install.md

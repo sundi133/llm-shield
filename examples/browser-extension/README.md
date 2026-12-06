@@ -170,7 +170,10 @@ The config schema is in `managed_schema.json`; admins push values under
 > `host_permissions` in `manifest.json` (one line) and repackaging.
 
 Managed values **override** local config, so users can't change the endpoint or
-disable enforcement. `${machine_name}` (and other policy variables) let the OS
+disable enforcement. From 1.6.6 the Settings page and popup show each
+policy-set value greyed out ("Set by your organisation"); push `failOpen` and
+`timeoutMs` too (the MSI and ready-made MDM files do), or a user can still
+change those two. `${machine_name}` (and other policy variables) let the OS
 inject the device identifier. Cross-platform: same code on Chrome/Edge for
 **Windows, macOS, Linux, ChromeOS**.
 
@@ -183,6 +186,7 @@ inject the device identifier. Cross-platform: same code on Chrome/Edge for
 | `verdict_text.js` | turns a verdict into the policy name and reason the banner shows |
 | `exception_client.js` | exception requests: ask, poll, and attach an approval's grant to the resend |
 | `options.html/js` | config (URL, keys, mode) |
+| `policy_lock.js` | shows the settings set by managed policy as locked on the Settings page and popup |
 | `popup.html/js` | mode toggle + Test connection; names AI sites the extension has lost access to |
 | `fail_policy.js` | what happens when Shield gives no verdict (held in enforce mode) |
 | `site_access.js` | which AI sites and Shield host the extension can still reach |

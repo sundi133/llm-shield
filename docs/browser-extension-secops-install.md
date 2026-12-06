@@ -10,7 +10,8 @@ description: Roll out the VotalAI Guardrails browser extension to Windows and Ma
 {: .no_toc }
 
 VotalAI Guardrails checks prompts and file uploads to ChatGPT, Claude, Gemini,
-Google AI Mode and Microsoft Copilot in Chrome and Edge, against your
+Google AI Mode, Microsoft Copilot, Perplexity, Grok and DeepSeek in Chrome and
+Edge, against your
 company's Shield policy. This guide installs it on every managed laptop so
 users cannot remove or turn it off.
 
@@ -52,6 +53,13 @@ msiexec /i votalai-guardrails-setup.msi /qn TENANTKEY=<your key> MODE=enforce
 | `DEVICEID` | no | the computer name |
 | `USERID` | no | not set. The installer runs as System, so it cannot see who signs in. |
 | `SHIELDURL` | no | `https://api.guardrails.votal.ai`. Change it only if you run your own Shield. |
+| `FAILOPEN` | no | `0`: in `enforce` mode, a prompt is blocked when Shield cannot be reached. `1` sends it unscreened instead. |
+| `TIMEOUTMS` | no | `45000` (45 seconds): how long to wait for Shield. From `1000` to `120000`. |
+
+The installer always writes `FAILOPEN` and `TIMEOUTMS`, with these defaults
+when you leave them out. A setting written by policy cannot be changed in the
+extension's Settings page, so a user cannot turn on fail open or shorten the
+timeout to get prompts through unchecked.
 
 ### Intune
 
@@ -92,6 +100,10 @@ without a transform.)
 
 - **Upgrade the installer:** deploy the new MSI the same way. You do not need
   to pass the settings again: the earlier values are kept.
+- **Upgrading from installer 1.0.0:** 1.1.0 also writes `FAILOPEN=0` and
+  `TIMEOUTMS=45000`, so a user who had turned on fail open or changed the
+  timeout in the Settings page goes back to the defaults. If your company
+  wants fail open, pass `FAILOPEN=1`.
 - **Remove:** `msiexec /x votalai-guardrails-setup.msi /qn`, or uninstall from
   Intune. It removes only what it added. Other extensions your company forces
   stay installed.
@@ -162,6 +174,36 @@ a script installs, and the user can remove it, so the extension is not
 enforced. Push the profile through an MDM (Intune, Jamf Pro, Kandji, or
 Kaseya's own MDM if you have it).
 
+## Stop users working around it
+
+The installer and the Mac profiles already do the main part:
+
+- A force-installed extension has no **Remove** or **Turn off** button.
+- Every setting they write (tenant key, mode, Shield URL, fail open, timeout)
+  is shown locked in the extension's Settings page.
+
+Extensions do not run in Guest windows, and a user may be able to keep an
+extension out of private windows. To close those gaps, also push these
+browser policies with the same MDM:
+
+| Policy | Chrome | Edge |
+|---|---|---|
+| No Guest windows | `BrowserGuestModeEnabled` = `0` | `BrowserGuestModeEnabled` = `0` |
+| No private windows | `IncognitoModeAvailability` = `1` | `InPrivateModeAvailability` = `1` |
+
+In Intune, use the Settings catalog (Google Chrome and Microsoft Edge
+categories). With Kaseya or Group Policy, they are `REG_DWORD` values under
+`HKLM\SOFTWARE\Policies\Google\Chrome` and
+`HKLM\SOFTWARE\Policies\Microsoft\Edge`.
+
+What no browser policy covers:
+
+- **Other browsers.** The extension runs in Chrome and Edge. Block or manage
+  other browsers (Firefox has its own install guide).
+- **Local administrators.** An administrator can delete the policy from the
+  registry or remove the profile. Users should not be local administrators.
+  `detect.ps1` and `detect-macos.sh` report a laptop where this happened.
+
 ## Check one laptop first
 
 Do this on one pilot laptop before you assign the rollout widely.
@@ -170,9 +212,12 @@ Do this on one pilot laptop before you assign the rollout widely.
 2. Open `chrome://policy` (`edge://policy` in Edge).
    `ExtensionInstallForcelist` lists
    `gcbcablddjeicimnfipalnckffoiihnb;https://storage.googleapis.com/votal-public/extension/update.xml`,
-   and the extension's policy shows `shieldUrl`, `mode` and `deviceId`.
+   and the extension's policy shows `shieldUrl`, `mode`, `deviceId`,
+   `failOpen` and `timeoutMs`.
 3. Open `chrome://extensions`. VotalAI Guardrails is there, marked as
-   installed by your organisation, with no Remove button.
+   installed by your organisation, with no Remove button. Its **Details >
+   Extension options** page shows the settings your policy sets greyed out,
+   with "Set by your organisation".
 4. On chatgpt.com, send a prompt your policy blocks. A red banner names the
    policy and the prompt is not sent. In `monitor` mode a yellow banner warns
    and the prompt is sent.
@@ -183,7 +228,7 @@ Do this on one pilot laptop before you assign the rollout widely.
 | What you see | Why, and what to do |
 |---|---|
 | The extension is not in `chrome://extensions` | Open `chrome://policy`. No forcelist entry: the MSI or profile did not reach the laptop, so check its status in your MDM. The entry is there: the browser could not download the extension, so check that the laptop can reach `storage.googleapis.com`. |
-| The Windows install fails with exit code 1603 | `TENANTKEY` was missing, or `MODE` was not `monitor` or `enforce`. Nothing was changed. Run it again with the right values. |
+| The Windows install fails with exit code 1603 | `TENANTKEY` was missing, `MODE` was not `monitor` or `enforce`, `FAILOPEN` was not `0` or `1`, or `TIMEOUTMS` was not a number from `1000` to `120000`. Nothing was changed. Run it again with the right values. |
 | Prompts are not checked, no banner | `chrome://policy` shows no `tenantKey` or the wrong `shieldUrl`. Fix the setting and redeploy. On a Mac, check that the tenant key was replaced in the profile. |
 | A user installed the extension from a link before you rolled it out | The forced install replaces it. Nothing to do. |
 | `detect.ps1` or `detect-macos.sh` reports missing | Someone removed the policy, or a different tool overwrote it. Redeploy the MSI or profile. |

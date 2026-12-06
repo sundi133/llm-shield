@@ -48,10 +48,26 @@ def test_settings_names_are_what_the_extension_reads():
     """Every value written under 3rdparty is a managed_schema.json key, and the
     set is the one the MDM files push."""
     schema = json.loads((EXT / "managed_schema.json").read_text())["properties"]
-    written = set(re.findall(r'Set-String \$cfg "([A-Za-z]+)"', PS1.read_text()))
-    assert written == set(mdm.settings()), written
-    assert written <= set(schema)
-    assert all(schema[k]["type"] == "string" for k in written)
+    text = PS1.read_text()
+    strings = set(re.findall(r'Set-String \$cfg "([A-Za-z]+)"', text))
+    dwords = set(re.findall(r'Set-DWord \$cfg "([A-Za-z]+)"', text))
+    assert strings | dwords == set(mdm.settings()), strings | dwords
+    assert all(schema[k]["type"] == "string" for k in strings)
+    # Chrome and Edge read boolean and integer policy values from REG_DWORD.
+    assert all(schema[k]["type"] in ("boolean", "integer") for k in dwords)
+
+
+def test_fail_open_and_timeout_are_always_locked():
+    """Written on every install (default fail closed, 45 s), so the user cannot
+    turn on fail open or shorten the timeout in the Settings page."""
+    text = PS1.read_text()
+    assert {"failOpen", "timeoutMs"} <= set(re.findall(r'Set-DWord \$cfg "(\w+)"', text))
+    assert '$fail = Pick $FailOpen "failOpen" "0"' in text
+    assert "$DefaultTimeoutMs = 45000" in text
+    assert mdm.settings()["failOpen"] is False and mdm.settings()["timeoutMs"] == 45000
+    pkg = _wxs()
+    conds = [c.get("Condition") for c in pkg.findall("w:Launch", NS)]
+    assert any('FAILOPEN="0"' in c and 'FAILOPEN="1"' in c for c in conds)
 
 
 def test_the_tenant_key_stays_out_of_logs():

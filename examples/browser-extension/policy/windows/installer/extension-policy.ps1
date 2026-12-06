@@ -16,6 +16,11 @@
 # this extension. An identical entry written by someone else (the device
 # agent's kit) is kept and not recorded, so it outlives this uninstall.
 #
+# failOpen and timeoutMs are always written (default: fail closed, 45 s).
+# Policy wins over the extension's Settings page, so a user cannot turn on
+# fail open or shorten the timeout to let prompts through unscreened. FAILOPEN=1
+# is the escape hatch for an organisation that wants fail open.
+#
 # -Root lets the CI test run it against HKCU instead of HKLM.
 param(
     [ValidateSet("Install", "Uninstall")][string]$Action = "Install",
@@ -25,6 +30,8 @@ param(
     [string]$DeviceId = "=",
     [string]$UserId = "=",
     [string]$UpdateUrl = "=",
+    [string]$FailOpen = "=",
+    [string]$TimeoutMs = "=",
     [string]$Root = "HKLM:\SOFTWARE"
 )
 $ErrorActionPreference = "Stop"
@@ -68,6 +75,14 @@ function Set-String([string]$Key, [string]$Name, [string]$Value) {
     New-ItemProperty -Path $Key -Name $Name -Value $Value -PropertyType String -Force | Out-Null
 }
 
+# managed_schema.json's boolean and integer settings: Chrome and Edge read them
+# from REG_DWORD values.
+function Set-DWord([string]$Key, [string]$Name, [int]$Value) {
+    New-ItemProperty -Path $Key -Name $Name -Value $Value -PropertyType DWord -Force | Out-Null
+}
+
+$DefaultTimeoutMs = 45000
+
 function Install {
     $old = Settings-Key "Chrome"
     function Pick([string]$Given, [string]$Name, [string]$Default) {
@@ -90,6 +105,12 @@ function Install {
     if (-not $update) { $update = Get-Value $State "UpdateUrl" }
     if (-not $update) { $update = $DefaultUpdateUrl }
     if ($update -notmatch '^https://[^\s;"]+$') { throw "UPDATEURL must be an https URL." }
+    $fail = Pick $FailOpen "failOpen" "0"
+    if ($fail -notin @("0", "1")) { throw "FAILOPEN must be 0 (block when Shield cannot be reached) or 1." }
+    $timeout = Pick $TimeoutMs "timeoutMs" "$DefaultTimeoutMs"
+    if ($timeout -notmatch '^\d+$' -or [int64]$timeout -lt 1000 -or [int64]$timeout -gt 120000) {
+        throw "TIMEOUTMS must be a number of milliseconds from 1000 to 120000."
+    }
 
     Ensure-Key $State
     $entry = "$ExtId;$update"
@@ -127,10 +148,12 @@ function Install {
         Set-String $cfg "deviceId" $device
         if ($user) { Set-String $cfg "userId" $user }
         else { Remove-ItemProperty -Path $cfg -Name "userId" -ErrorAction SilentlyContinue }
+        Set-DWord $cfg "failOpen" ([int]$fail)
+        Set-DWord $cfg "timeoutMs" ([int]$timeout)
     }
     Set-String $State "UpdateUrl" $update
     # Never the tenant key.
-    Write-Output "VotalAI Guardrails set for Chrome and Edge (mode $mode, device $device)"
+    Write-Output "VotalAI Guardrails set for Chrome and Edge (mode $mode, device $device, failOpen $fail, timeoutMs $timeout)"
 }
 
 function Uninstall {
