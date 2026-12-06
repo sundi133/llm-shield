@@ -142,6 +142,31 @@ laptop's own policy (the reason names the rule) is fixed in Data Policies.
 The agent keeps blocked prompts and uploads in memory for an hour, and sends
 them to Shield only when the person submits the form.
 
+### Laptops with both the agent and the browser extension (agent 0.8.1, extension 1.6.5)
+
+One check, one request and one approval per message or upload:
+
+- The extension asks the agent first about each prompt (as before) and, from
+  1.6.5, about each upload on a site whose uploads the agent reads (ChatGPT and
+  Claude). If the agent checks it, the extension does not. On other sites the
+  extension checks uploads itself.
+- **Request exception** in the extension's banner, for a block the agent
+  decided, is sent through the agent, so the request is under the laptop's
+  name and its approval is the one the agent checks. Before this, an approval
+  made from the extension did not release the agent's block, and a blocked
+  upload on ChatGPT showed only "Upload failed because of a network issue".
+- An approval "once" covers both the extension's check and the message going
+  out. "Every time" covers every later check.
+- ChatGPT uploads are recorded and approved as `chatgpt.com`, not the storage
+  host the file goes to (`<region>.oaiusercontent.com`), so an approval holds
+  whatever region ChatGPT uses. Requests asked under a storage host with agent
+  0.8.0 need one more approval after the upgrade.
+- To keep the extension checking uploads itself, set the managed extension
+  policy `deferUploadsToAgent` to `false`.
+- The extension finds the agent only through native messaging, which the
+  agent allows for the extension ids MDM lists. A copy loaded unpacked (a
+  different id) cannot reach the agent: both then check, under two identities.
+
 ## Turn enforcement off now
 
 When blocking is disrupting work and you need it off before you understand

@@ -117,10 +117,14 @@ class Decision:
     exception_token: Optional[str] = None  # a Shield block the person may ask about
 
     def public(self) -> dict:
-        """For the loopback API: never the prompt, only the redacted text to send."""
+        """For the loopback API: never the prompt, only the redacted text to send.
+        A block the person may ask about carries its exception_token, so the
+        extension asks through the agent, under the laptop's identity
+        (docs/specs/agent-extension-one-upload-check.md, section 9)."""
         out = asdict(self)
         out.pop("excerpt")
-        out.pop("exception_token")
+        if not (self.action == "block" and self.exception_token):
+            out.pop("exception_token")
         if self.action != "justify":
             out.pop("justify_token")
         if self.action != "redact":
@@ -136,6 +140,19 @@ GOOGLE_AI_MODE_HOST = "www.google.com"
 #: intercepted too, even on a policy whose ai_hosts predate it. Claude uploads
 #: to claude.ai, an AI host already. Mirrors core/dlp/device_policy.py.
 FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
+#: Where an upload's bytes go is not the AI app the person chose: ChatGPT
+#: stores files on a regional host (<region>.oaiusercontent.com). A file is
+#: recorded, asked about and approved under the app's own name, so an approval
+#: holds whichever region ChatGPT picks (docs/specs/agent-extension-one-upload-check.md).
+UPLOAD_DESTINATIONS = (("oaiusercontent.com", "chatgpt.com"),)
+#: How long a turn released by an exception grant on one path is honoured on
+#: the other (the extension checks before the send, the proxy as it goes out).
+RELEASED_TTL_S = 60.0
+#: The sites whose uploads the agent can read (uploads.match_upload), and the
+#: hosts the proxy must intercept for that: the site the person uses -> where
+#: its upload goes.
+UPLOAD_SITES = (("chatgpt.com", "oaiusercontent.com"), ("chat.openai.com", "oaiusercontent.com"),
+                ("claude.ai", "claude.ai"))
 #: A service that moved: a policy listing the old host screens the new one too,
 #: so saved policies whose ai_hosts predate the move keep working. Consumer
 #: Copilot moved to copilot.com (copilot.microsoft.com 301s there, 2026-12).
@@ -155,6 +172,22 @@ def _host(h: str) -> str:
     if h.startswith("["):
         return h[1:].split("]", 1)[0]
     return h.split(":", 1)[0] if h.count(":") == 1 else h
+
+
+def _path_of(source: str) -> str:
+    """Which of the two checks a prompt passes: "proxy" (the request going out)
+    or "extension" (the composer, before the send)."""
+    return "proxy" if source == "proxy" else "extension"
+
+
+def upload_destination(host: str) -> str:
+    """The AI app an upload to `host` is for: chatgpt.com for ChatGPT's
+    storage hosts, else the host itself."""
+    h = _host(host)
+    for suffix, app in UPLOAD_DESTINATIONS:
+        if h == suffix or h.endswith("." + suffix):
+            return app
+    return h
 
 
 def _norm_sha(text: str) -> str:
@@ -209,6 +242,12 @@ class Engine:
         # the same turn inside the request body. Single use through either key.
         self._grants: dict[tuple, int] = {}
         self._grant_data: dict[int, tuple] = {}    # id -> (expires, reason, keys)
+        # A turn an exception grant released on one path (the extension's check
+        # or the proxy's), honoured once more on the other path: (turn, host) ->
+        # expires. Without it a "once" approval is spent by the first check and
+        # the second blocks the same message. Value: (expires, the path that
+        # spent the grant); only the other path may use it.
+        self._released: dict[tuple, tuple] = {}
         self._grant_seq = 0
         self._executor = after_send_executor
         self.counters: dict[str, int] = {}
@@ -249,6 +288,21 @@ class Engine:
     def is_ai_host(self, host: str) -> bool:
         h = _host(host)
         return bool(h) and any(h == e or h.endswith("." + e) for e in self.ai_hosts)
+
+    def screens_uploads(self, destination: str) -> bool:
+        """Whether this agent checks uploads made on `destination` (the site the
+        person uses). The extension then leaves them to the agent, so a file is
+        checked once, under one identity (docs/specs/agent-extension-one-upload-check.md).
+        False whenever the proxy would not read the upload: screening off (bundle
+        or this laptop's switch), no trusted policy, or a site whose uploads the
+        agent cannot read."""
+        if not (getattr(self, "file_screening", False) and self.uses_shield()):
+            return False
+        site = _host(destination)
+        for name, upload_host in UPLOAD_SITES:
+            if site == name or site.endswith("." + name):
+                return self.is_ai_host(site) and self.is_ai_host(upload_host)
+        return False
 
     def reads_urls(self, host: str) -> bool:
         """Whether this host's prompts are in the URL (Google AI Mode) rather
@@ -316,6 +370,17 @@ class Engine:
                     self._grants.pop(k, None)
             for k in [k for k, (exp, _t, _a) in self._pending.items() if exp <= now]:
                 self._tokens.pop(self._pending.pop(k)[1], None)
+
+    def _take_released(self, key: tuple, path: str) -> bool:
+        now = self.clock()
+        with self._lock:
+            for k in [k for k, (exp, _p) in self._released.items() if exp <= now]:
+                self._released.pop(k, None)
+            got = self._released.get(key)
+            if got is None or got[1] == path:
+                return False
+            del self._released[key]
+            return True
 
     def _take_grant(self, *keys: tuple) -> Optional[str]:
         self._expire()
@@ -448,6 +513,13 @@ class Engine:
                 return self._finish(d, t0)
         truncated = len(turn) > SHIELD_MAX_CHARS
         turn = turn[:SHIELD_MAX_CHARS]
+        released_key = (_norm_sha(turn), d.destination)
+        if self._take_released(released_key, _path_of(source)):
+            d.model_state, d.model_verdict = "shield_ok", "pass"
+            d.reason = "sent with an approved exception (already checked on the other path)"
+            self._count("exception_released")
+            self._shield_log(d, "approved exception, checked once already")
+            return self._finish(d, t0)
         grant = self._exception_grant(prompt_sha(turn), d.destination)
         try:
             ans = self.shield.judge(turn, destination=d.destination, capture=self._shield_capture(),
@@ -464,6 +536,9 @@ class Engine:
                 d.reason = f"Shield could not answer ({e.state}) and fail_mode is block"
             return self._finish(d, t0)
         self._apply_shield(d, ans, truncated)
+        if grant and ans["action"] != "block":
+            with self._lock:
+                self._released[released_key] = (self.clock() + RELEASED_TTL_S, _path_of(source))
         if ans["action"] == "block":
             d._exc = {"kind": "prompt", "text": turn}
         self._count("shield_" + ans["action"])
@@ -479,7 +554,7 @@ class Engine:
         except a file over the size cap, which is always sent (it cannot be
         screened at all) and recorded."""
         t0 = time.perf_counter()
-        host = _host(destination)
+        host = upload_destination(destination)
         p = self.policy
         mode = p.get("mode", "monitor")
         d = Decision(action="allow", verdict="allow", enforced=mode == "enforce", destination=host,

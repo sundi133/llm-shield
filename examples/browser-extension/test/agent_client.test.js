@@ -87,3 +87,43 @@ test("an agent that stopped answering falls back, and is looked for again", asyn
   assert.notStrictEqual(await mod.agentScreen("x", "chatgpt.com"), null);
   assert.strictEqual(calls.native, 2);
 });
+
+// ── one check, one request (docs/specs/agent-extension-one-upload-check.md) ──
+
+test("uploads are left to the agent only on its yes, remembered per site for a minute", async () => {
+  const { mod, calls } = load({ hello: HELLO, responses: [
+    { body: { screens: true } }, { body: { screens: false } }, { status: 404, body: {} }, { body: { screens: true } }] });
+  mod.UPLOAD_ANSWERS.clear();
+  assert.strictEqual(await mod.agentScreensUploads("chatgpt.com"), true);
+  assert.strictEqual(await mod.agentScreensUploads("chatgpt.com"), true);       // cached
+  assert.strictEqual(calls.fetch.length, 1);
+  assert.strictEqual(calls.fetch[0].url, "http://127.0.0.1:47823/v1/local/uploads");
+  assert.deepStrictEqual(JSON.parse(calls.fetch[0].opts.body), { destination: "chatgpt.com" });
+  assert.strictEqual(await mod.agentScreensUploads("gemini.google.com"), false);
+  assert.strictEqual(await mod.agentScreensUploads("claude.ai"), null);          // an older agent: 404
+  const realNow = Date.now;
+  Date.now = () => realNow() + 61000;
+  try { assert.strictEqual(await mod.agentScreensUploads("chatgpt.com"), true); } finally { Date.now = realNow; }
+  assert.strictEqual(calls.fetch.length, 4);
+});
+
+test("no agent: uploads are not left to anyone", async () => {
+  const { mod } = load({ hello: "missing", responses: [] });
+  mod.UPLOAD_ANSWERS.clear();
+  assert.strictEqual(await mod.agentScreensUploads("chatgpt.com"), null);
+});
+
+test("a block the agent decided carries its exception token; asking goes to the agent", async () => {
+  const { mod, calls } = load({ hello: HELLO, responses: [
+    { body: { action: "block", verdict: "block", enforced: true, notice: "n", exception_token: "tok1" } },
+    { body: { status: "pending", always: false, answer: "" } },
+    { status: 409, body: { status: "blocked", message: "Say why you need to send it (at least 3 characters)." } },
+    { status: 404, body: { error: "no such block" } }] });
+  assert.strictEqual((await mod.agentScreen("x", "chatgpt.com")).exception_token, "tok1");
+  assert.deepStrictEqual(await mod.agentException("tok1", "Audit season"), { status: "pending", always: false, answer: "" });
+  assert.strictEqual(calls.fetch[1].url, "http://127.0.0.1:47823/v1/local/exception");
+  assert.deepStrictEqual(JSON.parse(calls.fetch[1].opts.body), { token: "tok1", reason: "Audit season" });
+  assert.match((await mod.agentException("tok1", "x")).message, /3 characters/);
+  assert.strictEqual(await mod.agentException("gone"), null);
+  assert.deepStrictEqual(JSON.parse(calls.fetch[3].opts.body), { token: "gone" });   // status only
+});

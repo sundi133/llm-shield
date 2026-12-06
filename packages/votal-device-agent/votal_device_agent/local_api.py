@@ -2,6 +2,12 @@
 
   POST /v1/local/check    {text, destination, app?, last_user?}  -> decision
   POST /v1/local/justify  {prompt_sha256, destination, reason}   -> {granted}
+  POST /v1/local/exception {token, reason?}                      -> {status, always, answer}: ask
+                          for (with a reason) or look up an exception for a block this agent
+                          decided, under the laptop's identity (same spec, section 9)
+  POST /v1/local/uploads  {destination}                          -> {screens}: whether the agent
+                          checks uploads made there, so the extension leaves them to it
+                          (docs/specs/agent-extension-one-upload-check.md)
   POST /v1/local/claude-code/hook  Claude Code's hook input (tool call or prompt) -> its answer
   POST /v1/local/codex/hook        Codex's hook input (tool call or prompt) -> its answer
                           (asked of Shield with the device key; agent_hooks.py)
@@ -271,6 +277,21 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                 self._page(status, head + msg + body + "<p class=\"muted\"><a href=\"/blocked\">"
                                                        "Recent blocks</a></p>")
 
+            def _local_exception(self, body: dict) -> None:
+                """The extension's Request exception for a block the agent decided."""
+                token, reason = body.get("token"), body.get("reason")
+                exc = self._exceptions()
+                b = exc.get(token) if (exc is not None and isinstance(token, str)) else None
+                if b is None:
+                    return self._send(404, {"error": "no such block on this laptop"})
+                if isinstance(reason, str):
+                    ok, why = exc.submit(token, reason)
+                    b = exc.get(token) or b
+                    if not ok:
+                        return self._send(409, {"status": b.status, "message": why})
+                return self._send(200, {"status": b.status, "always": bool(b.always),
+                                        "answer": b.answer})
+
             def _exception_submit(self, token: str) -> None:
                 origin = (self.headers.get("Origin") or "").lower()
                 if origin and origin not in (f"http://127.0.0.1:{self._port()}",
@@ -334,6 +355,14 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                                                last_user=body.get("last_user")
                                                if isinstance(body.get("last_user"), str) else None)
                     return self._send(200, d.public())
+                if self.path == "/v1/local/exception":
+                    return self._local_exception(body)
+                if self.path == "/v1/local/uploads":
+                    dest = body.get("destination")
+                    if not isinstance(dest, str) or not dest:
+                        return self._send(400, {"error": "destination is required"})
+                    return self._send(200, {"screens": bool(
+                        api.agent.engine.screens_uploads(dest[:255]))})
                 if self.path == "/v1/local/justify":
                     ok = api.agent.engine.justify(str(body.get("prompt_sha256") or ""),
                                                   str(body.get("destination") or ""),

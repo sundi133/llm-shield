@@ -116,7 +116,9 @@ def test_a_blocked_prompt_links_to_its_exception_page(world, shield):
     assert d.action == "block" and d.exception_token
     assert f"Ask for an exception at http://127.0.0.1:{world.port}/exception/{d.exception_token}" \
         in d.notice
-    assert "exception_token" not in d.public()
+    # On the loopback (behind the secret), so the extension asks through the
+    # agent (docs/specs/agent-extension-one-upload-check.md, section 9).
+    assert d.public()["exception_token"] == d.exception_token
     s, body, _h = _page(world.port, "GET", "/blocked")
     assert s == 200 and DEST in body and "shares credentials" in body
     assert "CREDS" not in body                                    # no prompt text on the list
@@ -339,3 +341,139 @@ def test_prompt_identity_matches_shields():
     from core.prompt_exceptions import prompt_sha256
     for text in ("  hello\n", "Café au lait", PROMPT):
         assert vexc.prompt_sha(text) == prompt_sha256(text)
+
+
+# ── one check per upload (docs/specs/agent-extension-one-upload-check.md, task 1) ──
+
+def test_a_chatgpt_upload_is_recorded_and_approved_under_chatgpt_com(world, shield):
+    """ChatGPT's bytes go to a regional storage host; the request, the block
+    list and the standing exception say chatgpt.com, so an approval holds
+    whichever region the next upload goes to."""
+    from votal_device_agent.engine import upload_destination
+    assert upload_destination("sdmntprcentralus.oaiusercontent.com") == DEST
+    assert upload_destination("files.oaiusercontent.com:443") == DEST
+    assert upload_destination("claude.ai") == "claude.ai"
+    assert upload_destination("notoaiusercontent.com") == "notoaiusercontent.com"
+
+    data = b"vendor list with CREDS inside"
+    d = world.engine.check_file("vendors.txt", "text/plain", data, "sdmntprcentralus.oaiusercontent.com")
+    assert d.action == "block" and d.destination == DEST
+    _s, body, _h = _page(world.port, "GET", "/blocked")
+    assert f"Upload vendors.txt to <b>{DEST}</b>" in body and "oaiusercontent" not in body
+    _ask(world, d.exception_token, "Vendor review")
+    [req] = _pending(shield)
+    assert req["destination"] == DEST
+    shield.post(f"{REVIEW}/{req['request_id']}/approve",
+                json={"reason": "Vendor review", "always": {"scope": "prompt"}})
+    world.exceptions.poll_once()
+    for region in ("sdmntprcentralus", "sdmntpreastus2", "sdmntprwestus"):
+        assert world.engine.check_file("vendors.txt", "text/plain", data,
+                                       f"{region}.oaiusercontent.com").action == "allow", region
+
+
+def _local(port, path, body, secret="s" * 43):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    h = {"Host": f"127.0.0.1:{port}", "Content-Type": "application/json"}
+    if secret:
+        h["X-Votal-Local-Secret"] = secret
+    c.request("POST", path, body=json.dumps(body), headers=h)
+    r = c.getresponse()
+    out = (r.status, json.loads(r.read() or b"{}"))
+    c.close()
+    return out
+
+
+def test_the_agent_says_which_sites_uploads_it_checks(world, monkeypatch):
+    """Task 2: the extension leaves an upload to the agent only on yes."""
+    for site in ("chatgpt.com", "claude.ai"):
+        assert _local(world.port, "/v1/local/uploads", {"destination": site}) == (200, {"screens": True})
+    for site in ("gemini.google.com", "www.perplexity.ai", "example.com"):
+        assert _local(world.port, "/v1/local/uploads", {"destination": site}) == (200, {"screens": False})
+    assert _local(world.port, "/v1/local/uploads", {})[0] == 400
+    assert _local(world.port, "/v1/local/uploads", {"destination": "chatgpt.com"}, secret="")[0] == 401
+    # This laptop's switch, or no Shield to ask: the extension keeps checking.
+    world.engine.file_screening = False
+    assert _local(world.port, "/v1/local/uploads", {"destination": "chatgpt.com"})[1] == {"screens": False}
+    world.engine.file_screening = True
+    monkeypatch.setattr(world.engine, "uses_shield", lambda: False)
+    assert _local(world.port, "/v1/local/uploads", {"destination": "chatgpt.com"})[1] == {"screens": False}
+
+
+def test_no_upload_screening_in_the_bundle_means_no(tmp_path, shield, scripted):
+    agent = _agent(tmp_path, shield)
+    shield.put("/v1/tenant/me/dlp-policy", json={"fleet_modes": {"sales": "enforce"},
+                                                 "file_screening": False})
+    agent.sync_once()
+    assert agent.engine.screens_uploads("chatgpt.com") is False
+
+
+
+# ── prompts: one identity, one approval (same spec, section 9) ──────────
+
+def test_the_extension_asks_through_the_agent_under_the_laptops_identity(world, shield):
+    d = _check(world)
+    tok = d.public()["exception_token"]
+    assert _local(world.port, "/v1/local/exception", {"token": tok}) == \
+        (200, {"status": "blocked", "always": False, "answer": ""})
+    s, j = _local(world.port, "/v1/local/exception", {"token": tok, "reason": "x"})
+    assert s == 409 and "3 characters" in j["message"]
+    s, j = _local(world.port, "/v1/local/exception", {"token": tok, "reason": "Audit season"})
+    assert s == 200 and j["status"] == "pending"
+    [req] = _pending(shield)
+    assert req["user_id"].startswith("device:dev_") and req["prompt"] == PROMPT
+    shield.post(f"{REVIEW}/{req['request_id']}/approve",
+                json={"reason": "Audit season", "always": {"scope": "prompt"}})
+    world.exceptions.poll_once()
+    assert _local(world.port, "/v1/local/exception", {"token": tok}) == \
+        (200, {"status": "approved", "always": True, "answer": "Audit season"})
+    assert _local(world.port, "/v1/local/exception", {"token": "nope"})[0] == 404
+    assert _local(world.port, "/v1/local/exception", {"token": tok}, secret="")[0] == 401
+    assert "exception_token" not in _check(world, "nothing to see here").public()
+
+
+def _proxy(agent, turn=PROMPT, dest=DEST):
+    body = json.dumps({"messages": [{"role": "user", "content": turn}]})
+    return agent.engine.check(body, dest, source="proxy", last_user=turn)
+
+
+def test_a_once_approval_covers_the_extension_check_and_the_send(world, shield, monkeypatch):
+    """The extension's check spends the grant; the proxy then sees the same
+    message going out. It must pass once more, not block, and only then."""
+    now = [1000.0]
+    monkeypatch.setattr(world.engine, "clock", lambda: now[0])
+    d = _check(world)
+    _local(world.port, "/v1/local/exception", {"token": d.exception_token, "reason": "Just this once"})
+    [req] = _pending(shield)
+    shield.post(f"{REVIEW}/{req['request_id']}/approve", json={"reason": "once"})
+    world.exceptions.poll_once()
+    assert _check(world).action == "allow"                       # extension, with the grant
+    p = _proxy(world)
+    assert p.action == "allow" and "approved exception" in p.reason   # the send itself
+    assert _proxy(world).action == "block"                       # once, not twice
+    assert _check(world).action == "block"
+
+
+def test_a_released_turn_is_not_honoured_late_or_elsewhere(world, shield, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(world.engine, "clock", lambda: now[0])
+    d = _check(world)
+    _local(world.port, "/v1/local/exception", {"token": d.exception_token, "reason": "Just this once"})
+    [req] = _pending(shield)
+    shield.post(f"{REVIEW}/{req['request_id']}/approve", json={"reason": "once"})
+    world.exceptions.poll_once()
+    assert _check(world).action == "allow"
+    assert _proxy(world, dest="claude.ai").action == "block"     # another site
+    now[0] += 61
+    assert _proxy(world).action == "block"                       # too late
+
+
+def test_a_once_approval_also_works_proxy_first(world, shield, monkeypatch):
+    """A desktop app has no extension: the proxy alone spends the grant."""
+    d = _proxy(world)
+    assert d.action == "block" and d.exception_token
+    _local(world.port, "/v1/local/exception", {"token": d.exception_token, "reason": "Just this once"})
+    [req] = _pending(shield)
+    shield.post(f"{REVIEW}/{req['request_id']}/approve", json={"reason": "once"})
+    world.exceptions.poll_once()
+    assert _proxy(world).action == "allow"
+    assert _proxy(world).action == "block"
