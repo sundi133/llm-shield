@@ -20,6 +20,7 @@ unless stated.
 | Change | Reaches a laptop |
 |---|---|
 | DLP policy (mode, rules, categories, thresholds) | At its next policy check, within about 5 minutes when online |
+| Shield guardrails (keywords, custom policies, a guardrail turned on) | The next prompt; the same text typed again within 60 seconds keeps its earlier answer (10 minutes before agent 0.8.2), and an upload of the same file within 10 minutes keeps its earlier answer |
 | Revoking a device | At once, on every Shield server |
 | Revoking a kit or token | At once: no further enrollments |
 | A new MDM profile or installer | When the MDM delivers it (minutes to hours; laptops must be online and checked in) |
