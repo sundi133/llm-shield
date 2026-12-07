@@ -592,6 +592,59 @@ prompt prints `"api_ok": true`.
 One laptop: `VOTAL_BLOCK_NOTIFICATIONS=off` in the agent's environment, then
 restart the agent.
 
+## Move a laptop to another fleet (agent 0.10.0)
+
+Install everyone with one kit, then put each laptop in the fleet whose policy it
+should follow. A move needs no reinstall and no new kit.
+
+**Move one laptop.** In **Endpoint DLP > Devices**, click **Move** on its row and
+enter the fleet.
+
+**Move many.** Tick the laptops, or the box in the header for the whole page,
+enter the fleet in the bar above the list and click **Move to fleet**. Up to 500
+at a time. Laptops that could not be moved are listed with the reason.
+
+A fleet name is lowercase letters, digits, `.`, `_` and `-`. A fleet with no
+settings of its own follows the tenant defaults, like any fleet.
+
+**What happens.**
+
+1. Shield records the move at once and serves the laptop only the new fleet's
+   policy from then on. The audit log records it as `tenant_move_device`, with
+   the old and new fleet.
+2. At its next heartbeat (within 5 minutes while it is online) the agent fetches
+   the move, signed with the key your MDM pinned, checks that it names this laptop,
+   and downloads the new fleet's policy.
+3. Until that policy verifies, the laptop keeps enforcing the old fleet's policy.
+   A move never leaves a laptop unprotected.
+4. The row shows **Moving** until the laptop reports the new fleet.
+
+**Check one laptop.** `votal-device-agent status` (see Reference) shows:
+- `fleet`: the fleet whose policy it enforces now;
+- `assigned_fleet`: the fleet it was moved to;
+- `initial_fleet`: the fleet of the kit it was installed with.
+
+**Still Moving after an hour.**
+
+| Cause | What to do |
+|---|---|
+| The laptop is off or offline | Nothing. It finishes the move when it is back. |
+| The agent log says `fleet assignment refused: ...` | The move did not verify (Shield's signing key differs from the pinned one, or the answer was tampered with on the way). The laptop stays on its old fleet. Check the key under "Rotate Shield's keys". |
+| The agent log says `fleet ... -> ...` but the row still shows Moving | The new fleet's policy did not download yet; see "A laptop stopped reporting". |
+
+**Agents before 0.10.0 cannot be moved.** **Move** answers "agent_too_old", and
+the bulk move skips them. Upgrade the agent first (see "Upgrade the agent"), or
+reinstall the laptop with the other fleet's kit.
+
+**Reinstalling a moved laptop.** It keeps its new fleet, even when it is
+reinstalled with its original kit, because Shield recognises it by its serial
+number. A laptop whose serial number the agent cannot read lands in the kit's
+fleet and shows as a new device. With an agent older than 0.10.0, the reinstall
+is refused with "this laptop was moved to fleet ..." and no token use is taken:
+install 0.10.0, or use that fleet's kit.
+
+**Undo.** Move the laptop back. This also applies to later reinstalls.
+
 ## Remove the agent from a fleet
 
 1. **Uninstall through the MDM:**
@@ -624,6 +677,8 @@ gate is enforced)
 | One page of devices (what the portal uses) | `GET /v1/tenant/me/devices?limit=50`, with optional `fleet`, `state`, `stale=true`, `q` (hostname prefix) and the previous page's `next_cursor` as `cursor` |
 | Rebuild the device indexes | `POST /v1/tenant/me/devices/reindex` |
 | Revoke a device | `DELETE /v1/tenant/me/devices/{device_id}` |
+| Move a device to another fleet | `PATCH /v1/tenant/me/devices/{device_id}` with `{"fleet": "finance"}` |
+| Move up to 500 devices | `POST /v1/tenant/me/devices/move` with `{"device_ids": [...], "fleet": "finance"}`; the answer lists `moved` and `skipped` (with `why`) |
 | Kits | `GET`, `POST /v1/tenant/me/devices/rollout-kits`; `DELETE .../{kit_id}` |
 | Company inventory | `GET`, `PUT`, `DELETE /v1/tenant/me/devices/inventory` |
 | Mac root certificate | `GET /v1/tenant/me/devices/root-ca`; `POST .../root-ca/reissue` |
