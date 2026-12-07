@@ -169,3 +169,62 @@ def test_mac_detection_script(tmp_path):
     r = run()
     assert r.returncode == 0 and r.stdout.strip() == "<result>installed</result>"
     assert "k-secret" not in r.stdout
+
+
+# ── Firefox (MSI 1.2.0, docs/specs/extension-msi-firefox.md) ─────────────────
+
+def _packer():
+    spec = importlib.util.spec_from_file_location("pack_extension", ROOT / "scripts" / "pack_extension.py")
+    pe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pe)
+    return pe
+
+
+def test_firefox_policy_names_the_signed_add_on():
+    assert _ps1_const("GeckoId") == _packer().GECKO_ID
+    assert _ps1_const("DefaultFirefoxUrl") == (
+        "https://storage.googleapis.com/votal-public/extension/firefox/votalai-guardrails.xpi")
+    assert _ps1_const("FirefoxPolicy") == "$Root\\Policies\\Mozilla\\Firefox"
+    text = PS1.read_text()
+    assert '"force_installed"' in text and "install_url" in text
+    assert "3rdparty\\Extensions\\$GeckoId" in text
+
+
+def test_firefox_gets_the_same_settings_as_chrome():
+    """The Firefox subkey carries every managed setting Chrome's does."""
+    text = PS1.read_text()
+    body = text.split("function Install-Firefox", 1)[1].split("\nfunction ", 1)[0]
+    loop = re.search(r'foreach \(\$n in @\(([^)]*)\)\) \{ Set-String \$cfg \$n', body).group(1)
+    names = set(re.findall(r'"(\w+)"', loop))
+    names |= set(re.findall(r'Set-(?:String|DWord) \$cfg "(\w+)"', body))
+    assert names == set(mdm.settings()), names
+
+
+def test_firefox_choice_is_checked_by_the_msi_and_the_script():
+    conds = [c.get("Condition") for c in _wxs().findall("w:Launch", NS)]
+    assert any('FIREFOX="0"' in c and 'FIREFOX="1"' in c and 'FIREFOX="force"' in c for c in conds)
+    text = PS1.read_text()
+    assert 'if ($ff -notin @("0", "1", "force"))' in text
+    assert "FIREFOXURL must be an https URL" in text
+    # It never takes a Firefox policy someone else manages.
+    assert 'distribution\\policies.json' in text
+    assert "skipped:" in text
+
+
+def test_msi_version_is_the_firefox_release():
+    assert (DIR / "VERSION").read_text().strip() == "1.2.0"
+
+
+def test_detection_script_checks_firefox_when_written():
+    det = (DIR / "detect.ps1").read_text()
+    assert _packer().GECKO_ID in det
+    assert "Mozilla\\Firefox" in det and '-eq "written"' in det
+
+
+def test_ci_covers_firefox():
+    wf = WORKFLOW.read_text()
+    for case in ("FIREFOX=0 wrote Firefox", "wrote Firefox despite policies.json",
+                 "FIREFOX=force did not write", "overwrote invalid ExtensionSettings",
+                 "removed an entry an admin changed", "Firefox foreign entry removed",
+                 "Firefox changed Chrome or Edge policy"):
+        assert case in wf, case

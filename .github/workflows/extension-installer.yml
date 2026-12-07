@@ -2,7 +2,7 @@ name: Extension installer
 
 # The extension-only Windows MSI (docs/specs/extension-windows-msi.md): built
 # with WiX on a Windows runner, then installed, upgraded and uninstalled for
-# real, checking the Chrome and Edge policy it writes and takes away. A tag
+# real, checking the Chrome, Edge and Firefox policy it writes and takes away. A tag
 # extension-installer-v<VERSION> attaches the MSI to a GitHub release.
 on:
   pull_request:
@@ -184,7 +184,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           # A made-up key per run, to check it never reaches the MSI log.
           $env:SECRET = "test-" + [guid]::NewGuid().ToString("N")
-          trap { foreach ($b in @("Google\Chrome", "Microsoft\Edge")) { Get-ChildItem "HKLM:\SOFTWARE\Policies\$b" -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $k = $_; Write-Host $k.Name; foreach ($n in $k.GetValueNames()) { if ($n -ne "tenantKey") { Write-Host "  [$n] = $($k.GetValue($n))" } } } }; break }
+          trap { foreach ($b in @("Google\Chrome", "Microsoft\Edge", "Mozilla\Firefox")) { Get-ChildItem "HKLM:\SOFTWARE\Policies\$b" -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $k = $_; Write-Host $k.Name; foreach ($n in $k.GetValueNames()) { if ($n -ne "tenantKey") { Write-Host "  [$n] = $($k.GetValue($n))" } } } }; break }
           $ver = (Get-Content "$env:DIR\VERSION" -Raw).Trim()
           $msi = "$env:RUNNER_TEMP\msi\votalai-guardrails-setup-$ver.msi"
           $next = "$env:RUNNER_TEMP\msi-next\votalai-guardrails-setup-9.9.9.msi"
@@ -197,11 +197,21 @@ jobs:
             New-Item "HKLM:\SOFTWARE\$b\ExtensionInstallForcelist" -Force | Out-Null
             New-ItemProperty "HKLM:\SOFTWARE\$b\ExtensionInstallForcelist" -Name 1 -Value $env:FOREIGN -Force | Out-Null
           }
+          $ffk = "Policies\Mozilla\Firefox"
+          $ffcfg = "$ffk\3rdparty\Extensions\$env:GECKO"
+          if (-not (Test-Path "HKLM:\SOFTWARE\$ffk")) { New-Item "HKLM:\SOFTWARE\$ffk" -Force | Out-Null }
+          New-ItemProperty "HKLM:\SOFTWARE\$ffk" -Name ExtensionSettings -Value $env:FOREIGN_FF -Force | Out-Null
+          function FFSettings { $r = Val $ffk "ExtensionSettings"; if (-not $r) { return @{} }; try { $r | ConvertFrom-Json -AsHashtable } catch { @{} } }
+          # The runner's Firefox has its own distribution\policies.json, which
+          # a plain install leaves alone; FIREFOX=force writes the policy anyway.
+          $runnerPolicies = @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ -and (Test-Path "$_\Mozilla Firefox\distribution\policies.json") }
+          Write-Host "runner policies.json: $runnerPolicies"
 
           if ((Msi "/i `"$msi`" /qn") -eq 0) { throw "installed without TENANTKEY" }
           if ((Msi "/i `"$msi`" /qn TENANTKEY=k FAILOPEN=maybe") -eq 0) { throw "accepted FAILOPEN=maybe" }
+          if ((Msi "/i `"$msi`" /qn TENANTKEY=k FIREFOX=maybe") -eq 0) { throw "accepted FIREFOX=maybe" }
 
-          $code = Msi "/i `"$msi`" /qn TENANTKEY=$env:SECRET MODE=monitor /l*v `"$log`""
+          $code = Msi "/i `"$msi`" /qn TENANTKEY=$env:SECRET MODE=monitor FIREFOX=force /l*v `"$log`""
           if ($code -ne 0) { Get-Content $log -Tail 80; throw "install exit $code" }
           foreach ($b in $browsers) {
             if ((Val "$b\ExtensionInstallForcelist" "2") -ne "$env:EXT;https://storage.googleapis.com/votal-public/extension/update.xml") { throw "$b forcelist" }
@@ -212,6 +222,12 @@ jobs:
             if ((Val $cfg "shieldUrl") -ne "https://api.guardrails.votal.ai") { throw "$b shieldUrl" }
             if ((Val $cfg "failOpen") -ne 0 -or (Val $cfg "timeoutMs") -ne 45000) { throw "$b lock values" }
           }
+          $ff = (FFSettings)[$env:GECKO]
+          if ($ff.installation_mode -ne "force_installed" -or $ff.install_url -ne $env:XPI) { throw "Firefox entry" }
+          if ((FFSettings)["foreign@example.com"].installation_mode -ne "allowed") { throw "Firefox foreign entry" }
+          if ((Val $ffcfg "tenantKey") -ne $env:SECRET -or (Val $ffcfg "mode") -ne "monitor") { throw "Firefox settings" }
+          if ((Val $ffcfg "timeoutMs") -ne 45000) { throw "Firefox lock values" }
+          if ((Val "Votal\GuardrailsExtension" "Firefox") -ne "written") { throw "Firefox state" }
           if (Select-String -Path $log -Pattern $env:SECRET -SimpleMatch -Quiet) { throw "the tenant key is in the MSI log" }
           if ((Detect) -ne 0) { throw "detect.ps1 says missing after install" }
 
@@ -223,6 +239,7 @@ jobs:
             if (Val "$b\ExtensionInstallForcelist" "3") { throw "$b entry duplicated in upgrade" }
             if ((Val "$b\3rdparty\extensions\$env:EXT\policy" "mode") -ne "monitor") { throw "$b mode lost in upgrade" }
           }
+          if (-not (FFSettings)[$env:GECKO] -or (Val $ffcfg "mode") -ne "monitor") { throw "Firefox lost in upgrade" }
 
           $code = Msi "/x `"$next`" /qn"
           if ($code -ne 0) { throw "uninstall exit $code" }
@@ -233,6 +250,18 @@ jobs:
           }
           if (Test-Path "HKLM:\SOFTWARE\Votal\GuardrailsExtension") { throw "state left behind" }
           if (Test-Path "$env:ProgramFiles\Votal\GuardrailsExtension\extension-policy.ps1") { throw "files left behind" }
+          if ((FFSettings)[$env:GECKO]) { throw "Firefox entry left behind" }
+          if ((FFSettings)["foreign@example.com"].installation_mode -ne "allowed") { throw "Firefox foreign entry removed" }
+          if (Test-Path "HKLM:\SOFTWARE\$ffcfg") { throw "Firefox settings left behind" }
+
+          # A plain install on this runner: Firefox follows its policies.json rule.
+          $code = Msi "/i `"$msi`" /qn TENANTKEY=k-plain"
+          if ($code -ne 0) { throw "plain install exit $code" }
+          $want = if ($runnerPolicies) { "skipped:policies.json" } else { "written" }
+          if ((Val "Votal\GuardrailsExtension" "Firefox") -ne $want) { throw "plain install Firefox state, want $want" }
+          if ((Detect) -ne 0) { throw "detect.ps1 says missing after a plain install" }
+          if ((Msi "/x `"$msi`" /qn") -ne 0) { throw "plain uninstall failed" }
+          if ((FFSettings)[$env:GECKO]) { throw "Firefox entry left after plain uninstall" }
           if ((Detect) -ne 1) { throw "detect.ps1 says installed after uninstall" }
           "install checks passed"
           exit 0   # a check that expected a non-zero exit must not fail the step
@@ -271,4 +300,4 @@ jobs:
           if ($tag -ne "extension-installer-v$ver") { throw "tag $tag does not match VERSION ($ver)" }
           gh release create $tag "$env:RUNNER_TEMP\msi\votalai-guardrails-setup-$ver.msi" `
             --prerelease --title "VotalAI Guardrails extension installer $ver (UNSIGNED)" `
-            --notes "Windows MSI that force-installs the VotalAI Guardrails extension in Chrome and Edge, without the device agent. See docs/enterprise-install.md."
+            --notes "Windows MSI that force-installs the VotalAI Guardrails extension in Chrome, Edge and Firefox, without the device agent. See docs/enterprise-install.md and docs/firefox-extension-install.md."
