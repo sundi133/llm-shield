@@ -101,8 +101,9 @@ only read its own assignment, signed for its own `device_id`.
 Status codes for the PATCH (the bulk route reports the same reasons per device):
 - 404: no such device.
 - 400: bad fleet id (`valid_fleet`).
-- 409 `agent_too_old`: the last heartbeat's `agent_version` is below `FLEET_ASSIGN_MIN`,
-  or the device has never sent one. The message says which version is needed.
+- 409 `agent_too_old`: the device's `agent_version` is below `FLEET_ASSIGN_MIN`, or is
+  unknown. The version is the last heartbeat's, else the one the agent sent at enroll.
+  The message says which version is needed.
 - 409 `busy`: another write to this device holds the lock; retry.
 - 200: also returned when the device is already in that fleet (no-op, nothing written,
   no audit row).
@@ -147,6 +148,10 @@ The heartbeat body gains `fleet`, the fleet in force, stored in `device_seen`.
      old move).
 - A normal policy bundle is never taken as an assignment, and an assignment is never
   taken as a policy bundle: the trust store refuses any bundle whose policy has `kind`.
+  The same key signs robot bundles (`shield_mavlink`). A robot handed an assignment
+  finds no `parameter_policies` and refuses every command (fail closed). That is a
+  denial at worst, as with a laptop DLP bundle today, and needs control of the robot's
+  bundle fetch.
 
 ### 4.4 Enrollment (data plane)
 
@@ -253,7 +258,7 @@ Server (`tests/test_device_fleet_reassign.py`):
 - **Bundle route follows the move:** after a move the old fleet's bundle is 403 and the
   new one 200; the audit row has from and to; moving to the same fleet writes nothing.
 - **Version gate:**
-  - 409 `agent_too_old` below `FLEET_ASSIGN_MIN` and for a device never heard from;
+  - 409 `agent_too_old` below `FLEET_ASSIGN_MIN` and when the version is unknown;
   - bulk move moves the rest and lists the skipped with reasons;
   - 404 and 400 cases.
 - **Index:**
