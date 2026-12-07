@@ -18,6 +18,17 @@ browser-extensions.ps1); a test keeps the two in step.
                          for the native host alone, and may install the
                          extension from a store at another URL.
 
+Embedded AI (docs/specs/ai-access-allowlist.md, task 5): the portal's
+ai_access.block_embedded_ai, applied by the running service at each bundle
+sync with apply_embedded_ai(), recorded in its own state file so the
+installer's apply() and this never undo each other:
+
+  Chrome  GeminiSettings = 1                       Gemini in Chrome off (the
+          gemini.google.com site is the allow-list's, not this policy's)
+  Edge    Microsoft365CopilotChatIconEnabled = 0   no Copilot in the toolbar
+          or sidebar (Edge 141+). HubsSidebarEnabled is not set: it removes
+          every sidebar app, not only Copilot.
+
 apply() is run by the installer's install-hooks step (as SYSTEM) on install,
 repair and upgrade; remove() by uninstall-hooks. What apply() wrote is kept in
 state/machine_policies.json, so:
@@ -56,6 +67,9 @@ FORCELISTS = (r"SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist",
 CONNECTIONS = INTERNET_MACHINE + r"\Connections"
 CONNECTION_VALUE = "DefaultConnectionSettings"
 STATE_FILE = "machine_policies.json"
+EMBEDDED_AI_STATE_FILE = "embedded_ai_policies.json"
+CHROME = r"SOFTWARE\Policies\Google\Chrome"
+EDGE = r"SOFTWARE\Policies\Microsoft\Edge"
 
 SZ, DWORD, MULTI_SZ, BINARY = "sz", "dword", "multi_sz", "binary"
 #: An Entry kind, not a registry type: the "use setup script" flag and URL
@@ -113,6 +127,15 @@ def wanted(settings: dict) -> list[Entry]:
                 if _EXT_ID.match(str(i)):
                     out.append(Entry(key, "", SZ, f"{i};{url}", f"{key}|list|{i}", "extension"))
     return out
+
+
+def embedded_ai_entries(on: bool) -> list[Entry]:
+    """The browser policies that turn off the AI built into Chrome and Edge."""
+    if not on:
+        return []
+    return [Entry(CHROME, "GeminiSettings", DWORD, 1, f"{CHROME}|GeminiSettings", "embedded_ai"),
+            Entry(EDGE, "Microsoft365CopilotChatIconEnabled", DWORD, 0,
+                  f"{EDGE}|Microsoft365CopilotChatIconEnabled", "embedded_ai")]
 
 
 # ── the connection record ────────────────────────────────────────────
@@ -304,16 +327,16 @@ def default_registry():
 # ── what we wrote ────────────────────────────────────────────────────
 
 
-def _load(state_dir: Path) -> list[dict]:
+def _load(state_dir: Path, state_file: str = STATE_FILE) -> list[dict]:
     try:
-        data = json.loads((Path(state_dir) / STATE_FILE).read_text())
+        data = json.loads((Path(state_dir) / state_file).read_text())
         return [r for r in data.get("written", []) if isinstance(r, dict)]
     except (OSError, ValueError, AttributeError):
         return []
 
 
-def _save(state_dir: Path, records: list[dict]) -> None:
-    path = Path(state_dir) / STATE_FILE
+def _save(state_dir: Path, records: list[dict], state_file: str = STATE_FILE) -> None:
+    path = Path(state_dir) / state_file
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".votal-")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -375,8 +398,18 @@ def _free_name(existing: dict) -> str:
 def apply(settings: dict, state_dir: Path, reg=None) -> dict:
     """Make the machine policies match the installer settings. Returns
     {"set": n, "kept": n, "removed": n}."""
-    want = {e.ident: e for e in wanted(settings)}
-    loaded = _load(state_dir)
+    return _reconcile(wanted(settings), state_dir, STATE_FILE, reg)
+
+
+def apply_embedded_ai(on: bool, state_dir: Path, reg=None) -> dict:
+    """Make the embedded-AI browser policies match the bundle's switch. Off,
+    with nothing of ours recorded: no registry access at all."""
+    return _reconcile(embedded_ai_entries(on), state_dir, EMBEDDED_AI_STATE_FILE, reg)
+
+
+def _reconcile(entries: list[Entry], state_dir: Path, state_file: str, reg=None) -> dict:
+    want = {e.ident: e for e in entries}
+    loaded = _load(state_dir, state_file)
     counts = {"set": 0, "kept": 0, "removed": 0}
     if not want and not loaded:
         return counts                 # nothing asked, nothing of ours: no registry access
@@ -444,25 +477,28 @@ def apply(settings: dict, state_dir: Path, reg=None) -> dict:
         records.append({"ident": ident, "key": e.key, "name": name, "kind": e.kind,
                         "value": e.value, "prior": prior})
         counts["set"] += 1
-    _save(state_dir, records)
+    _save(state_dir, records, state_file)
     if counts["set"] or counts["removed"]:
         notify_settings_changed()
     return counts
 
 
 def remove(state_dir: Path, reg=None) -> int:
-    """Uninstall: take away what apply() wrote. Returns how many were reverted."""
-    loaded = _load(state_dir)
-    if not loaded:
-        return 0
-    reg = reg or default_registry()
-    n = sum(1 for r in loaded if _revert(reg, r))
+    """Uninstall: take away what apply() and apply_embedded_ai() wrote.
+    Returns how many were reverted."""
+    n = 0
+    for state_file in (STATE_FILE, EMBEDDED_AI_STATE_FILE):
+        loaded = _load(state_dir, state_file)
+        if not loaded:
+            continue
+        reg = reg or default_registry()
+        n += sum(1 for r in loaded if _revert(reg, r))
+        try:
+            (Path(state_dir) / state_file).unlink()
+        except OSError:
+            pass
     if n:
         notify_settings_changed()
-    try:
-        (Path(state_dir) / STATE_FILE).unlink()
-    except OSError:
-        pass
     return n
 
 

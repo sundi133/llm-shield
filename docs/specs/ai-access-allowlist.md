@@ -36,8 +36,16 @@ or per fleet:
 5. A person on a blocked site can **request access** (NDML answer, 2026-12-07). SecOps
    approves it in the existing exception queue, and approval adds the service to the
    approved set for the tenant or that fleet.
-6. Built-in browser AI (Edge Copilot sidebar, Gemini in Chrome) is turned off by
-   browser policy from the MSI and macOS profile when `block_embedded_ai` is on.
+6. Built-in browser AI (Gemini in Chrome, Copilot in Edge) is turned off by browser
+   policy when `block_embedded_ai` is on: Chrome `GeminiSettings` = 1 and Edge
+   `Microsoft365CopilotChatIconEnabled` = 0 (Edge 141+). On Windows the agent service
+   (SYSTEM) applies them from the trusted bundle at each sync, in its own state file
+   (`embedded_ai_policies.json`), so turning the switch off restores what was there and
+   uninstall removes them. On macOS, browsers read policy only from MDM profiles, so a
+   rollout kit made after the switch is saved carries the keys. Not set: Edge
+   `HubsSidebarEnabled` (it removes every sidebar app, not only Copilot), and Chrome
+   `AIModeSettings` (values not confirmed; AI Mode is already refused by the agent under
+   allowlist mode). `GenAiDefaultSettings` is Admin-console only.
 
 **Non-goals**
 - Blocking AI domains that are in neither the catalog nor `ai_hosts`. The agent never
@@ -171,7 +179,7 @@ Request access (task 6) reuses the prompt-exception store with a new resource ki
   policy routes, which `admin_app.py` imports, so it goes in `Dockerfile.admin`. This is
   enforced by `tests/test_admin_dockerfile_imports.py`.
 - No new pip dependencies.
-- Agent 0.9.0, extension 1.7.0 and MSI 1.3.0. Older agents ignore `ai_access` (unknown
+- Agent 0.9.0 and extension 1.7.0 (no MSI change: the service applies the browser policies). Older agents ignore `ai_access` (unknown
   bundle keys are ignored), so they keep enforcing only `blocked_hosts`. The portal says
   "needs agent 0.9.0".
 
@@ -244,7 +252,7 @@ Request access (task 6) reuses the prompt-exception store with a new resource ki
    preview.
 4. Extension 1.7.0: DNR navigation block, send block on non-approved sites, policy
    fetch and cache.
-5. MSI 1.3.0 and macOS profile: `block_embedded_ai` browser policies.
+5. `block_embedded_ai` browser policies: Windows agent from the bundle, macOS kit profile.
 6. Request access: block page and extension banner button, `site:` exception requests,
    and SecOps approval adds to the approved set (tenant or fleet).
 7. Customer guide: what is blocked, how, and what it cannot block.

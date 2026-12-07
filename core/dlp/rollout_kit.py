@@ -101,6 +101,11 @@ class KitRequest:
     terminal_coverage: bool = False   # CLIs and SDKs through the agent (agent's terminal.py)
     extension_ids: list = field(default_factory=list)
     extension_update_url: str = VOTAL_EXTENSION_UPDATE_URL
+    # Turn off the AI built into Chrome and Edge on Macs, from the fleet's
+    # ai_access.block_embedded_ai when the kit is made
+    # (docs/specs/ai-access-allowlist.md, task 5). Windows laptops follow the
+    # portal switch live; a Mac needs a newer profile.
+    block_embedded_ai: bool = False
     root_pem: str = ""                # the tenant root (macOS)
     root_fingerprint: str = ""
     apple_team_id: str = ""           # Votal's Apple Team ID, once the release is signed
@@ -391,12 +396,23 @@ def mac_profile(req: KitRequest, login_item: bool = True) -> bytes:
         # replaces the app bundle and would delete that file.
         content.append(payload("org.mozilla.firefox", "firefox", {
             "_display": "Firefox: AI services through the device agent", **firefox_policy(req)}))
+    chrome: dict = {}
+    edge: dict = {}
     if req.extension_ids:
         forcelist = [f"{i};{req.extension_update_url}" for i in req.extension_ids]
+        chrome["ExtensionInstallForcelist"] = forcelist
+        edge["ExtensionInstallForcelist"] = list(forcelist)
+    if req.block_embedded_ai:
+        # The same values the Windows agent writes (machine_policies.embedded_ai_entries).
+        chrome["GeminiSettings"] = 1
+        edge["Microsoft365CopilotChatIconEnabled"] = False
+    if chrome:
         content.append(payload("com.google.Chrome", "chrome", {
-            "_display": "Chrome: Votal extension", "ExtensionInstallForcelist": forcelist}))
+            "_display": "Chrome: Votal policies" if req.block_embedded_ai else
+            "Chrome: Votal extension", **chrome}))
         content.append(payload("com.microsoft.Edge", "edge", {
-            "_display": "Edge: Votal extension", "ExtensionInstallForcelist": forcelist}))
+            "_display": "Edge: Votal policies" if req.block_embedded_ai else
+            "Edge: Votal extension", **edge}))
     rule = {"RuleType": "Label", "RuleValue": AGENT_LABEL,
             "Comment": "Votal device agent: keep it running, no background-item prompt"}
     if req.apple_team_id:

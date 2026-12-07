@@ -298,6 +298,9 @@ class Engine:
             # Blocked and denied hosts fail closed in the PAC unless Shield's
             # escape hatch (SHIELD_BLOCKED_HOSTS_FAIL_OPEN) marked the bundle.
             self.blocked_fail_open = p.get("blocked_fail_open") is True
+            # Turn off the AI built into Chrome and Edge (task 5). Carried in
+            # open mode too: it is its own switch.
+            self.block_embedded_ai = acc.get("block_embedded_ai") is True
 
     def is_ai_host(self, host: str) -> bool:
         h = _host(host)

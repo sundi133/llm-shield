@@ -105,6 +105,11 @@ def parse_body(body: dict) -> dict:
     return out
 
 
+def _embedded_ai(policy: dict) -> bool:
+    """ai_access.block_embedded_ai: one switch for the tenant."""
+    return bool((policy.get("ai_access") or {}).get("block_embedded_ai"))
+
+
 def create_kit(tenant_id: str, body: dict, *, shield_url: str, actor: str) -> dict:
     """{zip, record, root_reissued}. Raises KitAPIError."""
     from core.dlp import device_ca, device_store
@@ -131,6 +136,7 @@ def create_kit(tenant_id: str, body: dict, *, shield_url: str, actor: str) -> di
         include_firefox=req_in["include_firefox"], terminal_coverage=req_in["terminal_coverage"],
         extension_ids=req_in["extension_ids"], extension_update_url=s["extension_update_url"],
         apple_team_id=s["apple_team_id"],
+        block_embedded_ai=_embedded_ai(policy),
         windows_signer=s["windows_signer"], root_pem="-----BEGIN CERTIFICATE-----" if
         "macos" in req_in["platforms"] else "")
     try:

@@ -225,6 +225,25 @@ class Agent:
         if self.proxy is not None and self.engine.ai_hosts != before:
             self._ensure_ca(restart=True)
         self.apply_hooks()
+        self.apply_embedded_ai()
+
+    def apply_embedded_ai(self, os_name: Optional[str] = None, reg=None) -> Optional[dict]:
+        """Windows: make Chrome's and Edge's built-in AI policies match the
+        portal's switch (docs/specs/ai-access-allowlist.md, task 5). The
+        service runs as SYSTEM, so it can write HKLM policies. From a trusted
+        bundle only, like apply_hooks: a broken bundle leaves the last state.
+        macOS takes these from the MDM profile, not from the agent."""
+        from votal_device_agent import platform as plat
+        if (os_name or plat.system()) != "windows":
+            return None
+        if self.engine.trust.status not in ("verified", "grace"):
+            return None
+        try:
+            from votal_device_agent.platform import machine_policies
+            return machine_policies.apply_embedded_ai(
+                bool(getattr(self.engine, "block_embedded_ai", False)), self.cfg.state_dir, reg)
+        except Exception:
+            return None
 
     def apply_hooks(self) -> None:
         """Make Claude Code's hook match the fleet, from a bundle this agent
