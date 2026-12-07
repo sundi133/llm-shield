@@ -29,7 +29,7 @@ from typing import Optional
 
 from votal_device_agent import capture_check, notify, tls, upstream_trust
 from votal_device_agent import model as model_mod
-from votal_device_agent._deps import DETECTORS_SCHEMA
+from votal_device_agent._deps import DETECTORS_SCHEMA, BundleError
 from votal_device_agent import sync
 from votal_device_agent.platform import proxy_settings
 from votal_device_agent.platform import system as os_system
@@ -129,6 +129,11 @@ class Agent:
         # The keychain or DPAPI in an installed agent (platform/credentials.py).
         self.credentials = credentials or sync.CredentialStore(cfg.state_dir)
         self.creds = self.credentials.load()
+        # A laptop moved in the portal takes its new fleet's bundles from the
+        # start (docs/specs/device-fleet-reassign.md §4.5).
+        if self.creds is not None:
+            self.store.restore_assignment(self.creds.device_id)
+        self._assign_logged = (0.0, "")
         self.audit = AuditLog(Path(cfg.state_dir) / "audit",
                               device_id=self.creds.device_id if self.creds else "")
         try:
@@ -198,7 +203,7 @@ class Agent:
             self._enroll_tried = time.time()
             try:
                 self.creds = sync.enroll(self.cfg, token, info or device_info(), http=self.http,
-                                         store=self.credentials)
+                                         store=self.credentials, trust=self.store)
             except sync.SyncError as e:
                 self.enroll_error = str(e)[:300]
                 raise
@@ -491,7 +496,9 @@ class Agent:
         with self._push_lock:
             out["audit"] = sync.push_audit(self.cfg, self.creds, self.audit, http=self.http)
         payload = self.heartbeat_payload()
-        out["heartbeat"] = sync.heartbeat(self.cfg, self.creds, payload, self.store, http=self.http)
+        hints: dict = {}
+        out["heartbeat"] = sync.heartbeat(self.cfg, self.creds, payload, self.store,
+                                          http=self.http, hints=hints)
         if out["heartbeat"] == 400 and not self._capture_legacy \
                 and payload["capture"] != capture_check.legacy(payload["capture"]):
             # A Shield before 0.5.3 refuses the whole heartbeat over `idle` or
@@ -499,14 +506,59 @@ class Agent:
             self._capture_legacy = True
             payload = {**payload, "capture": capture_check.legacy(payload["capture"])}
             out["heartbeat"] = sync.heartbeat(self.cfg, self.creds, payload, self.store,
-                                              http=self.http)
+                                              http=self.http, hints=hints)
         if out["heartbeat"] == 204 and "ai_inventory" in payload:
             # Only now is the inventory known to have reached Shield.
             self._disc_sent = (self._disc_pending, time.time())
+        if hints.get("fleet") and hints["fleet"] != self.store.fleet:
+            out["fleet_move"] = self.follow_fleet_move()
         self.revoked = (out["bundle"] == "revoked" or out["audit"] == -1
                         or out["heartbeat"] == 401)
         self.last = {**out, "at": int(time.time())}
         return out
+
+    ASSIGN_LOG_EVERY_S = 3600
+
+    def follow_fleet_move(self) -> str:
+        """The portal has this laptop in another fleet (the heartbeat's hint).
+        Fetch the signed assignment and take it only when it verifies against
+        the pinned key for this device (docs/specs/device-fleet-reassign.md
+        §4.3); then pull the new fleet's bundle. Until that bundle verifies the
+        old one stays in force. Returns what happened, for the sync report."""
+        try:
+            signed = sync.fetch_assignment(self.cfg, self.creds, self.store, http=self.http)
+            before = self.store.apply_assignment(signed, self.creds.device_id)
+        except (sync.SyncError, BundleError, KeyError, TypeError, ValueError) as e:
+            why = f"fleet assignment refused: {str(e)[:200]}"
+            last_at, last_why = self._assign_logged
+            if why != last_why or time.time() - last_at >= self.ASSIGN_LOG_EVERY_S:
+                self._assign_logged = (time.time(), why)
+                self.engine.log(why)
+            return why
+        if before is None:
+            return "unchanged"
+        self.engine.log(f"fleet {before} -> {self.store.fleet} (moved in the portal)")
+        self.creds = sync.Credentials(**{**self.creds.__dict__, "fleet": self.store.fleet})
+        try:
+            self.credentials.save(self.creds)
+        except Exception:
+            pass                            # the store's assignment is what counts
+        result = sync.pull_bundle(self.cfg, self.creds, self.store, http=self.http)
+        self.reload()
+        if result == "updated" and self.on_policy_loaded is not None:
+            try:
+                self.on_policy_loaded()
+            except Exception:
+                pass
+        return f"moved: {before} -> {self.store.fleet}; bundle {result}"
+
+    def fleet_in_force(self) -> str:
+        """The fleet whose verified bundle is enforced; while a move waits for
+        its bundle, still the old one."""
+        t = self.engine.trust
+        if t.status in ("verified", "grace") and t.header.get("fleet_id"):
+            return str(t.header["fleet_id"])
+        return self.store.fleet
 
     PUSH_DEBOUNCE_S = 5.0
 
@@ -664,7 +716,10 @@ class Agent:
                "counters": dict(list(self.engine.counters.items())[:20]),
                # the built-in detector schema this build runs, so the fleet view
                # can show laptops that do not run detectors yet
-               "detectors_schema": DETECTORS_SCHEMA}
+               "detectors_schema": DETECTORS_SCHEMA,
+               # the fleet in force (docs/specs/device-fleet-reassign.md):
+               # the portal shows a move as Moving until this matches
+               "fleet": self.fleet_in_force()}
         # Optional top-level key: an older server ignores it (a new `state`
         # value would be refused and break the heartbeat).
         out["capture"] = self.capture_report()
@@ -746,7 +801,8 @@ class Agent:
         t = self.engine.trust
         return {"device_id": self.creds.device_id if self.creds else None,
                 "enroll_error": self.enroll_error,
-                "tenant_id": self.cfg.tenant_id, "fleet": self.cfg.fleet,
+                "tenant_id": self.cfg.tenant_id, "fleet": self.fleet_in_force(),
+                "initial_fleet": self.cfg.fleet, "assigned_fleet": self.store.fleet,
                 "state": self.state(), "revoked": self.revoked,
                 "trust": {"status": t.status, "reason": t.reason, "bundle_version": t.bundle_version,
                           "expires_at": t.header.get("expires_at")},

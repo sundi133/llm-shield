@@ -89,12 +89,22 @@ class Trust:
         return self.header.get("bundle_version")
 
 
+ASSIGNMENT_KIND = "fleet_assignment"
+
+
 class TrustStore:
     """Files in the agent's state directory:
 
       bundle.json        the last verified bundle
-      trust_state.json   {max_bundle_version, last_server_time}
+      trust_state.json   {max_bundle_version, last_server_time, max_assignment_version}
+      assignment.json    the last verified fleet assignment, when the portal moved
+                         this laptop (docs/specs/device-fleet-reassign.md)
       fallback.json      optional, installed by MDM (secrets-only rules)
+
+    `fleet` is the fleet whose bundles this laptop takes: the install's
+    (`initial_fleet`) until a verified assignment names another. While a move
+    is on its way, `from_fleet` is the fleet it had, whose bundle stays good
+    until the new fleet's bundle verifies, so a move never opens a gap.
     """
 
     def __init__(self, state_dir: str | Path, *, tenant_id: str, fleet: str,
@@ -103,8 +113,11 @@ class TrustStore:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.bundle_path = self.dir / "bundle.json"
         self.state_path = self.dir / "trust_state.json"
+        self.assignment_path = self.dir / "assignment.json"
         self.fallback_path = Path(fallback_path) if fallback_path else self.dir / "fallback.json"
         self.tenant_id, self.fleet, self.pinned = tenant_id, fleet, pinned_key_hex
+        self.initial_fleet = fleet
+        self.from_fleet: Optional[str] = None
 
     # ── persisted state ────────────────────────────────────────────────
 
@@ -132,8 +145,16 @@ class TrustStore:
     def check(self, bundle: dict) -> tuple[dict, dict]:
         """(policy, header) for a bundle that verifies (expired or not) and is not
         older than one already accepted. Raises BundleError."""
+        # This laptop's fleet, or the one it is moving from while the move is
+        # on its way. Any other fleet is checked against ours, and fails.
+        named = (bundle.get("header") or {}).get("fleet_id") if isinstance(bundle, dict) else None
+        expect = named if named and named == self.from_fleet else self.fleet
         policy = verify_bundle(bundle, public_key_hex=self.pinned, expect_tenant=self.tenant_id,
-                               expect_fleet=self.fleet, now=self.now(), allow_expired=True)
+                               expect_fleet=expect, now=self.now(), allow_expired=True)
+        if "kind" in policy:
+            # A fleet assignment, or any other signed document that is not a
+            # policy: never enforced as one.
+            raise BundleError(f"a signed {str(policy['kind'])[:40]!r} is not a policy bundle")
         header = bundle["header"]
         version = int(header.get("bundle_version", 0))
         highest = int(self._state().get("max_bundle_version", 0))
@@ -154,7 +175,116 @@ class TrustStore:
         os.replace(tmp, self.bundle_path)
         self._save_state(max_bundle_version=max(int(header["bundle_version"]),
                                                 int(self._state().get("max_bundle_version", 0))))
+        if header.get("fleet_id") == self.fleet and self.from_fleet is not None:
+            self.from_fleet = None                  # the move is done
+            self._write_assignment(moving_from=None)
         return header
+
+    # ── fleet moves (docs/specs/device-fleet-reassign.md §4.3, §4.5) ──────
+
+    def check_assignment(self, signed: dict, device_id: str) -> dict:
+        """The assignment's policy {kind, device_id, fleet, from_fleet} when it
+        is signed by the pinned key for this tenant, for this device, unexpired,
+        and not older than the last one applied. Raises BundleError."""
+        if not isinstance(signed, dict) or not isinstance(signed.get("header"), dict):
+            raise BundleError("not a signed assignment")
+        named = signed["header"].get("fleet_id")
+        if not isinstance(named, str) or not named:
+            raise BundleError("the assignment names no fleet")
+        policy = verify_bundle(signed, public_key_hex=self.pinned, expect_tenant=self.tenant_id,
+                               expect_fleet=named, now=self.now(), allow_expired=False)
+        if policy.get("kind") != ASSIGNMENT_KIND:
+            raise BundleError("not a fleet assignment")
+        if not device_id or policy.get("device_id") != device_id:
+            raise BundleError("the assignment is for another device")
+        if policy.get("fleet") != named:
+            raise BundleError("the assignment's fleet and its signed header differ")
+        version = int(signed["header"].get("bundle_version", 0))
+        last = int(self._state().get("max_assignment_version", 0))
+        # The version is the time of the move, so the same version is the same
+        # move: fine again (a reinstall gets it back for its new device id).
+        # Only an older one is a replay.
+        if version < last:
+            raise BundleError(f"assignment version {version} is not newer than {last}, "
+                              f"already applied: refusing a replay")
+        return policy
+
+    def apply_assignment(self, signed: dict, device_id: str) -> Optional[str]:
+        """Take a verified assignment. Returns the fleet moved from, or None when
+        it names the fleet already in force. Raises BundleError (nothing changes)."""
+        policy = self.check_assignment(signed, device_id)
+        version = int(signed["header"]["bundle_version"])
+        new = policy["fleet"]
+        # The file first, then the version mark: a crash between the two leaves
+        # a file restore_assignment ignores, and the next fetch is still newer.
+        if new == self.fleet:
+            self._write_assignment(signed=signed, device_id=device_id, moving_from=self.from_fleet)
+            self._save_state(max_assignment_version=version)
+            return None
+        # The bundle on disk is the fleet in force now; it stays good until the
+        # new fleet's verifies. Moved twice while offline, it is still ours, not
+        # the assignment's from_fleet, that is kept.
+        before = self.fleet
+        if self._disk_bundle_fleet() == before:
+            self.from_fleet = before
+        self.fleet = new
+        if self.from_fleet == new:
+            self.from_fleet = None                  # moved back before the move landed
+        self._write_assignment(signed=signed, device_id=device_id, moving_from=self.from_fleet)
+        self._save_state(max_assignment_version=version)
+        try:
+            (self.dir / "bundle.etag").unlink()     # never a 304 for another fleet's bundle
+        except FileNotFoundError:
+            pass
+        return before
+
+    def restore_assignment(self, device_id: str) -> None:
+        """At start: the fleet an earlier verified assignment put this laptop in.
+        Checked again (signature, tenant, device, the version last applied);
+        anything off leaves the install's fleet."""
+        try:
+            saved = json.loads(self.assignment_path.read_text())
+            signed = saved["signed"]
+            policy = verify_bundle(signed, public_key_hex=self.pinned,
+                                   expect_tenant=self.tenant_id,
+                                   expect_fleet=signed["header"]["fleet_id"],
+                                   now=self.now(), allow_expired=True)
+        except (OSError, ValueError, KeyError, TypeError, BundleError):
+            return
+        if policy.get("kind") != ASSIGNMENT_KIND or not device_id \
+                or policy.get("device_id") != device_id or saved.get("device_id") != device_id \
+                or int(signed["header"].get("bundle_version", 0)) \
+                != int(self._state().get("max_assignment_version", 0)):
+            return
+        self.fleet = policy["fleet"]
+        moving = saved.get("moving_from")
+        self.from_fleet = moving if isinstance(moving, str) and moving != self.fleet else None
+
+    def clear_assignment(self) -> None:
+        """Back to the install's fleet (enrolled again with no move on record)."""
+        self.fleet, self.from_fleet = self.initial_fleet, None
+        try:
+            self.assignment_path.unlink()
+        except FileNotFoundError:
+            pass
+
+    def _write_assignment(self, **changes) -> None:
+        try:
+            saved = json.loads(self.assignment_path.read_text())
+        except (OSError, ValueError):
+            saved = {}
+        saved.update(changes)
+        if "signed" not in saved:
+            return
+        tmp = self.assignment_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(saved))
+        os.replace(tmp, self.assignment_path)
+
+    def _disk_bundle_fleet(self) -> Optional[str]:
+        try:
+            return json.loads(self.bundle_path.read_text())["header"]["fleet_id"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
 
     def load(self) -> Trust:
         """The policy to enforce right now."""

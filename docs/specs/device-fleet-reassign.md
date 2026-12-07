@@ -144,8 +144,9 @@ The heartbeat body gains `fleet`, the fleet in force, stored in `device_seen`.
   2. `kind` is `fleet_assignment`;
   3. `device_id` is this laptop's;
   4. it is not expired;
-  5. its `bundle_version` is newer than the last assignment it applied (no replay of an
-     old move).
+  5. its `bundle_version` is not older than the last assignment it applied (no replay of
+     an old move). The version is the time of the move, so the same version is the same
+     move, which a reinstall gets back for its new device id.
 - A normal policy bundle is never taken as an assignment, and an assignment is never
   taken as a policy bundle: the trust store refuses any bundle whose policy has `kind`.
   The same key signs robot bundles (`shield_mavlink`). A robot handed an assignment
@@ -174,13 +175,14 @@ In `POST /v1/devices/enroll`, when the laptop's `serial_hash` has an entry in
 |---|---|
 | Heartbeat hint or enroll answer differs from the fleet in force | `GET /v1/devices/fleet-assignment`; verify it (section 4.3) |
 | Verified | Write `assignment.json`, then pull `/v1/edge/dlp-bundle?fleet=<new>` and verify that bundle with `expect_fleet=<new>` |
-| New bundle verified | Store it, set `credentials.json` `fleet`, reload: PAC, CA hosts, hooks and `/v1/local/policy` follow the new policy. One audit line "fleet sales -> finance" |
-| Until then | Keep enforcing the previous fleet's verified bundle (its fleet is the assignment's `from_fleet`) until that bundle expires. A move never opens a fallback gap |
+| New bundle verified | Store it, set `credentials.json` `fleet`, reload: PAC, CA hosts, hooks and `/v1/local/policy` follow the new policy. One log line "fleet sales -> finance"; the move itself is in Shield's audit log (`tenant_move_device`), not the laptop's DLP audit log |
+| Until then | Keep enforcing the verified bundle on disk (the fleet in force before the move, even if the laptop was moved twice while offline) until it expires. A move never opens a fallback gap |
 | Restart mid-move | At load the trust store accepts the assigned fleet's bundle, or else the `from_fleet` bundle that is still valid; the next sync finishes the move |
 | Assignment fails to verify | Nothing changes; logged once per hour as "fleet assignment refused: <why>"; the heartbeat keeps reporting the old fleet, so the portal shows **Moving** and the admin can see it is stuck |
 
-`/v1/local/status` and the heartbeat report `fleet` (in force) and `initial_fleet`
-(from `agent.json`).
+The heartbeat reports `fleet`, the fleet whose bundle is in force. `/v1/local/status`
+reports `fleet`, `initial_fleet` (from `agent.json`) and `assigned_fleet` (the fleet the
+last verified assignment names).
 
 ## 5. Security & backward compatibility
 
@@ -292,8 +294,8 @@ Agent (`tests/test_device_agent_fleet_reassign.py`, with the real Shield app as 
 - **No gap:** with Shield unreachable after the assignment is stored, the old bundle
   keeps being enforced (no fallback); a restart in that state converges on the next
   sync.
-- **Reporting:** `/v1/local/status` and the heartbeat report `fleet` and
-  `initial_fleet`.
+- **Reporting:** the heartbeat reports `fleet`; `/v1/local/status` reports `fleet`,
+  `initial_fleet` and `assigned_fleet`.
 
 Portal:
 - the move control and bulk bar are wired;
