@@ -70,6 +70,13 @@ navigations through `ai_mode_check.html` first (spec:
   set `failOpen: true` by policy to keep that. Attachments over **10 MB**
   are not screened (banner notes it); size cap is `SHIELD_FILE_MAX_BYTES`
   server-side.
+- **If the page loses contact with the extension** (the extension was updated,
+  reloaded or replaced while the AI tab stayed open, so the tab's old script
+  can no longer reach it): the same rule. In **enforce** mode the prompt or
+  file is held with "Not sent. This page lost contact with the VotalAI
+  Guardrails extension" and asks the user to reload the page; with
+  `failOpen: true` or in **monitor** mode it is sent with a "Not screened"
+  note. Before 1.6.10 such a tab sent everything unscreened, with no banner.
 
 ## Install (Load unpacked)
 1. Chrome → `chrome://extensions` → toggle **Developer mode** (top right).

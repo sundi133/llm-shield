@@ -24,11 +24,50 @@ function unavailableVerdict(cfg, error, identity) {
   };
 }
 
+// The verdict the PAGE uses when the extension itself did not answer: the tab
+// outlived the extension that put its script there (updated, reloaded,
+// replaced or turned off), so nothing can screen from this tab until it is
+// reloaded. The same rule as a missing Shield verdict. Before 1.6.10 this
+// sent the content unscreened with no banner, in enforce mode too. `mode` and
+// `failOpen` are the page's cached copy of the settings in effect.
+const DISCONNECTED = "extension disconnected";
+function disconnectedVerdict(mode, failOpen) {
+  const open = failOpen === true || mode !== "enforce";
+  return {
+    block: !open,
+    warn: false,
+    reason: open ? "" : "guardrails unavailable",
+    error: DISCONNECTED,
+    disconnected: true,
+    mode,
+  };
+}
+
 // What the page tells the user about such a verdict. `fileName` is set for
 // an attachment and empty for a prompt.
 function unavailableNotice(v, fileName) {
   const err = String((v && v.error) || "Shield unavailable");
   const what = fileName ? "Attachment '" + fileName + "'" : "";
+  if (v && v.disconnected) {
+    const lost = "lost contact with the VotalAI Guardrails extension, " +
+      "usually because the extension was just updated.";
+    if (v.block) {
+      return {
+        allow: false,
+        kind: "block",
+        title: "Not sent.",
+        detail: (what ? what + ": this page " : "This page ") + lost +
+          " Reload the page, then " + (what ? "attach it" : "send it") + " again.",
+      };
+    }
+    return {
+      allow: true,
+      kind: "warn",
+      title: "Not screened.",
+      detail: (what ? what + " sent" : "Sent") + " without screening: this page " + lost +
+        " Reload the page to screen again.",
+    };
+  }
   if (v && v.block) {
     return {
       allow: false,
@@ -48,5 +87,5 @@ function unavailableNotice(v, fileName) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { failsOpen, unavailableVerdict, unavailableNotice };
+  module.exports = { failsOpen, unavailableVerdict, unavailableNotice, disconnectedVerdict };
 }
