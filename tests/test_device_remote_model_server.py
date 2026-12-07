@@ -34,6 +34,7 @@ def test_device_paths_are_exactly_these():
         # docs/specs/prompt-exception-always.md, tasks 3 and 5
         ("POST", "/v1/shield/exceptions"),
         ("POST", "/v1/shield/exceptions/file"),
+        ("POST", "/v1/shield/exceptions/site"),     # docs/specs/ai-access-allowlist.md, task 6
     }
     from core.dlp.devices import DEVICE_PATH_PATTERNS
     assert [(m, rx.pattern) for m, rx in DEVICE_PATH_PATTERNS] == [

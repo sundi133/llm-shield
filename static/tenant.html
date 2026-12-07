@@ -23806,22 +23806,22 @@ function exSiteDetail(rec) {
         <option value="fleet" selected>fleet ${xfEsc(s.fleet || 'default')}</option>
         <option value="company">everyone in the company</option>
       </select></label>
-      <button class="primary small" onclick="exDecideSite('${rec.request_id}', true)">Approve</button>
-      <button class="small danger" onclick="exDecideSite('${rec.request_id}', false)">Deny</button>
+      <button class="primary small" onclick="exSiteDecide('${rec.request_id}', true)">Approve</button>
+      <button class="small danger" onclick="exSiteDecide('${rec.request_id}', false)">Deny</button>
     </div>
     <div class="muted" style="margin-top:0.3rem;">Approving changes the device policy. Laptops pick it up within a few minutes.</div>
     <div id="ex-e-${rec.request_id}" style="margin-top:0.4rem;"></div>`;
-  return `<div style="margin-top:0.4rem;"><span class="muted">Asks for</span> <b>${xfEsc(s.name || s.host)}</b> <span class="muted">(${xfEsc(s.host)}${s.entry_id ? '' : ', not in the AI catalog'}), fleet ${xfEsc(s.fleet || 'default')}</span></div>
+  return `<div style="margin-top:0.4rem;"><span class="muted">Asks for</span> <b>${xfEsc(s.name || s.host)}</b> <span class="muted">(${xfEsc(s.host)}${xfEsc(s.entry_id ? '' : ', not in the AI catalog')}), fleet ${xfEsc(s.fleet || 'default')}</span></div>
     <div style="margin-top:0.5rem;"><span class="muted">Their reason</span><div style="white-space:pre-wrap;">${xfEsc(rec.reason)}</div></div>
     ${decided}${actions}`;
 }
-async function exDecideSite(id, approve) {
+async function exSiteDecide(id, approve) {
   const reason = document.getElementById('ex-r-' + id).value.trim();
   if (!approve && !reason) { xfMsg('ex-e-' + id, 'Tell the user why it is denied.', 'error'); return; }
   const scope = document.getElementById('ex-site-' + id).value;
   if (approve && scope === 'company' && !confirm('Approve this AI service for everyone in the company?')) return;
   try {
-    await ddApi(`/exceptions/${id}/${approve ? 'approve' : 'deny'}`, { method: 'POST',
+    await ddApi('/exceptions/' + encodeURIComponent(id) + '/' + (approve ? 'approve' : 'deny'), { method: 'POST',
       body: JSON.stringify(approve ? { reason, site_scope: scope } : { reason }) });
     exCounts(); exList(true);
   } catch (e) {
