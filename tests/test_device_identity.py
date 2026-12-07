@@ -131,7 +131,8 @@ def test_an_entra_user_keeps_azuread_as_its_domain():
     (2, "   "),
 ])
 def test_no_one_at_the_console(console, user):
-    ts = FakeTS(console=console, sessions={2: {"user": user, "domain": "NDML", "state": 0,
+    # Session 2 is disconnected, so it is not the laptop's sole active user either.
+    ts = FakeTS(console=console, sessions={2: {"user": user, "domain": "NDML", "state": 4,
                                                "sid": SID_A}})
     assert _win(ts=ts).console() is None
 
@@ -174,13 +175,43 @@ def test_other_sessions_are_listed_never_the_console():
                                        "type": "remote", "state": "disconnected"}]
 
 
-def test_rdp_only_means_no_console_user():
+def test_over_remote_desktop_the_only_active_user_is_the_laptops_user():
+    """An Azure VM or a desk PC reached from home: the person is in an RDP
+    session and the physical console is at the sign-in screen."""
+    for console in (0xFFFFFFFF, 1):
+        ts = FakeTS(console=console, sessions={
+            1: {"user": "", "domain": "", "state": 0, "proto": 0, "sid": SID_A},       # sign-in screen
+            3: {"user": "asmith", "domain": "AzureAD", "state": 0, "proto": 2, "sid": SID_B}})
+        r = idn.IdentityReader(_win(ts=ts))
+        r.refresh()
+        assert r.current()["key"] == f"sid:{SID_B}", console
+        assert r.report()["console"]["name"] == "AzureAD\\asmith"
+
+
+def test_a_disconnected_rdp_session_is_not_the_laptops_user():
     ts = FakeTS(console=0xFFFFFFFF, sessions={
-        3: {"user": "asmith", "domain": "NDML", "state": 0, "proto": 2, "sid": SID_B}})
+        3: {"user": "asmith", "domain": "NDML", "state": 4, "proto": 2, "sid": SID_B}})
     r = idn.IdentityReader(_win(ts=ts))
     r.refresh()
     assert r.report() == {"console": None, "sessions": [
-        {"key": f"sid:{SID_B}", "name": "NDML\\asmith", "type": "remote", "state": "active"}]}
+        {"key": f"sid:{SID_B}", "name": "NDML\\asmith", "type": "remote", "state": "disconnected"}]}
+
+
+def test_two_active_sessions_name_no_one():
+    """An RDS host: which person sent a prompt is not known per session yet."""
+    ts = FakeTS(console=0xFFFFFFFF, sessions={
+        3: {"user": "asmith", "domain": "NDML", "state": 0, "proto": 2, "sid": SID_B},
+        4: {"user": "jdoe", "domain": "NDML", "state": 0, "proto": 2, "sid": SID_A}})
+    r = idn.IdentityReader(_win(ts=ts))
+    r.refresh()
+    assert r.current() is None and len(r.report()["sessions"]) == 2
+
+
+def test_a_signed_in_console_wins_over_remote_sessions():
+    ts = FakeTS(console=2, sessions={
+        2: {"user": "jdoe", "domain": "NDML", "state": 0, "proto": 0, "sid": SID_A},
+        3: {"user": "asmith", "domain": "NDML", "state": 0, "proto": 2, "sid": SID_B}})
+    assert _win(ts=ts).console()["key"] == f"sid:{SID_A}"
 
 
 # ── macOS ────────────────────────────────────────────────────────────

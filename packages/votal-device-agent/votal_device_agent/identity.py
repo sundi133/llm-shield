@@ -165,9 +165,29 @@ class WindowsIdentity:
 
     def console(self) -> Optional[dict]:
         session = self.ts.WTSGetActiveConsoleSessionId()
-        if session is None or session in (NO_SESSION, 0):
-            return None
-        return self._user(session)
+        user = None
+        if session is not None and session not in (NO_SESSION, 0):
+            user = self._user(session)
+        return user or self._sole_active(session)
+
+    def _sole_active(self, console_session) -> Optional[dict]:
+        """Over Remote Desktop to a Windows client (an Azure VM, a desk PC from
+        home) the person is in a remote session while the physical console sits
+        at the sign-in screen. When exactly one session is active, that person
+        is the laptop's user. Two or more (an RDS host) name no one: per-session
+        attribution is not decided yet."""
+        ts = self.ts
+        server = getattr(ts, "WTS_CURRENT_SERVER_HANDLE", 0)
+        active = [s.get("SessionId") for s in ts.WTSEnumerateSessions(server) or []
+                  if s.get("State") == WTS_ACTIVE and s.get("SessionId") not in (None, 0, console_session)]
+        users = []
+        for sid in active:
+            u = self._user(sid)
+            if u:
+                users.append(u)
+            if len(users) > 1:
+                return None
+        return users[0] if users else None
 
     def sessions(self, console_session: Optional[int] = None) -> list:
         ts = self.ts

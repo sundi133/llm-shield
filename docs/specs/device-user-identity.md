@@ -34,8 +34,10 @@ telemetry.
   A test asserts the user header never reaches policy evaluation.
 - **Exceptions per person or approver routing** (4). Requests stay `device:{id}`.
 - **Shared machines, RDS and Citrix.** The user decision is still open, so v1
-  attributes events to the **console** session only. Other sessions are listed on
-  the device and never attributed (section 7).
+  attributes events to the **console** session, or, when no one is signed in at the
+  console and exactly one session is active, to that session (a Windows client
+  reached over Remote Desktop, such as an Azure VM). With two or more active
+  sessions no one is attributed. Other sessions are listed on the device (section 7).
 - **The browser extension on its own.** It keeps sending the managed `userId` it has
   today. With the agent installed, the extension already routes prompts and uploads
   through the agent (`agentScreen`, `agentScreensUploads` in
@@ -220,7 +222,8 @@ signed bundle, so the agent knows whether to send anything.
 | Nobody signed in (sign-in screen, after sign-out) | `console` null; events carry no user headers; row shows "no user" |
 | Screen locked | The session still belongs to its user, so background traffic is attributed to them (correct: it is their session). The plan's "lock → no user" test is changed to **sign out → no user** |
 | Fast user switch | The cache refreshes at most every 10 s, so an event within 10 s of a switch can carry the previous user. Documented; the heartbeat after the switch reports the new console user |
-| RDP or Citrix session, nobody at the console | `console` null; RDP users appear under `sessions` with `type: remote`; their events carry no user. Per-session attribution waits for the RDS decision |
+| One RDP session, nobody at the console (Windows client over Remote Desktop) | That session's user is reported as `console` and attributed: they are the only person using the machine |
+| Two or more active sessions, nobody at the console (RDS, Citrix) | `console` null; the users appear under `sessions` with `type: remote`; events carry no user. Per-session attribution waits for the RDS decision |
 | Domain controller unreachable (laptop off-network) | The SID comes from the session token and the name from WTS, both local. Only the UPN lookup can fail; it is then omitted |
 | Account renamed in AD | Same SID key; the next heartbeat updates the name in `device_users`; Telemetry shows the new name for old rows too |
 | Not running as SYSTEM (dev or test mode on Windows) | `WTSQueryUserToken` is refused; the SID falls back to `LookupAccountName` on the WTS name, else the user is reported with no key and no header is sent |
@@ -243,7 +246,8 @@ reading it means "no user" for that event.
   - no console session;
   - sign-in screen (empty WTS user);
   - user switch after the cache expires;
-  - an RDP session listed under `sessions` and not attributed;
+  - one active RDP session with nobody at the console is attributed; a disconnected
+    one, or two active ones, are listed under `sessions` and not attributed;
   - not SYSTEM (token refused) falls back to `LookupAccountName`;
   - UPN source missing;
   - SID-to-name cache hits.
