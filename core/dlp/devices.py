@@ -62,6 +62,9 @@ DEVICE_PATHS = frozenset({
     # (docs/specs/prompt-exception-always.md, tasks 3 and 5).
     ("POST", "/v1/shield/exceptions"),
     ("POST", "/v1/shield/exceptions/file"),
+    # Asking for an AI service that is not approved, for its own fleet
+    # (docs/specs/ai-access-allowlist.md, task 6).
+    ("POST", "/v1/shield/exceptions/site"),
 })
 #: Paths with an id in them: method -> the whole path, matched exactly.
 DEVICE_PATH_PATTERNS = (

@@ -224,6 +224,36 @@ class Exceptions:
             return False, msg
         return False, f"Shield could not take the request (HTTP {status})."
 
+    def request_site(self, host: str, reason: str) -> tuple[int, dict]:
+        """Ask for an AI service that is not approved
+        (docs/specs/ai-access-allowlist.md, task 6). (HTTP-like status, body
+        for the caller): Shield decides from the tenant's policy and this
+        laptop's fleet whether the host may be asked for. Approval arrives as
+        a new bundle, so nothing is polled here."""
+        reason = (reason or "").strip()
+        host = (host or "").strip().lower()[:253]
+        if not host:
+            return 400, {"message": "Which AI site?"}
+        if len(reason) < 3:
+            return 400, {"message": "Say why you need it (at least 3 characters)."}
+        key = self.shield.key()
+        if not key:
+            return 409, {"message": "This laptop is not enrolled with your company's Shield."}
+        try:
+            status, raw = self.shield.http(
+                "POST", self.base + REQUEST_PATH + "/site",
+                self._headers(key, {"Content-Type": "application/json"}),
+                json.dumps({"host": host, "reason": reason[:500]}).encode(), HTTP_TIMEOUT_S)
+        except (OSError, TimeoutError):
+            return 503, {"message": "Shield could not be reached. Try again in a minute."}
+        j = _json(raw)
+        if status in (200, 201) and isinstance(j.get("request_id"), str):
+            return 200, {"status": str(j.get("status") or "pending"), "request_id": j["request_id"]}
+        detail = j.get("detail") if isinstance(j.get("detail"), dict) else {}
+        msg = str(detail.get("message") or "")[:300]
+        return (status if status in (403, 404, 409, 429) else 502), {
+            "message": msg or f"Shield could not take the request (HTTP {status})."}
+
     def poll_once(self) -> int:
         """Ask Shield about each pending request. Returns how many changed."""
         with self._lock:

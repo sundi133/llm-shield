@@ -221,6 +221,7 @@ class Engine:
         # set by the agent; None in tests that do not care. exception_base is
         # the loopback address the block message links to.
         self.exceptions = None
+        self.access_base = ""
         self.exception_base = ""
         # One line per Shield decision for the agent's log (host, app, state,
         # length; never text). Set by the agent; None in tests that do not care.
@@ -358,6 +359,14 @@ class Engine:
         use = (" Use " + (", ".join(names[:-1]) + " or " + names[-1] if len(names) > 1
                           else names[0]) + " instead.") if names else ""
         return (f"{_host(host) or host} is not an approved AI service at your company.{use}")
+
+    def access_link(self, host: str) -> str:
+        """The local page to ask for a refused AI service, or "" when this
+        company takes no requests (docs/specs/ai-access-allowlist.md, task 6)."""
+        if not (self.access_base and self.request_access and self.block_reason(host) == "not_approved"):
+            return ""
+        from urllib.parse import quote
+        return f"{self.access_base}/access?h={quote(_host(host) or host, safe='')}"
 
     def pinned_action(self, host: str) -> str:
         """allow_and_log or block, for an app that refuses the device CA (spec §3.1)."""

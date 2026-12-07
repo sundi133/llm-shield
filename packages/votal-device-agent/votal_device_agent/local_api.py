@@ -20,6 +20,11 @@
   GET  /blocked                                                 -> what Shield blocked here, last hour
   GET, POST /exception/{token}                                  -> ask for an exception (no secret)
                           (docs/specs/prompt-exception-always.md, task 4)
+  POST /v1/local/access-request {host, reason}                  -> ask for an AI service that is
+                          not approved, under the laptop's identity and fleet
+  GET, POST /access?h={host}                                    -> the same as a page (no secret),
+                          for browsers without the extension
+                          (docs/specs/ai-access-allowlist.md, task 6)
 
 Bound to 127.0.0.1 only. Every request needs the per-install secret in
 X-Votal-Local-Secret (the extension reads it through native messaging, task 5).
@@ -109,6 +114,12 @@ def ai_access_policy(engine) -> dict:
                           "denied": list(getattr(engine, "denied_hosts", ())),
                           "blocked": list(getattr(engine, "blocked_hosts", ())),
                           "request_access": bool(getattr(engine, "request_access", False))}}
+
+def _access_host(path: str) -> str:
+    """The h= of /access?h=..., lowercased; "" when absent."""
+    q = parse_qs(path.split("?", 1)[1] if "?" in path else "")
+    return (q.get("h") or [""])[0].strip().lower()[:253]
+
 
 class LocalApi:
     def __init__(self, agent, secret: str, port: int = 47823):
@@ -212,6 +223,10 @@ class LocalApi:
                     if not self._host_ok():
                         return
                     return self._exception_page(self.path[len("/exception/"):])
+                if self.path.startswith("/access?"):
+                    if not self._host_ok():
+                        return
+                    return self._access_page(_access_host(self.path))
                 if not self._allowed():
                     return
                 if self.path == "/v1/local/status":
@@ -329,6 +344,54 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                 ok, why = exc.submit(token, reason)
                 return self._exception_page(token, "" if ok else why, 200 if ok else 409)
 
+            # ── request access (docs/specs/ai-access-allowlist.md, task 6) ──
+
+            def _access_asks(self, host: str) -> bool:
+                e = api.agent.engine
+                return bool(host) and getattr(e, "request_access", False) and \
+                    getattr(e, "block_reason", lambda h: None)(host) == "not_approved"
+
+            def _access_page(self, host: str, note: str = "", status: int = 200) -> None:
+                if not self._access_asks(host):
+                    return self._page(404, "<h2>Nothing to ask for</h2><p>This site is not "
+                                           "refused as an unapproved AI service, or your company "
+                                           "does not take requests.</p>")
+                h = html.escape(host)
+                msg = f'<p class="muted">{html.escape(note)}</p>' if note else ""
+                self._page(status, f"""<h2>Ask for {h}</h2>
+<p>{html.escape(api.agent.engine.not_approved_notice(host))}</p>{msg}
+<p>If you need it for your work, say why. Your security team reviews the request.</p>
+<form method="post"><textarea name="reason" required minlength="3" maxlength="500"
+placeholder="e.g. our vendor shares designs in this tool"></textarea>
+<br><button type="submit">Request access</button></form>""")
+
+            def _access_submit(self, host: str) -> None:
+                origin = (self.headers.get("Origin") or "").lower()
+                if origin and origin not in (f"http://127.0.0.1:{self._port()}",
+                                             f"http://localhost:{self._port()}"):
+                    return self._page(403, "<h2>Refused</h2><p>Requests are only accepted from "
+                                           "this page.</p>")
+                if not self._access_asks(host):
+                    return self._access_page(host)
+                try:
+                    n = min(int(self.headers.get("Content-Length") or 0), 8192)
+                except ValueError:
+                    n = 0
+                reason = (parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
+                          .get("reason") or [""])[0]
+                status, out = self._request_site(host, reason)
+                if status == 200:
+                    return self._page(200, f"<h2>Request sent</h2><p>Your security team will review "
+                                           f"access to <b>{html.escape(host)}</b>. If it is approved, "
+                                           f"the site opens within a few minutes.</p>")
+                return self._access_page(host, out.get("message", ""), status)
+
+            def _request_site(self, host: str, reason: str) -> tuple[int, dict]:
+                exc = getattr(api.agent.engine, "exceptions", None)
+                if exc is None:
+                    return 409, {"message": "This laptop is not enrolled with your company's Shield."}
+                return exc.request_site(host, reason)
+
             def _justify_submit(self, token: str) -> None:
                 origin = (self.headers.get("Origin") or "").lower()
                 if origin and origin not in (f"http://127.0.0.1:{self._port()}",
@@ -356,6 +419,10 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                     if not self._host_ok():
                         return
                     return self._exception_submit(self.path[len("/exception/"):])
+                if self.path.startswith("/access?"):
+                    if not self._host_ok():
+                        return
+                    return self._access_submit(_access_host(self.path))
                 if not self._allowed():
                     return
                 hook = HOOK_PATHS.get(self.path)
@@ -376,6 +443,13 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                     return self._send(200, d.public())
                 if self.path == "/v1/local/exception":
                     return self._local_exception(body)
+                if self.path == "/v1/local/access-request":
+                    host = str(body.get("host") or "").strip().lower()
+                    if not self._access_asks(host):
+                        return self._send(409, {"message": "This site is not refused as an "
+                                                           "unapproved AI service here."})
+                    status, out = self._request_site(host, str(body.get("reason") or ""))
+                    return self._send(status, out)
                 if self.path == "/v1/local/policy":           # the extension POSTs (agent_client.js)
                     return self._send(200, ai_access_policy(api.agent.engine))
                 if self.path == "/v1/local/uploads":

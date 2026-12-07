@@ -261,6 +261,73 @@ def preview(policy: dict, fleet: str, catalog_entries: list,
             "denied": denied, "dropped": dropped, "truncated": truncated}
 
 
+# ── request access (task 6) ──────────────────────────────────────────
+
+SITE_SCOPES = ("fleet", "company")
+
+
+def site_target(policy: dict, fleet: str, catalog_entries: list, host: str,
+                *, ai_hosts: Optional[list] = None) -> tuple[Optional[dict], str]:
+    """(target, "") when a person on `fleet` may ask for `host`: the fleet is in
+    allowlist mode, request access is on, and the host is denied (not
+    approved, not an explicit inventory block). target = {host, entry_id,
+    name, fleet}: entry_id is the catalog entry the host belongs to, so an
+    approval approves the whole service, or "" for a host outside the catalog.
+    (None, why) otherwise: request_access_off, not_denied, blocked."""
+    section = policy.get("ai_access") or {}
+    h = (host or "").strip().lower().rstrip(".").split(":")[0]
+    if not _HOST.match(h):
+        return None, "not_denied"
+    if section.get("request_access") is False:
+        return None, "request_access_off"
+    blocked = (policy.get("discovery") or {}).get("blocked_hosts") or []
+    if any(_under(h, b.lower()) for b in blocked):
+        return None, "blocked"                # an admin's explicit block: not appealable
+    r = preview(policy, fleet, catalog_entries, ai_hosts=ai_hosts)
+    if r["mode"] != "allowlist":
+        return None, "request_access_off"
+    if any(_under(h, a) for a in r["approved"]) or not any(_under(h, d) for d in r["denied"]):
+        return None, "not_denied"
+    # The entry whose domain is the closest match (gemini.google.com is
+    # Gemini's, even if another entry lists a broader Google domain).
+    entry, best = None, 0
+    for e in catalog_entries:
+        if e.get("kind") not in DENY_KINDS:
+            continue
+        for d in e.get("domains") or []:
+            b = _base(d)
+            if b and _under(h, b) and len(b) > best:
+                entry, best = e, len(b)
+    if entry is None:
+        return {"host": h, "entry_id": "", "name": h, "fleet": fleet}, ""
+    return {"host": h, "entry_id": entry["id"], "name": entry["name"], "fleet": fleet}, ""
+
+
+def site_sha(target: dict) -> str:
+    """A site request's identity: one open request per person per service."""
+    import hashlib
+    return hashlib.sha256(("site:" + (target.get("entry_id") or target["host"])).encode()).hexdigest()
+
+
+def grant_site(policy: dict, target: dict, scope: str) -> dict:
+    """A copy of the policy with the requested service approved. "fleet": the
+    requester's fleet only (it gets its own override, copied from the default,
+    if it had none). "company": the default and every fleet override, so no
+    fleet with its own list is left out. Validation is the caller's."""
+    what = target.get("entry_id") or target["host"]
+    fleet = target.get("fleet") or "default"
+    section = policy.get("ai_access") or {}
+    if scope == "fleet":
+        if fleet == "default" and fleet not in (section.get("fleets") or {}):
+            # The default fleet with no override of its own reads the default.
+            return approve_entry(policy, what, approve=True)
+        return approve_entry(policy, what, approve=True, fleet=fleet)
+    out = approve_entry(policy, what, approve=True)
+    for f in list((out["ai_access"].get("fleets") or {})):
+        out = approve_entry(out, what, approve=True, fleet=f)
+    return out
+
+
 def approve_entry(policy: dict, entry_id: str, *, approve: bool, fleet: Optional[str] = None) -> dict:
     """A copy of the policy with a catalog entry added to (or removed from)
     the default's or one fleet's approved list. Validation is the caller's."""

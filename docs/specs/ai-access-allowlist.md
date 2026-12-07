@@ -131,6 +131,10 @@ Request access (task 6) reuses the prompt-exception store with a new resource ki
 | GET | `/v1/edge/dlp-bundle?fleet=` (existing) | data | device key | carries resolved `ai_access` |
 | GET | `/v1/local/policy` (agent loopback) | device | local secret | the extension's copy: `{ai_access}` from the trusted bundle |
 | GET | `/v1/edge/ai-access?fleet=` | data | tenant key | the same block for extensions without an agent; ETag, `Cache-Control: max-age=300` |
+| POST | `/v1/shield/exceptions/site` | data | tenant or device key | `{host, reason, fleet?}`: ask for a refused AI service; a device key's own fleet wins; 404 when request access is off, 403 for an explicit block, 409 when the host is not refused |
+| POST | `/v1/tenant/me/exceptions/{id}/approve` (existing) | both | registry write | for a site request: `{reason?, site_scope: fleet or company}`; adds the service to the approved list and audits the policy change |
+| POST | `/v1/local/access-request` (agent loopback) | device | local secret | the extension's Request access, under the laptop's identity |
+| GET, POST | `/access?h=` (agent loopback page) | device | none (origin-checked POST) | for browsers without the extension; the proxy's 403 names it |
 
 ## 5. Security & backward compatibility
 

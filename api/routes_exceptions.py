@@ -230,18 +230,95 @@ async def request_file_exception(request: Request, file: UploadFile = File(...),
     return JSONResponse(pe.for_requester(rec), status_code=201)
 
 
+_SITE_REFUSED = {
+    "request_access_off": (404, "Your company does not take requests for other AI services."),
+    "blocked": (403, "Your company has blocked this AI service. It does not accept requests."),
+    "not_denied": (409, "This AI service is not blocked for you. Reload the page."),
+}
+
+
+@router.post("/site")
+async def request_site_access(request: Request, body: dict = Body(...)):
+    """Ask for an AI service that is not approved (docs/specs/ai-access-allowlist.md,
+    task 6). {host, reason, fleet?}. The server decides whether the host is
+    refused for this person, from the tenant's own policy: a device key's
+    fleet is its own, anything else names it (the extension's managed fleet).
+    Reviewed in the same queue as prompt exceptions; approving adds the
+    service to the approved list. Needs ai_access.request_access, not the
+    prompt-exception switch, and no grant signing."""
+    from core.discovery import catalog
+    from core.dlp import device_store
+    from core.dlp import ai_access
+    from core.dlp.device_policy import PolicyError, valid_fleet
+    from core.dlp import devices as dv
+    tenant_id = _tenant(request)
+    host, reason = body.get("host"), body.get("reason")
+    errors = []
+    if not isinstance(host, str) or not 1 <= len(host) <= 253:
+        errors.append("host: the AI site you were refused")
+    if not isinstance(reason, str) or len(reason.strip()) < 3:
+        errors.append("reason: why you need this AI service")
+    elif len(reason) > pe.REASON_MAX:
+        errors.append(f"reason: at most {pe.REASON_MAX} characters")
+    user_id, device_id, device_name = _who(request)
+    if not user_id:
+        errors.append("X-Agent-Key or X-Device-Id: who is asking")
+    try:
+        device = dv.caller_device(request)
+    except dv.DeviceError:
+        device = None
+    fleet = (device[2].get("fleet") if device else None) or str(body.get("fleet") or "default")
+    if not valid_fleet(fleet):
+        errors.append("fleet: lowercase letters, digits, . _ - (1-64 characters)")
+    if errors:
+        raise HTTPException(status_code=400, detail={"error": "invalid_request", "errors": errors})
+    try:
+        policy = device_store.get_policy(tenant_id)
+    except PolicyError:
+        raise HTTPException(status_code=409, detail={
+            "error": "policy_invalid", "message": "Your company's AI policy needs to be saved again."})
+    target, why = ai_access.site_target(policy, fleet, catalog.entries(tenant_id), host,
+                                        ai_hosts=policy.get("ai_hosts"))
+    if target is None:
+        status, message = _SITE_REFUSED[why]
+        raise HTTPException(status_code=status, detail={"error": why, "message": message})
+    sha = ai_access.site_sha(target)
+    destination = target["host"]
+    existing = pe.find_pending_site(tenant_id, user_id, sha)
+    if existing:
+        return pe.for_requester(existing)
+    settings = pe.get_settings(tenant_id)
+    try:
+        pe.check_limit(tenant_id, user_id, settings)
+    except pe.ExceptionError as e:
+        _fail(e)
+    blocked_by = [{"guardrail": "ai_access", "policy": "Approved AI services only",
+                   "policy_id": "", "message": f"{target['name']} is not an approved AI service"}]
+    rec = pe.create(tenant_id, user_id=user_id, device_id=device_id, destination=destination,
+                    prompt=f"Access to {target['name']} ({target['host']}) for fleet {fleet}",
+                    reason=reason.strip(), blocked_by=blocked_by, settings=settings,
+                    device_name=device_name, kind="site", sha=sha, site=target)
+    _audit(request, "ai_access_requested", tenant_id, f"user:{user_id}", {
+        "request_id": rec["request_id"], "host": target["host"],
+        "entry_id": target["entry_id"], "fleet": fleet})
+    _notify(tenant_id, "exception_requested", rec)
+    return JSONResponse(pe.for_requester(rec), status_code=201)
+
+
 @router.get("/{request_id}")
 async def exception_status(request_id: str, request: Request):
     tenant_id = _tenant(request)
-    _settings_or_404(tenant_id)
     user_id, _device, _name = _who(request)
     rec = pe.get(tenant_id, request_id)
+    # A site request (task 6 above) needs no prompt-exception switch.
+    if not (rec and rec.get("kind") == "site"):
+        _settings_or_404(tenant_id)
     # One answer for "no such request" and "not yours": no oracle for ids.
     if not rec or not user_id or rec["user_id"] != user_id[:256]:
         raise HTTPException(status_code=404, detail={"error": "not_found",
                                                      "message": "No such exception request."})
     out = pe.for_requester(rec)
-    if rec["status"] == "approved":
+    if rec["status"] == "approved" and rec.get("kind") != "site":
         # Minted now, not at approval: the grant's short life starts when the
         # person who asked is here to use it.
         try:

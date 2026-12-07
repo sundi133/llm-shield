@@ -19429,7 +19429,8 @@ document.addEventListener('click', (e) => {
     if (tab === 'guardrail-metrics') { loadGuardrailDashboard(); loadGuardrailMetrics(); }
     if (tab === 'board-report') { loadBoardReport(); loadShadowReport(); }
     if (tab === 'aibom') loadAibom();
-    if (tab === 'ai-inventory') { aiInvLoad(); aiAccessLoad(); }
+    if (tab === 'ai-inventory') aiInvLoad();
+    if (tab === 'ai-inventory') aiAccessLoad();
     if (tab === 'model-routing') mrLoad();
     if (tab === 'mcp-gateway') loadMcpGateway();
     if (tab === 'agents') loadAgentData();
@@ -23783,7 +23784,7 @@ function exRow(rec) {
   return `<tr class="ex-row" data-id="${rec.request_id}" onclick="exToggle('${rec.request_id}')" style="cursor:pointer;border-top:1px solid var(--border);">
       <td style="${DD_TD}width:28px;">${pick}</td>
       <td style="${DD_TD}"><b>${xfEsc(rec.device_name || rec.user_id)}</b>${rec.device_name ? `<div class="muted">${xfEsc(rec.user_id)}</div>` : ''}</td>
-      <td style="${DD_TD}">${xfEsc(rec.destination)}${rec.kind === 'file' ? ' <span class="badge">File</span>' : ''}</td>
+      <td style="${DD_TD}">${xfEsc(rec.destination)}${rec.kind === 'file' ? ' <span class="badge">File</span>' : rec.kind === 'site' ? ' <span class="badge">Access</span>' : ''}</td>
       <td style="${DD_TD}">${xfEsc(policies)}</td>
       <td style="${DD_TD}white-space:nowrap;" class="muted">${ddAgo(rec.created_at)}</td>
       <td style="${DD_TD}max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${xfEsc(first)}</td>
@@ -23791,7 +23792,45 @@ function exRow(rec) {
     </tr>
     <tr class="ex-detail" id="ex-d-${rec.request_id}" style="display:none;"><td></td><td colspan="6" style="${DD_TD}">${exDetail(rec)}</td></tr>`;
 }
+// A request for an AI service that is not approved
+// (docs/specs/ai-access-allowlist.md, task 6): approving adds the service to
+// the approved list for the requester's fleet or the whole company.
+function exSiteDetail(rec) {
+  const s = rec.site || {};
+  const d = rec.decision;
+  const decided = d ? `<div class="muted" style="margin-top:0.5rem;">${rec.status === 'denied' ? 'Denied' : 'Approved'} by ${xfEsc(exWho(d.approver))} ${ddAgo(rec.decided_at)}${d.reason ? ': ' + xfEsc(d.reason.replace(/[.\s]+$/, '')) : ''}.</div>` : '';
+  const actions = rec.status !== 'pending' ? '' : `
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-top:0.6rem;">
+      <input id="ex-r-${rec.request_id}" type="text" maxlength="500" placeholder="Reason (needed to deny)" style="flex:1;min-width:220px;">
+      <label>Approve <b>${xfEsc(s.name || s.host)}</b> for <select id="ex-site-${rec.request_id}">
+        <option value="fleet" selected>fleet ${xfEsc(s.fleet || 'default')}</option>
+        <option value="company">everyone in the company</option>
+      </select></label>
+      <button class="primary small" onclick="exDecideSite('${rec.request_id}', true)">Approve</button>
+      <button class="small danger" onclick="exDecideSite('${rec.request_id}', false)">Deny</button>
+    </div>
+    <div class="muted" style="margin-top:0.3rem;">Approving changes the device policy. Laptops pick it up within a few minutes.</div>
+    <div id="ex-e-${rec.request_id}" style="margin-top:0.4rem;"></div>`;
+  return `<div style="margin-top:0.4rem;"><span class="muted">Asks for</span> <b>${xfEsc(s.name || s.host)}</b> <span class="muted">(${xfEsc(s.host)}${s.entry_id ? '' : ', not in the AI catalog'}), fleet ${xfEsc(s.fleet || 'default')}</span></div>
+    <div style="margin-top:0.5rem;"><span class="muted">Their reason</span><div style="white-space:pre-wrap;">${xfEsc(rec.reason)}</div></div>
+    ${decided}${actions}`;
+}
+async function exDecideSite(id, approve) {
+  const reason = document.getElementById('ex-r-' + id).value.trim();
+  if (!approve && !reason) { xfMsg('ex-e-' + id, 'Tell the user why it is denied.', 'error'); return; }
+  const scope = document.getElementById('ex-site-' + id).value;
+  if (approve && scope === 'company' && !confirm('Approve this AI service for everyone in the company?')) return;
+  try {
+    await ddApi(`/exceptions/${id}/${approve ? 'approve' : 'deny'}`, { method: 'POST',
+      body: JSON.stringify(approve ? { reason, site_scope: scope } : { reason }) });
+    exCounts(); exList(true);
+  } catch (e) {
+    xfMsg('ex-e-' + id, xfErrors(e), 'error');
+    if (/already/i.test(e.message || '')) setTimeout(() => exList(true), 1500);
+  }
+}
 function exDetail(rec) {
+  if (rec.kind === 'site') return exSiteDetail(rec);
   const d = rec.decision;
   // A file request (docs/specs/prompt-exception-always.md §1a): its identity is
   // the file's bytes, and the text shown is what Shield read from it.

@@ -187,6 +187,9 @@ class DeviceProxyAddon:
             # Approved AI services only (docs/specs/ai-access-allowlist.md).
             self.engine.note(host, "block", "not an approved AI service")
             body = self.engine.not_approved_notice(host)
+            link = getattr(self.engine, "access_link", lambda h: "")(host)
+            if link:
+                body += f" To ask for it, open {link}"
         else:
             self.engine.note(host, "block", "this AI service is blocked by your company's AI inventory")
             body = (f"{host} is blocked by your company's AI policy. Ask your security team "

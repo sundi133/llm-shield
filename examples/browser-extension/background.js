@@ -384,6 +384,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     accessPolicy().then((p) => sendResponse(accessVerdict(p, msg.origin) || { block: false }));
     return true;
   }
+  if (msg && msg.type === "shield-access-request") {
+    // blocked.html's Request access (docs/specs/ai-access-allowlist.md, task 6).
+    requestAccess(String(msg.host || ""), String(msg.reason || ""))
+      .then(sendResponse, () => sendResponse({ ok: false, message: "The request could not be sent." }));
+    return true;
+  }
+  if (msg && msg.type === "shield-open-access") {
+    const host = accessHostOf(String(msg.host || ""));
+    if (host) chrome.tabs.create({ url: chrome.runtime.getURL("blocked.html?h=" + encodeURIComponent(host)) });
+    sendResponse({ ok: !!host });
+    return false;
+  }
   if (msg && msg.type === "shield-site-access") {
     refreshSiteAccess().then(sendResponse, () => sendResponse(null));
     return true;
@@ -506,6 +518,39 @@ async function fetchAccessPolicy() {
     return null;
   } finally {
     clearTimeout(t);
+  }
+}
+
+// Ask for an AI service that is not approved (task 6). Through the device
+// agent when there is one (the laptop's identity and fleet), else to Shield
+// with the managed fleet. The server decides whether the host may be asked
+// for. Returns { ok, status?, message? }.
+async function requestAccess(host, reason) {
+  host = accessHostOf(host);
+  if (accessReason(await accessPolicy(), host) !== "not_approved") {
+    return { ok: false, message: "This site is not refused as an unapproved AI service." };
+  }
+  if (String(reason || "").trim().length < 3) return { ok: false, message: "Say why you need it." };
+  const viaAgent = await agentCall("/v1/local/access-request", { host, reason });
+  if (viaAgent) return viaAgent.status ? { ok: true, status: viaAgent.status }
+                                        : { ok: false, message: viaAgent.message || "The request was refused." };
+  const cfg = await getConfig();
+  if (!cfg.shieldUrl || !(cfg.tenantKey || cfg.proxyToken)) {
+    return { ok: false, message: "This browser is not connected to your company's Shield." };
+  }
+  const fleet = String((await getManaged()).fleet || "default").trim() || "default";
+  try {
+    const r = await fetch(cfg.shieldUrl.replace(/\/+$/, "") + "/v1/shield/exceptions/site", {
+      method: "POST",
+      headers: { ...shieldHeaders(cfg, await resolveIdentity(), ""), "Content-Type": "application/json" },
+      body: JSON.stringify({ host, reason, fleet }) });
+    let data = {};
+    try { data = await r.json(); } catch (_) {}
+    if (r.ok) return { ok: true, status: data.status || "pending" };
+    const d = (data && data.detail) || {};
+    return { ok: false, message: (typeof d === "object" && d.message) || "Request failed (HTTP " + r.status + ")" };
+  } catch (_) {
+    return { ok: false, message: "Shield could not be reached. Try again." };
   }
 }
 

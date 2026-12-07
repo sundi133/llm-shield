@@ -148,6 +148,8 @@ class Agent:
         from votal_device_agent.exceptions import Exceptions
         self.exceptions = Exceptions(self.shield, policy=lambda: self.engine.policy)
         self.engine.exceptions = self.exceptions
+        # Where a refused person asks for an AI service (local_api /access).
+        self.engine.access_base = f"http://127.0.0.1:{cfg.local_port}"
         self.revoked = False
         # Set by the installed service: run after a new bundle loads.
         self.on_policy_loaded = None

@@ -234,6 +234,9 @@ async def _decide(request_id: str, request: Request, body: dict, approve: bool):
         raise HTTPException(status_code=400,
                             detail=f"reason: text of at most {pe.REASON_MAX} characters")
     actor = _actor(request, tenant_id)
+    current = pe.get(tenant_id, request_id)
+    if current is not None and current.get("kind") == "site":
+        return await _decide_site(request, tenant_id, current, body, approve, reason, actor)
     # "Approve always" (docs/specs/prompt-exception-always.md): everything that
     # can refuse is checked before the request is decided, so a refusal leaves
     # it pending. The rule is saved only if this decision is the one that stands.
@@ -278,6 +281,56 @@ async def _decide(request_id: str, request: Request, body: dict, approve: bool):
                              "blocked_by": [b["guardrail"] for b in rec["blocked_by"]]})
     _notify_decided(tenant_id, rec)
     return _for_reviewer(rec)
+
+
+async def _decide_site(request: Request, tenant_id: str, rec: dict, body: dict, approve: bool,
+                       reason: str, actor: str):
+    """A request for an AI service that is not approved
+    (docs/specs/ai-access-allowlist.md, task 6). Approving adds the service to
+    the approved list, for the requester's fleet or the whole company
+    (`site_scope`, default fleet: the narrower grant). The new policy is
+    validated before the request is decided, and saved only if this decision
+    is the one that stands. Laptops pick it up at their next bundle poll."""
+    from core.dlp import ai_access, device_store
+    from core.dlp.device_policy import PolicyError, policy_hash, validate_policy
+    if body.get("always") is not None:
+        raise HTTPException(status_code=400, detail={
+            "error": "invalid_always", "message": "An access request is approved for a fleet "
+                                                 "or the company, not every time."})
+    scope = body.get("site_scope", "fleet")
+    if scope not in ai_access.SITE_SCOPES:
+        raise HTTPException(status_code=400, detail={
+            "error": "invalid_scope", "message": "site_scope: fleet or company"})
+    new_policy = None
+    if approve and rec["status"] == "pending":
+        try:
+            new_policy = validate_policy(
+                ai_access.grant_site(device_store.get_policy(tenant_id), rec.get("site") or {}, scope))
+        except PolicyError as e:
+            raise HTTPException(status_code=409, detail={
+                "error": "policy_invalid", "errors": e.errors,
+                "message": "The device policy could not take this approval. Fix and save it first."})
+    try:
+        out = pe.decide(tenant_id, rec["request_id"], approve=approve, approver=actor,
+                        method="portal" if actor.startswith("user:") else "tenant_key",
+                        reason=reason)
+    except pe.ExceptionError as e:
+        fail(e)
+    if not out["changed"]:
+        raise HTTPException(status_code=409, detail={
+            "error": "not_pending", "status": out["status"],
+            "message": f"This request is already {out['status']}."})
+    site = rec.get("site") or {}
+    meta = {"request_id": rec["request_id"], "user_id": out["user_id"], "host": site.get("host"),
+            "entry_id": site.get("entry_id"), "fleet": site.get("fleet")}
+    if new_policy is not None:
+        saved = device_store.save_policy(tenant_id, new_policy, actor=actor)
+        meta.update(scope=scope, hash=policy_hash(saved))
+        audit(request, "tenant_set_dlp_policy", tenant_id, actor,
+              {"hash": meta["hash"], "via": "ai_access_request", "request_id": rec["request_id"]})
+    audit(request, "ai_access_approved" if approve else "ai_access_denied", tenant_id, actor, meta)
+    _notify_decided(tenant_id, out)
+    return _for_reviewer(out)
 
 
 @tenant_router.post("/{request_id}/approve")

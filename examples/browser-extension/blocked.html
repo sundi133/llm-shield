@@ -14,6 +14,12 @@
 <body>
 <h1 id="title">Not an approved AI service</h1>
 <p id="notice">Your company allows only approved AI services.</p>
+<form id="ask" hidden>
+  <p>If you need it for your work, say why. Your security team reviews the request.</p>
+  <textarea id="reason" required minlength="3" maxlength="500" rows="4" style="width:100%;font:inherit"></textarea>
+  <br><button type="submit" id="send">Request access</button>
+  <p id="ask-msg" class="muted" role="status"></p>
+</form>
 <p class="muted">Set by your organisation's Votal Shield policy.</p>
 <script src="access_policy.js"></script>
 <script src="blocked.js"></script>

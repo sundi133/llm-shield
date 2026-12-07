@@ -10,4 +10,23 @@
   if (host) document.getElementById("notice").textContent =
     reason ? accessNotice(policy, host) : `${host} is not an approved AI service at your company.`;
   if (reason === "blocked") document.getElementById("title").textContent = "Blocked by your company's AI policy";
+  // Request access (docs/specs/ai-access-allowlist.md, task 6).
+  if (reason !== "not_approved" || !policy.request_access) return;
+  const form = document.getElementById("ask");
+  const msg = document.getElementById("ask-msg");
+  form.hidden = false;
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const text = document.getElementById("reason").value.trim();
+    if (text.length < 3) { msg.textContent = "Say why you need it (at least 3 characters)."; return; }
+    document.getElementById("send").disabled = true;
+    chrome.runtime.sendMessage({ type: "shield-access-request", host, reason: text }, (r) => {
+      if (r && r.ok) {
+        msg.textContent = "Request sent. If your security team approves it, this site opens within a few minutes.";
+        return;
+      }
+      document.getElementById("send").disabled = false;
+      msg.textContent = (r && r.message) || "The request could not be sent.";
+    });
+  });
 })();
