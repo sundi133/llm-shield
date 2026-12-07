@@ -182,10 +182,16 @@ class DeviceProxyAddon:
     # ── blocked AI services ────────────────────────────────────────────
 
     def _blocked_response(self, host: str) -> http.Response:
-        self.engine.note(host, "block", "this AI service is blocked by your company's AI inventory")
-        return http.Response.make(
-            403, f"{host} is blocked by your company's AI policy. Ask your security team "
-                 f"which AI services are approved.".encode(), {"Content-Type": "text/plain; charset=utf-8"})
+        why = getattr(self.engine, "block_reason", lambda h: "blocked")(host)
+        if why == "not_approved":
+            # Approved AI services only (docs/specs/ai-access-allowlist.md).
+            self.engine.note(host, "block", "not an approved AI service")
+            body = self.engine.not_approved_notice(host)
+        else:
+            self.engine.note(host, "block", "this AI service is blocked by your company's AI inventory")
+            body = (f"{host} is blocked by your company's AI policy. Ask your security team "
+                    f"which AI services are approved.")
+        return http.Response.make(403, body.encode(), {"Content-Type": "text/plain; charset=utf-8"})
 
     def http_connect(self, flow: http.HTTPFlow) -> None:
         """Refuse the tunnel to a blocked host, so it is never opened: the

@@ -466,10 +466,16 @@ class Agent:
         if self.proxy_port is None:
             return None
         from votal_device_agent.pac import render
-        # Blocked hosts go to the proxy too, which refuses them. AI hosts only
-        # when the CA covers them (covered_ai_hosts).
-        return render(self.covered_ai_hosts() + tuple(getattr(self.engine, "blocked_hosts", ())), self.proxy_port,
-                      fail_open=self.engine.policy.get("fail_mode") != "block")
+        # Blocked and denied hosts go to the proxy too, which refuses them
+        # (no CA needed: the tunnel is refused before TLS). AI hosts only when
+        # the CA covers them (covered_ai_hosts).
+        e = self.engine
+        return render(self.covered_ai_hosts(), self.proxy_port,
+                      fail_open=e.policy.get("fail_mode") != "block",
+                      blocked=tuple(getattr(e, "blocked_hosts", ())),
+                      approved=tuple(getattr(e, "approved_hosts", ())),
+                      denied=tuple(getattr(e, "denied_hosts", ())),
+                      blocked_fail_open=getattr(e, "blocked_fail_open", False) is True)
 
     def sync_once(self) -> dict:
         """Pull the bundle, push the audit log, send a heartbeat. Offline is fine."""

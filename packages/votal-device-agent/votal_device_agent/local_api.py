@@ -12,6 +12,9 @@
   POST /v1/local/codex/hook        Codex's hook input (tool call or prompt) -> its answer
                           (asked of Shield with the device key; agent_hooks.py)
   GET  /v1/local/status                                         -> agent state
+  GET, POST /v1/local/policy                                    -> {ai_access}: the approved
+                          and denied AI hosts from the trusted bundle, for the extension
+                          (docs/specs/ai-access-allowlist.md)
   GET  /proxy.pac                                               -> the PAC file (no secret)
   GET, POST /justify/{token}                                    -> the reason page (no secret)
   GET  /blocked                                                 -> what Shield blocked here, last hour
@@ -92,6 +95,20 @@ textarea{{width:100%;min-height:90px;font:inherit}}button{{font:inherit;padding:
 td{{padding:.35rem .4rem;border-top:1px solid #e5e7eb;vertical-align:top;font-size:14px}}
 pre{{white-space:pre-wrap;word-break:break-word;background:#f3f4f6;padding:.6rem;border-radius:6px;font-size:13px}}</style></head><body>{body}</body></html>"""
 
+
+
+def ai_access_policy(engine) -> dict:
+    """What the browser extension enforces for approved AI services only: the
+    trusted bundle's resolved lists, or mode "open" when there are none."""
+    mode = getattr(engine, "ai_access_mode", "open")
+    if mode != "allowlist":
+        return {"ai_access": {"mode": "open"}}
+    return {"ai_access": {"mode": "allowlist",
+                          "approved": list(getattr(engine, "approved_hosts", ())),
+                          "approved_names": list(getattr(engine, "approved_names", ())),
+                          "denied": list(getattr(engine, "denied_hosts", ())),
+                          "blocked": list(getattr(engine, "blocked_hosts", ())),
+                          "request_access": bool(getattr(engine, "request_access", False))}}
 
 class LocalApi:
     def __init__(self, agent, secret: str, port: int = 47823):
@@ -199,6 +216,8 @@ class LocalApi:
                     return
                 if self.path == "/v1/local/status":
                     return self._send(200, api.agent.status())
+                if self.path == "/v1/local/policy":
+                    return self._send(200, ai_access_policy(api.agent.engine))
                 self._send(404, {"error": "not found"})
 
             def _justify_page(self, token: str) -> None:
@@ -357,6 +376,8 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                     return self._send(200, d.public())
                 if self.path == "/v1/local/exception":
                     return self._local_exception(body)
+                if self.path == "/v1/local/policy":           # the extension POSTs (agent_client.js)
+                    return self._send(200, ai_access_policy(api.agent.engine))
                 if self.path == "/v1/local/uploads":
                     dest = body.get("destination")
                     if not isinstance(dest, str) or not dest:
