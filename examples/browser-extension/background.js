@@ -24,6 +24,8 @@ if (typeof importScripts === "function") {
   importScripts("file_kind.js");
   // Google Search AI Mode: which navigations to screen first (ai_mode.js).
   importScripts("ai_mode.js");
+  // Approved AI services only: which sites are refused (access_policy.js).
+  importScripts("access_policy.js");
 }
 
 const DEFAULTS = {
@@ -174,6 +176,9 @@ async function resolveIdentity() {
 async function screen(text, origin) {
   const cfg = await getConfig();
   const identity = await resolveIdentity();
+  // Not an approved AI service: refused without screening, in every mode.
+  const refused = accessVerdict(await accessPolicy(), origin);
+  if (refused) return { ...refused, identity };
   // A managed laptop with the Votal device agent decides locally, on the
   // tenant's signed policy: the prompt does not leave the laptop to be judged.
   const local = await agentScreen(text, origin);
@@ -254,6 +259,8 @@ function b64ToBytes(b64) {
 async function screenFile(meta) {
   const cfg = await getConfig();
   const identity = await resolveIdentity();
+  const refused = accessVerdict(await accessPolicy(), meta.origin);
+  if (refused) return { ...refused, identity };
   // The device agent checks this site's uploads as they go out: leave them to
   // it, so the file is checked once, under the laptop's identity, and one
   // approval releases it (docs/specs/agent-extension-one-upload-check.md).
@@ -372,6 +379,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       .then((granted) => sendResponse({ granted }), () => sendResponse({ granted: false }));
     return true;
   }
+  if (msg && msg.type === "shield-access") {
+    // A page on an AI site asks whether it is approved (content.js, on load).
+    accessPolicy().then((p) => sendResponse(accessVerdict(p, msg.origin) || { block: false }));
+    return true;
+  }
   if (msg && msg.type === "shield-site-access") {
     refreshSiteAccess().then(sendResponse, () => sendResponse(null));
     return true;
@@ -458,3 +470,74 @@ try {
   chrome.runtime.onStartup.addListener(() => { installAiModeRules(); });
 } catch (_) {}
 installAiModeRules();
+
+// ── Approved AI services only (access_policy.js) ────────────────────────────
+// The lists come from the device agent (its trusted bundle) or, without one,
+// from Shield; the last good copy is kept, so an offline laptop keeps them.
+// Refreshed when the worker starts, every 5 minutes, and when a page asks.
+const ACCESS_KEY = "accessPolicy";
+const ACCESS_REFRESH_MIN = 5;
+let ACCESS_CACHE = null;
+
+async function accessPolicy() {
+  if (ACCESS_CACHE) return ACCESS_CACHE;
+  try {
+    ACCESS_CACHE = normalizeAccess((await chrome.storage.local.get(ACCESS_KEY))[ACCESS_KEY]);
+  } catch (_) {
+    ACCESS_CACHE = normalizeAccess(null);
+  }
+  return ACCESS_CACHE;
+}
+
+async function fetchAccessPolicy() {
+  const fromAgent = await agentCall("/v1/local/policy", {});
+  if (fromAgent && fromAgent.ai_access) return fromAgent;
+  const cfg = await getConfig();
+  if (!cfg.shieldUrl || !(cfg.tenantKey || cfg.proxyToken)) return null;
+  const fleet = String((await getManaged()).fleet || "default").trim() || "default";
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const r = await fetch(cfg.shieldUrl.replace(/\/+$/, "") + "/v1/edge/ai-access?fleet=" +
+                          encodeURIComponent(fleet),
+                          { headers: shieldHeaders(cfg, await resolveIdentity(), ""), signal: ctrl.signal });
+    return r.ok ? await r.json() : null;
+  } catch (_) {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function refreshAccessPolicy() {
+  const raw = await fetchAccessPolicy().catch(() => null);
+  if (raw) {
+    ACCESS_CACHE = normalizeAccess(raw);
+    try { await chrome.storage.local.set({ [ACCESS_KEY]: ACCESS_CACHE }); } catch (_) {}
+  }
+  await installAccessRules(await accessPolicy());
+  return ACCESS_CACHE;
+}
+
+async function installAccessRules(policy) {
+  try {
+    if (!chrome.declarativeNetRequest) return;
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: ACCESS_RULE_IDS,
+      addRules: accessRules(policy, chrome.runtime.getURL("blocked.html"),
+                            explainableHosts(chrome.runtime.getManifest())),
+    });
+  } catch (e) {
+    console.warn("[VotalAI Guardrails] approved-AI rules not installed:", String(e));
+  }
+}
+
+try {
+  chrome.runtime.onInstalled.addListener(() => { refreshAccessPolicy(); });
+  chrome.runtime.onStartup.addListener(() => { refreshAccessPolicy(); });
+  if (chrome.alarms) {
+    chrome.alarms.create("votal-access", { periodInMinutes: ACCESS_REFRESH_MIN });
+    chrome.alarms.onAlarm.addListener((a) => { if (a.name === "votal-access") refreshAccessPolicy(); });
+  }
+} catch (_) {}
+refreshAccessPolicy();
