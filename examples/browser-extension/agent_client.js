@@ -71,7 +71,10 @@ async function agentCall(path, body, retried) {
 async function agentScreen(text, destination) {
   const d = await agentCall("/v1/local/check", { text, destination, app: "browser" });
   if (!d || !d.action) return null;
-  const notice = d.notice || d.reason || "";
+  let notice = d.notice || d.reason || "";
+  // The agent's notice ends with its own request page for apps that have no
+  // banner; here the banner's Request exception button does that.
+  if (d.exception_token) notice = notice.replace(/\s*Ask for an exception at \S+\s*$/, "");
   const base = {
     source: "agent", mode: d.enforced ? "enforce" : "monitor", reason: notice,
     verdict: d.verdict, prompt_sha256: d.prompt_sha256, destination: d.destination,

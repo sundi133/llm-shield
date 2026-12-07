@@ -71,7 +71,10 @@ test("the page and the background use the policy for every no-verdict path", () 
   const content = fs.readFileSync(path.join(EXT, "content.js"), "utf8");
   const guard = content.slice(content.indexOf("async function guard("));
   const decide = guard.indexOf("unavailableNotice(v");
-  assert.ok(decide > -1 && decide < guard.indexOf("blockBanner(text, v)") &&
+  // Shield's block (the agent's comes earlier: an agent verdict has no error).
+  const shieldBlock = guard.indexOf("if (v.block) {\n      blockBanner(text, v);");
+  assert.ok(shieldBlock > -1);
+  assert.ok(decide > -1 && decide < shieldBlock &&
     decide < guard.indexOf("if (v.warn) banner(\"warn\", { title: \"Flagged by Shield.\""),
     "the prompt path must decide on an error before anything else sends it");
   assert.ok(!content.includes("// fail-open\n"), "the old unconditional fail-open is back");

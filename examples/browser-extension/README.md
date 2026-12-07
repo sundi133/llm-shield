@@ -55,7 +55,9 @@ navigations through `ai_mode_check.html` first (spec:
   and upload is checked once: the agent checks prompts, and uploads on the
   sites whose uploads it reads (ChatGPT, Claude); the extension checks
   uploads elsewhere. Request exception for a block the agent decided is sent
-  through the agent, so the laptop's approval is the one that counts. Managed
+  through the agent, so the laptop's approval is the one that counts (from
+  1.6.7 for prompts: 1.6.5 showed an agent's prompt block with the agent's
+  127.0.0.1 link and no button). Managed
   policy `deferUploadsToAgent: false` keeps the extension checking uploads
   too.
 - **If Shield is unreachable or slow** (45s timeout for text, `timeoutMs`;
