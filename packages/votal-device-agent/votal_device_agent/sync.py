@@ -121,6 +121,21 @@ class SyncError(Exception):
     pass
 
 
+class ShieldUnreachable(SyncError):
+    """No answer from Shield at all (connection refused, DNS, timeout, TLS).
+    Before 0.8.3 this escaped enrollment and crashed the Windows service
+    (0x20000001); now the agent keeps running and retries sooner."""
+
+
+def _unreachable(url: str, e: OSError) -> ShieldUnreachable:
+    reason = getattr(e, "reason", None) or e
+    host = url.split("/")[2] if url.count("/") >= 2 else url
+    return ShieldUnreachable(
+        f"Shield could not be reached at {host}: {type(reason).__name__}: {reason}. "
+        f"Check that this computer can open https://{host} (a firewall or proxy may be "
+        f"refusing it); retrying every 5 minutes")
+
+
 def _server_time(headers: dict, store: TrustStore) -> None:
     date = {k.lower(): v for k, v in (headers or {}).items()}.get("date")
     if date:
@@ -142,12 +157,16 @@ def enroll(cfg: AgentConfig, token: str, info: dict, *, http: Http = _urllib,
     if not token.startswith("vde."):
         raise SyncError("enrollment token is empty or malformed after removing spaces and "
                         "control characters; copy it again from the rollout kit")
-    status, _h, body = http("POST", f"{cfg.shield_url.rstrip('/')}/v1/devices/enroll",
-                            {"X-Enrollment-Token": token, "Content-Type": "application/json"},
-                            json.dumps({**info, "agent_version": info.get("agent_version")
-                                        or AGENT_VERSION,
-                                        "expected_tenant_id": cfg.tenant_id,
-                                        "expected_fleet": cfg.fleet}).encode())
+    url = f"{cfg.shield_url.rstrip('/')}/v1/devices/enroll"
+    try:
+        status, _h, body = http("POST", url,
+                                {"X-Enrollment-Token": token, "Content-Type": "application/json"},
+                                json.dumps({**info, "agent_version": info.get("agent_version")
+                                            or AGENT_VERSION,
+                                            "expected_tenant_id": cfg.tenant_id,
+                                            "expected_fleet": cfg.fleet}).encode())
+    except OSError as e:          # URLError, refused, DNS, timeout, TLS: all OSError
+        raise _unreachable(url, e) from e
     if status != 200:
         try:
             detail = json.loads(body).get("detail")
