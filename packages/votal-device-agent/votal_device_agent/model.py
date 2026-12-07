@@ -29,7 +29,10 @@ class ModelUnavailable(Exception):
 SHIELD_PATH = "/guardrails/input"
 SHIELD_MAX_CHARS = 8000          # the head of the user's turn (spec §4)
 SHIELD_PER_MINUTE = 60           # per device; above it the call is skipped
-SHIELD_CACHE_S = 600.0           # the same turn from proxy and extension: one call
+#: The same turn from the extension and the proxy, seconds apart: one call.
+#: Kept short so a policy change (a new keyword, a turned-on guardrail) reaches
+#: a prompt typed again within a minute; it was 600 s before 0.8.2.
+SHIELD_CACHE_S = 60.0
 SHIELD_REFUSED_BACKOFF_S = 600.0  # 401/403: a revoked key, or a Shield without the path
 #: Files and images (docs/specs/device-agent-file-screening.md, task 3): their
 #: own route, budget, cache and back-off, so an upload never uses up the

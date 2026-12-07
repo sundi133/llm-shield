@@ -55,7 +55,9 @@ navigations through `ai_mode_check.html` first (spec:
   and upload is checked once: the agent checks prompts, and uploads on the
   sites whose uploads it reads (ChatGPT, Claude); the extension checks
   uploads elsewhere. Request exception for a block the agent decided is sent
-  through the agent, so the laptop's approval is the one that counts. Managed
+  through the agent, so the laptop's approval is the one that counts (from
+  1.6.7 for prompts: 1.6.5 showed an agent's prompt block with the agent's
+  127.0.0.1 link and no button). Managed
   policy `deferUploadsToAgent: false` keeps the extension checking uploads
   too.
 - **If Shield is unreachable or slow** (45s timeout for text, `timeoutMs`;
@@ -72,6 +74,12 @@ navigations through `ai_mode_check.html` first (spec:
 ## Install (Load unpacked)
 1. Chrome → `chrome://extensions` → toggle **Developer mode** (top right).
 2. **Load unpacked** → select this `examples/browser-extension/` folder.
+   From 1.6.8 the copy gets the signed extension's id,
+   `gcbcablddjeicimnfipalnckffoiihnb` (manifest `key`), so on a laptop with
+   the device agent it reaches the agent with no extra setup, also after agent
+   upgrades. Remove any older unpacked copy first: it had another id. A
+   browser that force-installs the signed extension by policy already has
+   that id, so do not load it unpacked there as well.
 3. Click the extension icon → **Settings**, fill in:
    - **Shield URL**: default `https://api.guardrails.votal.ai`
    - **Tenant API key**: the key for your tenant (a runtime-scope key is enough)
@@ -170,7 +178,7 @@ The config schema is in `managed_schema.json`; admins push values under
 > `host_permissions` in `manifest.json` (one line) and repackaging.
 
 Managed values **override** local config, so users can't change the endpoint or
-disable enforcement. From 1.6.6 the Settings page and popup show each
+disable enforcement. From 1.6.9 the Settings page and popup show each
 policy-set value greyed out ("Set by your organisation"); push `failOpen` and
 `timeoutMs` too (the MSI and ready-made MDM files do), or a user can still
 change those two. `${machine_name}` (and other policy variables) let the OS

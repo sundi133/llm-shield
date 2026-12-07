@@ -193,7 +193,7 @@ extension's:
 
 Every setting, including the tenant key, is pushed by MDM. Nothing is typed on
 the laptop, and a value set by policy overrides anything entered locally. The
-extension's Settings page (1.6.6 and later) shows each policy-set value greyed
+extension's Settings page (1.6.9 and later) shows each policy-set value greyed
 out, so the user cannot change it there. Push `failOpen` and `timeoutMs` too
 (the ready-made files and the MSI do), or a user can change them.
 

@@ -127,3 +127,14 @@ test("a block the agent decided carries its exception token; asking goes to the 
   assert.strictEqual(await mod.agentException("gone"), null);
   assert.deepStrictEqual(JSON.parse(calls.fetch[3].opts.body), { token: "gone" });   // status only
 });
+
+test("the agent's request link is left out of the banner text when the button asks instead", async () => {
+  const notice = "Blocked by your company's AI data policy: pricing. Ask for an exception at http://127.0.0.1:47823/exception/tok1";
+  let { mod } = load({ hello: HELLO, responses: [
+    { body: { action: "block", verdict: "block", enforced: true, notice, exception_token: "tok1" } }] });
+  assert.strictEqual((await mod.agentScreen("x", "chatgpt.com")).reason,
+                     "Blocked by your company's AI data policy: pricing.");
+  ({ mod } = load({ hello: HELLO, responses: [
+    { body: { action: "block", verdict: "block", enforced: true, notice: "Blocked: rule r1." } }] }));
+  assert.strictEqual((await mod.agentScreen("x", "chatgpt.com")).reason, "Blocked: rule r1.");
+});
