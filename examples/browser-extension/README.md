@@ -74,6 +74,12 @@ navigations through `ai_mode_check.html` first (spec:
 ## Install (Load unpacked)
 1. Chrome → `chrome://extensions` → toggle **Developer mode** (top right).
 2. **Load unpacked** → select this `examples/browser-extension/` folder.
+   From 1.6.8 the copy gets the signed extension's id,
+   `gcbcablddjeicimnfipalnckffoiihnb` (manifest `key`), so on a laptop with
+   the device agent it reaches the agent with no extra setup, also after agent
+   upgrades. Remove any older unpacked copy first: it had another id. A
+   browser that force-installs the signed extension by policy already has
+   that id, so do not load it unpacked there as well.
 3. Click the extension icon → **Settings**, fill in:
    - **Shield URL**: default `https://api.guardrails.votal.ai`
    - **Tenant API key**: the key for your tenant (a runtime-scope key is enough)
