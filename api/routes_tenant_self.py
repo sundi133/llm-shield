@@ -735,10 +735,24 @@ def _row_device_prompt(metadata: dict) -> Optional[dict]:
     return {k: dp.get(k) for k in _DEVICE_PROMPT_FIELDS}
 
 
+def _row_device_user(metadata: dict) -> Optional[dict]:
+    """The console user a laptop named on this row
+    (docs/specs/device-user-identity.md), or None."""
+    du = metadata.get("device_user")
+    if not isinstance(du, dict) or not isinstance(du.get("key"), str) or not du["key"]:
+        return None
+    return {"key": du["key"], "name": str(du.get("name") or "")}
+
+
 def _add_device_hostnames(tenant_id: str, rows: list[dict]) -> None:
     """Name the laptop on device-agent rows of one page: one HMGET of the
     tenant's device records, on this read route only (never the guard path).
-    A missing or revoked device keeps its id; a store error shows ids only."""
+    A missing or revoked device keeps its id; a store error shows ids only.
+
+    And its user: one HMGET of the users the laptops reported. A user the
+    laptop's heartbeat reported is `verified`, named as the laptop last
+    reported it (a renamed account shows its new name); any other keeps the
+    name on the row, `verified: false`. A store error leaves names unbadged."""
     ids = [r.get("device_id") for r in rows if r.get("device_prompt") and r.get("device_id")]
     if not ids:
         return
@@ -751,6 +765,24 @@ def _add_device_hostnames(tenant_id: str, rows: list[dict]) -> None:
         rec = records.get(r.get("device_id") or "")
         if rec and rec.get("hostname"):
             r["device_hostname"] = str(rec["hostname"])
+    pairs = [(r["device_id"], r["device_user"]["key"]) for r in rows
+             if r.get("device_user") and r.get("device_id")]
+    if not pairs:
+        return
+    try:
+        known = dv.users_for(tenant_id, pairs)
+    except Exception:       # noqa: BLE001
+        return
+    for r in rows:
+        du = r.get("device_user")
+        if not du or not r.get("device_id"):
+            continue
+        hit = known.get((r["device_id"], du["key"]))
+        if hit:
+            du.update(name=str(hit.get("name") or du["name"]), verified=True,
+                      **({"upn": hit["upn"]} if hit.get("upn") else {}))
+        else:
+            du["verified"] = False
 
 
 def _counted_view_ok(since, agent_key, status, tool_name, q, team) -> bool:
@@ -884,6 +916,8 @@ async def get_my_telemetry(
                 entry.get("agent_key") or "",
                 metadata.get("user_role") or "",
                 metadata.get("device_id") or "",
+                ((metadata.get("device_user") or {}).get("name") or "")
+                if isinstance(metadata.get("device_user"), dict) else "",
             ]
             for tc in tool_calls:
                 haystacks.append(tc.get("tool_name") or "")
@@ -920,6 +954,8 @@ async def get_my_telemetry(
             # SHA-256, length and capture mode of a device-agent prompt, so the
             # portal can say why the message is empty. None for other callers.
             "device_prompt": _row_device_prompt(metadata),
+            # The console user the laptop named (docs/specs/device-user-identity.md).
+            "device_user": _row_device_user(metadata) if _row_device_prompt(metadata) else None,
         })
 
     for entry in telemetry_entries:

@@ -28,10 +28,19 @@ class AuditLog:
         self.chain = OfflineAuditChain(audit_dir)
         self.dir = Path(audit_dir)
         self.device_id = device_id
+        # The console user at decision time, only with privacy.capture_user
+        # (docs/specs/device-user-identity.md); set by the agent.
+        self.user = lambda: None
 
     def record(self, d) -> dict:
         core = {"at": round(time.time(), 3), "device_id": self.device_id,
                 **{f: getattr(d, f) for f in FIELDS}}
+        try:
+            u = self.user()
+        except Exception:
+            u = None
+        if u and u.get("key"):
+            core["user_key"], core["user_name"] = u["key"], u.get("name", "")
         if d.excerpt:
             core["excerpt"] = d.excerpt
         return self.chain.append(core)
@@ -52,7 +61,10 @@ def to_event(r: dict) -> dict:
                                     "app", "source", "prompt_sha256", "prompt_len",
                                     "probabilities", "model_state", "justified",
                                     "justify_reason", "bundle_version", "seq", "record_hash",
-                                    "device_id") if r.get(k) not in (None, "", [], {})}
+                                    "device_id", "user_key", "user_name")
+              if r.get(k) not in (None, "", [], {})}
+    if r.get("user_key"):
+        detail["user"] = r["user_key"]           # ClickHouse's user_id column
     if r.get("rule_ids"):
         detail["rule_id"] = r["rule_ids"][0]
     if r.get("excerpt"):

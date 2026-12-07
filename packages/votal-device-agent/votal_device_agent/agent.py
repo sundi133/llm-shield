@@ -114,7 +114,7 @@ def system_uptime_s() -> Optional[int]:
 class Agent:
     def __init__(self, cfg: sync.AgentConfig, *, http: sync.Http = sync._urllib, credentials=None,
                  hook_paths: Optional[HookPaths] = None, hook_http: Optional[sync.Http] = None,
-                 shield_http: Optional[model_mod.Http] = None):
+                 shield_http: Optional[model_mod.Http] = None, identity=None):
         self.cfg, self.http = cfg, http
         # Coding-agent hooks (agent_hooks.py). Hook calls go to Shield with a
         # short timeout, so the agent answers before the hook script gives up.
@@ -137,10 +137,16 @@ class Agent:
             pass
         # Shield's model, the only one from 0.5.3 (docs/specs/device-agent-no-
         # local-model.md): asked with this device's own key.
+        # Who is signed in (docs/specs/device-user-identity.md): read only when
+        # the tenant turned on privacy.capture_user, in the identity loop.
+        from votal_device_agent import identity as identity_mod
+        self.identity = identity_mod.default_reader(os_name) if identity is None else identity
         self.shield = model_mod.ShieldModel(
             cfg.shield_url, key=lambda: self.creds.api_key if self.creds else None,
             device_id=lambda: self.creds.device_id if self.creds else "",
+            user=self.current_user,
             **({"http": shield_http} if shield_http else {}))
+        self.audit.user = self.current_user
         self.engine = Engine(self.store.load(), audit=self.audit, shield=self.shield)
         self.engine.log = lambda line: print(f"votal-device-agent: {line}", flush=True)
         # Exception requests for blocks Shield decided, offered only when the
@@ -223,6 +229,10 @@ class Agent:
         if self.proxy is not None and self.engine.ai_hosts != before:
             self._ensure_ca(restart=True)
         self.apply_hooks()
+        try:
+            self.refresh_identity()      # the switch may have changed with this bundle
+        except Exception:
+            pass
 
     def apply_hooks(self) -> None:
         """Make Claude Code's hook match the fleet, from a bundle this agent
@@ -627,8 +637,9 @@ class Agent:
                 self._stop.wait(every)
 
         from votal_device_agent.exceptions import POLL_S
+        from votal_device_agent.identity import REFRESH_S
         for every, fn in ((sync_every_s, self.sync_once), (capture_every_s, self.check_capture),
-                          (POLL_S, self.exceptions.poll_once)):
+                          (POLL_S, self.exceptions.poll_once), (REFRESH_S, self.refresh_identity)):
             t = threading.Thread(target=loop, args=(every, fn), daemon=True)
             t.start()
             self._threads.append(t)
@@ -651,6 +662,26 @@ class Agent:
         self.engine.drain()
 
     # ── reporting ──────────────────────────────────────────────────────
+
+    # ── who is signed in (docs/specs/device-user-identity.md) ──────────
+
+    def capture_user(self) -> bool:
+        """Only from a bundle this agent trusts: a fallback never turns it on."""
+        return bool(self.identity is not None
+                    and self.engine.trust.status in ("verified", "grace")
+                    and (self.engine.policy.get("privacy") or {}).get("capture_user"))
+
+    def refresh_identity(self) -> None:
+        if self.identity is None:
+            return
+        if self.capture_user():
+            self.identity.refresh()
+        else:
+            self.identity.clear()
+
+    def current_user(self) -> Optional[dict]:
+        """The console user for an event, or None (switched off, no one there)."""
+        return self.identity.current() if self.capture_user() else None
 
     def state(self) -> str:
         # No local model to be missing: Shield's state is reported on its own
@@ -679,6 +710,9 @@ class Agent:
         posture = self.device_posture()
         if posture is not None:
             out["posture"] = posture
+        # Optional top-level key, like capture: an older server ignores it.
+        if self.capture_user():
+            out["users"] = self.identity.report()
         return out
 
     # ── AI inventory (docs/specs/ai-discovery.md, task 2) ──────────────
@@ -748,6 +782,7 @@ class Agent:
                 "enroll_error": self.enroll_error,
                 "tenant_id": self.cfg.tenant_id, "fleet": self.cfg.fleet,
                 "state": self.state(), "revoked": self.revoked,
+                "capture_user": self.capture_user(), "user": self.current_user(),
                 "trust": {"status": t.status, "reason": t.reason, "bundle_version": t.bundle_version,
                           "expires_at": t.header.get("expires_at")},
                 "mode": self.engine.policy.get("mode"),
