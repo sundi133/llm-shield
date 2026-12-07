@@ -7,6 +7,7 @@ ETag/304; the decision itself runs on the laptop.
   /v1/tenant/me/dlp-policy            GET, PUT; POST /validate
   /v1/tenant/me/dlp-policy/ai-access/preview?fleet=   GET (stored), POST (draft)
   /v1/edge/dlp-bundle?fleet=          signed bundle (data plane only)
+  /v1/edge/ai-access?fleet=           approved/denied AI hosts for the extension (data plane only)
 
 The tenant always comes from the authenticated key. Writes go through the
 registry write gate (SHIELD_REGISTRY_WRITE_SCOPE): a device's own key must not
@@ -194,6 +195,36 @@ def bundle_policy(tenant_id: str, fleet: str) -> dict:
         from core.discovery import catalog
         out["discovery_catalog"] = catalog.device_bundle(tenant_id)
     return out
+
+
+@edge_router.get("/ai-access")
+async def edge_ai_access(request: Request, fleet: str = Query("default")):
+    """Approved AI services only, for a browser extension with no device agent
+    (docs/specs/ai-access-allowlist.md, task 4): the fleet's resolved approved
+    and denied hosts plus the AI inventory's explicit blocks. Host lists only,
+    nothing secret. A device key gets its own fleet's, whatever it asks for."""
+    from core.dlp import ai_access
+    from core.dlp import devices as dv
+    from core.discovery import catalog
+    try:
+        device = dv.caller_device(request)
+    except dv.DeviceError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    tenant_id = device[0] if device else get_tenant_from_request(request)
+    if device:
+        fleet = device[2].get("fleet") or fleet
+    if not valid_fleet(fleet):
+        raise HTTPException(status_code=400, detail="fleet: lowercase letters, digits, . _ - "
+                                                    "(1-64 characters)")
+    policy, _meta = _load(tenant_id)
+    resolved = ai_access.resolve(policy, fleet, catalog.entries(tenant_id),
+                                 ai_hosts=policy.get("ai_hosts")) or {"mode": "open"}
+    blocked = list((policy.get("discovery") or {}).get("blocked_hosts") or [])
+    body = {"ai_access": {**resolved, "blocked": blocked}, "fleet": fleet}
+    etag = '"' + hashlib.sha256(policy_hash(body).encode()).hexdigest()[:32] + '"'
+    if (request.headers.get("if-none-match") or "").strip() == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    return JSONResponse(body, headers={"ETag": etag, "Cache-Control": "private, max-age=300"})
 
 
 @edge_router.get("/dlp-bundle")

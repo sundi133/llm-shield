@@ -29,7 +29,8 @@ or per fleet:
 3. Denied hosts are routed to the agent **without a DIRECT fallback**, whatever
    `fail_mode` says, so a crashed proxy does not unblock them. Approved AI hosts keep
    `fail_mode`.
-4. The browser extension blocks navigation to denied hosts with declarativeNetRequest,
+4. The browser extension blocks navigation to denied hosts with declarativeNetRequest
+   (on the sites it already has host access to; see section 5),
    which works with the agent down. It also blocks every send on a non-approved AI site
    it runs on, without screening, and explains which service is approved.
 5. A person on a blocked site can **request access** (NDML answer, 2026-12-07). SecOps
@@ -129,7 +130,7 @@ Request access (task 6) reuses the prompt-exception store with a new resource ki
 | POST | `.../actions/unapprove` | both | same | removes it |
 | GET | `/v1/edge/dlp-bundle?fleet=` (existing) | data | device key | carries resolved `ai_access` |
 | GET | `/v1/local/policy` (agent loopback) | device | local secret | the extension's copy: `{ai_access}` from the trusted bundle |
-| GET | `/v1/shield/extension/policy` | data | tenant key | the same block for extensions without an agent; ETag, `Cache-Control: max-age=300` |
+| GET | `/v1/edge/ai-access?fleet=` | data | tenant key | the same block for extensions without an agent; ETag, `Cache-Control: max-age=300` |
 
 ## 5. Security & backward compatibility
 
@@ -149,6 +150,13 @@ Request access (task 6) reuses the prompt-exception store with a new resource ki
   - Inventory approve needs config write and registry write, like block.
   - The preview is read-only.
   - The extension policy route returns only host lists, no secrets.
+- **Extension permission, decided while building task 4.** The extension keeps
+  `declarativeNetRequestWithHostAccess`. Its network rules therefore apply only on the
+  hosts in its `host_permissions`: Claude, ChatGPT, Gemini, Copilot, Perplexity, Grok
+  and DeepSeek. Adding the broader `declarativeNetRequest` permission would show a new
+  warning, and Chrome would disable the extension for every store-installed user until
+  they accept it. That breaks every other customer for one tenant's feature. The device
+  agent refuses the rest of the catalog. `tests/test_ai_mode` holds the permission line.
 - **What a malicious caller can't do.** A device can't widen its own approved set: the
   bundle is signed and bound to the device's fleet. A local user can't remove DNR rules
   from a force-installed extension.

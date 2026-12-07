@@ -5,6 +5,8 @@ Spec: docs/specs/ai-access-allowlist.md, task 1."""
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 import sys
 import uuid
 from unittest.mock import patch
@@ -288,3 +290,114 @@ def test_the_escape_hatch_marks_every_bundle(client, signing, monkeypatch):
     monkeypatch.setenv("SHIELD_BLOCKED_HOSTS_FAIL_OPEN", "on")
     from api.routes_device_dlp import bundle_policy
     assert bundle_policy(client.tenant_id, "default")["blocked_fail_open"] is True
+
+
+# ── AI Inventory approve / unapprove (task 3) ────────────────────────
+
+
+@pytest.fixture
+def store(monkeypatch):
+    import storage.tenant_store as ts
+    monkeypatch.setattr(ts, "_get_redis", lambda: None)
+    ts._fallback_store.clear()
+    yield ts
+    ts._fallback_store.clear()
+
+
+def _seed_inventory(tenant="t1"):
+    from core.discovery import inventory as inv
+    inv.record(tenant, "proxy", [
+        {"kind": "domain", "domain": "chat.deepseek.com", "subject": {"type": "user", "id": "ana"}},
+        {"kind": "domain", "domain": "chatgpt.com", "subject": {"type": "user", "id": "ana"}},
+        {"kind": "agent", "name": "invoice-bot", "subject": {"type": "service", "id": "svc"}}])
+    return {e["name"]: e["id"] for e in inv.all_entries(tenant)}
+
+
+def test_approve_adds_the_catalog_id_unblocks_and_sanctions(store):
+    from core.discovery import actions as act
+    from core.discovery import inventory as inv
+    from core.dlp import device_store
+    ids = _seed_inventory()
+    act.apply("t1", ids["ChatGPT"], "block")
+    out = act.apply("t1", ids["ChatGPT"], "approve", actor="secops@corp")
+    assert out["added"] == ["chatgpt"] and "chatgpt.com" in out["removed"]
+    pol = device_store.get_policy("t1")
+    assert pol["ai_access"]["default"] == {"mode": "open", "approved": ["chatgpt"]}
+    assert pol["discovery"]["blocked_hosts"] == []
+    e = inv.get("t1", ids["ChatGPT"])
+    assert e["approved"] is True and e["blocked"] is False and e["status"] == "sanctioned"
+    assert any(x.get("action") == "approve" for x in inv.events("t1"))
+    # Approving does not switch the mode: that is the tenant's switch.
+    assert act.apply("t1", ids["ChatGPT"], "approve")["added"] == ["chatgpt"]          # idempotent
+    assert device_store.get_policy("t1")["ai_access"]["default"]["approved"] == ["chatgpt"]
+    act.apply("t1", ids["ChatGPT"], "unapprove")
+    assert device_store.get_policy("t1")["ai_access"]["default"]["approved"] == []
+    assert inv.get("t1", ids["ChatGPT"])["approved"] is False
+
+
+def test_approve_keeps_an_allowlist_mode_and_other_fields(store):
+    from core.discovery import actions as act
+    from core.dlp import device_store
+    ids = _seed_inventory()
+    device_store.save_policy("t1", {"mode": "enforce", "ai_access": {
+        "default": {"mode": "allowlist", "approved": ["chatgpt"]}, "block_embedded_ai": True}})
+    act.apply("t1", ids["DeepSeek"], "approve")
+    a = device_store.get_policy("t1")["ai_access"]
+    assert a["default"] == {"mode": "allowlist", "approved": ["chatgpt", "deepseek"]}
+    assert a["block_embedded_ai"] is True and device_store.get_policy("t1")["mode"] == "enforce"
+
+
+def test_approve_is_for_ai_services_and_is_gated(app, client, store, monkeypatch):
+    from core.discovery import actions as act
+    ids = _seed_inventory()
+    with pytest.raises(act.ActionError):
+        act.apply("t1", ids["invoice-bot"], "approve")          # an agent with no host or catalog id
+    assert "approve" in act.POLICY_ACTIONS and "unapprove" in act.POLICY_ACTIONS
+
+
+def test_the_portal_card_and_buttons_are_wired_and_escaped():
+    html = open(os.path.join(os.path.dirname(__file__), "..", "static", "tenant.html")).read()
+    for needle in ('id="ai-access-card"', "aiAccessLoad()", "/v1/tenant/me/dlp-policy/ai-access/preview",
+                   "'approve'", "'unapprove'", "aiAccessSave()"):
+        assert needle in html, needle
+    body = html[html.index("async function aiAccessPreview()"):html.index("async function aiAccessSave()")]
+    assert "r.denied.map(pfpEsc)" in body and "r.approved_names.map(pfpEsc)" in body
+    assert "pfpEsc(x.host)" in body and "pfpEsc(x.why)" in body
+
+
+def test_the_portal_script_still_parses():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    import re as _re
+    html = open(os.path.join(os.path.dirname(__file__), "..", "static", "tenant.html")).read()
+    scripts = _re.findall(r"<script>(.*?)</script>", html, _re.S)
+    big = max(scripts, key=len)
+    r = subprocess.run([node, "--check", "-"], input=big, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr[:1500]
+
+
+# ── the extension's copy without an agent (task 4) ───────────────────
+
+
+def test_edge_ai_access_serves_the_fleets_lists_with_an_etag(client):
+    r = client.get("/v1/edge/ai-access")
+    assert r.status_code == 200 and r.json()["ai_access"] == {"mode": "open", "blocked": []}
+    raw = {"discovery": {"enabled": False, "blocked_hosts": ["grok.com"]},
+           "ai_access": {"default": {"mode": "open", "approved": []},
+                         "fleets": {"finance": {"mode": "allowlist", "approved": ["chatgpt"]}}}}
+    assert client.put(BASE, json=raw).status_code == 200
+    fin = client.get("/v1/edge/ai-access?fleet=finance")
+    body = fin.json()["ai_access"]
+    assert body["mode"] == "allowlist" and "claude.ai" in body["denied"] and body["blocked"] == ["grok.com"]
+    assert body["approved_names"] == ["ChatGPT"] and "auth.openai.com" in body["approved"]
+    assert "max-age=300" in fin.headers["Cache-Control"]
+    assert client.get("/v1/edge/ai-access?fleet=finance",
+                      headers={"If-None-Match": fin.headers["ETag"]}).status_code == 304
+    assert client.get("/v1/edge/ai-access?fleet=sales").json()["ai_access"]["mode"] == "open"
+    assert client.get("/v1/edge/ai-access?fleet=Bad%20Fleet").status_code == 400
+
+
+def test_edge_ai_access_needs_a_tenant(app):
+    from starlette.testclient import TestClient
+    assert TestClient(app).get("/v1/edge/ai-access").status_code in (401, 403)

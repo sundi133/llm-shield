@@ -6964,6 +6964,27 @@ if __name__ == "__main__":
         </div>
       </div>
       <div id="ai-inv-summary" class="stats-grid"></div>
+      <!-- Approved AI services only (docs/specs/ai-access-allowlist.md) -->
+      <div id="ai-access-card" class="card" style="margin:0.75rem 0;padding:0.9rem 1rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:600;">Approved AI only</div>
+            <div class="muted" style="font-size:0.85rem;">When on, laptops with the device agent (0.9.0 or later) and the browser extension refuse every AI service in the catalog except the approved ones. Approve services from the list below.</div>
+          </div>
+          <label style="display:flex;gap:0.4rem;align-items:center;white-space:nowrap;">
+            <input type="checkbox" id="ai-access-on" onchange="aiAccessPreview()"> On for every fleet
+          </label>
+        </div>
+        <div id="ai-access-body" class="muted" style="margin-top:0.6rem;font-size:0.9rem;">Loading…</div>
+        <div style="display:flex;gap:1rem;flex-wrap:wrap;margin-top:0.6rem;font-size:0.9rem;">
+          <label><input type="checkbox" id="ai-access-request" onchange="aiAccessPreview()" checked> People can request access to a blocked service</label>
+          <label><input type="checkbox" id="ai-access-embedded" onchange="aiAccessPreview()"> Also turn off AI built into Chrome and Edge</label>
+        </div>
+        <div style="margin-top:0.6rem;display:flex;gap:0.5rem;align-items:center;">
+          <button class="small" id="ai-access-save" onclick="aiAccessSave()">Save</button>
+          <span id="ai-access-msg" class="muted"></span>
+        </div>
+      </div>
       <div class="filter-bar">
         <input id="ai-inv-q" type="search" placeholder="Search name or vendor" style="max-width:240px;" oninput="aiInvDebounce()">
         <select id="ai-inv-kind" onchange="aiInvLoad()">
@@ -12839,6 +12860,11 @@ async function aiInvDetail(entryId, btn) {
 function aiInvActions(e) {
   const id = pfpEsc(e.id), btns = [];
   const hasHosts = ['ai_service', 'app'].includes(e.kind) || ((e.signals || {}).domains || []).length;
+  if (hasHosts && ['ai_service', 'app', 'agent'].includes(e.kind)) {
+    btns.push(e.approved
+      ? `<button class="small secondary" data-entry="${id}" onclick="aiInvAct(this.dataset.entry, 'unapprove')">Remove approval</button>`
+      : `<button class="small" data-entry="${id}" onclick="aiInvAct(this.dataset.entry, 'approve')">Approve</button>`);
+  }
   if (hasHosts) {
     btns.push(`<button class="small" data-entry="${id}" onclick="aiInvAct(this.dataset.entry, 'inspect')">Inspect with Shield</button>`);
     btns.push(e.blocked
@@ -12847,7 +12873,7 @@ function aiInvActions(e) {
   }
   if (e.kind === 'mcp_server') btns.push(`<button class="small" data-entry="${id}" onclick="aiInvAct(this.dataset.entry, 'route_through_gateway')">Route through the MCP gateway</button>`);
   if (e.kind === 'agent') btns.push(`<button class="small" data-entry="${id}" onclick="aiInvAct(this.dataset.entry, 'register')">Register agent</button>`);
-  const flags = [e.inspected ? 'inspected by laptops and the proxy' : '', e.blocked ? 'blocked' : ''].filter(Boolean);
+  const flags = [e.approved ? 'approved' : '', e.inspected ? 'inspected by laptops and the proxy' : '', e.blocked ? 'blocked' : ''].filter(Boolean);
   return `<div style="margin-top:0.5rem;display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">${btns.join('')}${
     flags.length ? `<span class="muted">${pfpEsc(flags.join(', '))}</span>` : ''}</div>`;
 }
@@ -12855,6 +12881,8 @@ const AI_INV_CONFIRM = {
   inspect: 'Add its hosts to the device policy? Laptops and the proxy will decrypt and inspect them.',
   block: 'Block its hosts on every laptop with the device agent and on the proxy?',
   unblock: 'Remove its hosts from the blocked list?',
+  approve: 'Approve this AI service? When Approved AI only is on, laptops allow it (with guardrails) and refuse the rest.',
+  unapprove: 'Remove its approval? When Approved AI only is on, laptops will refuse it.',
 };
 async function aiInvAct(entryId, action) {
   if (AI_INV_CONFIRM[action] && !confirm(AI_INV_CONFIRM[action])) return;
@@ -12886,8 +12914,72 @@ async function aiInvAct(entryId, action) {
     return;
   }
   const hosts = (out.added || []).length ? out.added : (out.removed || []);
-  showToast(`${action === 'inspect' ? 'Inspecting' : action === 'block' ? 'Blocked' : 'Unblocked'} ${hosts.join(', ') || 'no new hosts'}`, 'success');
+  const verb = {inspect: 'Inspecting', block: 'Blocked', unblock: 'Unblocked', approve: 'Approved',
+                unapprove: 'Removed approval for'}[action] || 'Done:';
+  showToast(`${verb} ${hosts.join(', ') || 'no new hosts'}`, 'success');
   aiInvLoad();
+  if (action === 'approve' || action === 'unapprove') aiAccessLoad();
+}
+
+// ── Approved AI only (docs/specs/ai-access-allowlist.md) ─────────────
+// The tenant switch for the device policy's ai_access section. The preview is
+// the server's own resolution, so what is shown is what laptops get.
+let AI_ACCESS_POLICY = null;
+function aiAccessDraft() {
+  const p = JSON.parse(JSON.stringify(AI_ACCESS_POLICY || {}));
+  const cur = p.ai_access || {default: {mode: 'open', approved: []}, fleets: {}};
+  cur.default = {...(cur.default || {approved: []}),
+                 mode: document.getElementById('ai-access-on').checked ? 'allowlist' : 'open'};
+  cur.request_access = document.getElementById('ai-access-request').checked;
+  cur.block_embedded_ai = document.getElementById('ai-access-embedded').checked;
+  p.ai_access = cur;
+  return p;
+}
+async function aiAccessLoad() {
+  const body = document.getElementById('ai-access-body');
+  if (!body) return;
+  try {
+    const d = await apiCall('/v1/tenant/me/dlp-policy');
+    AI_ACCESS_POLICY = d.policy;
+    const a = d.policy.ai_access || {};
+    document.getElementById('ai-access-on').checked = ((a.default || {}).mode === 'allowlist');
+    document.getElementById('ai-access-request').checked = a.request_access !== false;
+    document.getElementById('ai-access-embedded').checked = a.block_embedded_ai === true;
+    const ro = (typeof canWriteRegistry === 'function') && !canWriteRegistry();
+    ['ai-access-on', 'ai-access-request', 'ai-access-embedded', 'ai-access-save']
+      .forEach(id => { document.getElementById(id).disabled = ro; });
+    await aiAccessPreview();
+  } catch (e) { body.textContent = e.message; }
+}
+async function aiAccessPreview() {
+  const body = document.getElementById('ai-access-body');
+  try {
+    const r = await apiCall('/v1/tenant/me/dlp-policy/ai-access/preview', {method: 'POST', body: JSON.stringify(aiAccessDraft())});
+    if (r.mode !== 'allowlist') {
+      body.innerHTML = 'Off: laptops screen prompts to every AI service in the device policy, as today.';
+      return;
+    }
+    const names = r.approved_names.length ? r.approved_names.map(pfpEsc).join(', ') : '<b>nothing yet: every AI service will be refused</b>';
+    const fleets = Object.keys(((AI_ACCESS_POLICY || {}).ai_access || {}).fleets || {});
+    body.innerHTML = `Approved: ${names}. Refused: <b>${r.denied.length}</b> AI hosts`
+      + `${r.truncated ? ' (list capped)' : ''}. `
+      + `<details style="display:inline"><summary style="display:inline;cursor:pointer">Show</summary>`
+      + `<div style="max-height:10rem;overflow:auto;font-family:monospace;font-size:0.8rem;margin-top:0.3rem">${r.denied.map(pfpEsc).join('<br>')}</div></details>`
+      + (r.dropped.length ? `<div style="margin-top:0.3rem">Not refused: ${r.dropped.map(x => `${pfpEsc(x.host)} (${pfpEsc(x.why)})`).join('; ')}</div>` : '')
+      + (fleets.length ? `<div style="margin-top:0.3rem">Fleets with their own setting: ${fleets.map(pfpEsc).join(', ')}</div>` : '')
+      + `<div style="margin-top:0.3rem">AI sites not in the catalog are not refused; block them at your web gateway.</div>`;
+  } catch (e) { body.textContent = e.message; }
+}
+async function aiAccessSave() {
+  const msg = document.getElementById('ai-access-msg');
+  const draft = aiAccessDraft();
+  if (draft.ai_access.default.mode === 'allowlist' && !(draft.ai_access.default.approved || []).length
+      && !confirm('Nothing is approved: every AI service will be refused on laptops. Save anyway?')) return;
+  try {
+    await apiCall('/v1/tenant/me/dlp-policy', {method: 'PUT', body: JSON.stringify(draft)});
+    msg.textContent = 'Saved. Laptops pick it up within 5 minutes.';
+    aiAccessLoad();
+  } catch (e) { msg.textContent = e.message; }
 }
 
 // ── Suggested policy (docs/specs/policy-from-purpose.md) ─────────────
@@ -19337,7 +19429,7 @@ document.addEventListener('click', (e) => {
     if (tab === 'guardrail-metrics') { loadGuardrailDashboard(); loadGuardrailMetrics(); }
     if (tab === 'board-report') { loadBoardReport(); loadShadowReport(); }
     if (tab === 'aibom') loadAibom();
-    if (tab === 'ai-inventory') aiInvLoad();
+    if (tab === 'ai-inventory') { aiInvLoad(); aiAccessLoad(); }
     if (tab === 'model-routing') mrLoad();
     if (tab === 'mcp-gateway') loadMcpGateway();
     if (tab === 'agents') loadAgentData();

@@ -467,6 +467,7 @@ OPEN_BY_DESIGN = {
         ("POST", "/v1/data-policies/exact-match/hash"), ("POST", "/v1/data-policies/preview-sanitization"),
         ("POST", "/v1/data-policies/try"), ("POST", "/v1/data-policies/validate"),
         ("POST", "/v1/tenant/me/dlp-policy/validate"), ("POST", "/v1/tenant/me/embodied-profiles/validate"),
+        ("POST", "/v1/tenant/me/dlp-policy/ai-access/preview"),   # resolves a draft, stores nothing
         ("POST", "/v1/tenant/me/embodied-profiles/{name}/simulate"), ("POST", "/v1/tenant/me/flow-control/simulate"),
         ("POST", "/v1/tenant/me/flow-control/validate"), ("POST", "/v1/tenant/me/runtime-profiles/validate"),
         ("POST", "/v1/tenant/me/agent-identity/test"), ("POST", "/v1/shield/policies/test"),
