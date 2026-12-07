@@ -269,3 +269,21 @@ def test_a_bundle_that_still_says_local_is_checked_by_shield(tmp_path):
         assert agent.engine.uses_shield()
         assert agent.engine.check(MARGIN, "chatgpt.com", source="extension").action == "block"
         assert agent.status()["model"]["source"] == "shield" and len(fake.calls) == 1
+
+
+def test_a_verdict_is_reused_for_a_minute_only():
+    """Agent 0.8.2: a pass cached for 10 minutes hid a keyword the admin had just
+    added (2026-12-06, bankco). The cache only has to cover the extension's check
+    and the proxy's check of the same turn, seconds apart."""
+    assert vmodel.SHIELD_CACHE_S == 60.0
+    now = [1000.0]
+    fake = FakeShield("pass")
+    eng = shield_engine(fake, clock=lambda: now[0])
+    assert eng.check("status of project falcon", "chatgpt.com", source="extension").action == "allow"
+    now[0] += 30
+    eng.check("status of project falcon", "chatgpt.com", source="proxy")
+    assert len(fake.calls) == 1                      # the same turn twice: one call
+    fake.action = "block"                            # the admin adds the keyword
+    now[0] += 31
+    d = eng.check("status of project falcon", "chatgpt.com", source="extension")
+    assert len(fake.calls) == 2 and d.action == "block"

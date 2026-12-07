@@ -426,7 +426,10 @@
     if (v.source === "agent") {
       // The device agent decided on this laptop.
       if (v.block) {
-        banner("block", v.reason || "Blocked by your company's AI data policy");
+        // The same banner as Shield's own blocks: with a token, Request
+        // exception goes through the agent (1.6.7; 1.6.5 showed the agent's
+        // text only, with its 127.0.0.1 link and no button).
+        blockBanner(text, v);
         return { allow: false };
       }
       if (v.redact) {

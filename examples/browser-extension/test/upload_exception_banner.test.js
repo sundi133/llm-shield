@@ -117,3 +117,24 @@ test("an upload left to the agent passes with no banner", async () => {
   assert.strictEqual((await ctx.guardFiles([FILE])).allow, true);
   same(ctx.shown, []);
 });
+
+test("a prompt the agent blocked gets the block banner with Request exception (1.6.7)", async () => {
+  // 1.6.5 showed the agent's text only: no button, a 127.0.0.1 link instead.
+  const ctx = { shown: [], asked: [] };
+  vm.runInNewContext(`
+    function banner(kind, msg, opts) { shown.push({ kind, msg, actions: ((opts || {}).actions || []) }); }
+    function askForm(text, file, agentToken) { asked.push({ text, file, agentToken }); }
+    function getText() { return "our margin is 62%"; }
+    let next = null;
+    async function screen() { return next; }
+  ` + fn("sentence") + fn("blockBanner") + fn("guard"), ctx);
+  vm.runInContext("next = { source: 'agent', block: true, reason: 'Blocked by your company\\'s AI data policy: pricing.', exception_token: 'tok1' }", ctx);
+  assert.strictEqual((await ctx.guard(() => ({}))).allow, false);
+  assert.strictEqual(ctx.shown[0].msg.title, "Blocked by Shield.");
+  same(ctx.shown[0].actions.map((a) => a.label), ["Request exception"]);
+  ctx.shown[0].actions[0].onClick();
+  same(ctx.asked[0], { text: "our margin is 62%", agentToken: "tok1" });
+  vm.runInContext("next = { source: 'agent', block: true, reason: 'Matches rule r1', exception_token: '' }", ctx);
+  await ctx.guard(() => ({}));
+  same(ctx.shown[1].actions, []);
+});
