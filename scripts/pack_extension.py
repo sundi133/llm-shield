@@ -27,6 +27,7 @@ derived from the Chrome one, which is never changed. Mozilla signs the .xpi
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import io
 import json
@@ -134,6 +135,7 @@ def background_modules(src: Path) -> list[str]:
 def firefox_manifest(manifest: dict, src: Path, update_url: str | None = None) -> dict:
     """The Chrome MV3 manifest, made into one Firefox runs."""
     m = json.loads(json.dumps(manifest))
+    m.pop("key", None)   # Chrome's fixed id for unpacked copies; Firefox has its gecko id
     if (m.get("background") or {}).get("service_worker") != "background.js":
         raise SystemExit("manifest.json: expected background.service_worker = background.js")
     m["background"] = {"scripts": background_modules(src)}
@@ -259,6 +261,11 @@ def main(argv=None) -> int:
     version = manifest["version"]
     key = load_or_create_key(key_path, args.new_key)
     ext_id = extension_id(public_der(key))
+    # manifest "key" gives an unpacked copy the signed id (extension 1.6.8), so
+    # the device agent's native host lets it in. It must be this key's.
+    if "key" in manifest and base64.b64decode(manifest["key"]) != public_der(key):
+        raise SystemExit(f"manifest.json: \"key\" is not {key_path.name}'s public key "
+                         f"(an unpacked copy would not get id {ext_id})")
     crx = build_crx(build_zip(args.src), key)
 
     args.out.mkdir(parents=True, exist_ok=True)
