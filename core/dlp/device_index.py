@@ -10,6 +10,10 @@ fleet indexes and the paged device list).
   device_fleets:{tenant_id}           SET of fleets with devices
   device_last:{tenant_id}             ZSET device_id -> last heard (heartbeat, or
                                       enrollment before the first one)
+  device_user_index:{tenant_id}       ZSET, lexical: "{term} {device_id}" for each of a
+                                      laptop's recent users; terms are the account name
+                                      without its domain, the full name and the UPN,
+                                      lowercased (docs/specs/device-user-identity.md)
   device_index_v:{tenant_id}          VERSION while the indexes are trusted. Expires
                                       every REFRESH_S, so the next use rebuilds them
                                       and picks up anything written without them (an
@@ -52,8 +56,9 @@ from core.dlp import devices as dv
 
 logger = logging.getLogger(__name__)
 
-#: Bumped when the set of indexes changes: "1" was the serial index alone.
-VERSION = "2"
+#: Bumped when the set of indexes changes: "1" was the serial index alone,
+#: "2" added the fleet indexes, "3" the user index.
+VERSION = "3"
 #: How long built indexes are trusted before the next use rebuilds them.
 REFRESH_S = 3600
 LOCK_S = 60
@@ -104,6 +109,22 @@ def _fleets_key(tenant_id: str) -> str:
 
 def _last_key(tenant_id: str) -> str:
     return f"device_last:{tenant_id}"
+
+
+def _users_index_key(tenant_id: str) -> str:
+    return f"device_user_index:{tenant_id}"
+
+
+def user_terms(user: dict) -> set[str]:
+    """What a search by user matches for one user: lowercased."""
+    name = str(user.get("name") or "").strip().lower()
+    terms = {name, name.rsplit("\\", 1)[-1], str(user.get("upn") or "").strip().lower()}
+    return {t for t in terms if t}
+
+
+def user_members(users: list, device_id: str) -> set[str]:
+    return {f"{t} {device_id}" for u in users or [] if isinstance(u, dict)
+            for t in user_terms(u)}
 
 
 def _version_key(tenant_id: str) -> str:
@@ -431,6 +452,11 @@ def rebuild(tenant_id: str) -> int:
     _zadd(_last_key(tenant_id), last, gt=True)
     extra_last = {m for m in _zall(_last_key(tenant_id)) if m not in last}
     _zrem(_last_key(tenant_id), sorted(gone(extra_last)))
+    users: dict[str, float] = {}
+    for did in devices:
+        for m in user_members((seen.get(did) or {}).get("recent_users"), did):
+            users[m] = 0
+    sync_lex(_users_index_key(tenant_id), users)
 
     _set(_version_key(tenant_id), VERSION, ex=REFRESH_S)
     return len(devices)
@@ -517,6 +543,62 @@ def note_heartbeat(tenant_id: str, device_id: str, record: Optional[dict],
         _zadd(_state_key(tenant_id, state), {m: 0})
     except Exception:
         logger.exception("could not index heartbeat of %s for %s", device_id, tenant_id)
+
+
+def note_users(tenant_id: str, device_id: str, before: list, after: list) -> None:
+    """After a heartbeat changed a laptop's recent users, or a revoke removed
+    them: the search index follows."""
+    try:
+        if not enabled():
+            _delete(_version_key(tenant_id))
+            return
+        old, new = user_members(before, device_id), user_members(after, device_id)
+        _zrem(_users_index_key(tenant_id), sorted(old - new))
+        _zadd(_users_index_key(tenant_id), {m: 0 for m in sorted(new - old)})
+    except Exception:
+        logger.exception("could not index the users of %s for %s", device_id, tenant_id)
+
+
+def by_user(tenant_id: str, q: str, limit: int = 50, expected_digest: str = "") -> list[dict]:
+    """Devices one of whose recent users matches the prefix `q`, most recently
+    used first, each with `matched_user`. Every hit is checked against the
+    device's last heartbeat; a member that no longer matches is removed."""
+    q = (q or "").strip().lower()[:Q_MAX]
+    if not q:
+        raise dv.DeviceError("q: the start of a user name, account or UPN")
+    limit = max(1, min(int(limit), 100))
+    if not ready(tenant_id):
+        return _by_user_scan(tenant_id, q, limit, expected_digest)
+    key = _users_index_key(tenant_id)
+    hits = _zlex(key, f"[{q}", f"[{q}{_TOP}", limit * PAGE_BUDGET)
+    ids = list(dict.fromkeys(member_id(m) for m in hits))
+    rows = dv.rows_for(tenant_id, ids, expected_digest)
+    out, stale = [], []
+    for m in hits:
+        did = member_id(m)
+        term = m[:-(len(did) + 1)]
+        row = rows.get(did)
+        match = next((u for u in (row or {}).get("recent_users") or []
+                      if term in user_terms(u)), None)
+        if match is None:
+            stale.append(m)
+        elif not any(r["device_id"] == did for r in out):
+            out.append({**row, "matched_user": match})
+    _zrem(key, stale)
+    out.sort(key=lambda r: -int(r["matched_user"].get("last", 0)))
+    return out[:limit]
+
+
+def _by_user_scan(tenant_id: str, q: str, limit: int, expected_digest: str) -> list[dict]:
+    """Without the indexes: the whole fleet view, filtered."""
+    out = []
+    for row in dv.list_devices(tenant_id, expected_digest)["devices"]:
+        match = next((u for u in row.get("recent_users") or []
+                      if any(t.startswith(q) for t in user_terms(u))), None)
+        if match:
+            out.append({**row, "matched_user": match})
+    out.sort(key=lambda r: -int(r["matched_user"].get("last", 0)))
+    return out[:limit]
 
 
 def note_revoked(tenant_id: str, record: dict, device_id: str) -> None:

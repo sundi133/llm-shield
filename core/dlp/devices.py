@@ -7,6 +7,9 @@ Spec: docs/specs/device-dlp-agent.md §5.2, §6.
   devices:{tenant_id}                            HASH device_id -> identity + key_hash
   device_seen:{tenant_id}                        HASH device_id -> last heartbeat
   device_serial:{tenant_id} and device_index_*   the serial index (core/dlp/device_index.py)
+  device_users:{tenant_id}                       HASH "{device_id}|{user_key}" -> {name, upn?,
+                                                 first, last}: the users each laptop
+                                                 reported (docs/specs/device-user-identity.md)
 
 An enrollment token looks like `vde.<tenant_id>.<secret>`: the agent has
 nothing else to go on at install, so the token names its tenant. Only the
@@ -860,23 +863,149 @@ def heartbeat(tenant_id: str, device_id: str, body: dict, record: Optional[dict]
     # The previous heartbeat: the state the index moves the device from, and
     # what the health check compares this one with.
     prev = _hget(_seen_key(tenant_id), device_id)
+    policy: dict = {}
+    try:
+        from core.dlp import device_store
+        policy = device_store.get_policy(tenant_id) or {}
+    except Exception:
+        pass
     alerts: list = []
     try:
         from core.dlp import device_alerts
-        policy_alerts = {}
-        try:
-            from core.dlp import device_store
-            policy_alerts = device_store.get_policy(tenant_id).get("alerts") or {}
-        except Exception:
-            pass
-        alerts = device_alerts.classify_heartbeat(device_id, record or {}, prev, seen, policy_alerts)
+        alerts = device_alerts.classify_heartbeat(device_id, record or {}, prev, seen,
+                                                  policy.get("alerts") or {})
     except Exception:
         logging.getLogger("votal.devices").warning("device health check skipped", exc_info=True)
+    users_changed = _note_users(tenant_id, device_id, body.get("users"), prev, seen,
+                                capture_user_on(policy))
     _hset(_seen_key(tenant_id), device_id, seen)
     device_index.note_heartbeat(tenant_id, device_id, record, device_state(prev), state, seen["at"])
+    if users_changed is not None:
+        device_index.note_users(tenant_id, device_id, *users_changed)
     if alerts:
         seen = {**seen, "_alerts": alerts}       # for the route to deliver; not stored
     return seen
+
+
+# ── who is signed in (docs/specs/device-user-identity.md) ────────────────
+
+#: The user keys a laptop may report (held equal to the agent's identity.USER_KEY).
+USER_KEY = re.compile(r"^(sid:S-1-[0-9]{1,2}(-[0-9]{1,10}){1,15}|local:[A-Za-z0-9._-]{1,64})$")
+_UPN = re.compile(r"^[^@\s\\/]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,63}$")
+USER_NAME_MAX = 128
+USERS_RECENT_MAX = 10
+USERS_RECENT_S = 30 * 86400
+USERS_WRITE_EVERY_S = 3600
+SESSION_TYPES = ("remote", "local")
+SESSION_STATES = ("active", "disconnected")
+
+
+def capture_user_on(policy: Optional[dict]) -> bool:
+    return bool(((policy or {}).get("privacy") or {}).get("capture_user"))
+
+
+def _users_key(tenant_id: str) -> str:
+    return f"device_users:{tenant_id}"
+
+
+def _user_field(device_id: str, key: str) -> str:
+    return f"{device_id}|{key}"
+
+
+def clean_user_name(v) -> str:
+    """Printable, at most USER_NAME_MAX characters ("" for anything else)."""
+    if not isinstance(v, str):
+        return ""
+    return "".join(c for c in v if c.isprintable()).strip()[:USER_NAME_MAX]
+
+
+def _one_user(v) -> Optional[dict]:
+    if not isinstance(v, dict) or not isinstance(v.get("key"), str) \
+            or not USER_KEY.match(v["key"]):
+        return None
+    name = clean_user_name(v.get("name"))
+    if not name:
+        return None
+    out = {"key": v["key"], "name": name}
+    upn = v.get("upn")
+    if isinstance(upn, str) and _UPN.match(upn):
+        out["upn"] = upn.lower()
+    return out
+
+
+def _users_state(v) -> Optional[dict]:
+    """{console, sessions} from a heartbeat's `users`, or None when absent or
+    not an object. A bad entry is dropped, never a reason to refuse."""
+    if not isinstance(v, dict):
+        return None
+    console = _one_user(v.get("console")) if v.get("console") is not None else None
+    sessions = []
+    for s in v.get("sessions") if isinstance(v.get("sessions"), list) else []:
+        u = _one_user(s)
+        if u and s.get("type") in SESSION_TYPES and s.get("state") in SESSION_STATES:
+            sessions.append({**u, "type": s["type"], "state": s["state"]})
+        if len(sessions) >= USERS_RECENT_MAX:
+            break
+    return {"console": console, "sessions": sessions}
+
+
+def _public_user(u: dict) -> dict:
+    return {k: u[k] for k in ("key", "name", "upn", "first", "last") if k in u}
+
+
+def _note_users(tenant_id: str, device_id: str, raw, prev: Optional[dict], seen: dict,
+                on: bool) -> Optional[tuple[list, list]]:
+    """Fill `seen` with the console user, sessions and recent users, and keep
+    device_users in step. Returns (recent before, recent after) when the set
+    of recent users changed (the search index follows), else None.
+
+    With capture_user off, or from an agent that sends no users, the recent
+    users are carried forward (aging out after 30 days) and nothing new is
+    recorded."""
+    now = seen["at"]
+    before = list((prev or {}).get("recent_users") or [])
+    users = _users_state(raw) if on else None
+    recent = {u["key"]: dict(u) for u in before if isinstance(u, dict) and u.get("key")}
+    console = users["console"] if users else None
+    if users is not None:
+        seen["console_user"] = None
+        seen["sessions"] = users["sessions"]
+    if console:
+        since = (raw.get("console") or {}).get("since")
+        seen["console_user"] = {**console, **({"since": since} if isinstance(since, int)
+                                              and not isinstance(since, bool) and since > 0 else {})}
+        cur = recent.get(console["key"])
+        changed = cur is None or cur.get("name") != console["name"] \
+            or cur.get("upn") != console.get("upn")
+        entry = {**(cur or {"first": now}), **console, "last": now}
+        if "upn" not in console:
+            entry.pop("upn", None)
+        if changed or now - int((cur or {}).get("w", 0)) >= USERS_WRITE_EVERY_S:
+            entry["w"] = now
+            _hset(_users_key(tenant_id), _user_field(device_id, console["key"]),
+                  {k: entry[k] for k in ("name", "upn", "first", "last") if k in entry})
+        recent[console["key"]] = entry
+    kept = sorted((u for u in recent.values() if now - int(u.get("last", 0)) <= USERS_RECENT_S),
+                  key=lambda u: -int(u.get("last", 0)))[:USERS_RECENT_MAX]
+    for key in set(recent) - {u["key"] for u in kept}:
+        _hdel(_users_key(tenant_id), _user_field(device_id, key))
+    if kept:
+        seen["recent_users"] = kept
+    terms = lambda us: sorted((u["key"], u["name"], u.get("upn", "")) for u in us)  # noqa: E731
+    return (before, kept) if terms(before) != terms(kept) else None
+
+
+def users_for(tenant_id: str, pairs: list[tuple[str, str]]) -> dict[tuple[str, str], dict]:
+    """(device_id, user_key) -> {name, upn?, first, last} for the pairs a
+    laptop reported. One HMGET (per 500 pairs), for a page of telemetry."""
+    wanted = sorted({p for p in pairs if p[0] and p[1]})
+    out: dict = {}
+    for start in range(0, len(wanted), 500):
+        part = wanted[start:start + 500]
+        for pair, v in zip(part, _hmget(_users_key(tenant_id), [_user_field(*p) for p in part])):
+            if v:
+                out[pair] = v
+    return out
 
 
 def note_ca(tenant_id: str, device_id: str, not_after: int) -> None:
@@ -923,6 +1052,12 @@ def _row(did: str, d: dict, s: Optional[dict], now: int, limit: int,
         row["capture"] = s["capture"]
     if s.get("health"):
         row["health"] = s["health"]
+    # The signed-in user (docs/specs/device-user-identity.md). Only for laptops
+    # that reported one, so every other row is exactly as before.
+    if "console_user" in s or s.get("recent_users"):
+        row["user"] = s.get("console_user")
+        row["recent_users"] = [_public_user(u) for u in s.get("recent_users") or []]
+        row["sessions"] = s.get("sessions") or []
     row["model_ok"] = (None if not (expected_digest and row["model_digest"])
                        else row["model_digest"] == expected_digest)
     return row
@@ -995,8 +1130,14 @@ def revoke(tenant_id: str, device_id: str) -> Optional[dict]:
     if not record:
         return None
     remove_api_key_by_hash(record.get("key_hash", ""))
+    seen = _hget(_seen_key(tenant_id), device_id) or {}
     _hdel(_devices_key(tenant_id), device_id)
     _hdel(_seen_key(tenant_id), device_id)
+    recent = seen.get("recent_users") or []
+    for u in recent:
+        _hdel(_users_key(tenant_id), _user_field(device_id, u.get("key", "")))
     from core.dlp import device_index
     device_index.note_revoked(tenant_id, record, device_id)
+    if recent:
+        device_index.note_users(tenant_id, device_id, recent, [])
     return {k: v for k, v in record.items() if k != "key_hash"}

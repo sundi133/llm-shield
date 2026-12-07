@@ -101,14 +101,17 @@ Budgets:
     device's fields are deleted on revoke.
   - Bounded by devices × 10.
   - This is what Telemetry reads (one HMGET per page).
-- `device_user_index:{t}`, new ZSET, lex members `"{term}|{device_id}"` with score 0.
+- `device_user_index:{t}`, new ZSET, lex members `"{term} {device_id}"` with score 0
+  (the same member format as the hostname index).
   - Terms are the lower-cased name without its domain (`jdoe`), the full name
     (`ndml\jdoe`) and the UPN.
-  - Only the current console user is indexed.
-  - It is a hint: every hit is checked against `device_seen.console_user`, and a
+  - The device's **recent** users are indexed, not only the current one, so
+    "jdoe's laptop" is still found while jdoe is signed out.
+  - It is a hint: every hit is checked against `device_seen.recent_users`, and a
     stale member is removed when a lookup finds it.
-  - Rewritten only when the console user changes.
-  - The hourly `device_index` rebuild rebuilds it from `device_seen`.
+  - Rewritten only when the set of recent users changes.
+  - The hourly `device_index` rebuild rebuilds it from `device_seen`
+    (`device_index.VERSION` goes to "3", so each tenant rebuilds once).
 - **Audit rows** (guard path, existing `metadata`) gain
   `device_user: {"key": ..., "name": ...}` for device-key calls that sent a valid
   header.
@@ -136,9 +139,11 @@ signed bundle, so the agent knows whether to send anything.
 **Tenant (both planes)**
 - `GET /v1/tenant/me/devices` rows gain `user` (the console user `{name, upn?}` or
   null), `recent_users` and `sessions`. Unchanged for devices that never sent `users`.
-- `GET /v1/tenant/me/devices/by-user?q=<prefix>&limit=50`: up to 50 device rows whose
-  current console user matches the prefix. It is separate from the paged list, so the
-  list's cursors and indexes are untouched.
+- `GET /v1/tenant/me/devices/by-user?q=<prefix>&limit=50`: up to 50 device rows
+  (at most 100) one of whose recent users matches the prefix, most recently used first,
+  each with `matched_user`. It is separate from the paged list, so the list's cursors
+  and indexes are untouched. With the indexes off (`SHIELD_DEVICE_INDEX=off`) it reads
+  the fleet view instead.
 - `GET /v1/tenant/me/telemetry` device rows gain
   `device_user: {name, upn?, verified}`. `verified` means the pair is in
   `device_users`. The name comes from there when present (so a renamed account shows
@@ -187,6 +192,8 @@ signed bundle, so the agent knows whether to send anything.
 
 ## 6. Packaging & deploy
 
+- **Policy hash:** `capture_user` is accepted but never added as a default, so a
+  policy that does not mention it keeps its hash and no laptop re-downloads its bundle.
 - **Server:** `core/dlp/devices.py`, `core/dlp/device_index.py`,
   `core/dlp/device_policy.py`, `api/routes_devices.py`, `api/routes_classify.py`
   (header read only), `api/routes_tenant_self.py` (read route), `static/tenant.html`.
