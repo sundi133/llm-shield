@@ -86,6 +86,21 @@ Wait a few minutes for the laptop to enroll and load its policy.
 | Claude Code | Type a prompt your policy blocks | Claude Code refuses it with the Votal reason. Claude Code on Windows needs Git for Windows. |
 | Codex CLI | `codex`, then type a prompt your policy blocks; `/hooks` lists the Votal hooks | Codex refuses it with the Votal reason. |
 | Codex desktop app | Install it from the Microsoft Store, sign in, type a prompt your policy blocks | Codex refuses it. |
+| Signed-in user (agent 0.11.0, **Record the signed-in user** on) | **Devices**, User column; then a blocked prompt in **Telemetry** | Entra-joined: `AzureAD\<account>` with the UPN. AD domain: `<DOMAIN>\<account>`. Local account: `<MACHINE>\<account>`. The Telemetry row says "<account> on <hostname>", Verified. Sign in as a second user: new rows name them within 10 seconds. |
+
+**Signed-in user on Entra ID or AD.** An Azure VM can be Entra-joined at
+creation (Management > Login with Microsoft Entra ID; then give yourself the
+*Virtual Machine Administrator Login* role on the VM). Connect with Remote
+Desktop using Microsoft Entra authentication (Windows App on a Mac: the PC's
+settings, "Use Microsoft Entra authentication"; mstsc: `enablerdsaadauth:i:1`
+in the .rdp file) and sign in as your Entra account. Remote Desktop gives you a
+session of its own while the VM's console sits at the sign-in screen; as the
+only active session, the agent names you as the laptop's user, as
+`AzureAD\<account>`. `whoami /user` in that session prints the SID the portal
+shows on hover. For an AD check, join a VM to a lab domain and sign in as
+`LAB\jdoe`. The UPN comes from Windows' Entra identity cache or Office's
+signed-in account; on an AD account with neither, the portal shows the
+account without a UPN.
 
 Machine settings the installer wrote, for reference:
 

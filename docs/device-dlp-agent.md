@@ -509,6 +509,15 @@ and later).
   200 characters of its text) or `capture_full` (the first 400) is on. The
   agent's log names the AI service, the kind of file and the verdict, never
   the file name.
+- The signed-in user is recorded only with `capture_user` on (agent 0.11.0
+  or later; off by default). Then Shield stores, per laptop, the user's key
+  (the Windows SID, or the Mac account name), the account name, the UPN when
+  Windows has it, and when that user was first and last seen. A laptop's list
+  of users keeps the last 30 days; revoking a device deletes it. Each check
+  and each runtime event names the user signed in at the console when it
+  happened; nothing is recorded while no one is signed in. The user is never
+  used to decide a verdict. Turning it off stops laptops reading and sending
+  it on their next policy sync.
 - Decisions are kept on the laptop in a tamper-evident log until they are
   uploaded.
 
