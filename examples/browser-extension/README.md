@@ -70,10 +70,24 @@ navigations through `ai_mode_check.html` first (spec:
   set `failOpen: true` by policy to keep that. Attachments over **10 MB**
   are not screened (banner notes it); size cap is `SHIELD_FILE_MAX_BYTES`
   server-side.
+- **Archives** (zip, jar, tar, tar.gz) are opened by Shield and their file
+  list, git remotes and readable files screened. An archive over 10 MB is not
+  read or sent (1.6.11): Shield gets its name and size only, so a tenant with
+  the **Source Code Protection** guardrail on can block a repository archive
+  it could not screen; without it the archive goes unscreened as before.
+- **If the page loses contact with the extension** (the extension was updated,
+  reloaded or replaced while the AI tab stayed open, so the tab's old script
+  can no longer reach it): the same rule. In **enforce** mode the prompt or
+  file is held with "Not sent. This page lost contact with the VotalAI
+  Guardrails extension" and asks the user to reload the page; with
+  `failOpen: true` or in **monitor** mode it is sent with a "Not screened"
+  note. Before 1.6.10 such a tab sent everything unscreened, with no banner.
 
 ## Install (Load unpacked)
 1. Chrome → `chrome://extensions` → toggle **Developer mode** (top right).
 2. **Load unpacked** → select this `examples/browser-extension/` folder.
+   Without the source: download `votalai-guardrails-<version>.zip` from the
+   `extension-v<version>` GitHub release, unzip it and select that folder.
    From 1.6.8 the copy gets the signed extension's id,
    `gcbcablddjeicimnfipalnckffoiihnb` (manifest `key`), so on a laptop with
    the device agent it reaches the agent with no extra setup, also after agent
@@ -178,7 +192,7 @@ The config schema is in `managed_schema.json`; admins push values under
 > `host_permissions` in `manifest.json` (one line) and repackaging.
 
 Managed values **override** local config, so users can't change the endpoint or
-disable enforcement. From 1.6.9 the Settings page and popup show each
+disable enforcement. From 1.6.12 the Settings page and popup show each
 policy-set value greyed out ("Set by your organisation"); push `failOpen` and
 `timeoutMs` too (the MSI and ready-made MDM files do), or a user can still
 change those two. `${machine_name}` (and other policy variables) let the OS

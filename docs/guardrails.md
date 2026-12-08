@@ -32,6 +32,7 @@ LLM Shield ships **22 guardrails** organized into a two-tier parallel pipeline: 
 | `language_detection` | Blocks non-allowed languages |
 | `sentiment` | Flags extremely negative input |
 | `rate_limiter` | Per-client sliding window rate limiting, per tenant; never lower than 1,000 requests a minute |
+| `source_code_protection` | Company code (your GitHub orgs' remotes, your markers, repository archives) going to an AI site you have not sanctioned; off by default. See [Source code protection POC](/poc-source-code-protection/) |
 
 ## Input — Slow Tier (LLM-based)
 

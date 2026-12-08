@@ -126,6 +126,30 @@ exception from the laptop:
   reason box for each. Notifications cannot hold a link, so the person types
   the address into a browser.
 
+Before agent 0.8.4, sending the form on that page answered "Refused. Requests
+are only accepted from this page." in every browser, and so did the reason
+page (`/justify/...`). Upgrade to 0.8.4. Requests made with the extension's
+**Request exception** button were not affected.
+
+Before agent 0.8.5, an approved prompt could still be blocked in Claude's
+desktop app and Claude Code. When the person sends again after a block (for
+example "try now"), the app puts the new text in the same message as the
+blocked prompt, so the agent saw a new prompt that the approval did not cover.
+From 0.8.5 the agent finds the approved prompt inside that message, lets the
+approval apply to it, and checks the new text on its own as usual. Upgrade to
+0.8.5.
+
+Before agent 0.8.6, Claude (claude.ai and the desktop app) could answer and
+then show "Can't connect. Retrying" for ever. The browser's Network tab shows
+every `StreamTimeline` request answered 403 with `blocked_by_votal_dlp`. That
+call carries the reply stream, not a prompt, but the agent read its binary body
+as text; a redact rule in the policy (for example an email mask) matched it,
+and a binary body cannot be redacted, so it was blocked. From 0.8.6 the agent
+screens only the prompt the person typed in Claude and passes Claude's other
+calls. Upgrade to 0.8.6. Until then, setting the fleet to monitor stops the
+blocks. To screen those calls again on one laptop, set the environment
+variable `VOTAL_SCREEN_CLAUDE_RPC=on` for the agent.
+
 Requests arrive on the Exception Requests page with the laptop's name
 (`device:dev_...`, and its hostname). When you approve, choose:
 
@@ -196,6 +220,29 @@ Laptops keep enforcing without Shield:
 
 After an outage, devices may show as stale until their next heartbeat, a few
 minutes after Shield returns. No action is needed.
+
+### A new laptop cannot reach Shield to enroll
+
+The agent keeps running and tries again every 5 minutes (agent 0.8.3). Its
+log (`%ProgramData%\Votal\DeviceAgent\logs\agent.log` on Windows) and
+`votal-device-agent status` say `Shield could not be reached at <host>`. The
+usual cause is the laptop's network: a firewall or proxy refusing
+`<host>:443`. Allow it, and the laptop enrolls at the next try.
+
+Agents before 0.8.3 crashed instead: on Windows the service stopped at every
+start with `WIN32_EXIT_CODE 1066` and service-specific error `0x20000001`,
+and the log ended in `service crashed: URLError(...)`. Upgrade to 0.8.3; the
+network still has to allow Shield.
+
+On Windows, the service runs as SYSTEM, so a proxy set only for the
+signed-in user does not apply to it. To check what the service sees, run in
+an administrator Command Prompt:
+
+```
+curl.exe -sS -o NUL -w "%{http_code}\n" https://api.guardrails.votal.ai/health
+netsh winhttp show proxy
+reg query "HKU\S-1-5-18\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyServer
+```
 
 ## Many laptops cannot use the model
 
@@ -544,7 +591,18 @@ What to know:
   minute from each laptop's key (over that it answers 429). A file over
   either limit is not checked and `fail_mode` decides. An image with both image guardrails on takes a few
   seconds to check.
-- **Over 10 MB** a file is sent and noted, never blocked for its size.
+- **Over 10 MB** a file is sent and noted, never blocked for its size. From
+  agent 0.8.7 an archive over 10 MB (zip, jar, tar, tgz, gz) is the exception:
+  its name and size go to Shield without its content. If the tenant's
+  `source_code_protection` guardrail is on, Shield treats it as an archive it
+  could not open and applies that guardrail's action (block, warn or log) for
+  an AI site not marked sanctioned in Discovery. With the guardrail off it is
+  sent and noted as before. No exception request is offered for it.
+- **Which apps.** Under the checkbox, one box per app. ChatGPT and Claude
+  are ticked by default; Perplexity, Microsoft Copilot, Gemini, Grok, DeepSeek
+  and "any other upload" show as not available yet until the agent supports
+  them (docs/specs/device-agent-more-app-uploads.md). Agents 0.8.7 and earlier
+  screen ChatGPT and Claude whatever is ticked.
 - **`fail_mode: block`** blocks every upload while Shield is unreachable.
 - **One laptop off:** `VOTAL_FILE_SCREENING=off` in the agent's environment,
   then restart the agent.

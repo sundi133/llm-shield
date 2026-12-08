@@ -14,7 +14,8 @@ from core.run_context import resolve_run_id
 from core.policy_mode import resolve_mode, apply_to_response as apply_policy_mode
 from core.policy_scopes import request_scope
 from core.tenant_pipeline import REPLACE, run_tenant_pipeline
-from guardrails.base import _request_configs
+from guardrails.base import (_request_configs, _request_destination, _request_sanctioned,
+                             _request_upload)
 from core.image_normalize import is_image
 from guardrails.input.image_document_detection import (
     merge_into_response as merge_image_outcome,
@@ -60,6 +61,8 @@ _NAME_MAP = {
     "system_prompt_leak": "system_prompt_leak",
     "sensitive-identifiers": "sensitive_identifiers",
     "sensitive_identifiers": "sensitive_identifiers",
+    "source-code-protection": "source_code_protection",
+    "source_code_protection": "source_code_protection",
     "toxicity": "toxicity",
     "toxicity-detection": "toxicity",
     "input-toxicity": "toxicity",
@@ -187,6 +190,13 @@ def _translate_settings(guardrail_name: str, raw: dict) -> dict:
     elif guardrail_name == "sensitive_identifiers":
         src = raw.get("settings") if isinstance(raw.get("settings"), dict) else raw
         for k in ("detectors", "decode", "ignore_test_values"):
+            if k in src:
+                settings[k] = src[k]
+
+    elif guardrail_name == "source_code_protection":
+        src = raw.get("settings") if isinstance(raw.get("settings"), dict) else raw
+        for k in ("github_orgs", "markers", "block_any_repo_archive", "unsanctioned_only",
+                  "sanctioned_destinations"):
             if k in src:
                 settings[k] = src[k]
 
@@ -415,6 +425,8 @@ async def classify(request: Request, body: dict):
     message = body.get("message")
     if not message:
         raise HTTPException(status_code=400, detail="'message' field is required")
+    _set_destination(request, getattr(request.state, "tenant_config", None)
+                     if hasattr(request, "state") else None)
 
     start = datetime.now()
     input_overrides = body.get("input")
@@ -568,6 +580,51 @@ async def classify(request: Request, body: dict):
 # Fail-open by design (visibility layer): extraction problems produce a
 # filename-only screen plus a `note`, never a 500.
 
+from core.file_archives import (  # noqa: E402  (stdlib only, safe at import)
+    enabled as _archives_on, is_archive, note_for as note_for_archive, read_archive)
+
+
+def destination_host(request) -> str:
+    """The AI host named by X-Shield-Destination, normalised: lower case, no
+    scheme, path or port. The extension sends its site key (chatgpt.com), the
+    device agent and the ICAP adapter the inspected host."""
+    raw = (request.headers.get("x-shield-destination") or "").strip().lower()
+    if "://" in raw:
+        raw = raw.split("://", 1)[1]
+    raw = raw.split("/", 1)[0].split("?", 1)[0]
+    if raw.startswith("["):
+        return raw.split("]", 1)[0] + "]"
+    return raw.rsplit(":", 1)[0] if raw.count(":") == 1 else raw
+
+
+def _set_destination(request, tenant_config) -> None:
+    """Where this request's content is going, and the tenant's approved AI
+    hosts, for source_code_protection."""
+    _request_destination.set(destination_host(request))
+    _request_upload.set(None)
+    hosts = (tenant_config or {}).get("sanctioned_ai_hosts") if isinstance(tenant_config, dict) else None
+    _request_sanctioned.set(tuple(h for h in hosts if isinstance(h, str))[:200]
+                            if isinstance(hosts, list) else ())
+
+
+def _declared_size(request) -> int:
+    """X-Shield-Upload-Size: a client that does not send a file over the cap
+    (the browser extension) names its size here, with an empty body."""
+    try:
+        return max(0, int(request.headers.get("x-shield-upload-size") or 0))
+    except ValueError:
+        return 0
+
+
+def _archive_screening(filename: str, content_type: str, tenant_config) -> bool:
+    """An oversize upload is judged instead of refused when it is an archive
+    and the tenant has source code protection on."""
+    if not _archives_on() or not is_archive(filename, content_type):
+        return False
+    scp = ((tenant_config or {}).get("input_guardrails") or {}).get("source_code_protection")
+    return isinstance(scp, dict) and scp.get("enabled") is True
+
+
 def _file_max_bytes() -> int:
     return int(os.getenv("SHIELD_FILE_MAX_BYTES", str(10 * 1024 * 1024)))
 
@@ -620,6 +677,37 @@ _TEXTLIKE_EXTS = {
     "mkd", "mdown", "mdx", "rst", "text",
 }
 _TEXTLIKE_CONTENT_TYPES = ("application/json", "application/xml", "text/")
+
+#: Code and build files read since the source code protection work
+#: (docs/specs/github-account-restriction-and-code-uploads.md, part B). Before,
+#: they got a filename-only screen. SHIELD_FILE_MORE_CODE_TYPES=off restores
+#: the old list.
+_MORE_CODE_EXTS = {
+    "kt", "kts", "swift", "cs", "scala", "h", "hpp", "hh", "cc", "cxx", "m", "mm",
+    "tsx", "jsx", "mjs", "cjs", "vue", "svelte", "gradle", "groovy", "tf", "tfvars",
+    "hcl", "ps1", "psm1", "bat", "cmd", "pl", "pm", "lua", "r", "dart", "ex", "exs",
+    "erl", "clj", "fs", "vb", "sol", "proto", "graphql", "gql", "zsh", "bash",
+    "properties", "conf", "pem", "patch", "diff", "ipynb", "lock", "mod", "sum",
+    "dockerfile", "makefile", "cmake", "csproj", "sln", "pom", "xsd", "wsdl",
+}
+#: Files with no extension that are code all the same.
+_CODE_NAMES = {"dockerfile", "makefile", "jenkinsfile", "gemfile", "rakefile", "procfile",
+               "vagrantfile", "brewfile", "podfile", "cmakelists.txt"}
+
+
+def _more_code_types() -> bool:
+    return os.getenv("SHIELD_FILE_MORE_CODE_TYPES", "on").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _is_textlike_name(name: str) -> bool:
+    """Whether a file name (an upload's, or an archive entry's) is read as text."""
+    base = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    ext = base.rsplit(".", 1)[-1] if "." in base else ""
+    if ext in _TEXTLIKE_EXTS:
+        return True
+    if _more_code_types():
+        return ext in _MORE_CODE_EXTS or base in _CODE_NAMES or base.startswith(".git")
+    return False
 
 
 def _extract_pdf(data: bytes, max_chars: int) -> str:
@@ -715,7 +803,7 @@ def _extract_file_text(filename: str, content_type: str, data: bytes,
     ext = (filename.rsplit(".", 1)[-1] if "." in filename else "").lower()
     ctype = (content_type or "").lower()
     try:
-        if ext in _TEXTLIKE_EXTS or ctype.startswith(_TEXTLIKE_CONTENT_TYPES):
+        if _is_textlike_name(filename) or ctype.startswith(_TEXTLIKE_CONTENT_TYPES):
             return data[: max_chars * 4].decode("utf-8", errors="replace"), None
         if ext == "pdf" or ctype == "application/pdf":
             return _extract_pdf(data, max_chars), None
@@ -774,7 +862,23 @@ async def screen_file(
 
     data = await file.read(max_bytes + 1)
     filename = file.filename or "attachment"
-    if len(data) > max_bytes:
+    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
+    _set_destination(request, tenant_config)
+    oversize_archive = None
+    upload_size = len(data)
+    if (len(data) > max_bytes or _declared_size(request) > max_bytes) \
+            and _archive_screening(filename, file.content_type or "", tenant_config):
+        # A repository archive is the likeliest bulk upload. With source code
+        # protection on, it is judged (blocked under action block) instead of
+        # refused unscreened. A client that does not send files over the cap
+        # (the browser extension) sends the name with an empty body and
+        # X-Shield-Upload-Size instead.
+        from core.file_archives import ArchiveRead
+        oversize_archive = ArchiveRead(kind="zip" if filename.lower().endswith((".zip", ".jar")) else "tar")
+        oversize_archive.stop(f"larger than {max_bytes // (1024 * 1024)} MB, not opened")
+        upload_size = max(len(data), _declared_size(request))
+        data = b""
+    elif len(data) > max_bytes or _declared_size(request) > max_bytes:
         # Audit BEFORE rejecting: an oversize attachment is the most likely
         # bulk-exfiltration shape, so it must leave a trace even though it
         # can't be screened.
@@ -808,13 +912,23 @@ async def screen_file(
     # Extraction is CPU-bound (pypdf/docx/openpyxl); run it off the event loop
     # so a pathological document can't stall concurrent guard-path requests.
     import asyncio
-    text, note = await asyncio.to_thread(
-        _extract_file_text, filename, file.content_type or "", data, max_chars)
+    archive = None
+    if oversize_archive is not None:
+        archive = oversize_archive
+        text, note = "", note_for_archive(archive)
+    elif _archives_on() and is_archive(filename, file.content_type or ""):
+        text, archive = await asyncio.to_thread(
+            read_archive, filename, file.content_type or "", data, max_chars, _is_textlike_name)
+        note = note_for_archive(archive)
+    else:
+        text, note = await asyncio.to_thread(
+            _extract_file_text, filename, file.content_type or "", data, max_chars)
+    if archive is not None:
+        _request_upload.set(archive.info())
     truncated = len(text) > max_chars
     if truncated:
         text = text[:max_chars]
 
-    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
     tenant_input = (tenant_config or {}).get("input_guardrails") if tenant_config else None
 
     # Images (docs/specs/image-upload-ocr.md): the identity-document check and
@@ -920,7 +1034,7 @@ async def screen_file(
             **({"device_prompt": _device_file_meta} if _device_file_meta is not None else {}),
             "file": {
                 "name": filename,
-                "size": len(data),
+                "size": upload_size,
                 "content_type": file.content_type or "",
                 "extracted_chars": len(text),
                 "extraction_truncated": truncated,
@@ -938,11 +1052,12 @@ async def screen_file(
     image_file_info = result.pop("file", None) or {}  # kind / image / ocr / note from the image checks
     result["file"] = {
         "name": filename,
-        "size": len(data),
+        "size": upload_size,
         "content_type": file.content_type or "",
         "extracted_chars": len(text),
         "extraction_truncated": truncated,
         "note": note,
+        **({"archive": archive.info()} if archive is not None else {}),
         **image_file_info,
     }
     return result

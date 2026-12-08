@@ -263,15 +263,20 @@ async function screenFile(meta) {
     return { block: false, warn: false, reason: "", deferred: "agent", mode: cfg.mode, identity };
   }
   if (!cfg.shieldUrl) return unavailableVerdict(cfg, "no shieldUrl configured", identity);
-  if (meta.size > FILE_MAX_BYTES) {
+  const probe = meta.size > FILE_MAX_BYTES && isArchiveFile(meta.name, meta.mime);
+  if (meta.size > FILE_MAX_BYTES && !probe) {
     // fail-open above the cap — the server would 413 anyway; skip the upload
     return { block: false, warn: false, reason: "", note: "too large to screen", mode: cfg.mode, identity };
   }
 
   const headers = shieldHeaders(cfg, identity, meta.origin);
+  // An archive over the cap: its name and size only, with an empty body.
+  // Shield judges it when the tenant has source code protection on, else
+  // answers 413 and it goes unscreened as before.
+  if (probe) headers["X-Shield-Upload-Size"] = String(meta.size);
   // NOTE: no Content-Type header — fetch sets the multipart boundary itself.
 
-  const bytes = b64ToBytes(meta.dataB64);
+  const bytes = probe ? new Uint8Array(0) : b64ToBytes(meta.dataB64);
   // An approved exception for exactly these bytes and site travels with them
   // (docs/specs/extension-upload-exception.md). A failure here only means no
   // grant is attached: the file is screened as before.
@@ -279,8 +284,10 @@ async function screenFile(meta) {
                  headers: shieldHeaders(cfg, identity, meta.origin), now: () => Date.now() / 1000 };
   let hash = "", exc = { grant: "", rec: null };
   try {
-    hash = await bytesHash(bytes);
-    exc = await grantForHash(deps, hash, meta.origin || "");
+    if (!probe) {      // an approval is for exact bytes, which a probe never has
+      hash = await bytesHash(bytes);
+      exc = await grantForHash(deps, hash, meta.origin || "");
+    }
   } catch (_) {}
   if (exc.grant) headers[GRANT_HEADER] = exc.grant;
 
@@ -292,9 +299,12 @@ async function screenFile(meta) {
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(),
-      fileTimeoutMs(meta.size, resolveTimeoutMs(cfg), isImageFile(meta.name, meta.mime)));
+      fileTimeoutMs(probe ? 0 : meta.size, resolveTimeoutMs(cfg), isImageFile(meta.name, meta.mime)));
     const resp = await fetch(url, { method: "POST", headers, body: form, signal: ctrl.signal });
     clearTimeout(t);
+    if (probe && resp.status === 413) {
+      return { block: false, warn: false, reason: "", note: "too large to screen", mode: cfg.mode, identity };
+    }
     if (!resp.ok) return unavailableVerdict(cfg, "HTTP " + resp.status, identity);
     const data = await resp.json();
     const flagged = data.safe === false || data.action === "block";

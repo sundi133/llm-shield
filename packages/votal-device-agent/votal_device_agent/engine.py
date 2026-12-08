@@ -165,6 +165,23 @@ FILE_SCREENING_ENV = "VOTAL_FILE_SCREENING"
 #: model call (the extension's IMAGE_MIN_TIMEOUT_MS).
 IMAGE_MIN_TIMEOUT_S = 15.0
 _IMAGE_EXT = re.compile(r"\.(png|jpe?g|jfif|gif|webp|bmp|tiff?|heic|heif|avif)$", re.I)
+#: Archives, as Shield's core/file_archives.is_archive and the extension's
+#: isArchiveFile name them: by extension, by content type only when the name
+#: has none (a .docx is a zip too).
+_ARCHIVE_EXT = re.compile(r"\.(zip|jar|tar|tgz|gz)$", re.I)
+_ARCHIVE_TYPES = frozenset((
+    "application/zip", "application/x-zip-compressed", "application/java-archive",
+    "application/x-tar", "application/gzip", "application/x-gzip",
+    "application/x-compressed-tar", "application/x-gtar"))
+
+
+def is_archive(name: str, mime: str) -> bool:
+    name = (name or "").strip()
+    if _ARCHIVE_EXT.search(name):
+        return True
+    if "." in name.replace("\\", "/").rsplit("/", 1)[-1]:
+        return False
+    return (mime or "").lower().split(";")[0].strip() in _ARCHIVE_TYPES
 
 
 def _host(h: str) -> str:
@@ -521,20 +538,16 @@ class Engine:
             self._shield_log(d, "approved exception, checked once already")
             return self._finish(d, t0)
         grant = self._exception_grant(prompt_sha(turn), d.destination)
+        if not grant:
+            split = self._approved_inside(turn, d.destination)
+            if split:
+                return self._shield_split(d, t0, *split, truncated)
         try:
             ans = self.shield.judge(turn, destination=d.destination, capture=self._shield_capture(),
                                     timeout_s=p.get("model_timeout_ms", 5000) / 1000.0,
                                     **({"grant": grant} if grant else {}))
         except ModelUnavailable as e:
-            d.model_state = e.state
-            self._count(e.state)
-            self._shield_log(d, str(e)[:80])
-            if e.state == "shield_timeout":
-                self._shield_after_send(d, turn)          # records what Shield would have done
-            if p.get("fail_mode") == "block" and RANK[d.verdict] < RANK["block"]:
-                d.verdict = "block"
-                d.reason = f"Shield could not answer ({e.state}) and fail_mode is block"
-            return self._finish(d, t0)
+            return self._shield_unavailable(d, t0, e, turn)
         self._apply_shield(d, ans, truncated)
         if grant and ans["action"] != "block":
             with self._lock:
@@ -543,6 +556,59 @@ class Engine:
             d._exc = {"kind": "prompt", "text": turn}
         self._count("shield_" + ans["action"])
         self._shield_log(d, f"{ans.get('ms')} ms" + (" (cached)" if ans.get("cached") else ""))
+        return self._finish(d, t0)
+
+    def _shield_unavailable(self, d: Decision, t0: float, e: ModelUnavailable, turn: str) -> Decision:
+        p = self.policy
+        d.model_state = e.state
+        self._count(e.state)
+        self._shield_log(d, str(e)[:80])
+        if e.state == "shield_timeout":
+            self._shield_after_send(d, turn)              # records what Shield would have done
+        if p.get("fail_mode") == "block" and RANK[d.verdict] < RANK["block"]:
+            d.verdict = "block"
+            d.reason = f"Shield could not answer ({e.state}) and fail_mode is block"
+        return self._finish(d, t0)
+
+    def _approved_inside(self, turn: str, destination: str) -> Optional[tuple[str, str]]:
+        if self.exceptions is None:
+            return None
+        try:
+            return self.exceptions.approved_inside(turn, destination)
+        except Exception:
+            return None
+
+    def _shield_split(self, d: Decision, t0: float, approved: str, rest: str,
+                      truncated: bool) -> Decision:
+        """A turn holding an approved prompt plus the person's retry text
+        (Exceptions.approved_inside). The rest is checked first, as any typed
+        text is: if Shield blocks it, the approval is not spent and the block is
+        about the rest alone. Otherwise the approved prompt is checked on its
+        own with its grant, where the approval applies."""
+        wait = self.policy.get("model_timeout_ms", 5000) / 1000.0
+        try:
+            ans = self.shield.judge(rest, destination=d.destination, capture=self._shield_capture(),
+                                    timeout_s=wait)
+            part = rest
+            if ans["action"] != "block":
+                grant = self._exception_grant(prompt_sha(approved), d.destination)
+                first = ans
+                ans = self.shield.judge(approved, destination=d.destination,
+                                        capture=self._shield_capture(), timeout_s=wait,
+                                        **({"grant": grant} if grant else {}))
+                if ans["action"] == "block":
+                    part = approved
+                elif first["action"] == "warn":
+                    ans = first
+        except ModelUnavailable as e:
+            return self._shield_unavailable(d, t0, e, rest)
+        self._apply_shield(d, ans, truncated)
+        if ans["action"] == "block":
+            d._exc = {"kind": "prompt", "text": part}
+        self._count("exception_inside_turn")
+        self._count("shield_" + ans["action"])
+        self._shield_log(d, "approved prompt inside a longer turn, checked apart: "
+                            f"{ans.get('ms')} ms")
         return self._finish(d, t0)
 
     # ── files and images (docs/specs/device-agent-file-screening.md) ───
@@ -571,13 +637,22 @@ class Engine:
         if image:
             wait = max(wait, IMAGE_MIN_TIMEOUT_S)
         kind = "image" if image else "file"
+        # An archive over the cap is not skipped: its name and size go to
+        # Shield, which can refuse it as not screenable (source_code_protection).
+        # Other files over the cap are sent unscreened, as before.
+        probe = len(data) > FILE_MAX_BYTES and is_archive(name, mime)
         try:
-            if len(data) > FILE_MAX_BYTES:
+            if len(data) > FILE_MAX_BYTES and not probe:
                 raise ModelUnavailable("shield_file_too_large", f"{len(data)} bytes")
-            grant = self._exception_grant(d.prompt_sha256, host)
-            ans = self.shield.judge_file(name, mime, data, destination=host,
-                                         capture=self._shield_capture(), timeout_s=wait,
-                                         **({"grant": grant} if grant else {}))
+            if probe:
+                ans = self.shield.judge_file(name, mime, b"", destination=host,
+                                             capture=self._shield_capture(), timeout_s=wait,
+                                             declared_size=len(data))
+            else:
+                grant = self._exception_grant(d.prompt_sha256, host)
+                ans = self.shield.judge_file(name, mime, data, destination=host,
+                                             capture=self._shield_capture(), timeout_s=wait,
+                                             **({"grant": grant} if grant else {}))
         except ModelUnavailable as e:
             d.model_state = e.state
             self._count("file_unscreened")
@@ -593,7 +668,9 @@ class Engine:
             self._shield_log(d, f"{kind} {mime or '-'} {str(e)[:60]}")
             return self._finish(d, t0)
         self._apply_shield(d, ans)
-        if ans["action"] == "block":
+        # No exception request for an archive too large to send: approving it
+        # would mean uploading the bytes Shield could not read.
+        if ans["action"] == "block" and not probe:
             d._exc = {"kind": "file", "data": data, "name": name, "mime": mime}
         if ans.get("note"):
             d.reason = (d.reason + "; " if d.reason else "") + "Shield: " + ans["note"]

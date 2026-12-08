@@ -163,14 +163,43 @@
     return btn.type === "submit" && !!btn.closest("form");
   }
 
+  // The settings in effect, cached in the page: when the extension is updated
+  // or reloaded under an open tab, this script keeps running but can no longer
+  // reach the background worker or storage, and must still know whether to
+  // hold (fail_policy.js, disconnectedVerdict). Managed policy wins over local,
+  // like getConfig().
+  let shieldMode = "monitor";
+  let shieldFailOpen = false;
+  async function refreshShieldMode() {
+    try {
+      let managed = {};
+      try {
+        managed = (await chrome.storage.managed.get(["mode", "failOpen"])) || {};
+      } catch (_) {}
+      const local = (await chrome.storage.local.get(["mode", "failOpen"])) || {};
+      const pick = (k) => (managed[k] != null && managed[k] !== "" ? managed[k] : local[k]);
+      shieldMode = pick("mode") === "enforce" ? "enforce" : "monitor";
+      shieldFailOpen = pick("failOpen") === true;
+    } catch (_) {}
+  }
+  refreshShieldMode();
+  try { chrome.storage.onChanged.addListener(refreshShieldMode); } catch (_) {}
+
+  // No answer from the extension itself (it was updated, reloaded or turned
+  // off under this tab, or its worker did not answer): held in enforce mode
+  // with a "reload the page" banner. Before 1.6.10 this sent unscreened.
+  function disconnected() {
+    return disconnectedVerdict(shieldMode, shieldFailOpen);
+  }
+
   function screen(text) {
     return new Promise((resolve) => {
       try {
         chrome.runtime.sendMessage({ type: "shield-screen", text, origin: CFG.name }, (r) =>
-          resolve(r || { block: false })
+          resolve(r || disconnected())
         );
       } catch (_) {
-        resolve({ block: false }); // extension context gone -> fail open
+        resolve(disconnected()); // "Extension context invalidated"
       }
     });
   }
@@ -513,23 +542,6 @@
 
   const FILE_MAX_BYTES = 10 * 1024 * 1024; // mirror of background's cap
 
-  // Cached mode so interceptors can no-op synchronously when mode=off — the
-  // event must be cancelled before any await, so we can't ask the background
-  // worker first. Managed policy wins over local, like getConfig().
-  let shieldMode = "monitor";
-  async function refreshShieldMode() {
-    try {
-      let managedMode = "";
-      try {
-        managedMode = ((await chrome.storage.managed.get("mode")) || {}).mode || "";
-      } catch (_) {}
-      const local = (await chrome.storage.local.get("mode")) || {};
-      shieldMode = (managedMode || local.mode) === "enforce" ? "enforce" : "monitor";
-    } catch (_) {}
-  }
-  refreshShieldMode();
-  try { chrome.storage.onChanged.addListener(refreshShieldMode); } catch (_) {}
-
   // An approved replay is recognised by `replaying`, which is true only inside
   // the synchronous dispatchEvent of that replay (dispatchReplay), never across
   // an await. So an unrelated event of the same type can never consume the
@@ -548,13 +560,16 @@
   }
 
   async function screenOneFile(file) {
-    if (file.size > FILE_MAX_BYTES) {
+    const oversizeArchive = file.size > FILE_MAX_BYTES && isArchiveFile(file.name, file.type);
+    if (file.size > FILE_MAX_BYTES && !oversizeArchive) {
       // don't read 100MB into memory just to skip it
       return { block: false, note: "too large to screen" };
     }
     let dataB64 = "";
     try {
-      dataB64 = await readAsB64(file);
+      // An archive over the cap is never read: Shield gets the name and size
+      // only, with dataB64: "" (background.js sends X-Shield-Upload-Size).
+      if (!oversizeArchive) dataB64 = await readAsB64(file);
     } catch (_) {
       return { block: false, error: "could not read file" };
     }
@@ -563,10 +578,10 @@
         chrome.runtime.sendMessage(
           { type: "shield-screen-file",
             file: { name: file.name, mime: file.type, size: file.size, dataB64, origin: CFG.name } },
-          (r) => resolve(r || { block: false })
+          (r) => resolve(r || disconnected())
         );
       } catch (_) {
-        resolve({ block: false }); // extension context gone -> fail open
+        resolve(disconnected()); // "Extension context invalidated"
       }
     });
   }
