@@ -84,7 +84,9 @@ python scripts/pack_extension.py \
 ```
 
 It writes `votalai-guardrails-<version>.crx` and `update.xml`, and prints the
-extension ID and the force-install line. It needs no browser, so it also runs
+extension ID and the force-install line. It also writes
+`votalai-guardrails-<version>.zip`: the same files, unsigned, for Load
+unpacked on a test machine that cannot force-install (see Constraints). It needs no browser, so it also runs
 in CI.
 
 - **Guard the key.** It determines the extension ID, and every future update
@@ -103,10 +105,13 @@ Any static HTTPS host works. Votal's are in a public storage bucket:
 |---|---|
 | the signed package | `https://storage.googleapis.com/votal-public/extension/votalai-guardrails-<version>.crx` |
 | the update manifest Chrome polls (roughly every 5 hours) | `https://storage.googleapis.com/votal-public/extension/update.xml` |
+| the same files for Load unpacked (not used by the force-install) | `https://storage.googleapis.com/votal-public/extension/votalai-guardrails-<version>.zip` |
 
 ```bash
 gsutil -h "Content-Type:application/x-chrome-extension" \
   cp dist/extension/votalai-guardrails-*.crx gs://votal-public/extension/
+gsutil -h "Content-Type:application/zip" \
+  cp dist/extension/votalai-guardrails-*.zip gs://votal-public/extension/
 gsutil -h "Content-Type:application/xml" -h "Cache-Control:no-cache, max-age=0" \
   cp dist/extension/update.xml gs://votal-public/extension/
 ```
@@ -284,7 +289,14 @@ Other notes:
   fleets this is a given.
 - Unmanaged users cannot install a `.crx` by double-clicking (Chrome blocks
   off-store installs). For POCs and small teams, use the Chrome Web Store
-  listing or Load unpacked instead.
+  listing or Load unpacked instead. No source code is needed for Load
+  unpacked: download `votalai-guardrails-<version>.zip` (above, or from the
+  `extension-v<version>` GitHub release), unzip it, then at
+  `chrome://extensions` or `edge://extensions` turn on Developer mode, click
+  **Load unpacked** and pick the unzipped folder. It gets the signed ID, so it
+  reaches the device agent with no other setup. Do not also install a
+  force-install policy for that ID on a machine that cannot honour it: the
+  blocked entry stops the unpacked copy at the next browser start.
 - The middle path is the store's private/organization publishing: Google
   hosts the package, only approved Workspace domains see it, and IT
   force-installs by ID with no self-hosted `update.xml`. Offering both
