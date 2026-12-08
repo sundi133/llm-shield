@@ -70,6 +70,11 @@ navigations through `ai_mode_check.html` first (spec:
   set `failOpen: true` by policy to keep that. Attachments over **10 MB**
   are not screened (banner notes it); size cap is `SHIELD_FILE_MAX_BYTES`
   server-side.
+- **Archives** (zip, jar, tar, tar.gz) are opened by Shield and their file
+  list, git remotes and readable files screened. An archive over 10 MB is not
+  read or sent (1.6.11): Shield gets its name and size only, so a tenant with
+  the **Source Code Protection** guardrail on can block a repository archive
+  it could not screen; without it the archive goes unscreened as before.
 - **If the page loses contact with the extension** (the extension was updated,
   reloaded or replaced while the AI tab stayed open, so the tab's old script
   can no longer reach it): the same rule. In **enforce** mode the prompt or
