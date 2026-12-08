@@ -521,20 +521,16 @@ class Engine:
             self._shield_log(d, "approved exception, checked once already")
             return self._finish(d, t0)
         grant = self._exception_grant(prompt_sha(turn), d.destination)
+        if not grant:
+            split = self._approved_inside(turn, d.destination)
+            if split:
+                return self._shield_split(d, t0, *split, truncated)
         try:
             ans = self.shield.judge(turn, destination=d.destination, capture=self._shield_capture(),
                                     timeout_s=p.get("model_timeout_ms", 5000) / 1000.0,
                                     **({"grant": grant} if grant else {}))
         except ModelUnavailable as e:
-            d.model_state = e.state
-            self._count(e.state)
-            self._shield_log(d, str(e)[:80])
-            if e.state == "shield_timeout":
-                self._shield_after_send(d, turn)          # records what Shield would have done
-            if p.get("fail_mode") == "block" and RANK[d.verdict] < RANK["block"]:
-                d.verdict = "block"
-                d.reason = f"Shield could not answer ({e.state}) and fail_mode is block"
-            return self._finish(d, t0)
+            return self._shield_unavailable(d, t0, e, turn)
         self._apply_shield(d, ans, truncated)
         if grant and ans["action"] != "block":
             with self._lock:
@@ -543,6 +539,59 @@ class Engine:
             d._exc = {"kind": "prompt", "text": turn}
         self._count("shield_" + ans["action"])
         self._shield_log(d, f"{ans.get('ms')} ms" + (" (cached)" if ans.get("cached") else ""))
+        return self._finish(d, t0)
+
+    def _shield_unavailable(self, d: Decision, t0: float, e: ModelUnavailable, turn: str) -> Decision:
+        p = self.policy
+        d.model_state = e.state
+        self._count(e.state)
+        self._shield_log(d, str(e)[:80])
+        if e.state == "shield_timeout":
+            self._shield_after_send(d, turn)              # records what Shield would have done
+        if p.get("fail_mode") == "block" and RANK[d.verdict] < RANK["block"]:
+            d.verdict = "block"
+            d.reason = f"Shield could not answer ({e.state}) and fail_mode is block"
+        return self._finish(d, t0)
+
+    def _approved_inside(self, turn: str, destination: str) -> Optional[tuple[str, str]]:
+        if self.exceptions is None:
+            return None
+        try:
+            return self.exceptions.approved_inside(turn, destination)
+        except Exception:
+            return None
+
+    def _shield_split(self, d: Decision, t0: float, approved: str, rest: str,
+                      truncated: bool) -> Decision:
+        """A turn holding an approved prompt plus the person's retry text
+        (Exceptions.approved_inside). The rest is checked first, as any typed
+        text is: if Shield blocks it, the approval is not spent and the block is
+        about the rest alone. Otherwise the approved prompt is checked on its
+        own with its grant, where the approval applies."""
+        wait = self.policy.get("model_timeout_ms", 5000) / 1000.0
+        try:
+            ans = self.shield.judge(rest, destination=d.destination, capture=self._shield_capture(),
+                                    timeout_s=wait)
+            part = rest
+            if ans["action"] != "block":
+                grant = self._exception_grant(prompt_sha(approved), d.destination)
+                first = ans
+                ans = self.shield.judge(approved, destination=d.destination,
+                                        capture=self._shield_capture(), timeout_s=wait,
+                                        **({"grant": grant} if grant else {}))
+                if ans["action"] == "block":
+                    part = approved
+                elif first["action"] == "warn":
+                    ans = first
+        except ModelUnavailable as e:
+            return self._shield_unavailable(d, t0, e, rest)
+        self._apply_shield(d, ans, truncated)
+        if ans["action"] == "block":
+            d._exc = {"kind": "prompt", "text": part}
+        self._count("exception_inside_turn")
+        self._count("shield_" + ans["action"])
+        self._shield_log(d, "approved prompt inside a longer turn, checked apart: "
+                            f"{ans.get('ms')} ms")
         return self._finish(d, t0)
 
     # ── files and images (docs/specs/device-agent-file-screening.md) ───
