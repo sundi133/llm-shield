@@ -40,6 +40,8 @@ def test_macos_profile_installs_and_configures_both_browsers(out):
         cfg = by_type[f"{browser}.extensions.{EXT}"]
         assert cfg["tenantKey"] == "REPLACE_WITH_TENANT_KEY"
         assert cfg["mode"] == "enforce" and cfg["shieldUrl"] == "https://api.guardrails.votal.ai"
+        # Typed (<false/>, <integer>), so policy locks them in the Settings page.
+        assert cfg["failOpen"] is False and cfg["timeoutMs"] == 45000
     uuids = [x["PayloadUUID"] for x in p["PayloadContent"]] + [p["PayloadUUID"]]
     assert len(set(uuids)) == 5
 
@@ -69,14 +71,21 @@ def test_windows_files_use_the_chrome_and_edge_policy_keys(out):
     assert 'throw "Set `$TenantKey' in ps1          # refuses to run with the placeholder
     assert reg.startswith("Windows Registry Editor Version 5.00\r\n")
     assert f'"1"="{FORCE}"' in reg
+    # Boolean and integer settings are REG_DWORD, as Chrome and Edge read them.
+    assert reg.count('"failOpen"=dword:00000000') == 2
+    assert reg.count('"timeoutMs"=dword:0000afc8') == 2
+    assert "-Name failOpen -Value 0 -PropertyType DWord" in ps1
+    assert "-Name timeoutMs -Value 45000 -PropertyType DWord" in ps1
 
 
 def test_linux_and_google_admin_files(out):
     linux = json.loads((out / "votalai-guardrails-linux.json").read_text())
     assert linux["ExtensionInstallForcelist"] == [FORCE]
     assert linux["3rdparty"]["extensions"][EXT]["tenantKey"] == "REPLACE_WITH_TENANT_KEY"
+    assert linux["3rdparty"]["extensions"][EXT]["failOpen"] is False
     admin = json.loads((out / "google-admin-policy.json").read_text())
     assert admin["mode"] == {"Value": "enforce"}
+    assert admin["failOpen"] == {"Value": False} and admin["timeoutMs"] == {"Value": 45000}
 
 
 def test_readme_names_the_id_url_and_placeholders(out):
