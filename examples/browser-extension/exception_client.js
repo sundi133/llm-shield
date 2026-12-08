@@ -16,8 +16,14 @@ const FINISHED = new Set(["used", "denied", "expired", "gone"]);
 
 // The same identity the server binds a grant to: NFC, outer whitespace trimmed.
 async function promptHash(text) {
-  const data = new TextEncoder().encode(String(text || "").normalize("NFC").trim());
-  const digest = await crypto.subtle.digest("SHA-256", data);
+  return bytesHash(new TextEncoder().encode(String(text || "").normalize("NFC").trim()));
+}
+
+// A file's identity: SHA-256 of its bytes, as the server computes it
+// (docs/specs/extension-upload-exception.md). A prompt and a file share one
+// record and grant path, keyed by hash and site.
+async function bytesHash(bytes) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -37,12 +43,15 @@ async function call(deps, method, path, body) {
 }
 
 // What the server's error says, in words the user can act on.
-function explainError(status, data) {
+function explainError(status, data, kind) {
   const d = (data && data.detail) || {};
-  const code = (typeof d === "object" && d.error) || "";
+  const code = (typeof d === "object" && d.error) || (status === 413 ? "too_large" : "");
+  const file = kind === "file";
   const messages = {
     exceptions_disabled: "Your organisation has not turned on exception requests.",
-    not_blocked: "This prompt is no longer blocked. Send it again.",
+    not_blocked: file ? "This file is no longer blocked. Attach it again."
+                      : "This prompt is no longer blocked. Send it again.",
+    too_large: "This file is too large to ask for an exception.",
     not_appealable: "This policy does not accept exception requests.",
     too_many_pending: (typeof d === "object" && d.message) || "You have too many requests waiting for review.",
     approvals_not_configured: "Exception requests are not available on this Shield yet.",
@@ -62,10 +71,38 @@ async function requestException(deps, { text, destination, reason }) {
   }
   if (!res.ok) return { ok: false, ...explainError(res.status, res.data) };
   const hash = await promptHash(text);
-  const rec = { request_id: res.data.request_id, status: res.data.status, destination, hash,
-                expires_at: res.data.expires_at };
+  return remember(deps, res.data, destination, hash, {});
+}
+
+async function remember(deps, data, destination, hash, extra) {
+  const rec = { request_id: data.request_id, status: data.status, destination, hash,
+                expires_at: data.expires_at, ...extra };
   await deps.store.set(keyFor(hash, destination), rec);
   return { ok: true, status: rec.status, request_id: rec.request_id };
+}
+
+// Ask for an exception for a blocked upload: the same bytes that were
+// screened, sent to POST /v1/shield/exceptions/file. `bytes` is a Uint8Array.
+// Returns { ok, status, request_id, code?, message? }.
+async function requestFileException(deps, { bytes, name, mime, destination, reason }) {
+  const form = new FormData();
+  form.append("file", new Blob([bytes], { type: mime || "application/octet-stream" }), name || "attachment");
+  form.append("reason", reason);
+  form.append("destination", destination);
+  let res;
+  try {
+    // No Content-Type: fetch sets the multipart boundary itself.
+    const r = await deps.fetch(deps.base.replace(/\/+$/, "") + "/v1/shield/exceptions/file",
+                               { method: "POST", headers: { ...deps.headers }, body: form });
+    let data = {};
+    try { data = await r.json(); } catch (_) {}
+    res = { status: r.status, ok: r.ok, data };
+  } catch (e) {
+    return { ok: false, code: "unreachable", message: "Shield could not be reached. Try again." };
+  }
+  if (!res.ok) return { ok: false, ...explainError(res.status, res.data, "file") };
+  const hash = await bytesHash(bytes);
+  return remember(deps, res.data, destination, hash, { kind: "file", file_name: name || "attachment" });
 }
 
 // Ask Shield where a request stands; an approved one comes back with a grant.
@@ -97,7 +134,11 @@ async function refresh(deps, rec) {
 // admin who approves and tells the user "send it again" must not see the
 // resend blocked because the tab had not checked yet.
 async function grantFor(deps, text, destination) {
-  const hash = await promptHash(text);
+  return grantForHash(deps, await promptHash(text), destination);
+}
+
+// grantFor, by hash: a file's bytes hash (bytesHash) or a prompt's.
+async function grantForHash(deps, hash, destination) {
   let rec = await deps.store.get(keyFor(hash, destination));
   if (!rec) return { grant: "", rec: null };
   const stale = rec.status === "approved" &&
@@ -109,7 +150,10 @@ async function grantFor(deps, text, destination) {
 // After a send that carried a grant: forget a used approval; drop a grant
 // Shield refused as expired so the next send collects a new one.
 async function afterSend(deps, text, destination, data) {
-  const hash = await promptHash(text);
+  return afterSendHash(deps, await promptHash(text), destination, data);
+}
+
+async function afterSendHash(deps, hash, destination, data) {
   const key = keyFor(hash, destination);
   if (data && data.exception) {
     await deps.store.remove(key);
@@ -128,7 +172,7 @@ async function afterSend(deps, text, destination, data) {
 }
 
 // Every pending request for this site, refreshed. Returns the ones whose
-// status changed: [{ request_id, status, decision }].
+// status changed: [{ request_id, status, decision, kind, file_name }].
 async function poll(deps, destination) {
   const all = await deps.store.all();
   const changed = [];
@@ -142,13 +186,14 @@ async function poll(deps, destination) {
     if (rec.destination !== destination || rec.status !== "pending") continue;
     const next = await refresh(deps, rec);
     if (next.status !== "pending") {
-      changed.push({ request_id: next.request_id, status: next.status, decision: next.decision || null });
+      changed.push({ request_id: next.request_id, status: next.status, decision: next.decision || null,
+                     kind: next.kind || "prompt", file_name: next.file_name || "" });
     }
   }
   return changed;
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { promptHash, keyFor, requestException, refresh, grantFor, afterSend, poll,
-                     explainError, GRANT_HEADER };
+  module.exports = { promptHash, bytesHash, keyFor, requestException, requestFileException, refresh,
+                     grantFor, grantForHash, afterSend, afterSendHash, poll, explainError, GRANT_HEADER };
 }

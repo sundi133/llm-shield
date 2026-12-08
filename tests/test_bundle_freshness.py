@@ -11,14 +11,14 @@ day. Runtime-profile bundles carry no expiry and were never affected.
 import time
 from unittest.mock import patch
 
-from tests.test_device_agent import (  # noqa: F401  (fixtures: ollama, shield)
-    LAPTOP, _agent, ollama, shield, shield_app)
+from tests.test_device_agent import (  # noqa: F401  (fixtures: shield_model, shield)
+    LAPTOP, _agent, shield_model, shield, shield_app)
 
 
-def test_an_online_laptop_never_drops_its_policy(tmp_path, shield, ollama):
+def test_an_online_laptop_never_drops_its_policy(tmp_path, shield, shield_model):
     token = shield.post("/v1/tenant/me/devices/enrollment-tokens",
                         json={"fleet": "sales"}).json()["enrollment_token"]
-    agent = _agent(tmp_path, shield, ollama)
+    agent = _agent(tmp_path, shield, shield_model)
     agent.enroll_if_needed(token, LAPTOP)
     assert agent.sync_once()["bundle"] == "updated"
     start = time.time()
@@ -79,10 +79,10 @@ def test_the_robot_sdk_asks_for_a_new_bundle_near_expiry(client, tmp_path):
 # ── the laptop agent against an old Shield ───────────────────────────
 
 
-def test_the_agent_asks_for_a_new_bundle_near_expiry(tmp_path, shield, ollama):
+def test_the_agent_asks_for_a_new_bundle_near_expiry(tmp_path, shield, shield_model):
     token = shield.post("/v1/tenant/me/devices/enrollment-tokens",
                         json={"fleet": "sales"}).json()["enrollment_token"]
-    agent = _agent(tmp_path, shield, ollama)
+    agent = _agent(tmp_path, shield, shield_model)
     agent.enroll_if_needed(token, LAPTOP)
     agent.sync_once()
     real = agent.http

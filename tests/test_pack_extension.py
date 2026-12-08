@@ -5,10 +5,12 @@ is checked here the way Chrome checks it: magic, version, the RSA proof over
 the signed header and the archive, and the id derived from the key.
 """
 
+import base64
 import hashlib
 import importlib.util
 import io
 import pathlib
+import shutil
 import struct
 import zipfile
 
@@ -45,10 +47,28 @@ def _fields(b):
     return out
 
 
+def _signed_src(tmp_path):
+    """The extension with manifest "key" set to this test's throwaway key: the
+    packer refuses a manifest key that is not the signing key's."""
+    import base64
+    import json
+    import shutil
+    src = tmp_path / "src-signed"
+    if not src.exists():
+        key = pe.load_or_create_key(tmp_path / "k.pem", True)
+        shutil.copytree(pe.DEFAULT_SRC, src, ignore=shutil.ignore_patterns("test", "node_modules"))
+        text = (src / "manifest.json").read_text()
+        old = json.loads(text)["key"]
+        (src / "manifest.json").write_text(
+            text.replace(old, base64.b64encode(pe.public_der(key)).decode()))
+    return src
+
+
 def _run(tmp_path, *extra):
     out = tmp_path / "out"
     pe.main(["--key", str(tmp_path / "k.pem"), "--new-key", "--base-url",
-             "https://downloads.example.com/ext/", "--out", str(out), *extra])
+             "https://downloads.example.com/ext/", "--out", str(out),
+             "--src", str(_signed_src(tmp_path)), *extra])
     return out
 
 
@@ -203,6 +223,49 @@ def test_chrome_build_is_unchanged_by_the_firefox_target(tmp_path):
     crx = next(_run(tmp_path).glob("*.crx")).read_bytes()
     header_len = struct.unpack("<I", crx[8:12])[0]
     archive = zipfile.ZipFile(io.BytesIO(crx[12 + header_len:]))
-    assert archive.read("manifest.json") == (SRC / "manifest.json").read_bytes()
+    assert archive.read("manifest.json") == (_signed_src(tmp_path) / "manifest.json").read_bytes()
     with pytest.raises(SystemExit, match="needs --key and --base-url"):
         pe.main(["--base-url", "https://x.example", "--out", str(tmp_path / "o")])
+
+
+# ── a fixed id for unpacked copies (extension 1.6.8) ──────────────────────
+
+
+def test_an_unpacked_copy_has_the_signed_extensions_id():
+    """manifest.json carries the signing key's public half, so Chrome gives a
+    copy loaded unpacked the id the device agent's native host allows
+    (rollout_kit.VOTAL_EXTENSION_ID). Without it, a Mac without MDM ran the
+    unpacked copy under another id, and each agent upgrade cut it off."""
+    import base64
+    from core.dlp import rollout_kit as rk
+    der = base64.b64decode(json.loads((SRC / "manifest.json").read_text())["key"])
+    serialization.load_der_public_key(der)          # a real public key, nothing secret
+    assert pe.extension_id(der) == rk.VOTAL_EXTENSION_ID
+
+
+def test_firefox_leaves_the_key_out_and_a_wrong_key_is_refused(tmp_path):
+    _, folder, _ = _firefox(tmp_path)
+    assert "key" not in json.loads((folder / "manifest.json").read_text())
+    # _run signs with a new key, which is not the one in manifest.json.
+    src = tmp_path / "src"
+    shutil.copytree(SRC, src, ignore=shutil.ignore_patterns("test", "node_modules"))
+    with pytest.raises(SystemExit, match="not k.pem's public key"):
+        _run(tmp_path, "--src", str(src))
+
+
+def test_zip_for_load_unpacked_is_the_signed_archive(tmp_path):
+    """A machine that cannot force-install (a Mac without MDM, a Windows PC
+    that is not domain-joined) loads the extension unpacked. Explorer and
+    Finder cannot open a .crx, so the pack also writes the same archive as a
+    plain .zip, and its manifest keeps "key" so the copy gets the signed id."""
+    out = _run(tmp_path)
+    crx = next(out.glob("*.crx"))
+    plain = out / crx.name.replace(".crx", ".zip")
+    data = crx.read_bytes()
+    header_len = struct.unpack("<I", data[8:12])[0]
+    assert plain.read_bytes() == data[12 + header_len:]
+    z = zipfile.ZipFile(plain)
+    manifest = json.loads(z.read("manifest.json"))
+    key = serialization.load_pem_private_key((tmp_path / "k.pem").read_bytes(), None)
+    assert pe.extension_id(base64.b64decode(manifest["key"])) == \
+        pe.extension_id(pe.public_der(key))

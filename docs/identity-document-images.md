@@ -156,6 +156,16 @@ Server settings (all optional):
 | `SHIELD_IMAGE_MAX_PIXELS` | 60,000,000 | Largest image, in pixels, the server will decode |
 | `SHIELD_IMAGE_DECODE_TIMEOUT_S` | 2 | Time allowed to read one image |
 | `SHIELD_IMAGE_MODEL_TIMEOUT_S` | 20 | Time allowed for the model call |
+| `SHIELD_IMAGE_CHECK` | on | Set `off` to stop this check on this server, for every tenant |
+
+Upgrade note: on Shield builds before the "Read text in images" release, this
+guardrail could be saved but did not run on uploads. After upgrading, tenants
+that turned it on start getting its verdicts. Set `SHIELD_IMAGE_CHECK=off` to
+keep the old behaviour while you review.
+
+To apply your text policies (PII, keywords, regex, custom policies) to the
+text inside images as well, see
+[Apply your policies to text in images]({{ "/image-text-policies/" | relative_url }}).
 
 ## Accuracy
 

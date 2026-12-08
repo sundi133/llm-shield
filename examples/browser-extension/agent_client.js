@@ -71,10 +71,16 @@ async function agentCall(path, body, retried) {
 async function agentScreen(text, destination) {
   const d = await agentCall("/v1/local/check", { text, destination, app: "browser" });
   if (!d || !d.action) return null;
-  const notice = d.notice || d.reason || "";
+  let notice = d.notice || d.reason || "";
+  // The agent's notice ends with its own request page for apps that have no
+  // banner; here the banner's Request exception button does that.
+  if (d.exception_token) notice = notice.replace(/\s*Ask for an exception at \S+\s*$/, "");
   const base = {
     source: "agent", mode: d.enforced ? "enforce" : "monitor", reason: notice,
     verdict: d.verdict, prompt_sha256: d.prompt_sha256, destination: d.destination,
+    // A block the person may ask about: the request goes through the agent,
+    // under the laptop's identity (docs/specs/agent-extension-one-upload-check.md).
+    exception_token: d.exception_token || "",
   };
   if (d.action === "block") return { ...base, block: true, warn: false };
   if (d.action === "justify") return { ...base, block: false, warn: false, justify: true };
@@ -84,11 +90,37 @@ async function agentScreen(text, destination) {
   return { ...base, block: false, warn: flagged || d.verdict === "monitor" };
 }
 
+// Whether the agent checks uploads made on this site. true: the extension
+// leaves them to it, so a file is checked once, under one identity. false or
+// null (no agent, an old agent, an error): the extension checks them itself.
+// Remembered per site for a minute.
+const UPLOAD_ANSWERS = new Map();
+const UPLOAD_ANSWER_MS = 60000;
+
+async function agentScreensUploads(destination) {
+  const hit = UPLOAD_ANSWERS.get(destination);
+  if (hit && hit.until > votalNow()) return hit.screens;
+  const r = await agentCall("/v1/local/uploads", { destination });
+  const screens = r && typeof r.screens === "boolean" ? r.screens : null;
+  if (screens !== null) UPLOAD_ANSWERS.set(destination, { screens, until: votalNow() + UPLOAD_ANSWER_MS });
+  return screens;
+}
+
+// Ask for (with a reason) or look up an exception for a block the agent
+// decided. Returns { status, always, answer } or { status, message } (refused),
+// or null when the agent no longer knows the block or cannot be reached.
+async function agentException(token, reason) {
+  const body = reason === undefined ? { token } : { token, reason };
+  const r = await agentCall("/v1/local/exception", body);
+  return r && typeof r.status === "string" ? r : null;
+}
+
 async function agentJustify(prompt_sha256, destination, reason) {
   const r = await agentCall("/v1/local/justify", { prompt_sha256, destination, reason });
   return !!(r && r.granted);
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { VOTAL_AGENT, agentHello, agentScreen, agentJustify };
+  module.exports = { VOTAL_AGENT, agentHello, agentScreen, agentJustify, agentScreensUploads,
+                     agentException, UPLOAD_ANSWERS };
 }

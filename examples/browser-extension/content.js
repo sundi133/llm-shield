@@ -1,5 +1,5 @@
 // Content script injected into supported public-AI sites (Claude, ChatGPT,
-// Gemini, Copilot). Intercepts the "send" action (Enter key + send button),
+// Gemini, Copilot, Perplexity, Grok, DeepSeek). Intercepts the "send" action (Enter key + send button),
 // screens the composer text through Shield (via the background worker), and
 // blocks/warns/allows.
 //
@@ -16,6 +16,16 @@
   // are appended so a minor markup change still has a chance of working.
   const GENERIC_COMPOSER = ['div[contenteditable="true"]', "textarea"];
   const GENERIC_SEND = ['button[aria-label*="send" i]', 'button[aria-label*="submit" i]'];
+
+  const COPILOT = {
+    composer: ['textarea#userInput', 'textarea[data-testid="composer-input"]', 'div[contenteditable="true"]', "textarea"],
+    send: ['button[data-testid="submit-button"]', 'button[aria-label*="submit" i]', 'button[aria-label*="send" i]'],
+  };
+
+  const PERPLEXITY = {
+    composer: ['div[contenteditable="true"][data-lexical-editor="true"]', 'div[role="textbox"][contenteditable="true"]', "textarea"],
+    send: ['button[aria-label="Submit"]', 'button[aria-label*="submit" i]'],
+  };
 
   const SITES = {
     "claude.ai": {
@@ -34,9 +44,40 @@
       composer: ['rich-textarea .ql-editor[contenteditable="true"]', 'div.ql-editor[contenteditable="true"]', 'div[contenteditable="true"]'],
       send: ['button[aria-label*="send" i]', "button.send-button"],
     },
-    "copilot.microsoft.com": {
-      composer: ['textarea#userInput', 'textarea[data-testid="composer-input"]', 'div[contenteditable="true"]', "textarea"],
-      send: ['button[data-testid="submit-button"]', 'button[aria-label*="submit" i]', 'button[aria-label*="send" i]'],
+    // Google Search AI Mode follow-ups (ai_mode.js). Only the "Ask anything"
+    // box, never the search box or the feedback box, and only while the page
+    // is in AI Mode (aiModeOff). No generic fallbacks here: on google.com any
+    // textarea would include the search box.
+    "www.google.com": {
+      composer: ['textarea[aria-label="Ask anything"]'],
+      send: ['button[aria-label="Send"]'],
+      noGeneric: true,
+    },
+    "copilot.microsoft.com": COPILOT,
+    // Consumer Copilot moved here (copilot.microsoft.com 301s to copilot.com
+    // since 2026-12). Hosts match by suffix, so it needs its own key.
+    "copilot.com": COPILOT,
+    // Perplexity: a Lexical contenteditable ("Ask anything…") and a "Submit"
+    // button that appears once there is text. Served on www.; the bare host
+    // gets its own key so each reports its own destination.
+    "www.perplexity.ai": PERPLEXITY,
+    "perplexity.ai": PERPLEXITY,
+    // Grok: a TipTap/ProseMirror contenteditable ("Message Grok") in a form
+    // with a type=submit "Send" button. The page also has a hidden
+    // aria-hidden textarea, so the contenteditable comes first. Grok inside
+    // x.com is not covered: generic fallbacks there would catch the post box.
+    "grok.com": {
+      composer: ['div.ProseMirror[contenteditable="true"][aria-label*="Grok" i]', 'div.ProseMirror[contenteditable="true"]', 'div[contenteditable="true"]'],
+      send: ['form button[type="submit"][aria-label="Send"]', 'button[aria-label="Send"]'],
+    },
+    // DeepSeek: a plain textarea ("Message DeepSeek"). The page has no
+    // <button> at all: every control is a <div role="button">, and send is
+    // the filled circle (marked ds-button--disabled while the box is empty).
+    // roleButtons lets the click interceptor see role=button elements here.
+    "chat.deepseek.com": {
+      composer: ['textarea[placeholder*="DeepSeek" i]', "textarea"],
+      send: ['[role="button"].ds-button--primary.ds-button--filled.ds-button--circle'],
+      roleButtons: true,
     },
   };
 
@@ -47,8 +88,12 @@
     const cfg = key ? SITES[key] : {};
     return {
       name: key || host,
-      composer: [...(cfg.composer || []), ...GENERIC_COMPOSER],
-      send: [...(cfg.send || []), ...GENERIC_SEND],
+      composer: [...(cfg.composer || []), ...(cfg.noGeneric ? [] : GENERIC_COMPOSER)],
+      send: [...(cfg.send || []), ...(cfg.noGeneric ? [] : GENERIC_SEND)],
+      strict: !!cfg.noGeneric,
+      // What a click can land on to count as a send control. Only sites that
+      // opt in also look at role=button elements, so nothing changes elsewhere.
+      clickTargets: cfg.roleButtons ? 'button, [role="button"]' : "button",
     };
   }
 
@@ -68,7 +113,24 @@
     return null;
   }
 
+  // On www.google.com only AI Mode is screened; checked per event because
+  // Google switches between search and AI Mode without a reload.
+  function aiModeOff() {
+    return CFG.name === "www.google.com" && !isAiModeUrl(location.href);
+  }
+
   function getComposer(from) {
+    if (aiModeOff()) return null;
+    if (CFG.strict && from && from.nodeType === 1) {
+      // A strict site: Enter counts only inside its own composer.
+      for (const sel of CFG.composer) {
+        try {
+          const el = from.closest(sel);
+          if (el) return el;
+        } catch (_) {}
+      }
+      if (!from.closest("button")) return null;
+    }
     if (from && from.closest) {
       for (const sel of CFG.composer) {
         try {
@@ -89,24 +151,55 @@
 
   function isSendButton(btn) {
     if (!btn) return false;
+    if (aiModeOff()) return false;
     for (const sel of CFG.send) {
       try {
         if (btn.matches(sel)) return true;
       } catch (_) {}
     }
+    if (CFG.strict) return false; // only the site's own send button
     const label = (btn.getAttribute("aria-label") || "").toLowerCase();
     if (label.includes("send") || label.includes("submit")) return true;
     return btn.type === "submit" && !!btn.closest("form");
+  }
+
+  // The settings in effect, cached in the page: when the extension is updated
+  // or reloaded under an open tab, this script keeps running but can no longer
+  // reach the background worker or storage, and must still know whether to
+  // hold (fail_policy.js, disconnectedVerdict). Managed policy wins over local,
+  // like getConfig().
+  let shieldMode = "monitor";
+  let shieldFailOpen = false;
+  async function refreshShieldMode() {
+    try {
+      let managed = {};
+      try {
+        managed = (await chrome.storage.managed.get(["mode", "failOpen"])) || {};
+      } catch (_) {}
+      const local = (await chrome.storage.local.get(["mode", "failOpen"])) || {};
+      const pick = (k) => (managed[k] != null && managed[k] !== "" ? managed[k] : local[k]);
+      shieldMode = pick("mode") === "enforce" ? "enforce" : "monitor";
+      shieldFailOpen = pick("failOpen") === true;
+    } catch (_) {}
+  }
+  refreshShieldMode();
+  try { chrome.storage.onChanged.addListener(refreshShieldMode); } catch (_) {}
+
+  // No answer from the extension itself (it was updated, reloaded or turned
+  // off under this tab, or its worker did not answer): held in enforce mode
+  // with a "reload the page" banner. Before 1.6.10 this sent unscreened.
+  function disconnected() {
+    return disconnectedVerdict(shieldMode, shieldFailOpen);
   }
 
   function screen(text) {
     return new Promise((resolve) => {
       try {
         chrome.runtime.sendMessage({ type: "shield-screen", text, origin: CFG.name }, (r) =>
-          resolve(r || { block: false })
+          resolve(r || disconnected())
         );
       } catch (_) {
-        resolve({ block: false }); // extension context gone -> fail open
+        resolve(disconnected()); // "Extension context invalidated"
       }
     });
   }
@@ -204,12 +297,20 @@
     });
   }
 
-  // The block banner, with what the user can do next about this prompt.
-  function blockBanner(text, v) {
+  // The block banner, with what the user can do next about this prompt, or
+  // about this upload when `file` is given (docs/specs/extension-upload-exception.md).
+  function blockBanner(text, v, file) {
     const title = "Blocked by Shield.";
-    const why = sentence(v.reason || "This prompt breaks your organisation's AI policy");
+    const why = file
+      ? "Attachment '" + file.name + "': " + sentence(v.reason || "policy violation")
+      : sentence(v.reason || "This prompt breaks your organisation's AI policy");
     const ex = v.exception || {};
-    const ask = { label: "Request exception", primary: true, onClick: () => askForm(text) };
+    // A block the device agent decided is asked about through the agent (its
+    // token); one it decided with no token cannot be asked about (a rule in
+    // the laptop's own policy, or requests off).
+    const agentToken = v.source === "agent" ? v.exception_token || "" : null;
+    if (agentToken === "") return banner("block", { title, detail: why }, { sticky: true });
+    const ask = { label: "Request exception", primary: true, onClick: () => askForm(text, file, agentToken) };
     if (ex.error === "new_violation") {
       return banner("block", { title, detail: why + " Your approved exception does not cover this." }, { sticky: true });
     }
@@ -224,10 +325,13 @@
     return banner("block", { title, detail: why }, { sticky: true, actions: [ask] });
   }
 
-  // The reason form, in the banner itself.
-  function askForm(text) {
-    const el = banner("block", { title: "Request an exception.",
-                                 detail: "Say why this prompt should be sent. Reviewers will see the prompt and your reason." },
+  // The reason form, in the banner itself. For an upload, the request carries
+  // the same bytes that were blocked, read again from the File the page holds.
+  function askForm(text, file, agentToken) {
+    const detail = file
+      ? "Say why '" + file.name + "' should be uploaded. Reviewers will see the file's name, its text and your reason."
+      : "Say why this prompt should be sent. Reviewers will see the prompt and your reason.";
+    const el = banner("block", { title: "Request an exception.", detail },
                       { sticky: true, dismissLabel: "Cancel" });
     const k = BANNER_KINDS.block;
     const input = document.createElement("input");
@@ -243,10 +347,24 @@
       const reason = input.value.trim();
       if (reason.length < 3) { input.focus(); input.style.borderColor = k.button; return; }
       banner("warn", { title: "Sending your request..." }, { sticky: true, noDismiss: true });
-      const r = await excSend({ type: "shield-exception-request", text, origin: CFG.name, reason });
+      let r;
+      if (agentToken) {
+        r = await excSend({ type: "shield-exception-request-agent", token: agentToken, origin: CFG.name, reason });
+      } else if (file) {
+        let dataB64 = "";
+        try { dataB64 = await readAsB64(file); } catch (_) {}
+        r = dataB64
+          ? await excSend({ type: "shield-exception-request-file", origin: CFG.name, reason,
+                            file: { name: file.name, mime: file.type, size: file.size, dataB64 } })
+          : { ok: false, message: "The file could not be read again. Attach it again and retry" };
+      } else {
+        r = await excSend({ type: "shield-exception-request", text, origin: CFG.name, reason });
+      }
       if (r && r.ok) {
         banner("warn", { title: "Request sent.",
-                         detail: "You will see the answer here. You can also come back later and send the same prompt again." },
+                         detail: file
+                           ? "You will see the answer here. You can also come back later and attach the same file again."
+                           : "You will see the answer here. You can also come back later and send the same prompt again." },
                { sticky: true });
       } else {
         banner("block", { title: "Request not sent.", detail: sentence((r && r.message) || "Try again") },
@@ -263,10 +381,11 @@
   // 30 seconds. The background only calls Shield when this site has a request
   // waiting. (Sending the prompt again also asks, so nobody waits for this.)
   const pollExceptions = async () => {
+    if (aiModeOff()) return; // a normal Google search has no prompts to release
     const changes = await excSend({ type: "shield-exception-poll", origin: CFG.name });
     for (const c of changes || []) {
       if (c.status === "approved") {
-        banner("ok", { title: "Exception approved.", detail: "Send the same prompt again to send it once." }, { sticky: true });
+        banner("ok", { title: "Exception approved.", detail: approvedDetail(c) }, { sticky: true });
       } else if (c.status === "denied") {
         const note = c.decision && c.decision.reason ? c.decision.reason : "No reason was given";
         banner("block", { title: "Exception denied.", detail: sentence(note) }, { sticky: true });
@@ -276,6 +395,16 @@
       }
     }
   };
+  // What to do after an approval: send or attach again; once, or every time.
+  function approvedDetail(c) {
+    const always = !!(c.decision && c.decision.always);
+    if (c.kind === "file") {
+      return "Attach '" + (c.file_name || "the file") + "' again to upload it" +
+        (always ? ". It is allowed every time from now on." : " once.");
+    }
+    return always ? "Send the same prompt again. It is allowed every time from now on."
+                  : "Send the same prompt again to send it once.";
+  }
   setTimeout(pollExceptions, 1500);
   setInterval(pollExceptions, 30000);
 
@@ -326,7 +455,10 @@
     if (v.source === "agent") {
       // The device agent decided on this laptop.
       if (v.block) {
-        banner("block", v.reason || "Blocked by your company's AI data policy");
+        // The same banner as Shield's own blocks: with a token, Request
+        // exception goes through the agent (1.6.7; 1.6.5 showed the agent's
+        // text only, with its 127.0.0.1 link and no button).
+        blockBanner(text, v);
         return { allow: false };
       }
       if (v.redact) {
@@ -388,7 +520,7 @@
   document.addEventListener(
     "click",
     async (e) => {
-      const btn = e.target && e.target.closest && e.target.closest("button");
+      const btn = e.target && e.target.closest && e.target.closest(CFG.clickTargets);
       if (inBanner(btn) || !isSendButton(btn)) return;
       if (bypassNext) { bypassNext = false; return; }
       e.preventDefault();
@@ -410,23 +542,6 @@
 
   const FILE_MAX_BYTES = 10 * 1024 * 1024; // mirror of background's cap
 
-  // Cached mode so interceptors can no-op synchronously when mode=off — the
-  // event must be cancelled before any await, so we can't ask the background
-  // worker first. Managed policy wins over local, like getConfig().
-  let shieldMode = "monitor";
-  async function refreshShieldMode() {
-    try {
-      let managedMode = "";
-      try {
-        managedMode = ((await chrome.storage.managed.get("mode")) || {}).mode || "";
-      } catch (_) {}
-      const local = (await chrome.storage.local.get("mode")) || {};
-      shieldMode = (managedMode || local.mode) === "enforce" ? "enforce" : "monitor";
-    } catch (_) {}
-  }
-  refreshShieldMode();
-  try { chrome.storage.onChanged.addListener(refreshShieldMode); } catch (_) {}
-
   // An approved replay is recognised by `replaying`, which is true only inside
   // the synchronous dispatchEvent of that replay (dispatchReplay), never across
   // an await. So an unrelated event of the same type can never consume the
@@ -445,13 +560,16 @@
   }
 
   async function screenOneFile(file) {
-    if (file.size > FILE_MAX_BYTES) {
+    const oversizeArchive = file.size > FILE_MAX_BYTES && isArchiveFile(file.name, file.type);
+    if (file.size > FILE_MAX_BYTES && !oversizeArchive) {
       // don't read 100MB into memory just to skip it
       return { block: false, note: "too large to screen" };
     }
     let dataB64 = "";
     try {
-      dataB64 = await readAsB64(file);
+      // An archive over the cap is never read: Shield gets the name and size
+      // only, with dataB64: "" (background.js sends X-Shield-Upload-Size).
+      if (!oversizeArchive) dataB64 = await readAsB64(file);
     } catch (_) {
       return { block: false, error: "could not read file" };
     }
@@ -460,10 +578,10 @@
         chrome.runtime.sendMessage(
           { type: "shield-screen-file",
             file: { name: file.name, mime: file.type, size: file.size, dataB64, origin: CFG.name } },
-          (r) => resolve(r || { block: false })
+          (r) => resolve(r || disconnected())
         );
       } catch (_) {
-        resolve({ block: false }); // extension context gone -> fail open
+        resolve(disconnected()); // "Extension context invalidated"
       }
     });
   }
@@ -481,9 +599,14 @@
         return { allow: false };
       }
       if (v.block) {
-        banner("block", { title: "Blocked by Shield.", detail: "Attachment '" + f.name + "': " + sentence(v.reason || "policy violation") });
+        blockBanner("", v, f);
         return { allow: false };
       }
+    }
+    const released = list.filter((f, i) => verdicts[i].exception && verdicts[i].exception.released);
+    if (released.length) {
+      banner("ok", { title: "Uploaded with your approved exception.",
+                     detail: released.map((f) => "'" + f.name + "'").join(", ") + "." });
     }
     for (let i = 0; i < list.length; i++) {
       const f = list[i], v = verdicts[i];
@@ -554,6 +677,7 @@
     async (e) => {
       const input = e.target;
       if (!input || input.type !== "file" || !input.files || !input.files.length) return;
+      if (aiModeOff()) return; // google.com outside AI Mode (Lens, image search)
       if (replaying) return; // our approved replay
       e.stopImmediatePropagation(); // hold the site's handler until screened
       const { allow } = await guardFiles(input.files);
@@ -572,6 +696,7 @@
     async (e) => {
       const files = e.dataTransfer && e.dataTransfer.files;
       if (!files || !files.length) return; // text drags pass through
+      if (aiModeOff()) return;
       if (replaying) return; // our approved replay
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -595,6 +720,7 @@
     async (e) => {
       const files = e.clipboardData && e.clipboardData.files;
       if (!files || !files.length) return; // plain text paste passes through
+      if (aiModeOff()) return;
       if (replaying) return; // our approved replay
       e.preventDefault();
       e.stopImmediatePropagation();

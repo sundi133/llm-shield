@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  VotalAI Guardrails browser extension for Windows, without the device agent
+  (WiX Toolset v5, built by build_msi.ps1; docs/specs/extension-windows-msi.md).
+
+  The MSI does not carry the extension: Chrome and Edge force-install it from
+  the update URL. It writes that policy and the extension's managed settings
+  (managed_schema.json), and takes them away on uninstall.
+
+    msiexec /i votalai-guardrails-setup.msi /qn TENANTKEY=<key> MODE=enforce
+            [SHIELDURL=https://...] [DEVICEID=...] [USERID=...] [UPDATEURL=https://...]
+
+  A property left out on an upgrade keeps what the earlier install wrote.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="VotalAI Guardrails Browser Extension" Manufacturer="Votal AI"
+           Version="$(Version)" UpgradeCode="3b8e0c64-5d1f-4a2e-9c7b-81f4d6a2e9b5"
+           Scope="perMachine">
+    <!-- afterInstallInitialize: the old version goes first, without its
+         uninstall action (NOT UPGRADINGPRODUCTCODE below), so the forcelist
+         entry stays and the extension is never removed mid-upgrade. -->
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer VotalAI Guardrails installer is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="TENANTKEY" Secure="yes" Hidden="yes" />
+    <Property Id="MODE" Secure="yes" />
+    <Property Id="SHIELDURL" Secure="yes" />
+    <Property Id="DEVICEID" Secure="yes" />
+    <Property Id="USERID" Secure="yes" />
+    <Property Id="UPDATEURL" Secure="yes" />
+    <!-- An earlier install's key, so an upgrade needs no TENANTKEY. -->
+    <Property Id="PREVTENANTKEY" Secure="yes" Hidden="yes">
+      <RegistrySearch Id="PrevTenantKey" Root="HKLM" Bitness="always64"
+                      Key="SOFTWARE\Policies\Google\Chrome\3rdparty\extensions\gcbcablddjeicimnfipalnckffoiihnb\policy"
+                      Name="tenantKey" Type="raw" />
+    </Property>
+
+    <Launch Condition="Installed OR TENANTKEY OR PREVTENANTKEY"
+            Message="Set TENANTKEY to your Shield tenant key, for example: msiexec /i votalai-guardrails-setup.msi /qn TENANTKEY=..." />
+    <Launch Condition='Installed OR NOT MODE OR MODE="monitor" OR MODE="enforce"'
+            Message="MODE must be monitor or enforce." />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="VotalDir" Name="Votal">
+        <Directory Id="INSTALLFOLDER" Name="GuardrailsExtension" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="VotalAI Guardrails">
+      <ComponentRef Id="PolicyScript" />
+    </Feature>
+
+    <Component Id="PolicyScript" Directory="INSTALLFOLDER">
+      <File Id="PolicyPs1" Source="extension-policy.ps1" KeyPath="yes" />
+    </Component>
+
+    <!-- Each value with a leading "=" (see extension-policy.ps1). HideTarget
+         keeps the command line, and so the tenant key, out of the MSI log.
+         Return="check": a failed install rolls back instead of looking
+         installed while forcing nothing. -->
+    <CustomAction Id="ApplyPolicy" Directory="INSTALLFOLDER"
+                  ExeCommand='"[System64Folder]WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "[INSTALLFOLDER]extension-policy.ps1" -Action Install -TenantKey "=[TENANTKEY]" -Mode "=[MODE]" -ShieldUrl "=[SHIELDURL]" -DeviceId "=[DEVICEID]" -UserId "=[USERID]" -UpdateUrl "=[UPDATEURL]"'
+                  Execute="deferred" Impersonate="no" Return="check" HideTarget="yes" />
+    <CustomAction Id="RemovePolicy" Directory="INSTALLFOLDER"
+                  ExeCommand='"[System64Folder]WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "[INSTALLFOLDER]extension-policy.ps1" -Action Uninstall'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="ApplyPolicy" After="InstallFiles" Condition="NOT REMOVE" />
+      <Custom Action="RemovePolicy" Before="RemoveFiles"
+              Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

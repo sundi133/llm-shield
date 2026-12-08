@@ -10,6 +10,14 @@ proxy. The policy's `pinned_host_action` says what happens next: `block` keeps
 intercepting (the app cannot reach that host through this laptop), and
 `allow_and_log` tunnels that host untouched for an hour. Both are recorded.
 
+Only a refusal counts: the client's TLS alert that it does not trust the
+certificate (mitmproxy: "The client does not trust the proxy's certificate").
+A client that merely drops a connection during the handshake (browsers open
+spare connections and close them) is not a pinned app; before 0.5.1 one such
+drop passed chatgpt.com through uninspected for an hour while the same app was
+being inspected. Drops count only when they keep coming (DROPS_FOR_PIN within
+DROP_WINDOW_S) with no successful interception of that host in between.
+
 mitmproxy is imported only here, so the rest of the agent (and its tests) run
 without it.
 """
@@ -17,6 +25,7 @@ without it.
 from __future__ import annotations
 
 import asyncio
+import socket
 import threading
 import time
 from pathlib import Path
@@ -25,23 +34,145 @@ from typing import Optional
 from mitmproxy import http, options, tls
 from mitmproxy.tools.dump import DumpMaster
 
-from votal_device_agent.capture import rewrite_body, screen_http
+from votal_device_agent.capture import rewrite_body, screen_http, screen_upload, screen_url
+from votal_device_agent.engine import shorten
+from votal_device_agent.uploads import MAX_FILES_ANSWER, NameBook, is_chatgpt_files_create
 from votal_device_agent.ws import screen_ws_message
 
 PINNED_PASSTHROUGH_S = 3600
+#: How mitmproxy's message starts when the client sent a certificate alert
+#: (unknown CA, bad certificate, certificate unknown): a real refusal. Matched
+#: at the start: its "disconnected during the handshake" message ends with
+#: "...may indicate that the client does not trust the proxy's certificate".
+TRUST_REFUSED = "The client does not trust the proxy's certificate"
+DROPS_FOR_PIN = 5
+DROP_WINDOW_S = 120.0
 POLICY_CLOSE_CODE = 4403
+#: How mitmproxy's message starts when the upstream certificate did not verify.
+UPSTREAM_UNTRUSTED = "Certificate verify failed"
+
+
+#: A failed connection to an AI site is logged once a minute per host, and
+#: for at most this many hosts at a time.
+CONNECT_FAIL_LOG_EVERY_S = 60.0
+CONNECT_FAIL_HOSTS = 256
+
+
+#: Happy Eyeballs (RFC 8305), as browsers do: start the next address after
+#: 250 ms instead of waiting for the first to time out.
+HAPPY_EYEBALLS_DELAY = 0.25
+
+
+class _AsyncioWithHappyEyeballs:
+    """asyncio for mitmproxy's server module, except that open_connection
+    races the resolved addresses (docs/specs/device-agent-074-diagnostics.md).
+    mitmproxy calls asyncio.open_connection(host, port), which tries the
+    addresses one at a time: a dead one (often an IPv6 route) cost about 21 s
+    on Windows per connection, and a 502 when all timed out, while Chrome,
+    racing them, never noticed."""
+
+    def __getattr__(self, name):
+        return getattr(asyncio, name)
+
+    @staticmethod
+    async def open_connection(host=None, port=None, **kw):
+        kw.setdefault("happy_eyeballs_delay", HAPPY_EYEBALLS_DELAY)
+        kw.setdefault("interleave", 1)
+        return await asyncio.open_connection(host, port, **kw)
+
+
+_happy_eyeballs_noted = False
+
+
+def install_happy_eyeballs() -> bool:
+    """Make mitmproxy's upstream connections race their addresses. False (and
+    one log line) when mitmproxy no longer connects through its module's
+    asyncio: the agent then connects as before."""
+    global _happy_eyeballs_noted
+    try:
+        from mitmproxy.proxy import server as mitm_server
+    except ImportError:
+        return False
+    current = getattr(mitm_server, "asyncio", None)
+    if isinstance(current, _AsyncioWithHappyEyeballs):
+        return True
+    if current is not asyncio or not hasattr(asyncio, "open_connection"):
+        if not _happy_eyeballs_noted:
+            _happy_eyeballs_noted = True
+            print("votal-device-agent: Happy Eyeballs off: this mitmproxy connects another way",
+                  flush=True)
+        return False
+    mitm_server.asyncio = _AsyncioWithHappyEyeballs()
+    return True
+
+
+async def _addresses(host: str, port: int, peer=None, timeout: float = 2.0) -> str:
+    """The address a failed connection went to, or the ones the host resolves
+    to (a failed connection has no peer), for the connect-failure line."""
+    if peer:
+        return str(peer[0])
+    try:
+        infos = await asyncio.wait_for(
+            asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM), timeout)
+    except Exception:
+        return "unresolved"
+    seen: list[str] = []
+    for info in infos:
+        ip = str(info[4][0])
+        if ip not in seen:
+            seen.append(ip)
+    return ", ".join(seen[:4]) or "unresolved"
+
+
+def _issuer(data) -> str:
+    """CN and O of the issuer at the top of the chain the server presented,
+    or "unknown" (the chain is not always readable after a failed handshake)."""
+    try:
+        chain = data.ssl_conn.get_peer_cert_chain() or []
+        name = chain[-1].get_issuer()
+        parts = [v for v in (name.CN, name.O) if v]
+        return ", ".join(parts) or "unknown"
+    except Exception:
+        return "unknown"
 
 
 class DeviceProxyAddon:
-    def __init__(self, engine, *, justify_base: str = "", clock=time.time, intercept_ok=None):
+    def __init__(self, engine, *, justify_base: str = "", clock=time.time, intercept_ok=None,
+                 covers=None, notifier=None):
         self.engine, self.justify_base, self.clock = engine, justify_base, clock
+        # Desktop notification for a block (docs/specs/device-agent-block-
+        # notifications.md): called only after the block response is set, and
+        # it only queues, so it never delays or changes the response.
+        self.notifier = notifier
         # False when the laptop's CA has expired (tenant mode, offline too long):
         # intercepting would break every AI app, so under fail_mode allow the
         # traffic is tunnelled uninspected, and that is recorded.
         self.intercept_ok = intercept_ok or (lambda: True)
+        # Whether the laptop's CA may sign for a host. A host the policy added
+        # after the tenant root was issued is not covered until the new MDM
+        # profile is on the Mac: a certificate for it would be rejected and the
+        # site would break, so it is tunnelled uninspected instead
+        # (docs/specs/device-agent-google-ai-mode.md, task 1).
+        self.covers = covers or (lambda host: True)
         self._noted_expired = 0.0
+        self._noted_uncovered: dict[str, float] = {}
+        self._noted_upstream: dict[str, float] = {}
+        self._connect_failures: dict[str, tuple] = {}  # host -> (last logged, not logged since)
         self._passthrough: dict[str, float] = {}      # host -> until (pinned, allow_and_log)
+        self._drops: dict[str, list] = {}              # host -> times of dropped handshakes
+        self._last_ok: dict[str, float] = {}           # host -> last intercepted handshake
         self._lock = threading.Lock()
+        # ChatGPT's file names, from POST /backend-api/files to the upload PUT
+        # (docs/specs/device-agent-file-screening.md).
+        self.names = NameBook()
+
+    def _notify(self, decision) -> None:
+        if self.notifier is None or decision is None:
+            return
+        try:
+            self.notifier.blocked(decision)
+        except Exception:
+            pass
 
     def _tunnel(self, host: str) -> bool:
         with self._lock:
@@ -70,6 +201,15 @@ class DeviceProxyAddon:
         if not self.engine.is_ai_host(host) or self._tunnel(host):
             data.ignore_connection = True
             return
+        if not self.covers(host):
+            data.ignore_connection = True
+            last = self._noted_uncovered.get(host)
+            if last is None or self.clock() - last > 3600:
+                self._noted_uncovered[host] = self.clock()
+                self.engine.note(host, "monitor", "not inspected: this laptop's CA does not cover "
+                                                  "this host yet (reissue the tenant root and "
+                                                  "update the MDM profile)")
+            return
         if not self.intercept_ok() and self.engine.policy.get("fail_mode") != "block":
             data.ignore_connection = True
             if self.clock() - self._noted_expired > 3600:
@@ -77,9 +217,93 @@ class DeviceProxyAddon:
                 self.engine.note(host, "monitor", "the device CA has expired and could not be "
                                                   "renewed; AI traffic passes uninspected")
 
+    def tls_established_client(self, data: tls.TlsData) -> None:
+        host = (data.conn.sni or "").lower()
+        if host:
+            with self._lock:
+                self._last_ok[host] = self.clock()
+                self._drops.pop(host, None)
+
+    def tls_failed_server(self, data: tls.TlsData) -> None:
+        """The AI site's certificate did not verify: almost always a firewall,
+        VPN or DLP product re-signing traffic with a root the agent does not
+        trust (docs/specs/device-agent-upstream-trust-default.md). The user
+        sees mitmproxy's 502; this says why, once an hour per host."""
+        host = (data.conn.sni or "").lower()
+        error = str(getattr(data.conn, "error", "") or "")
+        if not host or not self.engine.is_ai_host(host) or not error.startswith(UPSTREAM_UNTRUSTED):
+            return
+        now = self.clock()
+        with self._lock:
+            last = self._noted_upstream.get(host)
+            if last is not None and now - last < 3600:
+                return
+            self._noted_upstream[host] = now
+        reason = (f"upstream certificate for {host} not trusted (issuer: {_issuer(data)}): the "
+                  "network re-signs AI traffic; put its root in the machine trust store or set "
+                  "UpstreamCA")
+        print(f"votal-device-agent: {reason}", flush=True)
+        self.engine.note(host, "monitor", reason)
+
+    # ── the AI site could not be reached ───────────────────────────────
+
+    def _connect_failure_line(self, host: str, now: float) -> Optional[str]:
+        """None when this host was logged in the last minute (counted then).
+        Otherwise the suffix naming how many were not written since."""
+        with self._lock:
+            last, suppressed = self._connect_failures.get(host, (None, 0))
+            if last is not None and now - last < CONNECT_FAIL_LOG_EVERY_S:
+                self._connect_failures[host] = (last, suppressed + 1)
+                return None
+            self._connect_failures.pop(host, None)
+            self._connect_failures[host] = (now, 0)
+            while len(self._connect_failures) > CONNECT_FAIL_HOSTS:
+                self._connect_failures.pop(next(iter(self._connect_failures)))
+        if not suppressed:
+            return ""
+        return f"; {suppressed} more since {time.strftime('%H:%M:%S', time.localtime(last))}"
+
+    async def server_connect_error(self, data) -> None:
+        """The agent could not open its connection to an AI site; the browser
+        gets mitmproxy's 502 (at a customer: "[WinError 121] The semaphore
+        timeout period has expired" for 30 minutes, and nothing in the log).
+        One line per host per minute (docs/specs/device-agent-074-diagnostics.md)."""
+        server = data.server
+        try:
+            host, port = server.address[0], int(server.address[1])
+        except (TypeError, IndexError, ValueError):
+            return
+        name = (server.sni or host or "").lower()
+        if not name or not self.engine.is_ai_host(name):
+            return
+        suffix = self._connect_failure_line(name, self.clock())
+        if suffix is None:
+            return
+        started = getattr(server, "timestamp_start", None)
+        took = f"{max(0.0, time.time() - started):.1f} s" if started else "? s"
+        ips = await _addresses(host, port, server.peername)
+        error = str(server.error or "connection failed")[:300]
+        print(f"votal-device-agent: upstream connect failed: {name}:{port} ({ips}) after {took}: "
+              f"{error}{suffix}", flush=True)
+
+    def _is_refusal(self, host: str, error: str) -> bool:
+        """A certificate alert is a refusal. A dropped handshake is one only when
+        drops keep coming and nothing for this host was intercepted meanwhile."""
+        if error.startswith(TRUST_REFUSED):
+            return True
+        now = self.clock()
+        with self._lock:
+            drops = [t for t in self._drops.get(host, []) if now - t < DROP_WINDOW_S] + [now]
+            self._drops[host] = drops
+            recent_ok = now - self._last_ok.get(host, 0.0) < DROP_WINDOW_S
+        self.engine._count("tls_dropped")
+        return len(drops) >= DROPS_FOR_PIN and not recent_ok
+
     def tls_failed_client(self, data: tls.TlsData) -> None:
         host = (data.conn.sni or "").lower()
         if not host or not self.engine.is_ai_host(host):
+            return
+        if not self._is_refusal(host, str(getattr(data.conn, "error", "") or "")):
             return
         action = self.engine.pinned_action(host)
         if action == "allow_and_log":
@@ -98,17 +322,40 @@ class DeviceProxyAddon:
         if self.engine.is_blocked_host(req.pretty_host):        # plain HTTP
             flow.response = self._blocked_response(req.pretty_host)
             return
+        host = req.pretty_host
+        if self.engine.reads_urls(host):
+            # Google AI Mode: only its GETs are read, never a body of any
+            # Google request (docs/specs/device-agent-google-ai-mode.md).
+            out = await asyncio.to_thread(
+                screen_url, self.engine, method=req.method, host=host, path=req.path,
+                app=(req.headers.get("user-agent") or "")[:100], justify_base=self.justify_base)
+            if out.kind == "block":
+                flow.response = http.Response.make(out.status, out.body, out.headers)
+                self._notify(out.decision)
+            return
         if req.method.upper() not in ("POST", "PUT", "PATCH"):
             return
-        host = req.pretty_host
         if not self.engine.is_ai_host(host):
             return
+        if getattr(self.engine, "file_screening", False):
+            # A file upload (docs/specs/device-agent-file-screening.md): held
+            # until Shield answers, then sent or answered with a block.
+            up = await asyncio.to_thread(
+                screen_upload, self.engine, method=req.method, host=host, path=req.path,
+                headers=dict(req.headers), raw_body=req.raw_content or b"", names=self.names,
+                app=(req.headers.get("user-agent") or "")[:100])
+            if up is not None:
+                if up.kind == "block":
+                    flow.response = http.Response.make(up.status, up.body, up.headers)
+                    self._notify(up.decision)
+                return
         out = await asyncio.to_thread(
             screen_http, self.engine, method=req.method, host=host, path=req.path,
             headers=dict(req.headers), raw_body=req.raw_content or b"",
             app=(req.headers.get("user-agent") or "")[:100], justify_base=self.justify_base)
         if out.kind == "block":
             flow.response = http.Response.make(out.status, out.body, out.headers)
+            self._notify(out.decision)
         elif out.kind == "rewrite":
             try:
                 req.content = out.new_body          # re-encoded as the request declares
@@ -117,6 +364,23 @@ class DeviceProxyAddon:
                 flow.response = http.Response.make(
                     403, b'{"error":{"message":"Blocked by your company\'s AI data policy."}}',
                     {"Content-Type": "application/json"})
+
+    async def response(self, flow: http.HTTPFlow) -> None:
+        """Only to learn ChatGPT's file names: the answer to POST
+        /backend-api/files names the upload URL the file is PUT to next. No
+        other response is read."""
+        if not getattr(self.engine, "file_screening", False):
+            return
+        req, resp = flow.request, flow.response
+        if resp is None or resp.status_code != 200 \
+                or not is_chatgpt_files_create(req.method, req.pretty_host, req.path):
+            return
+        try:
+            if len(resp.raw_content or b"") > MAX_FILES_ANSWER:
+                return
+            self.names.remember(req.content or b"", resp.content or b"")
+        except Exception:
+            pass
 
     # ── WebSocket ──────────────────────────────────────────────────────
 
@@ -128,7 +392,7 @@ class DeviceProxyAddon:
         if not message.from_client:
             return
         host = flow.request.pretty_host
-        if not self.engine.is_ai_host(host):
+        if not self.engine.is_ai_host(host) or self.engine.reads_urls(host):
             return
         d = await asyncio.to_thread(screen_ws_message, self.engine, host=host,
                                     path=flow.request.path, content=message.content)
@@ -142,30 +406,46 @@ class DeviceProxyAddon:
             # dropped and the socket closed with a policy code the app shows.
             message.drop()
             ws.close_code = POLICY_CLOSE_CODE
-            ws.close_reason = (d.notice or "Blocked by your company's AI data policy")[:120]
+            # A close reason is at most 123 bytes (RFC 6455).
+            ws.close_reason = shorten(d.notice or "Blocked by your company's AI data policy", 123)
             flow.kill()
+            self._notify(d)
 
 
 class LocalProxy:
     """mitmproxy in a background thread, bound to 127.0.0.1."""
 
     def __init__(self, engine, *, port: int, confdir: str | Path, justify_base: str = "",
-                 upstream_ca: Optional[str] = None, intercept_ok=None):
-        self.addon = DeviceProxyAddon(engine, justify_base=justify_base, intercept_ok=intercept_ok)
+                 upstream_ca: Optional[str] = None, intercept_ok=None, covers=None,
+                 notifier=None):
+        self.addon = DeviceProxyAddon(engine, justify_base=justify_base, intercept_ok=intercept_ok,
+                                      covers=covers, notifier=notifier)
         self.port, self.confdir, self.upstream_ca = port, str(confdir), upstream_ca
         self.master: Optional[DumpMaster] = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.bound_port: Optional[int] = None
         self._ready = threading.Event()
         self._error: Optional[BaseException] = None
+        self._thread: Optional[threading.Thread] = None
 
     def start(self, timeout: float = 15.0) -> int:
-        threading.Thread(target=self._run, daemon=True, name="votal-proxy").start()
+        install_happy_eyeballs()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="votal-proxy")
+        self._thread.start()
         if not self._ready.wait(timeout):
             raise RuntimeError("the local proxy did not start")
         if self._error:
-            raise RuntimeError(f"the local proxy failed to start: {self._error}")
+            raise RuntimeError(f"the local proxy failed to start: {self._error!r}")
+        if not self.bound_port:
+            raise RuntimeError("the local proxy did not bind its port")
         return self.bound_port
+
+    @property
+    def alive(self) -> bool:
+        """Listening now: started, bound, and its thread has not ended (a
+        failed bind or a crash ends it; docs/specs/device-agent-proxy-restart.md)."""
+        t = self._thread
+        return bool(t is not None and t.is_alive() and self.bound_port and self._error is None)
 
     def _run(self) -> None:
         async def main():
@@ -194,6 +474,31 @@ class LocalProxy:
             self._error = e
             self._ready.set()
 
-    def stop(self) -> None:
-        if self.master and self.loop:
-            self.loop.call_soon_threadsafe(self.master.shutdown)
+    def stop(self, timeout: float = 10.0) -> bool:
+        """Shut mitmproxy down and WAIT until its thread has ended, so the port
+        is free for the next proxy. Before 0.7.3 this only scheduled the
+        shutdown: a restart then raced the old listener for the port, lost,
+        and left the laptop with no proxy until the agent restarted. True
+        when the old proxy is gone."""
+        master, loop = self.master, self.loop
+        if master and loop and not loop.is_closed():
+            async def close():
+                # mitmproxy's shutdown does not close its listening socket;
+                # only an update to no servers does ("free ports"). Without
+                # this the port stays taken after the thread has ended.
+                try:
+                    await master.addons.get("proxyserver").servers.update([])
+                finally:
+                    master.shutdown()
+            try:
+                asyncio.run_coroutine_threadsafe(close(), loop).result(timeout)
+            except Exception:                    # loop closed, or close() failed: shut down anyway
+                try:
+                    loop.call_soon_threadsafe(master.shutdown)
+                except RuntimeError:
+                    pass
+        t = self._thread
+        if t is None or t is threading.current_thread():
+            return True
+        t.join(timeout)
+        return not t.is_alive()

@@ -20,6 +20,7 @@ unless stated.
 | Change | Reaches a laptop |
 |---|---|
 | DLP policy (mode, rules, categories, thresholds) | At its next policy check, within about 5 minutes when online |
+| Shield guardrails (keywords, custom policies, a guardrail turned on) | The next prompt; the same text typed again within 60 seconds keeps its earlier answer (10 minutes before agent 0.8.2), and an upload of the same file within 10 minutes keeps its earlier answer |
 | Revoking a device | At once, on every Shield server |
 | Revoking a kit or token | At once: no further enrollments |
 | A new MDM profile or installer | When the MDM delivers it (minutes to hours; laptops must be online and checked in) |
@@ -34,8 +35,8 @@ unless stated.
 | Daily | Refused enrollments | The decision audit (see Reference) or your SIEM: events "device enrollment refused" | Any: see "Alert: enrollment refused" |
 | Weekly | Kits running out | Rollout kits: laptops left and expiry | Under 10 % left, or expiring within 30 days: download a new kit |
 | Weekly | Out-of-date kits | Rollout kits: the warning under the status | Any: follow the warning |
-| Weekly | Model health | Devices: the Model column and states | Laptops in `model_unavailable` or `model_mismatch`: see "Many laptops cannot use the model" |
-| Weekly | Blocks and reasons requested | The decision audit | A rule or category blocking good work: see "Users report a false block" |
+| Weekly | Model health | Devices: states (agents before 0.5.3 only); `verify` on a sample of laptops | `model_*` states from older agents: upgrade them. `shield_unreachable` or `shield_refused` in `verify`: see "Many laptops cannot use the model" |
+| Weekly | Blocks | The decision audit | A rule or guardrail blocking good work: see "Users report a false block" |
 | After adding laptops | Company inventory | Company inventory | Upload the MDM's latest export |
 
 ## Alert: enrollment refused
@@ -89,9 +90,9 @@ A device shows as stale after an hour without a heartbeat.
 2. **On the laptop, run `verify`** (see Reference) and follow the admin guide's
    troubleshooting table.
 3. **Logs:**
-   - macOS: `/Library/Logs/Votal/agent.log` and `ollama.log`.
-   - Windows: `C:\ProgramData\Votal\DeviceAgent\logs\`, and the Votal Device
-     Agent service in Services.
+   - macOS: `/Library/Logs/Votal/agent.log`.
+   - Windows: `C:\ProgramData\Votal\DeviceAgent\logs\agent.log`, and the
+     Votal Device Agent service in Services.
 4. **Reinstall if needed.** If it reported in the last 24 hours, revoke the old
    device first, then reinstall through the MDM.
 
@@ -101,20 +102,95 @@ same way. The heartbeat is how you see it: this is detection, not prevention.
 ## Users report a false block
 
 1. **Find the decision** in the decision audit: the reason names the rule, or
-   the category the local model found.
+   the Shield guardrail that blocked it.
 2. **Fix the cause, from narrowest to widest:**
    - **A rule** (the reason names it): adjust it in Data Policies.
-   - **A model category:** in the DLP policy, set that category's
-     `enforcement` to `monitor`; it is then recorded, never enforced.
-     Categories: credentials, personal data, customer data, health, source
-     code, financial, exfiltration intent.
-   - **Blocking too eagerly:** raise `block_p`, or remove the category from
-     `block_categories` so it asks for a reason instead of blocking.
-   - **Too many reasons asked for:** raise `justify_p`.
-3. **Meanwhile,** users can give a reason when asked, and the prompt is sent
-   once. A block from a rule cannot be overridden this way, by design.
+   - **A Shield guardrail** (the reason names it, for example
+     `custom_policy_input`): review that policy's wording, or set the
+     guardrail to warn, in Input Guardrails.
+3. **Meanwhile,** put the fleet in `monitor` (see below) if the blocks stop
+   work: decisions are still recorded.
 
 The policy editor validates every change before saving.
+
+## Users ask for an exception (agent 0.8.0)
+
+When **Let users request exceptions** is on (Enterprise Controls, Exception
+Requests), a person whose message or upload Shield blocked can ask for an
+exception from the laptop:
+
+- The block message in the app ends with "Ask for an exception at
+  http://127.0.0.1:47823/exception/...", for apps that show it.
+- The notification says "To ask for an exception, open 127.0.0.1:47823/blocked".
+  That page lists what Shield blocked on this computer in the last hour, with a
+  reason box for each. Notifications cannot hold a link, so the person types
+  the address into a browser.
+
+Before agent 0.8.4, sending the form on that page answered "Refused. Requests
+are only accepted from this page." in every browser, and so did the reason
+page (`/justify/...`). Upgrade to 0.8.4. Requests made with the extension's
+**Request exception** button were not affected.
+
+Before agent 0.8.5, an approved prompt could still be blocked in Claude's
+desktop app and Claude Code. When the person sends again after a block (for
+example "try now"), the app puts the new text in the same message as the
+blocked prompt, so the agent saw a new prompt that the approval did not cover.
+From 0.8.5 the agent finds the approved prompt inside that message, lets the
+approval apply to it, and checks the new text on its own as usual. Upgrade to
+0.8.5.
+
+Before agent 0.8.6, Claude (claude.ai and the desktop app) could answer and
+then show "Can't connect. Retrying" for ever. The browser's Network tab shows
+every `StreamTimeline` request answered 403 with `blocked_by_votal_dlp`. That
+call carries the reply stream, not a prompt, but the agent read its binary body
+as text; a redact rule in the policy (for example an email mask) matched it,
+and a binary body cannot be redacted, so it was blocked. From 0.8.6 the agent
+screens only the prompt the person typed in Claude and passes Claude's other
+calls. Upgrade to 0.8.6. Until then, setting the fleet to monitor stops the
+blocks. To screen those calls again on one laptop, set the environment
+variable `VOTAL_SCREEN_CLAUDE_RPC=on` for the agent.
+
+Requests arrive on the Exception Requests page with the laptop's name
+(`device:dev_...`, and its hostname). When you approve, choose:
+
+- **This prompt (or file), every time** (the default): the same text, or the
+  same file, passes for that laptop and AI app from now on.
+- **Anything this policy blocks, every time**: for that laptop and AI app.
+- **Once**: the next send only.
+
+Every-time approvals are listed under **Standing exceptions**, with how often
+each was used, and can be revoked there (within 15 seconds). Turning
+exception requests off pauses them all.
+
+Only blocks Shield decided can be asked about. A block by a rule in the
+laptop's own policy (the reason names the rule) is fixed in Data Policies.
+The agent keeps blocked prompts and uploads in memory for an hour, and sends
+them to Shield only when the person submits the form.
+
+### Laptops with both the agent and the browser extension (agent 0.8.1, extension 1.6.5)
+
+One check, one request and one approval per message or upload:
+
+- The extension asks the agent first about each prompt (as before) and, from
+  1.6.5, about each upload on a site whose uploads the agent reads (ChatGPT and
+  Claude). If the agent checks it, the extension does not. On other sites the
+  extension checks uploads itself.
+- **Request exception** in the extension's banner, for a block the agent
+  decided, is sent through the agent, so the request is under the laptop's
+  name and its approval is the one the agent checks. Before this, an approval
+  made from the extension did not release the agent's block, and a blocked
+  upload on ChatGPT showed only "Upload failed because of a network issue".
+- An approval "once" covers both the extension's check and the message going
+  out. "Every time" covers every later check.
+- ChatGPT uploads are recorded and approved as `chatgpt.com`, not the storage
+  host the file goes to (`<region>.oaiusercontent.com`), so an approval holds
+  whatever region ChatGPT uses. Requests asked under a storage host with agent
+  0.8.0 need one more approval after the upgrade.
+- To keep the extension checking uploads itself, set the managed extension
+  policy `deferUploadsToAgent` to `false`.
+- The extension finds the agent only through native messaging, which the
+  agent allows for the extension ids MDM lists. A copy loaded unpacked (a
+  different id) cannot reach the agent: both then check, under two identities.
 
 ## Turn enforcement off now
 
@@ -145,19 +221,50 @@ Laptops keep enforcing without Shield:
 After an outage, devices may show as stale until their next heartbeat, a few
 minutes after Shield returns. No action is needed.
 
+### A new laptop cannot reach Shield to enroll
+
+The agent keeps running and tries again every 5 minutes (agent 0.8.3). Its
+log (`%ProgramData%\Votal\DeviceAgent\logs\agent.log` on Windows) and
+`votal-device-agent status` say `Shield could not be reached at <host>`. The
+usual cause is the laptop's network: a firewall or proxy refusing
+`<host>:443`. Allow it, and the laptop enrolls at the next try.
+
+Agents before 0.8.3 crashed instead: on Windows the service stopped at every
+start with `WIN32_EXIT_CODE 1066` and service-specific error `0x20000001`,
+and the log ended in `service crashed: URLError(...)`. Upgrade to 0.8.3; the
+network still has to allow Shield.
+
+On Windows, the service runs as SYSTEM, so a proxy set only for the
+signed-in user does not apply to it. To check what the service sees, run in
+an administrator Command Prompt:
+
+```
+curl.exe -sS -o NUL -w "%{http_code}\n" https://api.guardrails.votal.ai/health
+netsh winhttp show proxy
+reg query "HKU\S-1-5-18\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyServer
+```
+
 ## Many laptops cannot use the model
 
-`model_unavailable` or `model_mismatch` on many devices.
+The decision model is your Shield's `/guardrails/input`. A laptop reports
+`shield_unreachable`, `shield_timeout` or `shield_refused` in `verify` and
+`status`, and each failed check is in the decision audit with that
+`model_state`. (The Devices page does not show Shield's state yet.)
 
 - **The rules still apply:** known secrets are still redacted and rule blocks
   still block. If `fail_mode` is `block`, AI services are blocked instead while
-  the model is unavailable.
-- **`model_unavailable`:** usually the laptop could not download the model
-  (812 MB, on first start). Check `ollama.log`, disk space, and whether the
-  network allows the download.
-- **`model_mismatch`:** a laptop has a model that is not the one your policy
-  pins. The agent deletes it at once and downloads the pinned one when the
-  service next starts. Restart the service (see Reference) to do it now.
+  Shield cannot answer.
+- **`shield_unreachable` or `shield_timeout`:** check Shield's health and the
+  laptops' network path to it (VPN, proxy). A wait under 5 seconds times out
+  often; Shield's p95 measured from a laptop was 2.9 s.
+- **`shield_refused`:** Shield refused the device key: the device was revoked,
+  or the Shield it talks to is older than device keys on `/guardrails/input`.
+  Re-enroll a revoked laptop with a new kit.
+- **Load on Shield:** each laptop asks at most 60 times a minute, once per
+  typed message, and backs off for 10 minutes after a refusal. Expect about
+  (laptops) x (AI messages per laptop in a busy minute) calls a minute on the
+  guard path, and size the data plane and the tenant's guardrail rate limit
+  for it.
 
 ## An AI service is added to the policy
 
@@ -165,7 +272,10 @@ minutes after Shield returns. No action is needed.
    proxy pick it up within minutes.
 2. **For Macs, download a new kit.** It reissues the root certificate to cover
    the host. Upload its profile. Until the new profile arrives, that host is
-   not inspected on Macs.
+   not inspected on Macs: agent 0.5.7 and later leave it alone, so the site
+   keeps working, and the Devices page shows "N not inspected" in the Capture
+   column. Older agents route it anyway and the site fails to load on those
+   Macs until the profile arrives.
 
 ## Upgrade the agent
 
@@ -178,6 +288,62 @@ minutes after Shield returns. No action is needed.
 3. **Upload the installer to your MDM** as an update to the existing package or
    app, scoped as before. Profiles do not need to change.
 4. **Check** the Agent column under Devices as laptops update.
+
+### AI sites stop being inspected after a day (agents before 0.7.3)
+
+Before 0.7.3, a restart of the agent's local proxy could fail: on Macs once a
+day when the laptop's certificate is renewed, on Windows when the policy adds
+an AI service. The agent kept running, but AI traffic went straight to the
+sites, uninspected, until the agent restarted. The agent log shows
+`Error logged during startup, exiting...` with no later `proxy restarted` line.
+
+Upgrade to 0.7.3. It frees the port before restarting, retries, and restarts
+the proxy within a minute if it is ever down. To check a laptop:
+`votal-device-agent status` shows `"proxy_running": true`. On an older agent,
+restart it (`sudo launchctl kickstart -k system/ai.votal.device-agent` on a
+Mac, `Restart-Service VotalDeviceAgent` on Windows).
+
+### The proxy restarts every 5 minutes on Macs (agents before 0.7.6)
+
+**Symptom:** on a Mac, agent.log has
+`proxy restarted on 47824 (the intermediate CA was renewed)` every 5 minutes,
+and a `not inspecting <host>: this laptop's CA does not cover them yet` line.
+Each restart drops the browser's connections to AI sites; a request in flight
+fails, and the browser may go straight to the site, uninspected, for a few
+minutes.
+
+**Cause:** the policy lists an AI host that the tenant root (in the MDM
+profile) does not. Agents before 0.7.6 renewed their certificate at every sync
+to cover it, but Shield can only issue certificates for hosts the root lists,
+so the renewal never covered it and repeated forever.
+
+1. **Upgrade to 0.7.6.** It renews for a new host only when the root covers
+   it; otherwise the host stays uninspected with the `not inspecting` line,
+   and the certificate is renewed once a day as normal.
+2. **To inspect the new host:** reissue the tenant root (the portal shows
+   "The policy has AI hosts this root does not cover" with a **Reissue root**
+   button), then push the new MDM profile. Macs pick up the new root at their
+   next daily renewal.
+3. **On an older agent, until then:** reissue the root as above, or remove
+   the host from the fleet's AI hosts.
+
+Windows laptops (device CA mode) are not affected.
+
+### Signing in to an AI service fails with the agent on (agents before 0.7.5)
+
+Before 0.7.5, the agent ran the policy's redact rules on the AI service's own
+sign-in requests. A rule that masks emails, JWTs or phone numbers rewrote the
+account email, the Google sign-in token or the number for a code, so the
+service refused the sign-in (ChatGPT, Claude, Codex and Claude Code logins
+included). Prompts were unaffected.
+
+Upgrade to 0.7.5. Sign-in requests (an `auth.`, `auth0.`, `login.`,
+`accounts.` or `sso.` host, or a path with an `auth`, `oauth`, `login`,
+`signin` or `signup` segment) are passed untouched, not recorded and not sent
+to Shield. On an older agent, sign in once with the agent stopped, or remove
+the email, JWT and phone redact rules from the fleet's policy. To screen
+sign-in requests again on one laptop, set `VOTAL_SCREEN_SIGN_IN=on` in the
+agent's environment.
 
 ## Rotate the enrollment token
 
@@ -236,6 +402,249 @@ Shield. Enrollment and the Devices list then read the whole fleet each time,
 as before the indexes (slower for large fleets, same answers). Setting it back
 to `on` rebuilds them on next use.
 
+## Storing whole prompts (`capture_full`)
+
+With `privacy.capture_full: true` in the DLP policy, Shield keeps the whole
+message each laptop sent it, up to 8,000 characters, and shows it in
+Telemetry. Laptops need agent 0.5.5 or later; older agents keep sending
+what `capture_excerpt` says.
+
+- **Size:** at most about 8 KB per telemetry row. The agent asks Shield at
+  most 60 times a minute, so the worst case is about 480 KB a minute per
+  laptop; real use is a few checks an hour per person.
+- **Turning it off:** new rows store nothing (or 200 characters with
+  `capture_excerpt`). Rows already stored stay until telemetry retention
+  removes them.
+
+## Microsoft Copilot on copilot.com (agent 0.7.1)
+
+Consumer Copilot moved from `copilot.microsoft.com` to `copilot.com`; the old
+address now redirects there. Agents before 0.7.1 only knew the old address, so
+Copilot prompts were not screened.
+
+1. **Upgrade laptops to agent 0.7.1.** It screens `copilot.com` whenever the
+   policy lists `copilot.microsoft.com`, so a saved policy needs no edit. The
+   default policy lists both.
+2. **For Macs, reissue the root.** The kit list marks kits out of date because
+   the policy now has an AI service the root does not cover. Download a new kit
+   (it reissues the root) and upload the new profile to your MDM. Until it
+   arrives, Copilot keeps working on Macs but is not inspected there. Windows
+   laptops pick it up on the next policy sync.
+3. **Check one laptop.** Type a prompt your rules block into Copilot on
+   `copilot.com`. The block notification names Copilot, and `agent.log` shows
+   `shield: copilot.com ...`.
+
+## AI sites show "502 Bad Gateway" behind a firewall that inspects TLS
+
+**Symptom:** every AI site behind the agent shows `502 Bad Gateway` with
+`Certificate verify failed: self-signed certificate in certificate chain` (or
+`unable to get local issuer certificate`). Other sites work. It starts when the
+network begins inspecting TLS: FortiGate SSL deep inspection, Zscaler,
+Netskope, a Forcepoint proxy.
+
+**Cause:** the firewall re-signs the agent's own connection to the AI site with
+its root. The browsers trust that root (it is in the machine trust store);
+agents before 0.7.2 checked AI sites against their bundled roots only, which
+do not hold it. Agent 0.7.2 and later record a Telemetry row for the site:
+`upstream certificate for chatgpt.com not trusted (issuer: ...)`, naming the
+firewall's root.
+
+1. **Upgrade to agent 0.7.2.** On Windows and macOS it trusts the machine
+   store plus its bundled roots by default, so nothing else is needed when the
+   firewall's root is in the machine store (Windows `LocalMachine\Root`, macOS
+   `System.keychain`, where group policy and MDM put it).
+2. **Root only in a user's store, or agent before 0.7.2:** export the
+   firewall's root to a PEM file on the laptop and set the managed setting
+   `UpstreamCA` to its full path. On Windows, as administrator:
+
+   ```powershell
+   $c = Get-ChildItem Cert:\LocalMachine\Root,Cert:\CurrentUser\Root | ? Subject -like '*Fortinet*' | select -First 1
+   "-----BEGIN CERTIFICATE-----`n" + [Convert]::ToBase64String($c.RawData,'InsertLineBreaks') + "`n-----END CERTIFICATE-----" | Set-Content C:\ProgramData\firewall-ca.pem
+   New-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Votal\DeviceAgent' -Name UpstreamCA -Value C:\ProgramData\firewall-ca.pem -PropertyType String -Force
+   Restart-Service VotalDeviceAgent
+   ```
+
+3. **Or exempt AI sites from inspection on the firewall.** The agent still
+   inspects them on the laptop. If another DLP product reads AI traffic through
+   the firewall's decryption, it stops seeing it.
+4. **Escape hatch:** `UpstreamTrust` = `bundled` restores the 0.7.1 behaviour
+   (bundled roots only). Set it only on laptops already on 0.7.2: older agents
+   reject the value and keep their previous settings.
+
+The agent reads the trust store when it starts: after adding a root, restart
+the agent (`Restart-Service VotalDeviceAgent`, or on a Mac
+`sudo launchctl kickstart -k system/ai.votal.device-agent`).
+
+## AI sites show "502 Bad Gateway" with a timeout, then recover
+
+**Symptom:** an AI site shows `502 Bad Gateway` with
+`[WinError 121] The semaphore timeout period has expired` (Windows) or
+`timed out` (macOS) for a while, then works again by itself.
+
+**Cause:** the agent could not open its own connection to the AI site. Common
+causes: an endpoint DLP or firewall product (for example Forcepoint DLP on the
+laptop) holding or dropping connections from the agent, which it sees as an
+unknown app; or one dead address for the site (often its IPv6 route).
+Browsers race a site's addresses and skip a dead one; agents before 0.7.4
+tried them one at a time and waited about 21 seconds on each.
+
+1. **Upgrade to agent 0.7.4.** It races the addresses like a browser, and it
+   logs every failed connection to an AI site, once a minute per site:
+
+   ```
+   2026-12-04T12:15:23+05:30 votal-device-agent: upstream connect failed: chatgpt.com:443 (104.18.32.47) after 21.0 s: [WinError 121] The semaphore timeout period has expired
+   ```
+
+2. **Read the log** next time it happens. Every line has a timestamp from
+   0.7.4, so it can be matched to the time a user saw the 502:
+   - Windows: `C:\ProgramData\Votal\DeviceAgent\logs\agent.log` (older lines
+     in `agent.log.1`):
+
+     ```powershell
+     Select-String -Path C:\ProgramData\Votal\DeviceAgent\logs\agent.log* -Pattern "connect failed|crashed|shield_timeout" | Select-Object -Last 20
+     ```
+
+   - macOS: `grep -E "connect failed|crashed|shield_timeout" /Library/Logs/Votal/agent.log | tail -20`
+
+   `shield_timeout` lines at the same time mean the agent could not reach
+   Shield either: the laptop's network, not the AI site.
+3. **Endpoint DLP or firewall software on the laptop:** ask its admin to
+   exclude `C:\Program Files\Votal\DeviceAgent\votal-device-agent.exe` (macOS:
+   `/Library/Application Support/Votal/DeviceAgent/bin/votal-device-agent`)
+   from network inspection. The agent already applies your AI policy to this
+   traffic.
+
+**The Windows service stops with Event 7024** (`terminated with the following
+service-specific error: %%536870913`): the agent raised an error while
+starting. From 0.7.4 the error and its traceback are in agent.log
+(`service crashed: ...`); before 0.7.4 they are only in the Windows Event
+Viewer, under Windows Logs > Application.
+
+## Google Search AI Mode (`google_ai_mode`)
+
+Prompts typed into Google Search AI Mode (`www.google.com/search?udm=50`) are
+screened like any other AI prompt when the policy has `google_ai_mode: true`
+(Device DLP > Policy > Google Search AI Mode). Laptops need agent 0.5.7 or
+later; older agents ignore the switch.
+
+1. **Turn it on** in the portal and save the policy. Do not add
+   `www.google.com` to `ai_hosts` by hand: Shield moves it into the switch.
+2. **For Macs, reissue the root.** Download a new kit (it reissues the root),
+   or use Reissue root under Enrollment, and upload the new profile to your
+   MDM. Until it arrives, Google keeps working on Macs and AI Mode is not
+   inspected there. Windows laptops pick it up on the next policy sync.
+3. **Check one laptop.** Type a prompt your rules block into AI Mode: the page
+   says "Not sent to Google AI Mode". `agent.log` shows
+   `shield: www.google.com ...`, and Telemetry shows the row with destination
+   `www.google.com`. A normal search with the same words is not touched.
+
+What to know:
+
+- **All `www.google.com` traffic goes through the agent** on the laptop and
+  is decrypted there. Only AI Mode prompts are read; normal searches, Images,
+  News and Google's own page requests are not read, logged or sent anywhere.
+  Other Google services (`mail.google.com`, `docs.google.com`,
+  `accounts.google.com`) do not go through the agent.
+- **Redact blocks.** A prompt in the address cannot be rewritten, so a redact
+  rule blocks the AI Mode prompt instead.
+- **Each laptop's certificate can sign for `www.google.com`** while it is valid
+  (at most 7 days), as for every other AI host.
+- **Pinned apps.** If `pinned_host_action` blocks by default, set
+  `pinned_host_action.hosts["www.google.com"]` to `allow_and_log`, so apps
+  that refuse the laptop certificate keep Google.
+- **`fail_mode: block`** blocks AI Mode prompts while Shield is unreachable,
+  as for every AI host. Normal searches are never affected.
+- **Turning it off:** clear the checkbox and save. Laptops stop sending
+  Google to the agent on their next policy sync. The root keeps covering
+  `www.google.com` until it is next reissued.
+
+## Screening uploads (`file_screening`)
+
+Files and images attached in ChatGPT (web and desktop app) or Claude (web and
+Claude Desktop) are sent to Shield's `/guardrails/file` when the policy has
+`file_screening: true` (Device DLP > Policy > Screen files and images
+uploaded to ChatGPT and Claude). Laptops need agent 0.6.0 or later; older
+agents ignore the switch.
+
+1. **Turn on the image guardrails** if images should be checked: Read Text in
+   Images and Identity Document Images. Text files, PDFs, Word, Excel and PowerPoint
+   files are checked by your text policies without them.
+2. **Turn it on** in the portal and save the policy.
+3. **For Macs, reissue the root** so it covers `oaiusercontent.com`, where
+   ChatGPT uploads go: download a new kit, or use Reissue root under
+   Enrollment, and upload the new profile. Until it arrives, Claude uploads
+   are screened and ChatGPT uploads are not. Windows laptops pick it up on the
+   next policy sync.
+4. **Check one laptop.** Attach a test image or file your policies block (for
+   example an image of the text `PAN ABCDE1234F`, with Read Text in Images
+   on). In enforce mode the upload fails in the app: ChatGPT says "Upload
+   failed because of a network issue" (it does not show the policy message).
+   `agent.log` shows a `shield: <host> ... block ... image ...` line, without
+   the file name, and Telemetry shows the row with the file name and verdict.
+   Agent 0.6.1 and later always write a block to `agent.log`; on 0.6.0 the
+   line can be missing on a busy laptop, so check Telemetry.
+
+What to know:
+
+- **Shield's capacity.** Each laptop sends at most 20 files a minute, and the
+  data plane accepts at most `SHIELD_DEVICE_FILE_PER_MIN` (default 30) a
+  minute from each laptop's key (over that it answers 429). A file over
+  either limit is not checked and `fail_mode` decides. An image with both image guardrails on takes a few
+  seconds to check.
+- **Over 10 MB** a file is sent and noted, never blocked for its size. From
+  agent 0.8.7 an archive over 10 MB (zip, jar, tar, tgz, gz) is the exception:
+  its name and size go to Shield without its content. If the tenant's
+  `source_code_protection` guardrail is on, Shield treats it as an archive it
+  could not open and applies that guardrail's action (block, warn or log) for
+  an AI site not marked sanctioned in Discovery. With the guardrail off it is
+  sent and noted as before. No exception request is offered for it.
+- **`fail_mode: block`** blocks every upload while Shield is unreachable.
+- **One laptop off:** `VOTAL_FILE_SCREENING=off` in the agent's environment,
+  then restart the agent.
+- **Turning it off:** clear the checkbox and save. Laptops stop on their next
+  policy sync.
+
+## Block notifications (`block_notifications`)
+
+From agent 0.7.0 the agent shows a desktop notification with Shield's reason
+when it blocks an upload (default) or, with **Blocked uploads and prompts**,
+a prompt (Device DLP > Policy > Tell people when something is blocked). It
+exists because ChatGPT shows "Upload failed because of a network issue" for
+a blocked upload.
+
+**Check one Mac.**
+
+1. Upgrade it to agent 0.7.0 and confirm: `votal-device-agent version` prints
+   `0.7.0`, or the device list shows the version.
+2. With upload screening on and the fleet in enforce mode, attach a test
+   file your policies block in ChatGPT (for example an image of the text
+   `PAN ABCDE1234F`).
+3. Within a second a notification "Votal: upload to ChatGPT blocked" appears
+   with the reason, and it is listed in Notification Center under Script
+   Editor. The file name is not in it.
+4. Attach the same file again within 2 minutes: no second notification (the
+   same file to the same service is notified once per 2 minutes).
+
+**Check one Windows laptop.** The same steps, signed in at the laptop (not
+over Remote Desktop to another session). A small "Votal: upload to ChatGPT
+blocked" box with a warning icon and OK appears on top and closes itself
+after 20 seconds. `votal-device-agent notify-check` in an administrator
+prompt prints `"api_ok": true`.
+
+**Nothing appears.**
+
+| Check | What it means |
+|---|---|
+| The device's `notify_shown` counter went up | The agent posted it: macOS dropped it. Look in System Settings > Notifications > Script Editor (allowed, banners), and Focus / Do Not Disturb. The kit's MDM profile sets this for you. |
+| `notify_no_user` went up | No one was logged in at the console, or another user was (fast user switching). |
+| `notify_failed` went up | macOS: `osascript` failed or took over 5 seconds; run the agent's command by hand as root to see the error (section 4 of `docs/specs/device-agent-block-notifications.md`). Windows: `WTSSendMessage` failed; run `votal-device-agent notify-check` and check `api_ok`. |
+| `notify_unsupported` went up | The agent is not running as the installed service (root on macOS, LocalSystem on Windows), or the OS is not macOS or Windows. |
+| No counter moved | The block was not an upload by the agent (the extension shows its own banner), the setting is Off, the laptop has `VOTAL_BLOCK_NOTIFICATIONS=off`, the fleet is in monitor mode, or the agent is older than 0.7.0. |
+
+**Turn it off.** Choose Off and save; laptops stop on their next policy sync.
+One laptop: `VOTAL_BLOCK_NOTIFICATIONS=off` in the agent's environment, then
+restart the agent.
+
 ## Remove the agent from a fleet
 
 1. **Uninstall through the MDM:**
@@ -257,7 +666,7 @@ to `on` rebuilds them on next use.
 | Restart the agent | `sudo launchctl kickstart -k system/ai.votal.device-agent` | `Restart-Service VotalDeviceAgent` |
 | Logs | `/Library/Logs/Votal/` | `C:\ProgramData\Votal\DeviceAgent\logs\` |
 | Settings from MDM | `/Library/Managed Preferences/ai.votal.device-agent.plist` | `HKLM\SOFTWARE\Policies\Votal\DeviceAgent` |
-| Local ports | 47823 (local API and PAC), 47824 (proxy), 11535 (the agent's own Ollama) | same |
+| Local ports | 47823 (local API and PAC), 47824 (proxy) | same |
 
 **Shield APIs** (tenant key; writes need an admin key when the registry write
 gate is enforced)

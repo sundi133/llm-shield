@@ -5,6 +5,8 @@ here is called by /guardrails/*, cap/mint or tools/call. Creating a request
 screens the prompt once, on a call the user is waiting on anyway.
 
   POST /v1/shield/exceptions                 a blocked prompt, with a reason
+  POST /v1/shield/exceptions/file            a blocked upload (multipart: file, reason,
+                                             destination); docs/specs/prompt-exception-always.md
   GET  /v1/shield/exceptions/{request_id}    its status, for the person who asked;
                                              once approved, the signed grant
 
@@ -21,7 +23,7 @@ from __future__ import annotations
 import asyncio
 import re
 
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 
 from api.routes_classify import classify
@@ -33,6 +35,23 @@ router = APIRouter(prefix="/v1/shield/exceptions", tags=["exceptions"])
 
 PROMPT_MAX = 200_000
 _DESTINATION = re.compile(r"^[\w .:/@-]{1,100}$")
+
+
+def _who(request: Request) -> tuple[str, str, str]:
+    """(user id, device id, device name). A device key is checked against its
+    device record on every call here, so a revoked laptop gets 401 at once,
+    and its identity is `device:{device_id}` from the key, never a header
+    (docs/specs/prompt-exception-always.md, task 3)."""
+    from core.dlp import devices as dv
+    try:
+        found = dv.caller_device(request)
+    except dv.DeviceError as e:
+        raise HTTPException(status_code=e.status, detail={"error": "device_key",
+                                                          "message": str(e)})
+    if found:
+        return f"device:{found[1]}"[:256], found[1][:256], str(found[2].get("hostname") or "")[:255]
+    user_id, device_id = pe.requester(request)
+    return user_id, device_id, ""
 
 
 def _settings_or_404(tenant_id: str) -> dict:
@@ -85,7 +104,7 @@ async def request_exception(request: Request, body: dict = Body(...)):
         errors.append(f"reason: at most {pe.REASON_MAX} characters")
     if not _DESTINATION.match(destination):
         errors.append("destination: the AI tool the prompt was going to (up to 100 characters)")
-    user_id, device_id = pe.requester(request)
+    user_id, device_id, device_name = _who(request)
     if not user_id:
         errors.append("X-Agent-Key or X-Device-Id: who is asking")
     if errors:
@@ -123,10 +142,89 @@ async def request_exception(request: Request, body: dict = Body(...)):
 
     rec = pe.create(tenant_id, user_id=user_id, device_id=device_id, destination=destination,
                     prompt=prompt, reason=reason.strip(), blocked_by=blocked_by,
-                    settings=settings)
+                    settings=settings, device_name=device_name)
     _audit(request, "prompt_exception_requested", tenant_id, f"user:{user_id}", {
         "request_id": rec["request_id"], "destination": destination,
         "prompt_sha256": rec["prompt_sha256"],
+        "blocked_by": [b["guardrail"] for b in blocked_by]})
+    _notify(tenant_id, "exception_requested", rec)
+    return JSONResponse(pe.for_requester(rec), status_code=201)
+
+
+@router.post("/file")
+async def request_file_exception(request: Request, file: UploadFile = File(...),
+                                 reason: str = Form(""), destination: str = Form("")):
+    """A blocked upload, with a reason. The file's identity is the SHA-256 of
+    its bytes; the reviewer reads its name, size and the first
+    PROMPT_STORE_MAX characters of its text. The bytes are not kept."""
+    import hashlib
+    from api.routes_classify import (_extract_file_text, _file_extract_max_chars,
+                                     _file_max_bytes, screen_file_text)
+    tenant_id = _tenant(request)
+    settings = _settings_or_404(tenant_id)
+    if not signing_configured():
+        raise HTTPException(status_code=503, detail={
+            "error": "approvals_not_configured",
+            "message": "Approval signing is not configured on this Shield "
+                       "(SHIELD_APPROVAL_TOKEN_PRIVATE_KEY)."})
+    max_bytes = _file_max_bytes()
+    data = await file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise HTTPException(status_code=413, detail=f"file exceeds {max_bytes} byte limit")
+    destination = (destination or request.headers.get("x-shield-destination") or "").strip()
+    filename = (file.filename or "attachment")[:255]
+    errors = []
+    if not data:
+        errors.append("file: the blocked upload")
+    if not isinstance(reason, str) or len(reason.strip()) < 3:
+        errors.append("reason: why this file should be allowed")
+    elif len(reason) > pe.REASON_MAX:
+        errors.append(f"reason: at most {pe.REASON_MAX} characters")
+    if not _DESTINATION.match(destination):
+        errors.append("destination: the AI tool the file was going to (up to 100 characters)")
+    user_id, device_id, device_name = _who(request)
+    if not user_id:
+        errors.append("X-Agent-Key or X-Device-Id: who is asking")
+    if errors:
+        raise HTTPException(status_code=400, detail={"error": "invalid_request",
+                                                     "errors": errors})
+    sha = hashlib.sha256(data).hexdigest()
+    existing = pe.find_pending(tenant_id, user_id, sha, destination)
+    if existing:
+        return pe.for_requester(existing)
+    try:
+        pe.check_limit(tenant_id, user_id, settings)
+    except pe.ExceptionError as e:
+        _fail(e)
+
+    max_chars = _file_extract_max_chars()
+    text, _note = await asyncio.to_thread(_extract_file_text, filename, file.content_type or "",
+                                          data, max_chars)
+    text = text[:max_chars]
+    screened = f"filename: {filename}\n\n{text}" if text else f"filename: {filename}"
+    blocked_by = pe.recent_block(tenant_id, user_id, destination, screened, sha=sha)
+    if blocked_by is None:
+        result = await screen_file_text(request, screened)
+        blocked = result.get("safe") is False or result.get("action") in pe.BLOCKING_ACTIONS
+        blocked_by = pe.blocking_results(result) if blocked else []
+    if not blocked_by:
+        raise HTTPException(status_code=409, detail={
+            "error": "not_blocked",
+            "message": "This file is not blocked by the current policy. Upload it again."})
+    hard = sorted({b["guardrail"] for b in blocked_by} & set(settings["non_appealable"]))
+    if hard:
+        raise HTTPException(status_code=403, detail={
+            "error": "not_appealable", "guardrails": hard,
+            "message": "This policy does not accept exception requests."})
+
+    rec = pe.create(tenant_id, user_id=user_id, device_id=device_id, destination=destination,
+                    prompt=text or f"(no text could be read from {filename})",
+                    reason=reason.strip(), blocked_by=blocked_by, settings=settings,
+                    device_name=device_name, kind="file", file_name=filename,
+                    file_size=len(data), sha=sha)
+    _audit(request, "prompt_exception_requested", tenant_id, f"user:{user_id}", {
+        "request_id": rec["request_id"], "destination": destination, "kind": "file",
+        "file_sha256": sha, "file_size": len(data),
         "blocked_by": [b["guardrail"] for b in blocked_by]})
     _notify(tenant_id, "exception_requested", rec)
     return JSONResponse(pe.for_requester(rec), status_code=201)
@@ -136,7 +234,7 @@ async def request_exception(request: Request, body: dict = Body(...)):
 async def exception_status(request_id: str, request: Request):
     tenant_id = _tenant(request)
     _settings_or_404(tenant_id)
-    user_id, _device = pe.requester(request)
+    user_id, _device, _name = _who(request)
     rec = pe.get(tenant_id, request_id)
     # One answer for "no such request" and "not yours": no oracle for ids.
     if not rec or not user_id or rec["user_id"] != user_id[:256]:

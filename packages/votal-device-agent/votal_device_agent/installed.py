@@ -1,5 +1,5 @@
 """The agent as the installers run it (spec §8): configured by MDM, keys in the
-keychain or DPAPI, its own Ollama, the CA handed to the trust store.
+keychain or DPAPI, the CA handed to the trust store.
 
   install_hooks()   run by the .pkg postinstall / the .msi as root or SYSTEM
   run_installed()   the LaunchDaemon / Windows service entry point
@@ -11,17 +11,40 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import shutil
 import signal
 import threading
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
 from votal_device_agent import sync, terminal
 from votal_device_agent.platform import Paths, Run, paths as os_paths, run as _run, system
-from votal_device_agent.platform import credentials, managed, native_messaging, trust_store
+from votal_device_agent.platform import credentials, machine_policies, managed, native_messaging, trust_store
 
 NATIVE_HOST = {"macos": "bin/votal-native-host", "windows": "votal-native-host.cmd"}
-OLLAMA_BIN = {"macos": "ollama/ollama", "windows": "ollama/ollama.exe"}
+#: The service log rolls over to agent.log.1 at start when it is bigger.
+SERVICE_LOG_ROTATE_BYTES = 10 * 1024 * 1024
+
+
+def open_service_log(log_dir: Path):
+    """The Windows service's log, <ProgramData>\\Votal\\DeviceAgent\\logs\\agent.log.
+
+    launchd writes the macOS service's output to /Library/Logs/Votal/agent.log
+    (the LaunchDaemon's StandardOutPath); the Windows Service Control Manager
+    keeps none, so before 0.5.2 everything the Windows agent printed (its state,
+    each Shield decision) went nowhere. Line-buffered, appended, rolled over to
+    agent.log.1 at start past SERVICE_LOG_ROTATE_BYTES. Holds no prompt text:
+    the agent prints none."""
+    log_dir = Path(log_dir)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    path = log_dir / "agent.log"
+    try:
+        if path.stat().st_size > SERVICE_LOG_ROTATE_BYTES:
+            os.replace(path, log_dir / "agent.log.1")
+    except OSError:
+        pass
+    return open(path, "a", buffering=1, encoding="utf-8", errors="replace")
 
 
 def _host_path(p: Paths, os_name: str) -> str:
@@ -29,9 +52,11 @@ def _host_path(p: Paths, os_name: str) -> str:
 
 
 def install_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
-                  settings: Optional[dict] = None, run: Run = _run, mac_dirs=None) -> dict:
-    """Write agent.json from MDM settings and register the browser host. Safe to
-    run again (upgrades, changed MDM settings)."""
+                  settings: Optional[dict] = None, run: Run = _run, mac_dirs=None,
+                  registry=None) -> dict:
+    """Write agent.json from MDM settings, register the browser host and, on
+    Windows, set the machine policies the installer asked for (proxy, Firefox,
+    extension). Safe to run again (repair, upgrades, changed settings)."""
     os_name = os_name or system()
     p = p or os_paths(os_name)
     m = settings if settings is not None else managed.read(os_name)
@@ -54,13 +79,23 @@ def install_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
     out["native_messaging"] = native_messaging.install(
         _host_path(p, os_name), m.get("ExtensionIDs") or [], os_name=os_name,
         manifest_dir=p.install_dir, run=run, **kw)
+    if os_name == "windows":
+        try:
+            out["machine_policies"] = machine_policies.apply(m, p.state_dir, registry)
+        except Exception as e:            # never fails the install: verify reports it
+            out["machine_policies"] = f"failed: {type(e).__name__}: {e}"[:200]
     return out
 
 
 def uninstall_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
-                    run: Run = _run) -> None:
+                    run: Run = _run, registry=None) -> None:
     os_name = os_name or system()
     p = p or os_paths(os_name)
+    if os_name == "windows":
+        try:
+            machine_policies.remove(p.state_dir, registry)
+        except Exception:                 # a registry error must not stop the uninstall
+            pass
     native_messaging.uninstall(os_name=os_name, manifest_dir=p.install_dir, run=run)
     terminal.remove(p, os_name)               # shell block / machine variables, if any
     meta = p.state_dir / "ca" / "votal-ca.json"
@@ -69,6 +104,35 @@ def uninstall_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
         trust_store.untrust(trust_store.sha1_thumbprint(cert), os_name=os_name, run=run)
     credentials.default_store(p.state_dir, os_name, run).clear()
     meta.unlink(missing_ok=True)
+
+
+UPGRADE_BACKUP = "upgrade_backup"
+CREDENTIALS_FILE = "credentials.dpapi"
+
+
+def upgrade_restore(*, p: Optional[Paths] = None, os_name: Optional[str] = None) -> str:
+    """Run by the installer before install-hooks: put back the device key the
+    installer copied aside before an old version (0.5.2 or older) was removed
+    and its uninstall deleted the key (docs/specs/device-agent-053-windows.md,
+    fix 3). A key already in place wins. The backup is removed either way."""
+    p = p or os_paths(os_name or system())
+    backup_dir = Path(p.state_dir) / UPGRADE_BACKUP
+    backup = backup_dir / CREDENTIALS_FILE
+    target = Path(p.state_dir) / CREDENTIALS_FILE
+    if not backup.exists():
+        return "no backup"
+    if target.exists():
+        result = "kept the current device key"
+    else:
+        os.replace(backup, target)
+        result = "restored the device key"
+    for f in backup_dir.glob("*"):
+        f.unlink(missing_ok=True)
+    try:
+        backup_dir.rmdir()
+    except OSError:
+        pass
+    return result
 
 
 def build_agent(os_name: Optional[str] = None, p: Optional[Paths] = None, *, run: Run = _run,
@@ -149,10 +213,42 @@ def wait_for_settings(os_name: str, p: Paths, stop: threading.Event, *,
             return False
 
 
+def remove_local_model(p: Paths, log=print) -> list[str]:
+    """Delete what agents before 0.5.3 left on the laptop: the bundled Ollama
+    (<install_dir>/ollama) and its model store (several hundred MB). From 0.5.3
+    the agent has no local model (docs/specs/device-agent-no-local-model.md).
+
+    Only these two paths, both from the agent's own path table: never a path
+    from a config file or the network. A symlink is unlinked, never followed.
+    A file that cannot be deleted (locked on Windows) is logged and left for
+    the next start; this never stops the agent. Returns what was removed."""
+    removed = []
+    for path in (Path(p.install_dir) / "ollama", Path(p.ollama_models)):
+        try:
+            if path.is_symlink():
+                path.unlink()
+            elif path.is_dir():
+                failed: list = []
+                shutil.rmtree(path, onerror=lambda _f, name, _e: failed.append(name))
+                if failed or path.exists():
+                    log(f"votal-device-agent: could not remove all of {path} "
+                        f"({len(failed)} left); trying again at the next start")
+                    continue
+            elif path.exists():
+                path.unlink()
+            else:
+                continue
+            removed.append(str(path))
+            log(f"votal-device-agent: removed the old local model files at {path}")
+        except OSError as e:
+            log(f"votal-device-agent: could not remove {path} ({type(e).__name__}); "
+                f"trying again at the next start")
+    return removed
+
+
 def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event] = None) -> int:
-    """The service: its own Ollama, enrollment, model, capture, sync, until `stop`
-    is set (the Windows service) or a signal arrives (launchd)."""
-    from votal_device_agent.platform.ollama import OllamaSupervisor
+    """The service: enrollment, capture, sync, until `stop` is set (the
+    Windows service) or a signal arrives (launchd)."""
     os_name = os_name or system()
     p = os_paths(os_name)
     done = stop or threading.Event()
@@ -164,26 +260,17 @@ def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event]
                 pass
     if not wait_for_settings(os_name, p, done, log=lambda m: print(m, flush=True)):
         return 0
+    # Off the start path: a model store can take a moment to delete.
+    threading.Thread(target=remove_local_model, args=(p,),
+                     kwargs={"log": lambda m: print(m, flush=True)},
+                     name="remove-local-model", daemon=True).start()
     agent, token = build_agent(os_name, p)
-    binary = os.environ.get("VOTAL_OLLAMA_BIN") or str(p.install_dir / OLLAMA_BIN.get(os_name, ""))
-    supervisor = None
-    if Path(binary).exists():
-        p.log_dir.mkdir(parents=True, exist_ok=True)
-        supervisor = OllamaSupervisor(binary, p.ollama_models, log_path=p.log_dir / "ollama.log")
-        supervisor.start()
-        supervisor.wait_ready()
     if token and agent.creds is None:
         try:
             agent.enroll_if_needed(token)
         except sync.SyncError as e:
             print(f"votal-device-agent: enrollment failed: {e}", flush=True)
     agent.sync_once()
-    m = agent.engine.policy.get("model") or {}
-    if supervisor and m.get("name"):
-        print(f"votal-device-agent: model {supervisor.ensure_model(m['name'], m.get('digest', ''))}",
-              flush=True)
-    agent.check_model()
-    agent.warm_up()
     port = agent.start()
     print(f"votal-device-agent: running, loopback API 127.0.0.1:{port}, state {agent.state()}",
           flush=True)
@@ -194,8 +281,6 @@ def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event]
         # on a clean stop so new terminals go direct (terminals fail open).
         terminal.remove(p, os_name)
     agent.stop()
-    if supervisor:
-        supervisor.stop()
     return 0
 
 
@@ -250,8 +335,38 @@ def _local(port: int, secret: str, path: str) -> tuple:
         c.close()
 
 
+class NotRunning(OSError):
+    """The running agent could not be asked (not started, or another port)."""
+
+
+def running_status(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
+                   config: Optional[Path] = None, local: Callable = _local) -> dict:
+    """The running agent's own view (GET /v1/local/status), for `status`: it
+    reads nothing but agent.json and the loopback secret, and writes nothing
+    (docs/specs/device-agent-053-windows.md, fix 6). A PermissionError (no
+    admin rights) is left to the caller."""
+    p = p or os_paths(os_name or system())
+    cfg_path = Path(config) if config else p.config
+    try:
+        cfg = json.loads(cfg_path.read_text())
+        state_dir = Path(cfg.get("state_dir") or p.state_dir)
+        secret = (state_dir / "local_secret").read_text().strip()
+    except PermissionError:
+        raise
+    except (OSError, ValueError) as e:
+        raise NotRunning(f"agent settings not readable ({type(e).__name__})") from e
+    port = int(cfg.get("local_port", 47823))
+    try:
+        code, body = local(port, secret, "/v1/local/status")
+    except OSError as e:
+        raise NotRunning(f"no agent answering on 127.0.0.1:{port} ({type(e).__name__})") from e
+    if code != 200:
+        raise NotRunning(f"the agent on 127.0.0.1:{port} answered HTTP {code}")
+    return json.loads(body)
+
+
 def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run = _run,
-           local: Callable = _local) -> tuple[bool, list[tuple[str, bool, str]]]:
+           local: Callable = _local, registry=None) -> tuple[bool, list[tuple[str, bool, str]]]:
     """(all critical checks passed, [(check, ok, detail)])."""
     os_name = os_name or system()
     p = p or os_paths(os_name)
@@ -286,13 +401,25 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
     add("policy bundle", t.get("status") == "verified",
         f"{t.get('status', '?')} v{t.get('bundle_version')}" + (f": {t['reason']}" if t.get("reason") else ""))
     model = status.get("model") or {}
-    add("decision model", model.get("state") == "ok",
-        f"{model.get('state', '?')}, p95 {model.get('p95_ms')} ms, inline {model.get('inline')}")
+    # Shield's model, the only one: nothing runs on the laptop. "unknown" until
+    # the first prompt; a slow answer is still an answer. Refused or
+    # unreachable is what needs fixing.
+    add("decision model", model.get("state") not in ("shield_refused", "shield_unreachable"),
+        f"Shield's model, {model.get('state', '?')}, p95 {model.get('p95_ms')} ms, "
+        f"wait {model.get('wait_ms')} ms")
     cap = status.get("capture") or {}
     add("local proxy", bool(cap.get("proxy_port")), f"127.0.0.1:{cap.get('proxy_port')}")
     sc = cap.get("self_check") or {}
-    add("capture", sc.get("state") == "ok",
+    # `idle`: the setting is right, no AI traffic for a day; the line below says so.
+    add("capture", sc.get("state") in ("ok", "idle"),
         (sc.get("state") or "not reported") + (f" ({sc['effective']})" if sc.get("effective") else ""))
+    if status:
+        # Not critical: right after an install nothing has been seen until
+        # browsers and AI apps restart. It is the proof the proxy is in use.
+        seen = cap.get("last_intercept_at")
+        add("AI traffic seen", bool(seen),
+            f"{max(0, int(time.time() - seen)) // 60} min ago" if seen else
+            "none since the agent started: restart browsers and AI apps, then open an AI site")
     cert = p.state_dir / "ca" / "mitmproxy-ca-cert.pem"
     trusted = cert.exists() and trust_store.is_trusted(cert, os_name=os_name, run=run)
     add("device CA trusted", trusted, str(cert) if cert.exists() else "no CA yet")
@@ -305,6 +432,12 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
     add("Firefox policy", *firefox_policy_check(os_name, run))
     if managed.terminal_coverage(m):
         add("terminal coverage", *terminal.status(p, os_name))
+    if os_name == "windows":
+        try:
+            for line in machine_policies.status(m, registry):
+                add(*line)
+        except Exception as e:            # no registry access: say so, not crash
+            add("installer policies", False, f"unreadable ({type(e).__name__})")
     critical = {"MDM settings", "agent.json", "enrolled", "agent running", "policy bundle",
                 "local proxy", "device CA trusted", "audit chain"}
     return all(ok for name, ok, _ in checks if name in critical), checks

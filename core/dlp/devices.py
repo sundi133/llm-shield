@@ -14,14 +14,21 @@ secret's SHA-256 is stored. Each device gets its own key (`vdk_...`, scope
 `device`); Shield keeps only its hash, in the key store and in the device
 record, which is what revoke removes.
 
-A device key may reach five endpoints and nothing else (DEVICE_PATHS). The
+A device key may reach the endpoints in DEVICE_PATHS and DEVICE_PATH_PATTERNS
+and nothing else. The
 check is a prefix test on the presented key, run inside ShieldMiddleware, so
 it adds no Redis read and no middleware layer to any other request, including
 the guard path. Each of those endpoints also checks the device record, so a
 revoke takes effect at once on every worker, not after the tenant cache expires,
 with one stated exception: the Claude Code hook route, called on every tool
 call, caches a successful lookup for CALLER_CACHE_S (caller_device_cached;
-docs/specs/claude-code-fleet-rollout.md section 5).
+docs/specs/claude-code-fleet-rollout.md section 5). And `/guardrails/input`,
+which a device calls when its tenant uses Shield's model
+(docs/specs/device-remote-model.md): it resolves the key's tenant like any
+guard call, so a revoked key stops there when the key store says so, with no
+device-record read added to the guard path. `/guardrails/file` is the same,
+for uploads the laptop screens (docs/specs/device-agent-file-screening.md),
+with a per-device-key minute cap on that route only.
 """
 
 from __future__ import annotations
@@ -45,7 +52,21 @@ DEVICE_PATHS = frozenset({
     ("POST", "/v1/devices/ca"),
     ("POST", "/v1/shield/runtime/events"),
     ("POST", "/v1/shield/hooks/claude-code"),
+    # Shield's model for prompts the laptop rules did not settle
+    # (docs/specs/device-remote-model.md, task 1).
+    ("POST", "/guardrails/input"),
+    # Files and images uploaded to an AI app (docs/specs/device-agent-file-
+    # screening.md, task 1). Nothing else on the guard path.
+    ("POST", "/guardrails/file"),
+    # Asking for an exception to a block Shield decided
+    # (docs/specs/prompt-exception-always.md, tasks 3 and 5).
+    ("POST", "/v1/shield/exceptions"),
+    ("POST", "/v1/shield/exceptions/file"),
 })
+#: Paths with an id in them: method -> the whole path, matched exactly.
+DEVICE_PATH_PATTERNS = (
+    ("GET", re.compile(r"^/v1/shield/exceptions/pex_[0-9a-f]{20}$")),     # its own request
+)
 STATES = ("ok", "no_bundle", "stale_bundle", "model_unavailable", "model_unsupported",
           "model_mismatch", "degraded")
 OS_NAMES = ("macos", "windows")
@@ -56,7 +77,7 @@ MAX_TOKEN_DAYS = 90
 # still revocable, and every kit mints its own (docs/specs/device-rollout-kit.md §3).
 KIT_MAX_USES = 100_000
 KIT_MAX_DAYS = 365
-KIT_MDMS = ("jamf", "kandji", "intune")
+KIT_MDMS = ("jamf", "kandji", "intune", "rmm")      # = rollout_kit.MDMS (a test checks)
 _KIT_ID = re.compile(r"^kit_[0-9a-f]{16}$")
 MAX_COUNTERS = 20
 
@@ -577,7 +598,9 @@ def is_device_key(api_key: Optional[str]) -> bool:
 
 
 def path_allowed(method: str, path: str) -> bool:
-    return (method.upper(), path.rstrip("/") or "/") in DEVICE_PATHS
+    method, path = method.upper(), path.rstrip("/") or "/"
+    return (method, path) in DEVICE_PATHS or any(
+        m == method and rx.match(path) for m, rx in DEVICE_PATH_PATTERNS)
 
 
 def caller_device(request) -> Optional[tuple[str, str, dict]]:
@@ -642,19 +665,26 @@ OS_EVENT_COLLECTORS = ("osquery", "sysmon", "osquery+sysmon", "none")
 
 
 #: The capture self-check's report (docs/specs/device-agent-vpn-validation.md).
-CAPTURE_STATES = ("ok", "overridden", "missing", "unknown")
+#: `idle` (docs/specs/device-agent-053-windows.md, fix 2): the proxy setting is
+#: the agent's, but no AI traffic reached the agent within the idle window.
+CAPTURE_STATES = ("ok", "idle", "overridden", "missing", "unknown")
 CAPTURE_KINDS = ("pac", "manual_proxy", "none")
 #: What GET /v1/tenant/me/devices?capture= filters on: a state, or a device
 #: whose agent does not report one.
 CAPTURE_FILTERS = CAPTURE_STATES + ("not_reported",)
 
 
+_HOSTNAME = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+                       r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
+
+
 def _capture_state(v) -> dict:
     """The heartbeat's `capture` object: a known state and kind, `effective`
-    truncated, nothing else accepted."""
+    truncated, an optional `last_intercept_at`, nothing else accepted."""
     if not isinstance(v, dict) or v.get("state") not in CAPTURE_STATES:
         raise DeviceError(f"capture.state: one of {', '.join(CAPTURE_STATES)}")
-    extra = set(v) - {"state", "kind", "effective", "since"}
+    extra = set(v) - {"state", "kind", "effective", "since", "last_intercept_at",
+                      "uncovered_hosts"}
     if extra:
         raise DeviceError(f"capture: unknown field(s) {', '.join(sorted(extra))}")
     kind = v.get("kind", "none")
@@ -666,7 +696,22 @@ def _capture_state(v) -> dict:
     since = v.get("since", 0)
     if isinstance(since, bool) or not isinstance(since, int) or since < 0:
         raise DeviceError("capture.since: a non-negative integer")
-    return {"state": v["state"], "kind": kind, "effective": eff[:200], "since": since}
+    out = {"state": v["state"], "kind": kind, "effective": eff[:200], "since": since}
+    # When the agent's proxy last inspected an AI site (agent 0.5.3+). Optional;
+    # a bad value is dropped, never a reason to refuse the heartbeat.
+    seen = v.get("last_intercept_at")
+    if isinstance(seen, int) and not isinstance(seen, bool) and seen > 0:
+        out["last_intercept_at"] = seen
+    # AI hosts the laptop's CA does not cover, so they are not inspected
+    # (agent 0.5.7+, docs/specs/device-agent-google-ai-mode.md task 1).
+    # Optional; anything that is not a short hostname is dropped.
+    hosts = v.get("uncovered_hosts")
+    if isinstance(hosts, list):
+        clean = sorted({h.lower() for h in hosts
+                        if isinstance(h, str) and _HOSTNAME.fullmatch(h.lower())})[:50]
+        if clean:
+            out["uncovered_hosts"] = clean
+    return out
 
 
 def capture_filter_value(row: dict) -> str:

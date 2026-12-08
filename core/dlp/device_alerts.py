@@ -207,11 +207,13 @@ def classify_heartbeat(device_id: str, record: dict, prev: Optional[dict], seen:
                       "the agent started again without saying it was stopping; the machine did not reboot")
     cap_now = (seen.get("capture") or {}).get("state")
     cap_prev = (prev.get("capture") or {}).get("state")
-    if health is None and cap_prev == "ok" and cap_now in ("missing", "overridden"):
+    # `idle` (proxy set, no AI traffic for a day) is a working setting, not an
+    # alert (docs/specs/device-agent-053-windows.md): it counts as ok here.
+    if health is None and cap_prev in ("ok", "idle") and cap_now in ("missing", "overridden"):
         eff = (seen.get("capture") or {}).get("effective", "")
         health = {"reason": "capture_disabled", "since": now}
         alert("capture_disabled", now, f"proxy setting {cap_now}" + (f": {eff}" if eff else ""))
-    elif health and (health.get("reason") != "capture_disabled" or cap_now in ("ok", None)):
+    elif health and (health.get("reason") != "capture_disabled" or cap_now in ("ok", "idle", None)):
         alert("returned", now, f"after {health.get('reason')}")
         health = None
     seen["health"] = health

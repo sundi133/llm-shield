@@ -3,11 +3,11 @@
 #
 #   ./build_msi.ps1                  (version from votal_device_agent/_version.py)
 #   ./build_msi.ps1 -Version 0.1.1   (override)
-#   Optional: -OllamaDir <dir from fetch_ollama.py windows>   (release)
-#             $env:SIGN_CERT_THUMBPRINT                         (release: signs the exe and the msi)
+#   Optional: $env:SIGN_CERT_THUMBPRINT   (release: signs the exe and the msi)
+# One installer, no local model: checks go to Shield
+# (docs/specs/device-agent-no-local-model.md).
 param(
-  [string]$Version = "",
-  [string]$OllamaDir = ""
+  [string]$Version = ""
 )
 
 function Find-SignTool {
@@ -40,16 +40,12 @@ python -m PyInstaller --noconfirm --clean --onedir --name votal-device-agent `
   --paths "$PkgRoot" --paths "$Repo" --paths "$Repo\packages\shield-mavlink" `
   --collect-submodules votal_device_agent --collect-submodules icap `
   --collect-submodules shield_mavlink --collect-all mitmproxy `
-  --hidden-import win32timezone "$Here\..\entry.py"
+  --collect-data certifi `
+  --hidden-import win32timezone --hidden-import win32ts --hidden-import win32api `
+  --hidden-import win32security --hidden-import win32con `
+  "$Here\..\entry.py"
 $Dist = "$Work\dist\votal-device-agent"
 
-if ($OllamaDir) {
-  # Already checked against ollama.lock (and CUDA stripped) by fetch_ollama.py.
-  if (-not (Test-Path "$OllamaDir\ollama.exe")) { throw "OllamaDir has no ollama.exe" }
-  Copy-Item -Recurse -Path $OllamaDir -Destination "$Dist\ollama"
-} else {
-  Write-Host "note: no -OllamaDir; this installer does not bundle Ollama (development build)"
-}
 if ($env:SIGN_CERT_THUMBPRINT) { Sign-File "$Dist\votal-device-agent.exe" }
 
 $Out = "$PkgRoot\dist"
@@ -61,3 +57,4 @@ Pop-Location
 
 if ($env:SIGN_CERT_THUMBPRINT) { Sign-File $Msi }
 Write-Host $Msi
+

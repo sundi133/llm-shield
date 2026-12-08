@@ -213,11 +213,14 @@ def kit_req(root, **over) -> rk.KitRequest:
 
 
 EXPECTED = {
-    ("jamf", ()): {"macos/Votal-Device-Agent.mobileconfig", "macos/get-installer.sh",
+    ("jamf", ()): {"macos/Votal-Device-Agent.mobileconfig",
+                   "macos/Votal-Device-Agent-test-without-MDM.mobileconfig", "macos/get-installer.sh",
                    "macos/jamf-extension-attribute.sh"},
-    ("kandji", ()): {"macos/Votal-Device-Agent.mobileconfig", "macos/get-installer.sh",
+    ("kandji", ()): {"macos/Votal-Device-Agent.mobileconfig",
+                   "macos/Votal-Device-Agent-test-without-MDM.mobileconfig", "macos/get-installer.sh",
                      "macos/kandji-audit.sh"},
-    ("intune", ("macos",)): {"macos/Votal-Device-Agent.mobileconfig", "macos/get-installer.sh",
+    ("intune", ("macos",)): {"macos/Votal-Device-Agent.mobileconfig",
+                   "macos/Votal-Device-Agent-test-without-MDM.mobileconfig", "macos/get-installer.sh",
                              "macos/intune-macos-attribute.sh"},
     ("intune", ("windows",)): {"windows/install-command.txt", "windows/get-installer.ps1",
                                "windows/detect.ps1", "windows/set-pac.ps1",
@@ -260,7 +263,8 @@ def test_the_profile_is_everything_a_mac_needs(root_pem):
     by = {p["PayloadType"]: p for p in doc["PayloadContent"]}
     assert set(by) == {"ai.votal.device-agent", "com.apple.security.root",
                        "com.apple.SystemConfiguration", "org.mozilla.firefox", "com.google.Chrome",
-                       "com.microsoft.Edge", "com.apple.servicemanagement"}
+                       "com.microsoft.Edge", "com.apple.servicemanagement",
+                       "com.apple.notificationsettings"}
     uuids = [doc["PayloadUUID"]] + [p["PayloadUUID"] for p in doc["PayloadContent"]]
     assert len(uuids) == len(set(uuids))
     assert by["com.apple.security.root"]["PayloadContent"] == x509.load_pem_x509_certificate(
@@ -270,6 +274,9 @@ def test_the_profile_is_everything_a_mac_needs(root_pem):
     rule = by["com.apple.servicemanagement"]["Rules"][0]
     assert (rule["RuleType"], rule["RuleValue"], rule["TeamIdentifier"]) == \
         ("Label", "ai.votal.device-agent", "ABCDE12345")
+    [ns] = by["com.apple.notificationsettings"]["NotificationSettings"]
+    assert ns["BundleIdentifier"] == "com.apple.ScriptEditor2" and ns["NotificationsEnabled"]
+    assert ns["ShowInLockScreen"] is False and ns["PreviewType"] == 1
     assert by["com.google.Chrome"]["ExtensionInstallForcelist"] == [
         f"{EXT};https://storage.googleapis.com/votal-public/extension/update.xml"]
     # The agent itself accepts these settings, as it reads them from MDM.
@@ -961,153 +968,26 @@ def test_delete_inventory_is_not_taken_for_a_device_id(api):
 
 # ── task 5: the release pipeline ─────────────────────────────────────
 
-import hashlib as _hashlib  # noqa: E402
-import http.server  # noqa: E402
-import importlib.util  # noqa: E402
-import tarfile  # noqa: E402
 
 PACKAGING = PKG / "packaging"
 
 
-def _fetch_mod():
-    spec = importlib.util.spec_from_file_location("fetch_ollama", PACKAGING / "fetch_ollama.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def test_the_lock_pins_a_release_the_agent_can_use():
-    lock = json.loads((PACKAGING / "ollama.lock").read_text())
-    assert re.match(r"^\d+\.\d+\.\d+$", lock["version"])
-    assert lock["source"].endswith(f"/v{lock['version']}")
-    for plat, asset in lock["assets"].items():
-        assert re.match(r"^[0-9a-f]{64}$", asset["sha256"]), plat
-        assert asset["binary"] in ("ollama", "ollama.exe")
-    assert "lib/ollama/cuda_v12/*" in lock["assets"]["windows"]["exclude"]
-    from core.dlp.device_policy import DEFAULT_MODEL
-    need = tuple(int(x) for x in DEFAULT_MODEL["min_ollama"].split("."))
-    assert tuple(int(x) for x in lock["version"].split(".")) >= need     # has /v1/systemone
-
-
-@pytest.fixture
-def served(tmp_path):
-    """A local release: archives in a folder, served over HTTP."""
-    root = tmp_path / "release"
-    root.mkdir()
-
-    class Quiet(http.server.SimpleHTTPRequestHandler):
-        def __init__(self, *a, **kw):
-            super().__init__(*a, directory=str(root), **kw)
-
-        def log_message(self, *a):
-            pass
-
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    yield root, f"http://127.0.0.1:{srv.server_port}"
-    srv.shutdown()
-
-
-def _zip(path, entries):
-    with zipfile.ZipFile(path, "w") as z:
-        for name, data in entries.items():
-            z.writestr(name, data)
-    return _hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _tgz(path, entries):
-    with tarfile.open(path, "w:gz") as t:
-        for name, data in entries.items():
-            info = tarfile.TarInfo(name)
-            info.size, info.mode = len(data), 0o755
-            t.addfile(info, _io.BytesIO(data))
-    return _hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _lock(tmp_path, source, **assets):
-    p = tmp_path / "test.lock"
-    p.write_text(json.dumps({"version": "9.9.9", "source": source, "assets": assets}))
-    return p
-
-
-def test_fetch_verifies_then_unpacks_without_cuda(served, tmp_path):
-    fo = _fetch_mod()
-    root, url = served
-    digest = _zip(root / "ollama-windows-amd64.zip", {
-        "ollama.exe": b"exe", "lib/ollama/ggml-cpu.dll": b"cpu",
-        "lib/ollama/cuda_v12/big.dll": b"x" * 1000, "lib/ollama/cuda_v13/big.dll": b"y"})
-    lock = _lock(tmp_path, url, windows={"name": "ollama-windows-amd64.zip", "sha256": digest,
-                                         "binary": "ollama.exe",
-                                         "exclude": ["lib/ollama/cuda_v12/*",
-                                                     "lib/ollama/cuda_v13/*"]})
-    dest = tmp_path / "out"
-    assert fo.fetch("windows", dest, lock) == dest / "ollama.exe"
-    assert (dest / "lib/ollama/ggml-cpu.dll").exists()
-    assert not (dest / "lib/ollama/cuda_v12").exists() and not (dest / "lib/ollama/cuda_v13").exists()
-    digest = _tgz(root / "ollama-darwin.tgz", {"ollama": b"bin", "libggml-cpu.so": b"so"})
-    lock = _lock(tmp_path, url, macos={"name": "ollama-darwin.tgz", "sha256": digest,
-                                       "binary": "ollama", "exclude": []})
-    out = fo.fetch("macos", tmp_path / "mac", lock)
-    assert out.read_bytes() == b"bin" and os.access(out, os.X_OK)
-
-
-def test_fetch_refuses_a_changed_archive_and_unpacks_nothing(served, tmp_path):
-    fo = _fetch_mod()
-    root, url = served
-    _zip(root / "ollama-windows-amd64.zip", {"ollama.exe": b"tampered"})
-    lock = _lock(tmp_path, url, windows={"name": "ollama-windows-amd64.zip", "sha256": "0" * 64,
-                                         "binary": "ollama.exe", "exclude": []})
-    with pytest.raises(fo.FetchError, match="SHA-256 mismatch"):
-        fo.fetch("windows", tmp_path / "out", lock)
-    assert not (tmp_path / "out").exists()
-    assert fo.main(["windows", str(tmp_path / "out"), "--lock", str(lock)]) == 2
-
-
-@pytest.mark.parametrize("kind, entries", [
-    ("zip", {"ollama.exe": b"x", "../escape.dll": b"x"}),
-    ("zip", {"ollama.exe": b"x", "/abs/escape.dll": b"x"}),
-    ("tgz", {"ollama": b"x", "../escape.so": b"x"}),
-])
-def test_fetch_refuses_entries_outside_the_target(served, tmp_path, kind, entries):
-    fo = _fetch_mod()
-    root, url = served
-    name = "ollama-windows-amd64.zip" if kind == "zip" else "ollama-darwin.tgz"
-    digest = (_zip if kind == "zip" else _tgz)(root / name, entries)
-    plat = "windows" if kind == "zip" else "macos"
-    lock = _lock(tmp_path, url, **{plat: {"name": name, "sha256": digest,
-                                          "binary": "ollama.exe" if kind == "zip" else "ollama",
-                                          "exclude": []}})
-    with pytest.raises(fo.FetchError, match="outside the target"):
-        fo.fetch(plat, tmp_path / "out", lock)
-    assert not (tmp_path / "escape.dll").exists() and not (tmp_path / "escape.so").exists()
-
-
-def test_fetch_requires_the_binary(served, tmp_path):
-    fo = _fetch_mod()
-    root, url = served
-    digest = _zip(root / "ollama-windows-amd64.zip", {"bin/ollama.exe": b"x"})
-    lock = _lock(tmp_path, url, windows={"name": "ollama-windows-amd64.zip", "sha256": digest,
-                                         "binary": "ollama.exe", "exclude": []})
-    with pytest.raises(fo.FetchError, match="did not contain ollama.exe"):
-        fo.fetch("windows", tmp_path / "out", lock)
-
-
-def test_the_builds_use_the_verified_ollama_and_sign_only_our_files():
+def test_the_builds_have_no_ollama_and_sign_our_files():
+    """From 0.5.3 there is one installer per OS and it has no Ollama
+    (docs/specs/device-agent-no-local-model.md)."""
+    assert not (PACKAGING / "fetch_ollama.py").exists() and not (PACKAGING / "ollama.lock").exists()
     sh = (PACKAGING / "macos" / "build_pkg.sh").read_text()
-    assert "OLLAMA_DIR" in sh and "OLLAMA_TGZ" not in sh
-    sign = sh[sh.index('if [ -n "${MAC_APP_IDENTITY:-}" ]'):]
-    assert 'find "$BASE/bin"' in sign and 'find "$BASE" ' not in sign   # not Ollama's binaries
-    assert "NOTARY_KEYCHAIN" in sh
     ps1 = (PACKAGING / "windows" / "build_msi.ps1").read_text()
-    assert "[string]$OllamaDir" in ps1 and "OllamaZip" not in ps1
+    # Comments may say what an upgrade removes; the installer itself names no Ollama file.
+    wxs = re.sub(r"<!--.*?-->", "", (PACKAGING / "windows" / "votal-device-agent.wxs").read_text(),
+                 flags=re.S)
+    for name, text in (("build_pkg.sh", sh), ("build_msi.ps1", ps1), ("wxs", wxs)):
+        assert "ollama" not in text.lower(), name
+        assert "modelinline" not in text.lower(), name
+    sign = sh[sh.index('if [ -n "${MAC_APP_IDENTITY:-}" ]'):]
+    assert 'find "$BASE/bin"' in sign
+    assert "NOTARY_KEYCHAIN" in sh
     assert 'Sign-File "$Dist\\votal-device-agent.exe"' in ps1 and "Sign-File $Msi" in ps1
-
-
-def test_the_model_store_is_not_the_ollama_binary_folder():
-    from votal_device_agent.platform import paths
-    for os_name in ("macos", "windows", "other"):
-        p = paths(os_name)
-        assert p.ollama_models != p.install_dir / "ollama", os_name
 
 
 def test_the_release_workflow():
@@ -1120,7 +1000,7 @@ def test_the_release_workflow():
     assert wf["permissions"] == {"contents": "write"}
     assert set(wf["jobs"]) == {"version", "macos", "windows", "release"}
     assert "does not match _version.py" in text                        # a wrong tag fails
-    assert text.count("fetch_ollama.py") == 2                           # both platforms, pinned
+    assert "fetch_ollama" not in text and "ollama.lock" not in text     # no Ollama to fetch
     for secret in ("APPLE_APP_CERT_P12", "APPLE_INSTALLER_CERT_P12", "APPLE_CERT_PASSWORD",
                    "NOTARY_KEY_ID", "NOTARY_ISSUER", "NOTARY_KEY_P8", "WINDOWS_SIGN_CERT_PFX",
                    "WINDOWS_SIGN_PASSWORD"):

@@ -12,6 +12,12 @@ name: Device agent release
 #   macOS    APPLE_APP_CERT_P12, APPLE_INSTALLER_CERT_P12 (base64 .p12),
 #            APPLE_CERT_PASSWORD, NOTARY_KEY_ID, NOTARY_ISSUER, NOTARY_KEY_P8
 #   Windows  WINDOWS_SIGN_CERT_PFX (base64 .pfx), WINDOWS_SIGN_PASSWORD
+#
+# Windows only: when no macOS runner is available (the macOS job queues and is
+# cancelled), run this workflow by hand with windows_only=true. The release
+# then has the .msi alone and its notes say macOS is not included; macOS kits
+# for that version fail until a later release carries the .pkg.
+# Steps: docs/device-dlp-agent.md, "Releasing the agent".
 on:
   push:
     tags: ["device-agent-v*"]
@@ -20,6 +26,10 @@ on:
       tag:
         description: "device-agent-v<version>, matching votal_device_agent/_version.py"
         required: true
+      windows_only:
+        description: "Publish the Windows .msi without the macOS .pkg (no macOS runner)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -37,6 +47,9 @@ jobs:
       tag: ${{ steps.v.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A hand run starts from main: build the tagged commit, not main.
+          ref: ${{ inputs.tag || github.ref }}
       - id: v
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
@@ -51,6 +64,7 @@ jobs:
   macos:
     name: macOS pkg
     needs: version
+    if: ${{ !inputs.windows_only }}
     runs-on: macos-15
     outputs:
       signed: ${{ steps.sign.outputs.signed || 'false' }}
@@ -58,6 +72,9 @@ jobs:
       HAS_SIGNING: ${{ secrets.APPLE_APP_CERT_P12 != '' && secrets.APPLE_INSTALLER_CERT_P12 != '' && secrets.NOTARY_KEY_P8 != '' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A hand run starts from main: build the tagged commit, not main.
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -65,8 +82,6 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r packages/votal-device-agent/requirements.txt "pyinstaller>=6,<7"
-      - name: Fetch the pinned Ollama (SHA-256 from ollama.lock)
-        run: python packages/votal-device-agent/packaging/fetch_ollama.py macos "$RUNNER_TEMP/ollama"
       - name: Import the signing identities
         id: sign
         if: env.HAS_SIGNING == 'true'
@@ -108,7 +123,6 @@ jobs:
       - name: Build
         env:
           VERSION: ${{ needs.version.outputs.version }}
-          OLLAMA_DIR: ${{ runner.temp }}/ollama
         run: packages/votal-device-agent/packaging/macos/build_pkg.sh
       - name: Check the package
         run: |
@@ -116,10 +130,14 @@ jobs:
           pkgutil --expand-full "$PKG" "$RUNNER_TEMP/pkg"
           BASE="$RUNNER_TEMP/pkg/Payload/Library/Application Support/Votal/DeviceAgent"
           test "$("$BASE/bin/votal-device-agent" version)" = "${{ needs.version.outputs.version }}"
-          test -x "$BASE/ollama/ollama"
+          # No local model in the installer (docs/specs/device-agent-no-local-model.md).
+          test ! -e "$BASE/ollama"
+          if find "$RUNNER_TEMP/pkg" -iname 'ollama*' | grep -q .; then echo "::error::the package bundles Ollama"; exit 1; fi
           # The Claude Code hook scripts are in the frozen binary (agent_hooks.py).
           GOT=$("$BASE/bin/votal-device-agent" claude-code-hook | python3 -c "import json,sys; print(json.load(sys.stdin)['sh_sha256'])")
           test "$GOT" = "$(shasum -a 256 core/runtime_policy/hook_scripts/claude_code_hook.sh | cut -d' ' -f1)"
+          # Block notifications (docs/specs/device-agent-block-notifications.md).
+          "$BASE/bin/votal-device-agent" notify-check | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['sender'] == 'macos' and d['api_ok'], d"
           # Built on a newer runner than the oldest macOS we support (14).
           packages/votal-device-agent/packaging/macos/check_minos.sh "$BASE"
           if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
@@ -141,6 +159,9 @@ jobs:
       HAS_SIGNING: ${{ secrets.WINDOWS_SIGN_CERT_PFX != '' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A hand run starts from main: build the tagged commit, not main.
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -149,9 +170,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r packages/votal-device-agent/requirements.txt "pyinstaller>=6,<7"
           dotnet tool install --global wix --version 5.0.2
-      - name: Fetch the pinned Ollama (SHA-256 from ollama.lock, CUDA left out)
-        shell: pwsh
-        run: python packages/votal-device-agent/packaging/fetch_ollama.py windows "$env:RUNNER_TEMP\ollama"
       - name: Import the signing certificate
         id: sign
         if: env.HAS_SIGNING == 'true'
@@ -169,7 +187,7 @@ jobs:
           "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
       - name: Build
         shell: pwsh
-        run: packages/votal-device-agent/packaging/windows/build_msi.ps1 -Version "${{ needs.version.outputs.version }}" -OllamaDir "$env:RUNNER_TEMP\ollama"
+        run: packages/votal-device-agent/packaging/windows/build_msi.ps1 -Version "${{ needs.version.outputs.version }}"
       - name: Check the installer
         shell: pwsh
         run: |
@@ -180,7 +198,12 @@ jobs:
           $text = [IO.File]::ReadAllText("core/runtime_policy/hook_scripts/claude_code_hook.ps1").Replace("`r`n", "`n")
           $want = -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text)) | ForEach-Object { $_.ToString("x2") })
           if ((& $exe.FullName claude-code-hook | ConvertFrom-Json).ps1_sha256 -ne $want) { throw "Claude Code hook script not bundled" }
-          if (-not (Get-ChildItem -Recurse C:\votal-extract -Filter ollama.exe)) { throw "Ollama not bundled" }
+          # Block notifications need win32ts in the frozen service
+          # (docs/specs/device-agent-block-notifications.md).
+          $nc = & $exe.FullName notify-check | ConvertFrom-Json
+          if (-not $nc.api_ok -or $nc.sender -ne "windows") { throw "win32ts not bundled: block notifications would not show" }
+          # No local model in the installer (docs/specs/device-agent-no-local-model.md).
+          if (Get-ChildItem -Recurse C:\votal-extract -Filter "ollama*") { throw "the installer bundles Ollama" }
           if ("${{ steps.sign.outputs.signed }}" -eq "true") {
             if ((Get-AuthenticodeSignature $msi.FullName).Status -ne "Valid") { throw "msi signature invalid" }
           }
@@ -192,9 +215,17 @@ jobs:
   release:
     name: Publish
     needs: [version, macos, windows]
+    # The macOS job is skipped only for a hand-run windows_only release; any
+    # other skip, failure or cancel still stops the release.
+    if: >-
+      ${{ always() && needs.version.result == 'success' && needs.windows.result == 'success'
+          && (needs.macos.result == 'success' || (inputs.windows_only && needs.macos.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A hand run starts from main: build the tagged commit, not main.
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -202,7 +233,9 @@ jobs:
       - name: SHA256SUMS
         working-directory: dist
         # Bare file names: the kits' get-installer scripts match them exactly.
-        run: sha256sum -- *.pkg *.msi > SHA256SUMS && cat SHA256SUMS
+        run: |
+          shopt -s nullglob
+          sha256sum -- *.pkg *.msi > SHA256SUMS && cat SHA256SUMS
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -210,9 +243,12 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           MAC_SIGNED: ${{ needs.macos.outputs.signed }}
           WIN_SIGNED: ${{ needs.windows.outputs.signed }}
+          WINDOWS_ONLY: ${{ inputs.windows_only && 'true' || 'false' }}
         run: |
-          OLLAMA=$(jq -r .version packages/votal-device-agent/packaging/ollama.lock)
-          if [ "$MAC_SIGNED" = "true" ] && [ "$WIN_SIGNED" = "true" ]; then
+          if [ "$WINDOWS_ONLY" = "true" ]; then
+            TITLE="Votal device agent $VERSION, Windows only (UNSIGNED PRE-RELEASE)"; PRE="--prerelease"
+            STATUS="WINDOWS ONLY: no macOS .pkg in this release, so macOS kits for $VERSION fail. UNSIGNED: for pilots only (Windows signed: $WIN_SIGNED). The kits' get-installer scripts refuse it unless run with -AllowUnsigned."
+          elif [ "$MAC_SIGNED" = "true" ] && [ "$WIN_SIGNED" = "true" ]; then
             TITLE="Votal device agent $VERSION"; PRE=""
             STATUS="Signed and notarized (macOS), Authenticode-signed (Windows)."
           else
@@ -222,7 +258,7 @@ jobs:
           cat > notes.md <<EOF
           $STATUS
 
-          - Bundles Ollama $OLLAMA (pinned by SHA-256 in packaging/ollama.lock; CUDA left out on Windows).
+          - One installer per OS, with no local model: prompts the laptop rules do not settle are checked by your Shield guardrails. From 0.5.3 there is no -lite installer and no Ollama; upgrading removes the Ollama folder and model a 0.5.x full install left.
           - Deploy with a rollout kit from the Votal portal (Device DLP, Rollout kits).
           - Verify downloads against SHA256SUMS.
           EOF

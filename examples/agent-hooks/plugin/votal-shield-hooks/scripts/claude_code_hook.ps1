@@ -175,9 +175,9 @@ if ($timeout -lt 1 -or $timeout -gt 30) { $timeout = 4 }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 if ($local) {
-    if ($Target -ne "claude-code") { Fail "the Votal device agent does not install Codex hooks yet" }
     $headers = @{ "X-Votal-Local-Secret" = $secret; "X-Shield-User" = $env:USERNAME }
-    $endpoint = $url.TrimEnd("/") + "/v1/local/claude-code/hook"
+    # One loopback route per coding agent: /v1/local/claude-code/hook, /v1/local/codex/hook.
+    $endpoint = $url.TrimEnd("/") + "/v1/local/$Target/hook"
 } else {
     $headers = @{
         "X-API-Key"     = $settings.SHIELD_API_KEY

@@ -134,6 +134,64 @@ _SOURCES = (("/v1/shield/hooks", "coding_agent_hook"), ("/v1/shield/mcp", "mcp_g
             ("/v1/shield/runtime", "runtime"), ("/v1/agent", "agent_auth"))
 
 
+#: Text fields of a guardrail result that say what it is and what it did.
+_RESULT_KEEP = ("guardrail", "action", "verdict", "category", "status")
+#: The text fields a request body may carry its prompt in (see _dispatch).
+_TEXT_FIELDS = ("message", "input_text", "output", "chain_of_thought", "memory_value",
+                "tool_output")
+
+
+def _device_capture(request: Request):
+    """'hash', 'excerpt' or 'full' for a laptop's device-key call (docs/specs/
+    device-remote-model.md section 3, device-full-prompt-capture.md), None for
+    everyone else. The agent sends X-Shield-Capture: excerpt or full only when
+    its tenant turned that on. A prefix test and a header read, no I/O."""
+    try:
+        from core.auth import _extract_api_key
+        from storage.tenant_store import DEVICE_KEY_PREFIX
+        if not (_extract_api_key(request) or "").startswith(DEVICE_KEY_PREFIX):
+            return None
+    except Exception:
+        return None
+    capture = (request.headers.get("x-shield-capture") or "").strip().lower()
+    return capture if capture in ("excerpt", "full") else "hash"
+
+
+def _scrub_for_device(mode: str, input_text: str, body: dict, response: dict = None):
+    """What telemetry may keep of a device's prompt: all of it (up to 8,000
+    characters) with the full prompt on, the first 200 with excerpts on, else
+    nothing but the SHA-256 and length. Guardrail messages (a model can quote
+    the prompt) go too, unless the tenant keeps text."""
+    import hashlib
+    keep = {"full": 8000, "excerpt": 200}.get(mode, 0)
+    body_in = body
+    body = dict(body or {})
+    for f in _TEXT_FIELDS:
+        v = body.get(f)
+        if isinstance(v, str) and v:
+            body[f] = v[:keep]
+            body[f + "_sha256"] = hashlib.sha256(v.encode("utf-8", "replace")).hexdigest()
+            body[f + "_len"] = len(v)
+    if response is not None and mode not in ("excerpt", "full"):
+        texts = [v for f in _TEXT_FIELDS for v in [(body_in or {}).get(f)]
+                 if isinstance(v, str) and v]
+        if input_text:
+            texts.append(input_text)
+
+        def quotes(v) -> bool:
+            return isinstance(v, str) and any(
+                t in v or (len(t) >= 20 and t[:20] in v) for t in texts)
+
+        response = {k: ("" if quotes(v) else v) for k, v in response.items()}
+        # Guardrail results keep what they are and what they did, not what they
+        # said: a model's explanation can quote the prompt.
+        response["guardrail_results"] = [
+            {k: v for k, v in g.items() if not isinstance(v, str) or k in _RESULT_KEEP}
+            if isinstance(g, dict) else g
+            for g in (response.get("guardrail_results") or [])]
+    return (input_text or "")[:keep], body, response
+
+
 def _bind_telemetry_context(request: Request):
     """Only with ClickHouse configured: one ContextVar set so rows written during
     this request (decisions, audit) carry its trace, span, user and device.
@@ -215,6 +273,10 @@ class TelemetryMiddleware(BaseHTTPMiddleware):
         except (json.JSONDecodeError, UnicodeDecodeError):
             body_dict = {}
 
+        _device_mode = _device_capture(request)
+        _device_raw = input_text          # only to spot it in the response copy below
+        if _device_mode:
+            input_text, body_dict, _ = _scrub_for_device(_device_mode, input_text, body_dict)
         bd = body_dict or {}
         agent_key = request.headers.get("x-agent-key", "") or bd.get("agent_key", "")
         session_id = bd.get("session_id", "")
@@ -282,10 +344,14 @@ class TelemetryMiddleware(BaseHTTPMiddleware):
             response_dict = {}
 
         # Process telemetry asynchronously to not block response
+        _telemetry_response = response_dict
+        if _device_mode and isinstance(response_dict, dict):
+            _, _, _telemetry_response = _scrub_for_device(_device_mode, _device_raw, {},
+                                                          response_dict)
         asyncio.create_task(
             _process_response_telemetry_async(
                 trace_id, request.url.path, response.status_code, latency_ms,
-                response_dict, agent_key, tenant_id, session_id, role_name,
+                _telemetry_response, agent_key, tenant_id, session_id, role_name,
                 source_ip, input_text, body_dict
             )
         )

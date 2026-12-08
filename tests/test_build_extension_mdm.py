@@ -8,6 +8,7 @@ import importlib.util
 import json
 import pathlib
 import plistlib
+import re
 
 import pytest
 
@@ -91,3 +92,48 @@ def test_no_real_key_and_bad_input_is_refused(out, tmp_path):
         mdm.main(["--id", "nope", "--update-url", URL, "--out", str(tmp_path / "x")])
     with pytest.raises(SystemExit, match="https"):
         mdm.main(["--id", EXT, "--update-url", "http://x/update.xml", "--out", str(tmp_path / "y")])
+
+
+def test_ready_made_mac_profiles_leave_only_the_tenant_key(out):
+    """One file per MDM, its own user and device variables filled in: the
+    tenant key is the only thing left to replace. Same identifier and UUIDs as
+    the generic profile, so uploading one over the other replaces it."""
+    generic = plistlib.loads((out / "votalai-guardrails.mobileconfig").read_bytes())
+    want = {"intune": ("{{userprincipalname}}", "{{serialnumber}}"),
+            "jamf": ("$EMAIL", "$SERIALNUMBER"),
+            "kandji": ("$EMAIL", "$SERIAL_NUMBER")}
+    assert set(mdm.MAC_MDM_VARIABLES) == set(want)
+    for name, (user, device) in want.items():
+        raw = (out / f"votalai-guardrails-{name}.mobileconfig").read_bytes()
+        p = plistlib.loads(raw)
+        assert b"REPLACE_WITH_USER_ID" not in raw and b"REPLACE_WITH_DEVICE_ID" not in raw
+        assert raw.count(b"REPLACE_WITH_TENANT_KEY") == 2           # Chrome and Edge
+        cfgs = [x for x in p["PayloadContent"] if ".extensions." in x["PayloadType"]]
+        assert len(cfgs) == 2
+        for c in cfgs:
+            assert (c["userId"], c["deviceId"]) == (user, device)
+        assert p["PayloadIdentifier"] == generic["PayloadIdentifier"]
+        assert [x["PayloadUUID"] for x in p["PayloadContent"]] == \
+               [x["PayloadUUID"] for x in generic["PayloadContent"]]
+
+
+def test_detection_scripts_ship_with_the_mdm_files(out):
+    win = (out / "detect.ps1").read_text()
+    mac = (out / "detect-macos.sh").read_text()
+    assert EXT in win and EXT in mac
+    assert win == (ROOT / "examples/browser-extension/policy/windows/installer/detect.ps1").read_text()
+    readme = (out / "README.txt").read_text()
+    for f in ("detect.ps1", "detect-macos.sh", "votalai-guardrails-intune.mobileconfig",
+              "votalai-guardrails-jamf.mobileconfig", "votalai-guardrails-kandji.mobileconfig",
+              mdm.MSI_NAME, "TENANTKEY=<your key>"):
+        assert f in readme, f
+
+
+def test_the_windows_script_never_recreates_an_existing_key(out):
+    """New-Item -Force on a registry key that exists recreates it and drops
+    every value in it: other companies' forced extensions, or the settings an
+    MDM wrote. Found by the MSI's CI test; this script had it too."""
+    ps1 = (out / "install-votalai-guardrails.ps1").read_text()
+    for line in ps1.splitlines():
+        if re.search(r"\bNew-Item\b(?!Property)", line) and not line.lstrip().startswith("#"):
+            assert "if (-not (Test-Path" in line, line

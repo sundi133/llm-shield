@@ -17,6 +17,7 @@ DLP, which is the tier that blocks. Per spec §7, an unparsed shape skips Tier 2
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qs, unquote_plus
@@ -59,6 +60,12 @@ class Extracted:
     provider: str = PROVIDER_RAW
     text: str = ""
     last_user: str = ""
+    # Only what the person typed in the NEWEST turn, for the device agent's
+    # Shield check (docs/specs/device-full-prompt-capture.md): no tool results,
+    # no <system-reminder> blocks a coding agent adds, no earlier turns. "" when
+    # the newest turn carries nothing typed (an agent's tool-result step).
+    # None for shapes this is not worked out for: callers use last_user then.
+    typed: str | None = None
     turns: int = 0
     has_non_text: bool = False
     truncated: bool = False
@@ -137,6 +144,33 @@ def _block_text(node: Any, sink: _Collector) -> str:
     return ""
 
 
+_REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
+#: Blocks a person never types: a tool's output or call, sent back by an agent.
+_NOT_TYPED = frozenset({"tool_result", "tool_use", "function_call", "function_call_output",
+                        "server_tool_use", "web_search_tool_result", "thinking",
+                        "redacted_thinking"})
+
+
+def _typed_text(node: Any, depth: int = 0) -> str:
+    """The text a person typed in one message's content: text blocks only, no
+    tool results, no <system-reminder> sections (Claude Code puts those in the
+    user's message), no attachments. No sink: _block_text already swept it."""
+    if node is None or depth > 8:
+        return ""
+    if isinstance(node, str):
+        return _REMINDER.sub("", node).strip()
+    if isinstance(node, list):
+        return "\n".join(p for p in (_typed_text(i, depth + 1) for i in node) if p)
+    if isinstance(node, dict):
+        kind = node.get("type")
+        if isinstance(kind, str) and (kind in _NOT_TYPED or kind in _NON_TEXT_TYPES):
+            return ""
+        for key in ("text", "input_text", "content", "parts"):
+            if key in node:
+                return _typed_text(node[key], depth + 1)
+    return ""
+
+
 def _messages_shape(obj: dict, sink: _Collector) -> tuple[str, int]:
     """OpenAI chat + Anthropic messages. Returns (last user text, turn count)."""
     _block_text(obj.get("system"), sink)  # Anthropic top-level system
@@ -157,6 +191,50 @@ def _messages_shape(obj: dict, sink: _Collector) -> tuple[str, int]:
         if role == "user" and text:
             last_user = text
     return last_user, turns
+
+
+#: Blocks that make a user message an agent's tool step rather than a turn.
+_TOOL_STEP = frozenset({"tool_result", "function_call_output", "web_search_tool_result"})
+
+
+def _is_tool_step(node: Any, depth: int = 0) -> bool:
+    if depth > 8:
+        return False
+    if isinstance(node, list):
+        return any(_is_tool_step(i, depth + 1) for i in node)
+    return isinstance(node, dict) and node.get("type") in _TOOL_STEP
+
+
+def _newest_typed(obj: dict) -> str:
+    """What the person typed in the newest turn of a messages body.
+
+    The newest turn is the run of user messages after the last assistant
+    message. Its newest message with typed text wins: the ChatGPT desktop app
+    sends the typed prompt and then a user message with nothing typed in it,
+    and 0.5.5 read only that last one, so the prompt was never checked. A
+    tool-result step (Claude Code, OpenAI Responses) still has nothing typed:
+    "" without looking further back, so an earlier prompt is not sent again.
+    """
+    messages = obj.get("messages")
+    if not isinstance(messages, list):
+        return ""
+    seen_user = False
+    for msg in reversed(messages):
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get("role") or (msg.get("author") or {}).get("role")
+        if role == "assistant" and seen_user:
+            return ""          # past the newest turn: an earlier prompt
+        if role != "user":
+            continue           # a trailing assistant prefill, system, tool...
+        seen_user = True
+        content = msg.get("content")
+        typed = _typed_text(content)
+        if typed:
+            return typed
+        if _is_tool_step(content):
+            return ""
+    return ""
 
 
 def _google_shape(obj: dict, sink: _Collector) -> tuple[str, int]:
@@ -312,7 +390,7 @@ def _gemini_web(body: bytes, host: str, path: str, max_chars: int) -> Extracted 
 #: a buffer can hold several (the turn, then a Metrics frame). Splitting on it is
 #: the whole "parser" -- no signalr client library.
 _SIGNALR_RS = b"\x1e"
-_COPILOT_HOSTS = ("copilot.microsoft.com", "substrate.office.com")
+_COPILOT_HOSTS = ("copilot.microsoft.com", "copilot.com", "substrate.office.com")
 
 
 def _copilot_signalr(body: bytes, host: str, path: str, max_chars: int) -> Extracted | None:
@@ -402,6 +480,7 @@ def extract(
     # Shape wins over the host hint when they disagree: the body is the thing we
     # actually have to read, and a customer proxying one provider's API through
     # another's hostname is not our problem to guess at.
+    typed = None
     if "contents" in obj:
         provider = PROVIDER_GOOGLE
         last_user, turns = _google_shape(obj, sink)
@@ -410,6 +489,7 @@ def extract(
             PROVIDER_ANTHROPIC if "system" in obj else PROVIDER_OPENAI
         )
         last_user, turns = _messages_shape(obj, sink)
+        typed = _newest_typed(obj)
     elif "input" in obj:  # OpenAI Responses API
         provider = PROVIDER_OPENAI
         _block_text(obj.get("instructions"), sink)
@@ -460,6 +540,7 @@ def extract(
         provider=provider,
         text=sink.text,
         last_user=last_user,
+        typed=typed,
         turns=turns,
         has_non_text=bool(sink.non_text),
         non_text_kinds=tuple(sorted(sink.non_text)),

@@ -8,9 +8,9 @@
 set -euo pipefail
 VERSION="{{version}}"
 BASE="{{release_base}}/device-agent-v${VERSION}"
-URL="$BASE/votal-device-agent-${VERSION}.pkg"
+URL="$BASE/votal-device-agent-${VERSION}{{installer_suffix}}.pkg"
 TEAM_ID="{{apple_team_id}}"
-OUT="${OUT_DIR:-$PWD}/votal-device-agent-${VERSION}.pkg"
+OUT="${OUT_DIR:-$PWD}/votal-device-agent-${VERSION}{{installer_suffix}}.pkg"
 
 if ! curl -fsSL --proto '=https' -o "$OUT" "$URL"; then
   echo "Could not download $URL" >&2
@@ -20,7 +20,7 @@ fi
 
 # The checksum is checked even for a pilot: it proves the file is the release's.
 SUMS=$(curl -fsSL --proto '=https' "$BASE/SHA256SUMS") || { echo "Could not download $BASE/SHA256SUMS" >&2; exit 1; }
-WANT=$(echo "$SUMS" | awk -v f="votal-device-agent-${VERSION}.pkg" '$2 == f {print $1}')
+WANT=$(echo "$SUMS" | awk -v f="votal-device-agent-${VERSION}{{installer_suffix}}.pkg" '$2 == f {print $1}')
 HAVE=$(shasum -a 256 "$OUT" | awk '{print $1}')
 if [ -z "$WANT" ] || [ "$WANT" != "$HAVE" ]; then
   echo "Refusing: $OUT does not match the release's SHA256SUMS." >&2

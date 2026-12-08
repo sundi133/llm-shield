@@ -22,6 +22,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from api.routes_agents_registry import get_tenant_from_api_key, get_redis_data, _save_agents
 from storage import agent_auth_stats as stats
+from storage.audit_log import run_read
 from storage.tenant_store import kv_get, kv_set
 from core.auth import require_config_write
 
@@ -89,6 +90,11 @@ def _activity_index(tenant_id: str) -> dict:
 async def governance_agents(request: Request):
     """Phase 1 — Agent inventory: registered + observed (shadow) agents."""
     tenant_id = get_tenant_from_api_key(request)
+    # Three Redis reads; off the event loop (docs/specs/telemetry-read-cost.md).
+    return await run_read(_agents_inventory, tenant_id)
+
+
+def _agents_inventory(tenant_id: str) -> dict:
     registered = get_redis_data(f"agents:{tenant_id}") or {}
     unregistered = (get_redis_data(f"unregistered:{tenant_id}") or {}).get("agents", {}) or {}
     activity = _activity_index(tenant_id)
@@ -164,7 +170,7 @@ async def governance_unowned_agents(request: Request):
     that does.
     """
     tenant_id = get_tenant_from_api_key(request)
-    registered = get_redis_data(f"agents:{tenant_id}") or {}
+    registered = await run_read(get_redis_data, f"agents:{tenant_id}") or {}
 
     unowned = [
         {"agent_id": aid,

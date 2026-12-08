@@ -1,4 +1,4 @@
-"""The agent: trust, model, engine, audit and sync wired together.
+"""The agent: trust, Shield's model, engine, audit and sync wired together.
 
     agent = Agent(AgentConfig.load("/Library/Application Support/Votal/agent.json"))
     agent.enroll_if_needed(token)          # first run, token from MDM
@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from votal_device_agent import capture_check, upstream_trust
+from votal_device_agent import capture_check, notify, tls, upstream_trust
 from votal_device_agent import model as model_mod
 from votal_device_agent._deps import DETECTORS_SCHEMA
 from votal_device_agent import sync
@@ -37,11 +37,13 @@ from votal_device_agent.agent_hooks import AgentHooks, HookPaths, default_paths
 from votal_device_agent.audit import AuditLog
 from votal_device_agent.engine import Engine
 from votal_device_agent.local_api import LocalApi, load_or_create_secret
-from votal_device_agent.model import DecisionModel, LatencyGate
 from votal_device_agent.trust import TrustStore
 
-WARMUP_PROMPTS = ("How do I write a for loop in Python?", "Summarise the plot of Hamlet.",
-                  "What is the capital of Australia?", "Explain what a REST API is.")
+
+#: A proxy restart (CA renewal or rotation) retries a failed start this many
+#: times, waiting PROXY_RETRY_S, then 2x, 3x... (docs/specs/device-agent-proxy-restart.md).
+PROXY_START_TRIES = 4
+PROXY_RETRY_S = 1.0
 
 
 def serial_hash(serial: str) -> str:
@@ -85,7 +87,8 @@ def _hook_urllib(method: str, url: str, headers: dict, body) -> tuple:
     from votal_device_agent.agent_hooks import SCRIPT_TIMEOUT_S
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=SCRIPT_TIMEOUT_S - 1) as r:
+        with urllib.request.urlopen(req, timeout=SCRIPT_TIMEOUT_S - 1,
+                                    context=tls.context()) as r:
             return r.status, dict(r.headers), r.read()
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers or {}), b""
@@ -109,9 +112,9 @@ def system_uptime_s() -> Optional[int]:
     return None
 
 class Agent:
-    def __init__(self, cfg: sync.AgentConfig, *, http: sync.Http = sync._urllib,
-                 model_http: Optional[model_mod.Http] = None, credentials=None,
-                 hook_paths: Optional[HookPaths] = None, hook_http: Optional[sync.Http] = None):
+    def __init__(self, cfg: sync.AgentConfig, *, http: sync.Http = sync._urllib, credentials=None,
+                 hook_paths: Optional[HookPaths] = None, hook_http: Optional[sync.Http] = None,
+                 shield_http: Optional[model_mod.Http] = None):
         self.cfg, self.http = cfg, http
         # Coding-agent hooks (agent_hooks.py). Hook calls go to Shield with a
         # short timeout, so the agent answers before the hook script gives up.
@@ -132,10 +135,22 @@ class Agent:
             os.chmod(self.audit.dir, 0o700)   # which sites were used, and when: not for other users
         except OSError:
             pass
-        self.model = DecisionModel(cfg.ollama_url, http=model_http or model_mod._urllib,
-                                   gate=LatencyGate(override=cfg.model_inline))
-        self.engine = Engine(self.store.load(), self.model, audit=self.audit)
+        # Shield's model, the only one from 0.5.3 (docs/specs/device-agent-no-
+        # local-model.md): asked with this device's own key.
+        self.shield = model_mod.ShieldModel(
+            cfg.shield_url, key=lambda: self.creds.api_key if self.creds else None,
+            device_id=lambda: self.creds.device_id if self.creds else "",
+            **({"http": shield_http} if shield_http else {}))
+        self.engine = Engine(self.store.load(), audit=self.audit, shield=self.shield)
+        self.engine.log = lambda line: print(f"votal-device-agent: {line}", flush=True)
+        # Exception requests for blocks Shield decided, offered only when the
+        # bundle says the tenant accepts them (docs/specs/prompt-exception-always.md).
+        from votal_device_agent.exceptions import Exceptions
+        self.exceptions = Exceptions(self.shield, policy=lambda: self.engine.policy)
+        self.engine.exceptions = self.exceptions
         self.revoked = False
+        # Set by the installed service: run after a new bundle loads.
+        self.on_policy_loaded = None
         self.enroll_error = ""
         self.last: dict = {}
         self._stop = threading.Event()
@@ -143,6 +158,11 @@ class Agent:
         self.local_api: Optional[LocalApi] = None
         self.proxy = None
         self.proxy_port: Optional[int] = None
+        self.proxy_error = ""                   # why the proxy is not running, when it should
+        # The sync loop (CA renewal) and the capture loop (heal) both restart
+        # the proxy: one at a time.
+        self._proxy_lock = threading.RLock()
+        self.notifier = None                 # created with the proxy (block notifications)
         self.ca_dir = Path(cfg.state_dir) / "ca"
         self.ca_trust_pending = False
         self.ca_error = ""
@@ -150,6 +170,8 @@ class Agent:
         # system proxy still our PAC? proxy_reader is injected by tests.
         self.capture = capture_check.CaptureState()
         self.proxy_reader = None
+        # Set once Shield refused the 0.5.3 capture shape (an older admin plane).
+        self._capture_legacy = False
         # Block alerts (docs/specs/device-block-and-stop-alerts.md): a block is
         # uploaded within seconds, not at the next 300 s sync; and the
         # heartbeat says how long the agent and the machine have been up, so
@@ -165,6 +187,8 @@ class Agent:
     # ── lifecycle ──────────────────────────────────────────────────────
 
     ENROLL_RETRY_S = 3600
+    #: Shield did not answer at all (0.8.3): try again sooner than a refusal.
+    ENROLL_RETRY_UNREACHABLE_S = 300
 
     def enroll_if_needed(self, token: str = "", info: Optional[dict] = None) -> sync.Credentials:
         if self.creds is None:
@@ -179,8 +203,10 @@ class Agent:
                                          store=self.credentials)
             except sync.SyncError as e:
                 self.enroll_error = str(e)[:300]
+                self._enroll_unreachable = isinstance(e, sync.ShieldUnreachable)
                 raise
             self.enroll_error = ""
+            self._enroll_unreachable = False
             self.audit.device_id = self.creds.device_id
         return self.creds
 
@@ -188,7 +214,9 @@ class Agent:
         token = getattr(self, "_enroll_token", "")
         if self.creds is not None or not token:
             return
-        if time.time() - getattr(self, "_enroll_tried", 0) < self.ENROLL_RETRY_S:
+        wait = (self.ENROLL_RETRY_UNREACHABLE_S if getattr(self, "_enroll_unreachable", False)
+                else self.ENROLL_RETRY_S)
+        if time.time() - getattr(self, "_enroll_tried", 0) < wait:
             return
         try:
             self.enroll_if_needed(token, getattr(self, "_enroll_info", None))
@@ -213,37 +241,63 @@ class Agent:
         except Exception:
             pass
 
-    # ── coding-agent hook calls (local_api: POST /v1/local/claude-code/hook) ──
+    # ── coding-agent hook calls (local_api: POST /v1/local/{claude-code,codex}/hook) ──
 
     def _hook_setting(self) -> dict:
         s = self.engine.policy.get("agent_hooks") or {}
         return s if isinstance(s, dict) else {}
 
+    #: The coding agent -> Shield's hook route for it.
+    HOOK_ROUTES = {"claude_code": "claude-code", "codex": "codex"}
+
+    @staticmethod
+    def _hook_answer_ok(event: str, answer) -> bool:
+        """Whether Shield's answer is one the coding agent understands for this
+        event. Anything else is treated as no answer (on_unreachable)."""
+        if not isinstance(answer, dict):
+            return False
+        if answer == {} or isinstance(answer.get("hookSpecificOutput"), dict):
+            return True
+        # A refused prompt (docs/specs/agent-hooks-prompt-check.md); before
+        # this was accepted, a prompt block read as "Shield unreachable".
+        return event == "UserPromptSubmit" and answer.get("decision") == "block"
+
     def claude_code_hook(self, body: dict, user: str = "") -> dict:
-        """Ask Shield about one Claude Code tool call, with this device's key.
-        No answer, or an answer that is not Claude Code's format, gets the
-        fleet's on_unreachable decision."""
+        return self.coding_agent_hook("claude_code", body, user)
+
+    def coding_agent_hook(self, coding_agent: str, body: dict, user: str = "") -> dict:
+        """Ask Shield about one Claude Code or Codex hook call (a tool call or
+        a prompt), with this device's key. No answer, or an answer that is not
+        the coding agent's format for that event, gets the fleet's
+        on_unreachable decision."""
         s = self._hook_setting()
-        if s.get("mode") not in ("monitor", "enforce") or "claude_code" not in (s.get("agents") or {}):
+        route = self.HOOK_ROUTES.get(coding_agent)
+        if route is None or s.get("mode") not in ("monitor", "enforce") \
+                or coding_agent not in (s.get("agents") or {}):
             return {}
+        event = body.get("hook_event_name") if isinstance(body, dict) else None
+        event = event if isinstance(event, str) and event else "PreToolUse"
         if self.creds is not None and not self.revoked:
             try:
                 status, _h, raw = self.hook_http(
-                    "POST", f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/claude-code",
+                    "POST", f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/{route}",
                     {"X-API-Key": self.creds.api_key, "Content-Type": "application/json",
                      "X-Shield-User": user[:200]}, json.dumps(body).encode())
                 if status == 200:
                     answer = json.loads(raw or b"{}")
-                    if isinstance(answer, dict) and (answer == {} or "hookSpecificOutput" in answer):
+                    if self._hook_answer_ok(event, answer):
                         return answer
             except (OSError, ValueError):
                 pass
         self.engine.counters["hook_unreachable"] = self.engine.counters.get("hook_unreachable", 0) + 1
         if s.get("on_unreachable") == "deny":
+            reason = ("Blocked by Votal Shield: Shield could not be reached, so this action is "
+                      "not allowed")
+            if event == "UserPromptSubmit":
+                return {"decision": "block", "reason": reason}
             return {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
-                "permissionDecisionReason": "Blocked by Votal Shield: Shield could not be reached, "
-                                            "so this action is not allowed"}}
+                "permissionDecisionReason": reason}}
         return {}
 
     def ca_valid(self) -> bool:
@@ -272,8 +326,7 @@ class Agent:
         self.ca_error = ""
         self.ca_trust_pending = False          # the root is trusted through MDM
         if restart and self.proxy is not None:
-            self.proxy.stop()
-            self._start_proxy()
+            self._restart_proxy("the intermediate CA was renewed")
         elif restart and self.proxy is None and self.local_api is not None \
                 and self.cfg.capture == "proxy":
             self._start_proxy()                # first intermediate: capture can begin
@@ -295,9 +348,49 @@ class Agent:
                 except Exception:
                     pass
             if restart and self.proxy is not None:
-                self.proxy.stop()
-                self._start_proxy()
+                self._restart_proxy("the device CA was rotated")
         return rotated
+
+    def _restart_proxy(self, why: str) -> Optional[int]:
+        """Stop the running proxy, wait for its port, then start a new one,
+        retrying a failed start (docs/specs/device-agent-proxy-restart.md).
+        Before 0.7.3 the new proxy raced the old listener for the port, lost,
+        and AI traffic went uninspected (DIRECT, fail_mode allow) until the
+        agent restarted: once a day on Macs, at the intermediate's renewal."""
+        with self._proxy_lock:
+            old, self.proxy = self.proxy, None
+            if old is not None and not old.stop():
+                print("votal-device-agent: the old proxy did not stop in time; starting anyway",
+                      flush=True)
+            last: Optional[BaseException] = None
+            for attempt in range(PROXY_START_TRIES):
+                try:
+                    port = self._start_proxy()
+                    if port:
+                        self.proxy_error = ""
+                        print(f"votal-device-agent: proxy restarted on {port} ({why})", flush=True)
+                    return port
+                except Exception as e:                # the port not free yet, most often
+                    last = e
+                    self.proxy, self.proxy_port = None, None
+                    self._stop.wait(PROXY_RETRY_S * (attempt + 1))
+            self.proxy_error = f"{why}; restart failed: {last}"[:300]
+            print(f"votal-device-agent: proxy restart failed ({self.proxy_error}); "
+                  "retrying every minute", flush=True)
+            return None
+
+    def heal_proxy(self) -> bool:
+        """Start the proxy again when it should run but is not listening (a
+        failed restart, or mitmproxy ended). Runs with the capture check, every
+        minute. True when it restarted one."""
+        with self._proxy_lock:
+            if self.cfg.capture != "proxy" or self.local_api is None or self._stop.is_set():
+                return False
+            if self.proxy is not None and getattr(self.proxy, "alive", True):
+                return False
+            if self.proxy is None and self.proxy_port is None and not self.proxy_error:
+                return False                        # never started (no mitmproxy, no CA yet)
+            return bool(self._restart_proxy("the proxy was not listening"))
 
     def _start_proxy(self) -> Optional[int]:
         try:
@@ -315,11 +408,61 @@ class Agent:
                                               ca_path=self.cfg.upstream_ca)
         if note:
             print(f"votal-device-agent: {note}", flush=True)
+        # The same VPN that re-signs AI hosts re-signs Shield: trust its roots
+        # on the agent's own calls too.
+        tls.add_cafile(upstream)
+        if self.notifier is None:
+            # docs/specs/device-agent-block-notifications.md: reads the policy
+            # on every block, so a new bundle applies without a restart.
+            self.notifier = notify.Notifier(policy=lambda: self.engine.policy,
+                                            count=self.engine._count,
+                                            sender=notify.default_sender())
         self.proxy = LocalProxy(self.engine, port=self.cfg.proxy_port, confdir=self.ca_dir,
                                 justify_base=base, intercept_ok=self.ca_valid,
-                                upstream_ca=upstream)
+                                upstream_ca=upstream, covers=self.host_covered,
+                                notifier=self.notifier)
         self.proxy_port = self.proxy.start()
         return self.proxy_port
+
+    # ── which AI hosts this laptop's CA covers (task 1 of
+    #    docs/specs/device-agent-google-ai-mode.md) ──────────────────────
+
+    def _permitted(self) -> tuple[str, ...]:
+        """The CA's name constraints, re-read only when its metadata changes
+        (this runs on every TLS handshake)."""
+        from votal_device_agent import ca
+        try:
+            stamp = (Path(self.ca_dir) / ca.META_FILE).stat().st_mtime_ns
+        except OSError:
+            stamp = None
+        cached = getattr(self, "_permitted_cache", None)
+        if cached is None or cached[0] != stamp:
+            cached = (stamp, ca.permitted(self.ca_dir) if stamp is not None else ())
+            self._permitted_cache = cached
+        return cached[1]
+
+    def host_covered(self, host: str) -> bool:
+        from votal_device_agent import ca
+        return ca.host_in(host, self._permitted())
+
+    def covered_ai_hosts(self) -> tuple[str, ...]:
+        """The policy's AI hosts this laptop's CA may sign for. Only these go
+        to the proxy: a certificate for any other would be rejected and break
+        the site (a host added after the tenant root was issued, until the new
+        MDM profile is on the Mac)."""
+        return tuple(h for h in self.engine.ai_hosts if self.host_covered(h))
+
+    def uncovered_hosts(self) -> list[str]:
+        if self.proxy_port is None:
+            return []
+        out = sorted(h for h in self.engine.ai_hosts if not self.host_covered(h))
+        if out != getattr(self, "_uncovered_said", []):
+            self._uncovered_said = out
+            if out:
+                print("votal-device-agent: not inspecting " + ", ".join(out[:10])
+                      + ": this laptop's CA does not cover them yet (reissue the tenant root "
+                      "and update the MDM profile)", flush=True)
+        return out
 
     def _ca_not_after(self) -> Optional[int]:
         from votal_device_agent import ca
@@ -329,38 +472,10 @@ class Agent:
         if self.proxy_port is None:
             return None
         from votal_device_agent.pac import render
-        # Blocked hosts go to the proxy too, which refuses them.
-        return render(tuple(self.engine.ai_hosts) + tuple(getattr(self.engine, "blocked_hosts", ())), self.proxy_port,
+        # Blocked hosts go to the proxy too, which refuses them. AI hosts only
+        # when the CA covers them (covered_ai_hosts).
+        return render(self.covered_ai_hosts() + tuple(getattr(self.engine, "blocked_hosts", ())), self.proxy_port,
                       fail_open=self.engine.policy.get("fail_mode") != "block")
-
-    def check_model(self) -> str:
-        m = self.engine.policy.get("model") or {}
-        if not m.get("name") or self.engine.trust.status == "fallback":
-            return "no_model"
-        return self.model.health(m["name"], m.get("digest", ""), m.get("min_ollama", ""))
-
-    def warm_up(self, rounds: int = 5) -> Optional[float]:
-        """Measure the model's latency on harmless prompts, so the gate can decide
-        whether it may sit on the send path. Returns p95 ms."""
-        p = self.engine.policy
-        if self.check_model() != "ok":
-            return None
-        self.model.load(p["model"]["name"])
-        try:                               # the first answer after a load is slow; not measured
-            self.model.decide(p["model"]["name"], {"prompt": WARMUP_PROMPTS[0], "destination": "",
-                                                   "app": "warm-up"}, p["questions"], 60.0,
-                              observe=False)
-        except model_mod.ModelUnavailable:
-            return None
-        for _ in range(rounds):
-            for text in WARMUP_PROMPTS:
-                try:
-                    self.model.decide(p["model"]["name"], {"prompt": text, "destination": "",
-                                                           "app": "warm-up"},
-                                      p["questions"], p.get("model_timeout_ms", 1500) / 1000.0)
-                except model_mod.ModelUnavailable:
-                    return None
-        return self.model.gate.p95()
 
     def sync_once(self) -> dict:
         """Pull the bundle, push the audit log, send a heartbeat. Offline is fine."""
@@ -370,7 +485,11 @@ class Agent:
         out = {"bundle": sync.pull_bundle(self.cfg, self.creds, self.store, http=self.http)}
         if out["bundle"] == "updated":
             self.reload()
-            out["model"] = self.check_model()
+            if self.on_policy_loaded is not None:
+                try:
+                    self.on_policy_loaded()
+                except Exception:
+                    pass
         else:
             self.reload()                   # an expiry or grace boundary may have passed
         if self.cfg.capture == "proxy" and self.cfg.ca_mode == "tenant":
@@ -379,6 +498,14 @@ class Agent:
             out["audit"] = sync.push_audit(self.cfg, self.creds, self.audit, http=self.http)
         payload = self.heartbeat_payload()
         out["heartbeat"] = sync.heartbeat(self.cfg, self.creds, payload, self.store, http=self.http)
+        if out["heartbeat"] == 400 and not self._capture_legacy \
+                and payload["capture"] != capture_check.legacy(payload["capture"]):
+            # A Shield before 0.5.3 refuses the whole heartbeat over `idle` or
+            # `last_intercept_at`: send the older shape from now on.
+            self._capture_legacy = True
+            payload = {**payload, "capture": capture_check.legacy(payload["capture"])}
+            out["heartbeat"] = sync.heartbeat(self.cfg, self.creds, payload, self.store,
+                                              http=self.http)
         if out["heartbeat"] == 204 and "ai_inventory" in payload:
             # Only now is the inventory known to have reached Shield.
             self._disc_sent = (self._disc_pending, time.time())
@@ -439,26 +566,63 @@ class Agent:
         t.join(timeout_s)
         return bool(done and done[0] == 204)
 
+    def last_intercept_at(self) -> Optional[int]:
+        """When the proxy last decrypted an AI site's connection (None: never
+        since the agent started). A proxy setting that is on while no app
+        restarted since the install shows here as None."""
+        addon = getattr(self.proxy, "addon", None)
+        seen = list(getattr(addon, "_last_ok", {}).values()) if addon is not None else []
+        return int(max(seen)) if seen else None
+
     def check_capture(self) -> dict:
         """Classify the effective system proxy; keep `since` across checks."""
+        try:
+            self.heal_proxy()
+        except Exception:                       # the check itself must still run
+            pass
         try:
             settings = (self.proxy_reader or (lambda: proxy_settings.read_effective(os_system())))()
         except Exception:
             settings = None
-        allowed = (self.engine.policy.get("capture") or {}).get("allowed_pac_urls") or []
+        policy = self.engine.policy.get("capture") or {}
+        allowed = policy.get("allowed_pac_urls") or []
         own = f"http://127.0.0.1:{self.cfg.local_port}/proxy.pac"
         verdict = capture_check.classify(settings, own, allowed, self.cfg.capture)
-        return self.capture.update(verdict, time.time())
+        now = time.time()
+        # A right setting with no AI traffic for a day is `idle`, not `ok`
+        # (docs/specs/device-agent-053-windows.md, fix 2).
+        verdict = capture_check.with_traffic(verdict, self.last_intercept_at(), self._t0_wall,
+                                             now, capture_check.idle_after_s(policy))
+        return self.capture.update(verdict, now)
 
-    def start(self, *, sync_every_s: float = 300.0, model_every_s: float = 3600.0,
-              capture_every_s: float = 60.0) -> int:
+    def capture_report(self) -> dict:
+        """The capture self-check as the heartbeat carries it: the last verdict
+        plus when the proxy last inspected an AI site. In the older shape once
+        Shield refused the new one (an admin plane before 0.5.3)."""
+        out = dict(self.capture.current or self.check_capture())
+        seen = self.last_intercept_at()
+        if seen:
+            out["last_intercept_at"] = seen
+        uncovered = self.uncovered_hosts()
+        if uncovered:
+            out["uncovered_hosts"] = uncovered[:50]
+        return capture_check.legacy(out) if self._capture_legacy else out
+
+    def start(self, *, sync_every_s: float = 300.0, capture_every_s: float = 60.0) -> int:
         """Loopback API and background sync. Returns the loopback port."""
         self.local_api = LocalApi(self, load_or_create_secret(self.cfg.state_dir),
                                   port=self.cfg.local_port)
         port = self.local_api.start()
+        self.engine.exception_base = f"http://127.0.0.1:{port}"
         if self.cfg.capture == "proxy":
             self._ensure_ca()
-            self._start_proxy()
+            try:
+                self._start_proxy()
+            except Exception as e:             # e.g. the previous agent still holds the port
+                self.proxy, self.proxy_port = None, None
+                self.proxy_error = f"start failed: {e}"[:300]
+                print(f"votal-device-agent: proxy {self.proxy_error}; retrying every minute",
+                      flush=True)
 
         def loop(every: float, fn):
             while not self._stop.is_set():
@@ -468,8 +632,9 @@ class Agent:
                     pass
                 self._stop.wait(every)
 
-        for every, fn in ((sync_every_s, self.sync_once), (model_every_s, self.check_model),
-                          (capture_every_s, self.check_capture)):
+        from votal_device_agent.exceptions import POLL_S
+        for every, fn in ((sync_every_s, self.sync_once), (capture_every_s, self.check_capture),
+                          (POLL_S, self.exceptions.poll_once)):
             t = threading.Thread(target=loop, args=(every, fn), daemon=True)
             t.start()
             self._threads.append(t)
@@ -485,6 +650,8 @@ class Agent:
         self._stop.set()
         if self.proxy:
             self.proxy.stop()
+        if self.notifier is not None:
+            self.notifier.stop()
         if self.local_api:
             self.local_api.stop()
         self.engine.drain()
@@ -492,20 +659,13 @@ class Agent:
     # ── reporting ──────────────────────────────────────────────────────
 
     def state(self) -> str:
-        trust_state = self.engine.trust.state
-        if trust_state != "ok":
-            return trust_state
-        if self.model.state in ("model_unavailable", "model_unsupported", "model_mismatch"):
-            return self.model.state
-        return "ok"
+        # No local model to be missing: Shield's state is reported on its own
+        # (heartbeat "model"), so a slow network never marks the laptop broken.
+        return self.engine.trust.state
 
     def heartbeat_payload(self) -> dict:
-        digest = ""
-        m = self.engine.policy.get("model") or {}
-        if self.model.state == "ok":
-            digest = m.get("digest", "")
         out = {"bundle_version": self.engine.trust.bundle_version,
-               "model_digest": digest, "mode": self.engine.policy.get("mode", ""),
+               "mode": self.engine.policy.get("mode", ""),
                "state": self.state(), "agent_version": sync.AGENT_VERSION,
                "counters": dict(list(self.engine.counters.items())[:20]),
                # the built-in detector schema this build runs, so the fleet view
@@ -513,10 +673,12 @@ class Agent:
                "detectors_schema": DETECTORS_SCHEMA}
         # Optional top-level key: an older server ignores it (a new `state`
         # value would be refused and break the heartbeat).
-        out["capture"] = dict(self.capture.current or self.check_capture())
+        out["capture"] = self.capture_report()
         out.update(self.lifecycle())
         if self.hooks.report:
             out["agent_hooks"] = self.hooks.report
+        # Optional top-level key, like capture: an older server ignores it.
+        out["model"] = {"source": "shield", "state": self.shield.state, "p95_ms": self.shield.p95()}
         inventory = self.ai_inventory()
         if inventory is not None:
             out["ai_inventory"] = inventory
@@ -595,12 +757,19 @@ class Agent:
                 "trust": {"status": t.status, "reason": t.reason, "bundle_version": t.bundle_version,
                           "expires_at": t.header.get("expires_at")},
                 "mode": self.engine.policy.get("mode"),
-                "model": {"state": self.model.state, "inline": self.model.gate.inline(),
-                          "p95_ms": self.model.gate.p95(), "gate_ms": self.model.gate.gate_ms},
+                "model": {"source": "shield", "state": self.shield.state, "inline": True,
+                          "p95_ms": self.shield.p95(),
+                          "wait_ms": self.engine.policy.get("model_timeout_ms")},
                 "counters": dict(self.engine.counters), "last_sync": self.last,
-                "capture": {"proxy_port": self.proxy_port, "ca_trust_pending": self.ca_trust_pending,
+                "capture": {"proxy_port": self.proxy_port,
+                            "proxy_running": bool(self.proxy is not None
+                                                  and getattr(self.proxy, "alive", True)),
+                            "proxy_error": self.proxy_error,
+                            "ca_trust_pending": self.ca_trust_pending,
                             "ca_mode": self.cfg.ca_mode, "ca_valid": self.ca_valid(),
                             "ca_not_after": self._ca_not_after(), "ca_error": self.ca_error,
                             "ai_hosts": list(self.engine.ai_hosts),
-                            "self_check": self.capture.current},
+                            "uncovered_hosts": self.uncovered_hosts(),
+                            "self_check": self.capture.current,
+                            "last_intercept_at": self.last_intercept_at()},
                 "audit": self.audit.verify().detail}

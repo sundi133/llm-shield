@@ -14,11 +14,16 @@ Keys (the same names on both):
   EnrollmentToken   first run only: vde.<tenant>.<secret>
   ExtensionIDs      optional  browser extension ids allowed to reach the agent
   Capture           optional  proxy (default) or off
-  ModelInline       optional  auto (default), always or never
+  ModelInline       ignored from 0.5.3 (there is no local model); accepted so old profiles still apply
   FallbackRulesPath optional  path to a secrets-only rules file
   TerminalCoverage  optional  true: CLIs and SDKs through the agent (terminal.py)
-  UpstreamTrust     optional  system: the proxy trusts the OS roots upstream (TLS-inspecting VPN)
+  UpstreamTrust     optional  unset or system: the proxy trusts the bundled roots plus the OS
+                              store upstream (unset = system on Windows and macOS); bundled:
+                              the bundled roots only (upstream_trust.py)
   UpstreamCA        optional  path to a PEM added to the proxy's upstream roots
+  IncludeProxy      optional  Windows installer: set the machine PAC (machine_policies.py)
+  IncludeFirefox    optional  Windows installer: set the Firefox policy
+  ExtensionUpdateURL optional Windows installer: force ExtensionIDs in Chrome and Edge from it
 
 The pinned key arrives here and nowhere else: never from the network.
 """
@@ -38,13 +43,23 @@ MAC_PLIST = Path("/Library/Managed Preferences/ai.votal.device-agent.plist")
 WIN_KEY = r"SOFTWARE\Policies\Votal\DeviceAgent"
 KEYS = ("ShieldURL", "TenantID", "Fleet", "PinnedPublicKey", "EnrollmentToken", "ExtensionIDs",
         "Capture", "ModelInline", "FallbackRulesPath", "CAMode", "TerminalCoverage",
-        "UpstreamTrust", "UpstreamCA")
+        "UpstreamTrust", "UpstreamCA", "IncludeProxy", "IncludeFirefox", "ExtensionUpdateURL")
 #: macOS trusts a certificate silently only through MDM, so Macs use the tenant
 #: root (in the MDM profile) with a 7-day intermediate per laptop; Windows
 #: trusts the laptop's own CA silently.
 DEFAULT_CA_MODE = {"macos": "tenant", "windows": "device"}
 _EXT_ID = re.compile(r"^[a-p]{32}$")
 _FLEET = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+#: Characters an enrollment token never contains. A token pasted from chat or
+#: email can carry invisible ones (U+0013, a no-break or zero-width space, a
+#: line break); Shield's edge answers those with an empty HTTP 400.
+_NOT_TOKEN = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def clean_token(token) -> str:
+    """The token without spaces, line breaks and control or invisible
+    characters (docs/specs/device-agent-053-windows.md, fix 4)."""
+    return _NOT_TOKEN.sub("", str(token or ""))
 
 
 class ManagedError(ValueError):
@@ -108,22 +123,28 @@ def validate(m: dict) -> dict:
     if key and not re.match(r"^[0-9a-f]{64}$", key):
         errors.append("PinnedPublicKey: 64 hex characters")
     token = m.get("EnrollmentToken")
-    if token and not str(token).startswith("vde."):
+    if token and not clean_token(token):
+        errors.append("EnrollmentToken: is empty after removing spaces and control characters")
+    elif token and not clean_token(token).startswith("vde."):
         errors.append("EnrollmentToken: starts with vde.")
     ids = m.get("ExtensionIDs") or []
     if not isinstance(ids, list) or not all(isinstance(i, str) and _EXT_ID.match(i) for i in ids):
         errors.append("ExtensionIDs: a list of 32-letter extension ids")
     if m.get("Capture", "proxy") not in ("proxy", "off"):
         errors.append("Capture: proxy or off")
-    if m.get("ModelInline", "auto") not in ("auto", "always", "never"):
-        errors.append("ModelInline: auto, always or never")
     if m.get("CAMode", "device") not in ("device", "tenant"):
         errors.append("CAMode: device or tenant")
     tc = terminal_coverage(m)
     if tc is None:
         errors.append("TerminalCoverage: true or false")
-    if m.get("UpstreamTrust", "") not in ("", "system"):
-        errors.append("UpstreamTrust: system or empty")
+    for k in ("IncludeProxy", "IncludeFirefox"):
+        if flag(m, k) is None:
+            errors.append(f"{k}: true or false")
+    upd = str(m.get("ExtensionUpdateURL") or "")
+    if upd and not upd.startswith("https://"):
+        errors.append("ExtensionUpdateURL: must be https")
+    if m.get("UpstreamTrust", "") not in ("", "system", "bundled"):
+        errors.append("UpstreamTrust: system, bundled or empty")
     if m.get("UpstreamCA") and not os.path.isabs(str(m["UpstreamCA"])):
         errors.append("UpstreamCA: an absolute path to a PEM file")
     if errors:
@@ -137,7 +158,12 @@ def validate(m: dict) -> dict:
 def terminal_coverage(m: dict) -> Optional[bool]:
     """The TerminalCoverage setting as a bool (absent is False): a plist boolean
     on macOS, the MSI property's string on Windows. None when unreadable."""
-    v = m.get("TerminalCoverage", False)
+    return flag(m, "TerminalCoverage")
+
+
+def flag(m: dict, key: str) -> Optional[bool]:
+    """A boolean setting (absent is False); None when unreadable."""
+    v = m.get(key, False)
     if isinstance(v, bool):
         return v
     if isinstance(v, int) and v in (0, 1):
@@ -153,7 +179,7 @@ def agent_json(m: dict, p: Paths, os_name: str = "") -> dict:
     ca_mode = m.get("CAMode") or DEFAULT_CA_MODE.get(os_name, "device")
     out = {"shield_url": m["ShieldURL"], "tenant_id": m["TenantID"], "fleet": m["Fleet"],
            "pinned_public_key": m["PinnedPublicKey"], "state_dir": str(p.state_dir),
-           "capture": m.get("Capture", "proxy"), "model_inline": m.get("ModelInline", "auto"),
+           "capture": m.get("Capture", "proxy"),
            "fallback_path": m.get("FallbackRulesPath", ""), "ca_mode": ca_mode}
     # Only when set, so an existing install's agent.json is unchanged.
     if m.get("UpstreamTrust"):
@@ -176,6 +202,13 @@ def write_agent_json(m: dict, p: Paths, os_name: str = "") -> Path:
 
 
 def read(os_name: str, **kw) -> dict:
+    m = _read(os_name, **kw)
+    if isinstance(m, dict) and m.get("EnrollmentToken"):
+        m["EnrollmentToken"] = clean_token(m["EnrollmentToken"])
+    return m
+
+
+def _read(os_name: str, **kw) -> dict:
     if os_name == "macos":
         return read_mac(kw.get("plist_path", MAC_PLIST))
     if os_name == "windows":

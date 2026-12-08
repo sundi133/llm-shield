@@ -1,0 +1,47 @@
+## Try it on one Mac first (no MDM)
+
+To check the kit on a single Mac before rolling it out, without uploading
+anything to your MDM:
+
+1. Install the agent: run `macos/get-installer.sh` and then
+   `sudo installer -pkg <the .pkg it printed> -target /`.
+2. Double-click `macos/Votal-Device-Agent-test-without-MDM.mobileconfig`, then
+   open System Settings, General, Device Management, double-click the Votal
+   profile and click Install.
+
+This profile is the MDM profile without the managed login item, which macOS
+accepts only from an MDM server ("The profile must originate from a user
+approved MDM server"). Without it, a local administrator can turn the agent
+off in Login Items; that is fine for a test, not for a rollout. Installing the
+MDM profile later replaces the test profile. Remove it afterwards in Device
+Management (it holds this kit's enrollment token).
+
+The test profile does not install the browser extension either. Chrome and
+Edge accept an extension from outside their store only on a Mac enrolled in
+MDM; from this profile `chrome://policy` would show the entry as `[BLOCKED]`,
+and a blocked entry also stops a copy you load yourself. To try the extension
+on the test Mac, load it unpacked:
+
+3. Download `votalai-guardrails-<version>.zip` from the newest
+   `extension-v<version>` release at {{release_page}} and unzip it.
+4. In Chrome, open `chrome://extensions`, turn on Developer mode, click
+   **Load unpacked** and pick the unzipped folder. In Edge, the same at
+   `edge://extensions`. It gets the same id as the signed extension, so it
+   reaches the agent with no other setup.
+
+Kits made before this change put the entry in the test profile: install the
+test profile from a new kit, which replaces the old one, then load the
+extension unpacked again.
+
+### Check it
+
+- `chrome://extensions` lists VotalAI Guardrails with id
+  `gcbcablddjeicimnfipalnckffoiihnb`, and it is still there after you quit
+  Chrome (Cmd+Q) and open it again.
+- `chrome://policy` shows no `[BLOCKED]` entry.
+- `sudo votal-device-agent verify` passes every check.
+- A normal prompt on an AI site goes through; a prompt your policy blocks is
+  blocked with a reason, also with the extension turned off (the agent checks
+  it on its own).
+- The laptop appears under Device DLP in the portal, and each test prompt in
+  Telemetry with its hostname.

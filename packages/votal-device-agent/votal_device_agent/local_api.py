@@ -2,11 +2,21 @@
 
   POST /v1/local/check    {text, destination, app?, last_user?}  -> decision
   POST /v1/local/justify  {prompt_sha256, destination, reason}   -> {granted}
-  POST /v1/local/claude-code/hook  Claude Code's PreToolUse input  -> its answer
+  POST /v1/local/exception {token, reason?}                      -> {status, always, answer}: ask
+                          for (with a reason) or look up an exception for a block this agent
+                          decided, under the laptop's identity (same spec, section 9)
+  POST /v1/local/uploads  {destination}                          -> {screens}: whether the agent
+                          checks uploads made there, so the extension leaves them to it
+                          (docs/specs/agent-extension-one-upload-check.md)
+  POST /v1/local/claude-code/hook  Claude Code's hook input (tool call or prompt) -> its answer
+  POST /v1/local/codex/hook        Codex's hook input (tool call or prompt) -> its answer
                           (asked of Shield with the device key; agent_hooks.py)
   GET  /v1/local/status                                         -> agent state
   GET  /proxy.pac                                               -> the PAC file (no secret)
   GET, POST /justify/{token}                                    -> the reason page (no secret)
+  GET  /blocked                                                 -> what Shield blocked here, last hour
+  GET, POST /exception/{token}                                  -> ask for an exception (no secret)
+                          (docs/specs/prompt-exception-always.md, task 4)
 
 Bound to 127.0.0.1 only. Every request needs the per-install secret in
 X-Votal-Local-Secret (the extension reads it through native messaging, task 5).
@@ -37,6 +47,7 @@ import os
 import secrets
 import stat
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -44,7 +55,12 @@ from urllib.parse import parse_qs
 MAX_BODY = 1 << 20
 #: A Write's hook input carries the whole file; Shield accepts 4 MB.
 MAX_HOOK_BODY = 4 << 20
+#: Loopback hook routes -> the coding agent (docs/specs/rmm-kit-codex-hooks.md).
+HOOK_PATHS = {"/v1/local/claude-code/hook": "claude_code", "/v1/local/codex/hook": "codex"}
 SECRET_FILE = "local_secret"
+_STATUS = {"blocked": "Not asked", "pending": "Waiting for review", "approved": "Approved",
+           "used": "Approved", "denied": "Not approved", "expired": "Expired unanswered",
+           "error": "Not sent"}
 
 
 def load_or_create_secret(state_dir: str | Path) -> str:
@@ -69,10 +85,12 @@ def load_or_create_secret(state_dir: str | Path) -> str:
     return secret
 
 
-_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Votal: give a reason</title>
+_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Votal</title>
 <style>body{{font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;max-width:560px;margin:3rem auto;padding:0 1rem;color:#1f2937}}
 textarea{{width:100%;min-height:90px;font:inherit}}button{{font:inherit;padding:.45rem 1rem;margin-top:.6rem}}
-.muted{{color:#6b7280;font-size:13px}}</style></head><body>{body}</body></html>"""
+.muted{{color:#6b7280;font-size:13px}}table{{border-collapse:collapse;width:100%}}
+td{{padding:.35rem .4rem;border-top:1px solid #e5e7eb;vertical-align:top;font-size:14px}}
+pre{{white-space:pre-wrap;word-break:break-word;background:#f3f4f6;padding:.6rem;border-radius:6px;font-size:13px}}</style></head><body>{body}</body></html>"""
 
 
 class LocalApi:
@@ -119,12 +137,18 @@ class LocalApi:
                 self.wfile.write(data)
 
             def _page(self, status: int, body: str) -> None:
+                # same-origin, not no-referrer: under no-referrer a browser sends
+                # "Origin: null" when the page's own form posts back here, and the
+                # submit handlers refuse that, so every request from these pages
+                # was "Refused" (0.8.3 and earlier). Under same-origin the form
+                # sends this page's origin; a form posted from any other site
+                # still arrives as null or that site, and is still refused.
                 self._send_raw(status, "text/html; charset=utf-8",
                                _PAGE.format(body=body).encode(), {
                                    "Content-Security-Policy": "default-src 'none'; "
                                    "style-src 'unsafe-inline'; form-action 'self'; "
                                    "frame-ancestors 'none'",
-                                   "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"})
+                                   "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin"})
 
             def _allowed(self) -> bool:
                 if not self._host_ok():
@@ -169,6 +193,14 @@ class LocalApi:
                     if not self._host_ok():
                         return
                     return self._justify_page(self.path[len("/justify/"):])
+                if self.path in ("/blocked", "/blocked/"):
+                    if not self._host_ok():
+                        return
+                    return self._blocked_page()
+                if self.path.startswith("/exception/"):
+                    if not self._host_ok():
+                        return
+                    return self._exception_page(self.path[len("/exception/"):])
                 if not self._allowed():
                     return
                 if self.path == "/v1/local/status":
@@ -187,6 +219,102 @@ send it, say why. Your reason is recorded with the decision.</p>
 placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
 <br><button type="submit">Allow once</button></form>
 <p class="muted">After you allow it, send the same prompt again within a minute.</p>""")
+
+            # ── exception requests (docs/specs/prompt-exception-always.md) ──
+
+            def _exceptions(self):
+                exc = getattr(api.agent.engine, "exceptions", None)
+                return exc if exc is not None and exc.enabled() else None
+
+            def _blocked_page(self) -> None:
+                exc = self._exceptions()
+                if exc is None:
+                    return self._page(200, "<h2>Exception requests are not enabled</h2><p>Your "
+                                           "company has not turned on exception requests.</p>")
+                rows = "".join(
+                    f'<tr><td class="muted">{html.escape(time.strftime("%H:%M", time.localtime(b.at)))}</td>'
+                    f'<td>{html.escape("Upload " + b.name if b.kind == "file" else "Message")} to '
+                    f'<b>{html.escape(b.destination)}</b><div class="muted">{html.escape(b.reason)}</div></td>'
+                    f'<td>{html.escape(_STATUS.get(b.status, b.status))}</td>'
+                    f'<td><a href="/exception/{html.escape(b.token, quote=True)}">'
+                    f'{"Ask" if b.status in ("blocked", "error") else "Open"}</a></td></tr>'
+                    for b in exc.recent())
+                self._page(200, "<h2>Blocked in the last hour</h2>"
+                           + (f"<table>{rows}</table>" if rows else
+                              "<p>Nothing Shield blocked on this computer in the last hour.</p>")
+                           + "<p class=\"muted\">Only blocks your company's Shield decided are "
+                             "listed. Open one to ask your administrator for an exception.</p>")
+
+            def _exception_page(self, token: str, note: str = "", status: int = 200) -> None:
+                exc = self._exceptions()
+                b = exc.get(token) if exc is not None else None
+                if b is None:
+                    return self._page(404, "<h2>This block is no longer kept</h2><p>Send it again "
+                                           "to get a new link, or see <a href=\"/blocked\">recent "
+                                           "blocks</a>.</p>")
+                what = (f"The file <b>{html.escape(b.name)}</b>" if b.kind == "file"
+                        else "Your message")
+                head = (f"<h2>Ask for an exception</h2><p>{what} to <b>{html.escape(b.destination)}"
+                        f"</b> was blocked by your company's AI data policy: "
+                        f"{html.escape(b.reason)}</p>")
+                if b.kind == "prompt":
+                    head += f"<pre>{html.escape(b.preview())}</pre>"
+                msg = f"<p><b>{html.escape(note)}</b></p>" if note else ""
+                if b.status in ("blocked", "error"):
+                    sent = "file" if b.kind == "file" else "message"
+                    body = ("<form method=\"post\"><p>Why do you need to send it? Your " + sent
+                            + " and your reason go to your administrator for review.</p>"
+                            "<textarea name=\"reason\" required minlength=\"3\" maxlength=\"500\" "
+                            "placeholder=\"e.g. the customer asked for this summary, ticket 4821\">"
+                            "</textarea><br><button type=\"submit\">Send for review</button></form>")
+                elif b.status == "pending":
+                    body = ("<p>Sent for review. This page shows the answer when it comes; "
+                            "reload it to check.</p>")
+                elif b.status in ("approved", "used"):
+                    body = ("<p><b>Approved" + (", every time" if b.always else "") + ".</b> "
+                            + ("Send it again; it will go through from now on."
+                               if b.always else "Send it again now; it goes through once.") + "</p>")
+                elif b.status == "denied":
+                    body = "<p><b>Not approved.</b></p>"
+                else:
+                    body = f"<p>{html.escape(_STATUS.get(b.status, b.status))}.</p>"
+                if b.answer and b.status in ("approved", "used", "denied"):
+                    body += f"<p class=\"muted\">Your administrator said: {html.escape(b.answer)}</p>"
+                self._page(status, head + msg + body + "<p class=\"muted\"><a href=\"/blocked\">"
+                                                       "Recent blocks</a></p>")
+
+            def _local_exception(self, body: dict) -> None:
+                """The extension's Request exception for a block the agent decided."""
+                token, reason = body.get("token"), body.get("reason")
+                exc = self._exceptions()
+                b = exc.get(token) if (exc is not None and isinstance(token, str)) else None
+                if b is None:
+                    return self._send(404, {"error": "no such block on this laptop"})
+                if isinstance(reason, str):
+                    ok, why = exc.submit(token, reason)
+                    b = exc.get(token) or b
+                    if not ok:
+                        return self._send(409, {"status": b.status, "message": why})
+                return self._send(200, {"status": b.status, "always": bool(b.always),
+                                        "answer": b.answer})
+
+            def _exception_submit(self, token: str) -> None:
+                origin = (self.headers.get("Origin") or "").lower()
+                if origin and origin not in (f"http://127.0.0.1:{self._port()}",
+                                             f"http://localhost:{self._port()}"):
+                    return self._page(403, "<h2>Refused</h2><p>Requests are only accepted from "
+                                           "this page.</p>")
+                exc = self._exceptions()
+                if exc is None or exc.get(token) is None:
+                    return self._exception_page(token)
+                try:
+                    n = min(int(self.headers.get("Content-Length") or 0), 8192)
+                except ValueError:
+                    n = 0
+                reason = (parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
+                          .get("reason") or [""])[0]
+                ok, why = exc.submit(token, reason)
+                return self._exception_page(token, "" if ok else why, 200 if ok else 409)
 
             def _justify_submit(self, token: str) -> None:
                 origin = (self.headers.get("Origin") or "").lower()
@@ -211,15 +339,19 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                     if not self._host_ok():
                         return
                     return self._justify_submit(self.path[len("/justify/"):])
+                if self.path.startswith("/exception/"):
+                    if not self._host_ok():
+                        return
+                    return self._exception_submit(self.path[len("/exception/"):])
                 if not self._allowed():
                     return
-                hook = self.path == "/v1/local/claude-code/hook"
+                hook = HOOK_PATHS.get(self.path)
                 body = self._body(MAX_HOOK_BODY if hook else MAX_BODY)
                 if body is None:
                     return
                 if hook:
-                    return self._send(200, api.agent.claude_code_hook(
-                        body, user=str(self.headers.get("X-Shield-User") or "")))
+                    return self._send(200, api.agent.coding_agent_hook(
+                        hook, body, user=str(self.headers.get("X-Shield-User") or "")))
                 if self.path == "/v1/local/check":
                     text, dest = body.get("text"), body.get("destination")
                     if not isinstance(text, str) or not isinstance(dest, str) or not dest:
@@ -229,6 +361,14 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                                                last_user=body.get("last_user")
                                                if isinstance(body.get("last_user"), str) else None)
                     return self._send(200, d.public())
+                if self.path == "/v1/local/exception":
+                    return self._local_exception(body)
+                if self.path == "/v1/local/uploads":
+                    dest = body.get("destination")
+                    if not isinstance(dest, str) or not dest:
+                        return self._send(400, {"error": "destination is required"})
+                    return self._send(200, {"screens": bool(
+                        api.agent.engine.screens_uploads(dest[:255]))})
                 if self.path == "/v1/local/justify":
                     ok = api.agent.engine.justify(str(body.get("prompt_sha256") or ""),
                                                   str(body.get("destination") or ""),

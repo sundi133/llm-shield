@@ -12,7 +12,7 @@ from starlette.responses import JSONResponse, Response
 
 from core.rbac import enforcer
 from guardrails.base import _request_tenant
-from core.dlp.devices import DEVICE_PATHS
+from core.dlp.devices import path_allowed as _device_path_allowed
 from storage.tenant_store import DEVICE_KEY_PREFIX, resolve_tenant_by_api_key, get_tenant
 # Top level, not in dispatch: an image missing it fails at start, not per request.
 from core.signup.trial import refusal as _trial_refusal
@@ -352,12 +352,14 @@ class ShieldMiddleware(BaseHTTPMiddleware):
         # the guard path included, pays one string comparison.
         _presented = _extract_api_key(request)
         if _presented and _presented.startswith(DEVICE_KEY_PREFIX) \
-                and (request.method.upper(), path.rstrip("/")) not in DEVICE_PATHS:
+                and not _device_path_allowed(request.method, path):
             return JSONResponse(status_code=403, content={
                 "error": "device_key_scope",
                 "detail": "A device key may only fetch its DLP bundle, send heartbeats, "
-                          "renew its CA, post runtime events and ask the Claude Code "
-                          "hook route."})
+                          "renew its CA, post runtime events, ask the Claude Code "
+                          "hook route, check a prompt on /guardrails/input and "
+                          "check an upload on /guardrails/file and ask for an "
+                          "exception to a block."})
 
         # Skip enrichment for non-guarded paths
         if path in self._SKIP_PATHS or path.startswith("/v1/admin"):

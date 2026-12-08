@@ -132,6 +132,12 @@ def bundle_policy(tenant_id: str, fleet: str) -> dict:
            "blocklists": rules["blocklists"], "rules_version": rules["version"]}
     if rules.get("detectors"):
         out["detectors"] = rules["detectors"]
+    # The agent offers "Ask for an exception" only where a request can be made
+    # (docs/specs/prompt-exception-always.md, task 3). Absent when off, so a
+    # tenant without the feature keeps the same bundle.
+    from core import prompt_exceptions
+    if prompt_exceptions.get_settings(tenant_id)["enabled"]:
+        out["exception_requests"] = True
     if (policy.get("discovery") or {}).get("enabled"):
         # What the agent's collector matches against, locally
         # (docs/specs/ai-discovery.md, task 2). Only when discovery is on.

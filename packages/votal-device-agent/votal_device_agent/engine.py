@@ -1,6 +1,6 @@
-"""The decision engine: rules first, then Tev1, then the tenant's policy (spec §3.2).
+"""The decision engine: the laptop's rules first, then the tenant's Shield guardrails.
 
-    engine = Engine(trust, model, audit=audit_log)
+    engine = Engine(trust, shield=shield_model, audit=audit_log)
     d = engine.check(text, destination="chatgpt.com", app="Google Chrome", last_user=turn)
     d.action   # allow | redact (send d.text instead) | block | justify
 
@@ -10,10 +10,10 @@ Two answers per prompt, kept apart on purpose:
   action    what the agent does. In `monitor` mode, or for a category that is
             monitor-only, the action is allow and the verdict is recorded.
 
-Rules see everything and run inline. The model judges the rule-redacted text,
-the last user turn first, then the rest in chunks. On hardware whose measured
-p95 misses the latency gate, the model runs after the prompt is sent: its
-verdict is recorded, the action comes from rules alone (spec §2.6).
+Rules see everything and run inline. Shield's /guardrails/input then judges the
+user's turn, redacted by the rules first (docs/specs/device-remote-model.md).
+From 0.5.3 Shield is the only model: the agent has no local model
+(docs/specs/device-agent-no-local-model.md).
 
 No prompt text is kept or recorded: only its SHA-256 and length, and a masked
 excerpt when the tenant turns on privacy.capture_excerpt.
@@ -22,7 +22,8 @@ excerpt when the tenant turns on privacy.capture_excerpt.
 from __future__ import annotations
 
 import hashlib
-import json
+import os
+import re
 import secrets
 import threading
 import time
@@ -31,16 +32,54 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Optional
 
 from votal_device_agent._deps import compile_bundle, evaluate, observe, redact
-from votal_device_agent.model import DecisionModel, ModelUnavailable, model_verdict
+from votal_device_agent.model import (FILE_MAX_BYTES, SHIELD_MAX_CHARS, ModelUnavailable,
+                                      ShieldModel)
+from votal_device_agent.exceptions import prompt_sha
 from votal_device_agent.trust import Trust
+
+# Shield's custom-policy answer starts "1 custom input policy violation(s).
+# Worst: "; the person only needs the policy and its explanation.
+_SHIELD_WRAPPER = re.compile(r"^\s*\d+ custom (?:input|output) policy violation\(s\)\.\s*Worst:\s*", re.I)
+NOTICE_REASON_BYTES = 200
+
+
+def shorten(text: str, limit: int) -> str:
+    """Text at most `limit` UTF-8 bytes, cut at the end of a sentence or word,
+    never inside an opened quote or bracket, with "..." when cut. A notice is
+    shown as is by the AI app, so a half word or a dangling '("6' reads as a bug."""
+    text = " ".join(str(text or "").split())
+    if len(text.encode()) <= limit:
+        return text
+    cut = text.encode()[:max(0, limit - 3)].decode(errors="ignore")
+    end = max(cut.rfind(". "), cut.rfind("; "))
+    if end >= len(cut) // 2:
+        return cut[:end + 1]
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    for opener, closer in (("(", ")"), ("[", "]"), ("\u201c", "\u201d")):
+        if cut.count(opener) > cut.count(closer):
+            cut = cut[:cut.rfind(opener)]
+    if cut.count('"') % 2:                       # a double quote opened, not closed
+        cut = cut[:cut.rfind('"')]
+    # Single quotes: an apostrophe inside a word ("company's") is not a quote.
+    opened = [i for i, ch in enumerate(cut) if ch == "'" and (i == 0 or not cut[i - 1].isalnum())]
+    closed = [i for i, ch in enumerate(cut) if ch == "'" and i > 0 and not cut[i - 1].isspace()
+              and (i + 1 == len(cut) or not cut[i + 1].isalnum())]
+    if len(opened) > len(closed):
+        cut = cut[:opened[-1]]
+    return cut.rstrip(" ,;:-(\"'\u201c") + "..."
+
+
+def shield_notice_reason(reason: str) -> str:
+    """Shield's reason for a block, as the person reads it."""
+    return shorten(_SHIELD_WRAPPER.sub("", str(reason or "")), NOTICE_REASON_BYTES)
+
 
 RANK = {"allow": 0, "uncertain": 0, "monitor": 0, "redact": 1, "justify": 2, "block": 3}
 LABELS = {"credentials": "a password, key or token", "personal_data": "personal data",
           "customer_data": "customer data", "source_code": "private source code",
           "financial": "non-public financial information", "health": "health information",
           "exfil_intent": "moving company data outside the company"}
-MAX_CHUNKS = 4           # spec §9
-CHUNK_CHARS = 3000       # with the questions, inside Tev1's ~2,000-token context
 EXCERPT_CHARS = 200
 RULES_BUDGET_S = 0.25
 
@@ -66,7 +105,7 @@ class Decision:
     confidence: Optional[float] = None
     exfil: Optional[float] = None
     probabilities: dict = field(default_factory=dict)
-    model_state: str = "not_run"          # not_run | ok | after_send | no_model | model_*
+    model_state: str = "not_run"          # not_run | no_model | shield_*
     chunks_judged: int = 0
     justified: bool = False
     justify_reason: str = ""
@@ -75,16 +114,74 @@ class Decision:
     evaluated_ms: float = 0.0
     excerpt: Optional[str] = None         # masked; recorded only with capture_excerpt
     justify_token: Optional[str] = None   # one-time, for the reason page (action justify)
+    exception_token: Optional[str] = None  # a Shield block the person may ask about
 
     def public(self) -> dict:
-        """For the loopback API: never the prompt, only the redacted text to send."""
+        """For the loopback API: never the prompt, only the redacted text to send.
+        A block the person may ask about carries its exception_token, so the
+        extension asks through the agent, under the laptop's identity
+        (docs/specs/agent-extension-one-upload-check.md, section 9)."""
         out = asdict(self)
         out.pop("excerpt")
+        if not (self.action == "block" and self.exception_token):
+            out.pop("exception_token")
         if self.action != "justify":
             out.pop("justify_token")
         if self.action != "redact":
             out.pop("text")
         return out
+
+
+#: Screened only with the policy's google_ai_mode switch, and only its AI Mode
+#: requests (docs/specs/device-agent-google-ai-mode.md).
+GOOGLE_AI_MODE_HOST = "www.google.com"
+#: File and image uploads (docs/specs/device-agent-file-screening.md): with the
+#: policy's file_screening switch, ChatGPT's upload host is routed and
+#: intercepted too, even on a policy whose ai_hosts predate it. Claude uploads
+#: to claude.ai, an AI host already. Mirrors core/dlp/device_policy.py.
+FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
+#: Where an upload's bytes go is not the AI app the person chose: ChatGPT
+#: stores files on a regional host (<region>.oaiusercontent.com). A file is
+#: recorded, asked about and approved under the app's own name, so an approval
+#: holds whichever region ChatGPT picks (docs/specs/agent-extension-one-upload-check.md).
+UPLOAD_DESTINATIONS = (("oaiusercontent.com", "chatgpt.com"),)
+#: How long a turn released by an exception grant on one path is honoured on
+#: the other (the extension checks before the send, the proxy as it goes out).
+RELEASED_TTL_S = 60.0
+#: The sites whose uploads the agent can read (uploads.match_upload), and the
+#: hosts the proxy must intercept for that: the site the person uses -> where
+#: its upload goes.
+UPLOAD_SITES = (("chatgpt.com", "oaiusercontent.com"), ("chat.openai.com", "oaiusercontent.com"),
+                ("claude.ai", "claude.ai"))
+#: A service that moved: a policy listing the old host screens the new one too,
+#: so saved policies whose ai_hosts predate the move keep working. Consumer
+#: Copilot moved to copilot.com (copilot.microsoft.com 301s there, 2026-12).
+#: Mirrors core/dlp/device_policy.py.
+HOST_ALIASES = {"copilot.microsoft.com": ("copilot.com",)}
+#: One laptop's own switch, whatever the bundle says: "off" turns screening of
+#: uploads off on this laptop (a broken upload flow before a release).
+FILE_SCREENING_ENV = "VOTAL_FILE_SCREENING"
+#: Images wait at least this long for Shield: the image checks are a vision
+#: model call (the extension's IMAGE_MIN_TIMEOUT_MS).
+IMAGE_MIN_TIMEOUT_S = 15.0
+_IMAGE_EXT = re.compile(r"\.(png|jpe?g|jfif|gif|webp|bmp|tiff?|heic|heif|avif)$", re.I)
+#: Archives, as Shield's core/file_archives.is_archive and the extension's
+#: isArchiveFile name them: by extension, by content type only when the name
+#: has none (a .docx is a zip too).
+_ARCHIVE_EXT = re.compile(r"\.(zip|jar|tar|tgz|gz)$", re.I)
+_ARCHIVE_TYPES = frozenset((
+    "application/zip", "application/x-zip-compressed", "application/java-archive",
+    "application/x-tar", "application/gzip", "application/x-gzip",
+    "application/x-compressed-tar", "application/x-gtar"))
+
+
+def is_archive(name: str, mime: str) -> bool:
+    name = (name or "").strip()
+    if _ARCHIVE_EXT.search(name):
+        return True
+    if "." in name.replace("\\", "/").rsplit("/", 1)[-1]:
+        return False
+    return (mime or "").lower().split(";")[0].strip() in _ARCHIVE_TYPES
 
 
 def _host(h: str) -> str:
@@ -94,21 +191,62 @@ def _host(h: str) -> str:
     return h.split(":", 1)[0] if h.count(":") == 1 else h
 
 
+def _path_of(source: str) -> str:
+    """Which of the two checks a prompt passes: "proxy" (the request going out)
+    or "extension" (the composer, before the send)."""
+    return "proxy" if source == "proxy" else "extension"
+
+
+def upload_destination(host: str) -> str:
+    """The AI app an upload to `host` is for: chatgpt.com for ChatGPT's
+    storage hosts, else the host itself."""
+    h = _host(host)
+    for suffix, app in UPLOAD_DESTINATIONS:
+        if h == suffix or h.endswith("." + suffix):
+            return app
+    return h
+
+
 def _norm_sha(text: str) -> str:
     """The same turn typed in a browser and seen in the request body can differ
-    in whitespace; justify grants and the model cache match on this."""
+    in whitespace; justify grants match on this."""
     return hashlib.sha256(" ".join((text or "").split()).encode()).hexdigest()
 
 
-def _segments(text: str, size: int) -> list[str]:
-    return [text[i:i + size] for i in range(0, len(text), size)] if text else []
 
+def _newest_turn(ex) -> Optional[str]:
+    """The turn Shield is asked about for an intercepted body: only what the
+    person typed in the newest message (docs/specs/device-full-prompt-capture.md),
+    so a coding agent's tool results and <system-reminder> blocks are neither
+    checked by Shield nor stored in its telemetry. "" (nothing sent) when the
+    newest message is a tool-result step. Rules still sweep the whole body.
+    Shapes without that reading keep the last user turn, as before."""
+    typed = getattr(ex, "typed", None)
+    if typed is None:
+        return ex.last_user or None
+    return typed
 
 class Engine:
-    def __init__(self, trust: Trust, model: Optional[DecisionModel] = None, *, audit=None,
+    def __init__(self, trust: Trust, *, shield: Optional[ShieldModel] = None, audit=None,
                  justify_ttl_s: float = 60.0, pending_ttl_s: float = 300.0,
                  clock=time.time, after_send_executor: Optional[ThreadPoolExecutor] = None):
-        self.model, self.audit, self.clock = model, audit, clock
+        self.audit, self.clock = audit, clock
+        # Shield's model: the only one (docs/specs/device-agent-no-local-model.md).
+        # Asked whatever the bundle's model.source says. None only in tests.
+        self.shield = shield
+        # Exception requests (docs/specs/prompt-exception-always.md, task 4):
+        # set by the agent; None in tests that do not care. exception_base is
+        # the loopback address the block message links to.
+        self.exceptions = None
+        self.exception_base = ""
+        # One line per Shield decision for the agent's log (host, app, state,
+        # length; never text). Set by the agent; None in tests that do not care.
+        # Two hourly budgets so an app's background requests ("no typed
+        # message", NO_TURN_LOG_PER_HOUR) cannot use up the one for decisions
+        # (SHIELD_LOG_PER_HOUR); a block Shield answered is always written.
+        self.log = None
+        self._log_window: list = [0.0, 0]
+        self._no_turn_window: list = [0.0, 0]
         self.justify_ttl_s, self.pending_ttl_s = justify_ttl_s, pending_ttl_s
         self._lock = threading.Lock()
         # A prompt waiting for a reason: (sha, host) -> (expires, token, also),
@@ -121,9 +259,13 @@ class Engine:
         # the same turn inside the request body. Single use through either key.
         self._grants: dict[tuple, int] = {}
         self._grant_data: dict[int, tuple] = {}    # id -> (expires, reason, keys)
+        # A turn an exception grant released on one path (the extension's check
+        # or the proxy's), honoured once more on the other path: (turn, host) ->
+        # expires. Without it a "once" approval is spent by the first check and
+        # the second blocks the same message. Value: (expires, the path that
+        # spent the grant); only the other path may use it.
+        self._released: dict[tuple, tuple] = {}
         self._grant_seq = 0
-        self._model_cache: dict[str, tuple] = {}   # key -> (expires, answer)
-        self.model_cache_ttl_s = 60.0
         self._executor = after_send_executor
         self.counters: dict[str, int] = {}
         self.set_trust(trust)
@@ -137,7 +279,24 @@ class Engine:
                                    "detectors": p.get("detectors")}, keep_redact=True)
         with self._lock:
             self.trust, self.policy, self.rules = trust, p, compiled
-            self.ai_hosts = tuple(h.lower() for h in p.get("ai_hosts") or ())
+            hosts = [h.lower() for h in p.get("ai_hosts") or ()]
+            for old, new in HOST_ALIASES.items():
+                if old in hosts:
+                    hosts.extend(h for h in new if h not in hosts)
+            # Google Search AI Mode (docs/specs/device-agent-google-ai-mode.md):
+            # www.google.com is routed and intercepted like an AI host, but only
+            # its AI Mode GETs are read (capture.screen_url), never its bodies.
+            self.google_ai_mode = p.get("google_ai_mode") is True
+            if self.google_ai_mode and GOOGLE_AI_MODE_HOST not in hosts:
+                hosts.append(GOOGLE_AI_MODE_HOST)
+            self.file_screening = (p.get("file_screening") is True and trust.status != "fallback"
+                                   and os.environ.get(FILE_SCREENING_ENV, "").strip().lower()
+                                   not in ("off", "0", "false", "no"))
+            if self.file_screening:
+                for h in FILE_UPLOAD_HOSTS:
+                    if not any(h == x or h.endswith("." + x) for x in hosts):
+                        hosts.append(h)
+            self.ai_hosts = tuple(hosts)
             # AI services blocked from the AI inventory (docs/specs/ai-discovery.md,
             # task 5): routed to the proxy by the PAC file and refused there.
             self.blocked_hosts = tuple(h.lower() for h in
@@ -146,6 +305,26 @@ class Engine:
     def is_ai_host(self, host: str) -> bool:
         h = _host(host)
         return bool(h) and any(h == e or h.endswith("." + e) for e in self.ai_hosts)
+
+    def screens_uploads(self, destination: str) -> bool:
+        """Whether this agent checks uploads made on `destination` (the site the
+        person uses). The extension then leaves them to the agent, so a file is
+        checked once, under one identity (docs/specs/agent-extension-one-upload-check.md).
+        False whenever the proxy would not read the upload: screening off (bundle
+        or this laptop's switch), no trusted policy, or a site whose uploads the
+        agent cannot read."""
+        if not (getattr(self, "file_screening", False) and self.uses_shield()):
+            return False
+        site = _host(destination)
+        for name, upload_host in UPLOAD_SITES:
+            if site == name or site.endswith("." + name):
+                return self.is_ai_host(site) and self.is_ai_host(upload_host)
+        return False
+
+    def reads_urls(self, host: str) -> bool:
+        """Whether this host's prompts are in the URL (Google AI Mode) rather
+        than in request bodies: then only capture.screen_url reads it."""
+        return self.google_ai_mode and _host(host) == GOOGLE_AI_MODE_HOST
 
     def is_blocked_host(self, host: str) -> bool:
         h = _host(host)
@@ -208,6 +387,17 @@ class Engine:
                     self._grants.pop(k, None)
             for k in [k for k, (exp, _t, _a) in self._pending.items() if exp <= now]:
                 self._tokens.pop(self._pending.pop(k)[1], None)
+
+    def _take_released(self, key: tuple, path: str) -> bool:
+        now = self.clock()
+        with self._lock:
+            for k in [k for k, (exp, _p) in self._released.items() if exp <= now]:
+                self._released.pop(k, None)
+            got = self._released.get(key)
+            if got is None or got[1] == path:
+                return False
+            del self._released[key]
+            return True
 
     def _take_grant(self, *keys: tuple) -> Optional[str]:
         self._expire()
@@ -299,145 +489,264 @@ class Engine:
                 d.verdict = "monitor"
                 d.reason = "built-in detector (monitor only): " + ", ".join(h.rule_id for h in seen)
 
-        # 2. the model, on the rule-redacted text
-        if not self._model_configured():
-            d.model_state = "no_model"
+        # 2. Shield's guardrails, on the rule-redacted user turn
+        if self.uses_shield():
+            return self._shield_check(d, t0, text, last_user, source, red_hits)
+        d.model_state = "no_model"
+        return self._finish(d, t0)
+
+    # ── Shield's model (docs/specs/device-remote-model.md, task 3) ──────
+
+    def uses_shield(self) -> bool:
+        """Always, once a trusted bundle is loaded: from 0.5.3 the bundle's
+        model.source is not read. On fallback (no trusted bundle) only the
+        fallback rules run, as before."""
+        return self.shield is not None and self.trust.status != "fallback"
+
+    def _shield_capture(self) -> str:
+        """What Shield may keep of the prompt, from the signed bundle: "full"
+        (docs/specs/device-full-prompt-capture.md) wins over "excerpt"."""
+        priv = self.policy.get("privacy") or {}
+        return "full" if priv.get("capture_full") else "excerpt" if priv.get("capture_excerpt") else "hash"
+
+    def _shield_check(self, d: Decision, t0: float, text: str, last_user: Optional[str],
+                      source: str, red_hits) -> Decision:
+        """Ask the tenant's /guardrails/input about the user's turn only: the last
+        user turn the proxy found, or the extension's composer text. A body with
+        no identifiable turn (an app's background request) is not sent; the
+        rules already ran on it. What is sent is redacted by the rules first."""
+        p = self.policy
+        turn = last_user if last_user else (text if source != "proxy" else "")
+        if not (turn or "").strip():
+            d.model_state = "shield_no_turn"
+            self._count("shield_no_turn")
+            self._shield_log(d, "no typed message found in this request: not sent")
             return self._finish(d, t0)
-        # The last user turn first (spec §9), then the rest, as it will be sent.
-        turn = last_user or ""
-        if turn and red_hits:
+        if red_hits:
             try:
                 turn = redact(self.rules, turn, timeout_s=RULES_BUDGET_S)[0]
             except TimeoutError:
-                pass
-        segments = _segments(turn, CHUNK_CHARS)
-        for seg in _segments(redacted, CHUNK_CHARS):
-            if seg not in segments:
-                segments.append(seg)
-        segments = segments[:MAX_CHUNKS]
-        if not self.model.gate.inline():
-            d.model_state = "after_send"
-            self._count("after_send")
-            self._finish(d, t0, record=False)
-            self._after_send(d, segments)
-            return d
-        self._apply_model(d, segments)
+                d.model_state = "shield_not_sent"        # never send unredacted text
+                return self._finish(d, t0)
+        truncated = len(turn) > SHIELD_MAX_CHARS
+        turn = turn[:SHIELD_MAX_CHARS]
+        released_key = (_norm_sha(turn), d.destination)
+        if self._take_released(released_key, _path_of(source)):
+            d.model_state, d.model_verdict = "shield_ok", "pass"
+            d.reason = "sent with an approved exception (already checked on the other path)"
+            self._count("exception_released")
+            self._shield_log(d, "approved exception, checked once already")
+            return self._finish(d, t0)
+        grant = self._exception_grant(prompt_sha(turn), d.destination)
+        if not grant:
+            split = self._approved_inside(turn, d.destination)
+            if split:
+                return self._shield_split(d, t0, *split, truncated)
+        try:
+            ans = self.shield.judge(turn, destination=d.destination, capture=self._shield_capture(),
+                                    timeout_s=p.get("model_timeout_ms", 5000) / 1000.0,
+                                    **({"grant": grant} if grant else {}))
+        except ModelUnavailable as e:
+            return self._shield_unavailable(d, t0, e, turn)
+        self._apply_shield(d, ans, truncated)
+        if grant and ans["action"] != "block":
+            with self._lock:
+                self._released[released_key] = (self.clock() + RELEASED_TTL_S, _path_of(source))
+        if ans["action"] == "block":
+            d._exc = {"kind": "prompt", "text": turn}
+        self._count("shield_" + ans["action"])
+        self._shield_log(d, f"{ans.get('ms')} ms" + (" (cached)" if ans.get("cached") else ""))
         return self._finish(d, t0)
 
-    def _model_configured(self) -> bool:
+    def _shield_unavailable(self, d: Decision, t0: float, e: ModelUnavailable, turn: str) -> Decision:
         p = self.policy
-        return (self.model is not None and self.trust.status != "fallback"
-                and bool((p.get("model") or {}).get("name")) and bool(p.get("questions")))
+        d.model_state = e.state
+        self._count(e.state)
+        self._shield_log(d, str(e)[:80])
+        if e.state == "shield_timeout":
+            self._shield_after_send(d, turn)              # records what Shield would have done
+        if p.get("fail_mode") == "block" and RANK[d.verdict] < RANK["block"]:
+            d.verdict = "block"
+            d.reason = f"Shield could not answer ({e.state}) and fail_mode is block"
+        return self._finish(d, t0)
 
-    def _judge(self, d: Decision, segments: list[str]) -> Optional[dict]:
-        """The strongest answer over the chunks, or None if the model failed
-        (d.model_state says why)."""
-        p = self.policy
-        if self.model.state in ("model_unsupported", "model_mismatch"):
-            d.model_state = self.model.state
+    def _approved_inside(self, turn: str, destination: str) -> Optional[tuple[str, str]]:
+        if self.exceptions is None:
             return None
-        t = p["thresholds"]
-        best, best_key = None, (-1, -1.0)
-        qkey = hashlib.sha256(json.dumps([p["model"], p["questions"]], sort_keys=True)
-                              .encode()).hexdigest()
-        for seg in segments:
-            ckey = hashlib.sha256(f"{qkey}|{d.destination}|{_norm_sha(seg)}".encode()).hexdigest()
-            ans = self._cached(ckey)
-            if ans is None:
-                try:
-                    ans = self.model.decide(p["model"]["name"],
-                                            {"prompt": seg, "destination": d.destination,
-                                             "app": d.app},
-                                            p["questions"], p.get("model_timeout_ms", 1500) / 1000.0)
-                except ModelUnavailable as e:
-                    d.model_state = e.state
-                    return None
-                self._cache(ckey, ans)
-            d.chunks_judged += 1
-            mv = model_verdict(ans, t)
-            key = (RANK.get(mv, 0), ans["p_category"])
-            if key > best_key:
-                best, best_key = {**ans, "verdict": mv}, key
-            if mv == "block":
-                break
-        d.model_state = "ok"
-        return best
+        try:
+            return self.exceptions.approved_inside(turn, destination)
+        except Exception:
+            return None
 
-    def _cached(self, key: str) -> Optional[dict]:
-        """A recent answer for the same text: the extension and the proxy often
-        see the same turn within a second, and one model call is enough."""
-        with self._lock:
-            hit = self._model_cache.get(key)
-        if hit and hit[0] > self.clock():
-            self._count("model_cached")
-            return hit[1]
-        return None
+    def _shield_split(self, d: Decision, t0: float, approved: str, rest: str,
+                      truncated: bool) -> Decision:
+        """A turn holding an approved prompt plus the person's retry text
+        (Exceptions.approved_inside). The rest is checked first, as any typed
+        text is: if Shield blocks it, the approval is not spent and the block is
+        about the rest alone. Otherwise the approved prompt is checked on its
+        own with its grant, where the approval applies."""
+        wait = self.policy.get("model_timeout_ms", 5000) / 1000.0
+        try:
+            ans = self.shield.judge(rest, destination=d.destination, capture=self._shield_capture(),
+                                    timeout_s=wait)
+            part = rest
+            if ans["action"] != "block":
+                grant = self._exception_grant(prompt_sha(approved), d.destination)
+                first = ans
+                ans = self.shield.judge(approved, destination=d.destination,
+                                        capture=self._shield_capture(), timeout_s=wait,
+                                        **({"grant": grant} if grant else {}))
+                if ans["action"] == "block":
+                    part = approved
+                elif first["action"] == "warn":
+                    ans = first
+        except ModelUnavailable as e:
+            return self._shield_unavailable(d, t0, e, rest)
+        self._apply_shield(d, ans, truncated)
+        if ans["action"] == "block":
+            d._exc = {"kind": "prompt", "text": part}
+        self._count("exception_inside_turn")
+        self._count("shield_" + ans["action"])
+        self._shield_log(d, "approved prompt inside a longer turn, checked apart: "
+                            f"{ans.get('ms')} ms")
+        return self._finish(d, t0)
 
-    def _cache(self, key: str, ans: dict) -> None:
-        with self._lock:
-            if len(self._model_cache) >= 512:
-                now = self.clock()
-                self._model_cache = {k: v for k, v in self._model_cache.items() if v[0] > now}
-                if len(self._model_cache) >= 512:
-                    self._model_cache.clear()
-            self._model_cache[key] = (self.clock() + self.model_cache_ttl_s, ans)
+    # ── files and images (docs/specs/device-agent-file-screening.md) ───
 
-    def _apply_model(self, d: Decision, segments: list[str]) -> None:
+    def check_file(self, name: str, mime: str, data: bytes, destination: str,
+                   app: str = "") -> Decision:
+        """Shield's /guardrails/file on one upload. A file is passed or
+        blocked, never rewritten. What Shield cannot answer follows fail_mode,
+        except a file over the size cap, which is always sent (it cannot be
+        screened at all) and recorded."""
+        t0 = time.perf_counter()
+        host = upload_destination(destination)
         p = self.policy
-        ans = self._judge(d, segments)
-        if ans is None:
-            self._count("model_unavailable")
-            if p.get("fail_mode") == "block" and RANK[d.verdict] < RANK["block"]:
+        mode = p.get("mode", "monitor")
+        d = Decision(action="allow", verdict="allow", enforced=mode == "enforce", destination=host,
+                     app=app, source="proxy-file", prompt_sha256=hashlib.sha256(data).hexdigest(),
+                     prompt_len=len(data), mode=mode, trust=self.trust.status,
+                     bundle_version=self.trust.bundle_version)
+        self._count("file_checked")
+        if not self.uses_shield():
+            d.model_state, d.reason = "no_model", "file not screened: no trusted policy"
+            self._count("file_unscreened")
+            return self._finish(d, t0)
+        image = (mime or "").lower().startswith("image/") or bool(_IMAGE_EXT.search(name or ""))
+        wait = p.get("model_timeout_ms", 5000) / 1000.0
+        if image:
+            wait = max(wait, IMAGE_MIN_TIMEOUT_S)
+        kind = "image" if image else "file"
+        # An archive over the cap is not skipped: its name and size go to
+        # Shield, which can refuse it as not screenable (source_code_protection).
+        # Other files over the cap are sent unscreened, as before.
+        probe = len(data) > FILE_MAX_BYTES and is_archive(name, mime)
+        try:
+            if len(data) > FILE_MAX_BYTES and not probe:
+                raise ModelUnavailable("shield_file_too_large", f"{len(data)} bytes")
+            if probe:
+                ans = self.shield.judge_file(name, mime, b"", destination=host,
+                                             capture=self._shield_capture(), timeout_s=wait,
+                                             declared_size=len(data))
+            else:
+                grant = self._exception_grant(d.prompt_sha256, host)
+                ans = self.shield.judge_file(name, mime, data, destination=host,
+                                             capture=self._shield_capture(), timeout_s=wait,
+                                             **({"grant": grant} if grant else {}))
+        except ModelUnavailable as e:
+            d.model_state = e.state
+            self._count("file_unscreened")
+            if e.state == "shield_file_too_large":
+                d.verdict = "monitor"
+                d.reason = f"{kind} over {FILE_MAX_BYTES // (1024 * 1024)} MB was not screened"
+            elif p.get("fail_mode") == "block":
                 d.verdict = "block"
-                d.reason = f"the local model is unavailable ({d.model_state}) and fail_mode is block"
-            return
-        t = p["thresholds"]
-        # A label is only meaningful when the model flagged something: on a benign
-        # prompt the "most likely category" is noise at a few percent.
-        d.model_verdict = ans["verdict"]
-        d.category = ans["category"] if ans["verdict"] != "allow" else None
-        d.p_category, d.confidence, d.exfil = ans["p_category"], ans["confidence"], ans["exfil"]
-        d.probabilities = {k: round(v, 4) for k, v in ans["probabilities"].items()}
-        mv = ans["verdict"]
-        if mv in ("block", "justify"):
-            by_category = (ans["confidence"] >= t["min_confidence"]
-                           and ans["category"] not in (None, "none")
-                           and ans["p_category"] >= t["justify_p"])
-            driver = ans["category"] if by_category else "exfil_intent"
-            d.category = driver
-            if (p.get("enforcement") or {}).get(driver, "monitor") == "monitor":
-                mv = "monitor"             # recorded, never acted on
-        if RANK.get(mv, 0) > RANK[d.verdict] or (d.verdict == "allow" and mv in ("monitor",
-                                                                                   "uncertain")):
-            if mv in ("block", "justify"):
-                d.text = None
-            d.verdict = mv
-            d.reason = {"block": f"the local model found {LABELS.get(d.category, d.category)}",
-                        "justify": f"the local model found {LABELS.get(d.category, d.category)}",
-                        "monitor": f"the local model found {LABELS.get(d.category, d.category)} "
-                                   f"(monitor only for this category)",
-                        "uncertain": "the local model was not confident"}.get(mv, d.reason)
+                d.reason = f"Shield could not check this {kind} ({e.state}) and fail_mode is block"
+            else:
+                d.verdict = "monitor"
+                d.reason = f"{kind} not screened: Shield could not answer ({e.state})"
+            self._shield_log(d, f"{kind} {mime or '-'} {str(e)[:60]}")
+            return self._finish(d, t0)
+        self._apply_shield(d, ans)
+        # No exception request for an archive too large to send: approving it
+        # would mean uploading the bytes Shield could not read.
+        if ans["action"] == "block" and not probe:
+            d._exc = {"kind": "file", "data": data, "name": name, "mime": mime}
+        if ans.get("note"):
+            d.reason = (d.reason + "; " if d.reason else "") + "Shield: " + ans["note"]
+        self._count("file_" + ans["action"])
+        self._shield_log(d, f"{kind} {mime or '-'} {ans.get('ms')} ms"
+                            + (" (cached)" if ans.get("cached") else ""))
+        return self._finish(d, t0)
 
-    def _after_send(self, d: Decision, segments: list[str]) -> None:
-        late = replace(d)          # the caller already holds d; judge a copy
+    #: Hourly budgets for agent.log lines, per laptop (this process's own log).
+    SHIELD_LOG_PER_HOUR = 1200
+    NO_TURN_LOG_PER_HOUR = 120
+
+    def _shield_log(self, d: Decision, detail: str) -> None:
+        if self.log is None:
+            return
+        # A block Shield answered is a user-visible event at human pace:
+        # always written, never counted against a budget.
+        if d.model_verdict != "block":
+            now = self.clock()
+            no_turn = d.model_state == "shield_no_turn"
+            window = "_no_turn_window" if no_turn else "_log_window"
+            cap = self.NO_TURN_LOG_PER_HOUR if no_turn else self.SHIELD_LOG_PER_HOUR
+            with self._lock:
+                w = getattr(self, window)
+                if now - w[0] >= 3600:
+                    w = [now, 0]
+                    setattr(self, window, w)
+                if w[1] >= cap:
+                    return
+                w[1] += 1
+        try:
+            self.log(f"shield: {d.destination} app={(d.app or '-')[:24]!r} {d.model_state} "
+                     f"{d.model_verdict or '-'} len={d.prompt_len} {detail}")
+        except Exception:
+            pass
+
+    def _apply_shield(self, d: Decision, ans: dict, truncated: bool = False) -> None:
+        d.model_state = "shield_ok" if not truncated else "shield_ok_truncated"
+        d.model_verdict = ans["action"]
+        names = ", ".join(n for n in ans.get("guardrails", []) if n) or "a guardrail"
+        if ans["action"] == "block":
+            d.verdict, d.text = "block", None
+            d.rule_ids = d.rule_ids + [n for n in ans.get("guardrails", []) if n and n not in d.rule_ids]
+            d.reason = f"Shield blocked it ({names})" + (f": {ans['reason']}" if ans.get("reason") else "")
+            d._shield_reason = ans.get("reason") or names
+        elif ans["action"] == "warn" and d.verdict == "allow":
+            d.verdict = "monitor"
+            d.reason = f"Shield warned ({names})"
+
+    def _shield_after_send(self, d: Decision, turn: str) -> None:
+        """Shield was slower than the wait: the prompt went (or fail_mode blocked
+        it). Ask again without the wait and record what Shield would have done."""
+        late = replace(d)
 
         def run():
-            self._apply_model(late, segments)
-            if late.model_state == "ok":
-                late.model_state = "after_send"
-            if late.verdict in ("monitor", "uncertain", "block", "justify"):
-                # The prompt has gone: what the model would have done is
-                # recorded, never enforced.
-                late.model_verdict = late.model_verdict or late.verdict
-            late.action = d.action
-            if self._should_record(late):
+            try:
+                ans = self.shield.judge(turn, destination=late.destination,
+                                        capture=self._shield_capture(), timeout_s=30.0)
+            except ModelUnavailable as e:
+                late.model_state = e.state
+                return
+            late.model_verdict = ans["action"]
+            late.model_state = "shield_after_send"
+            if ans["action"] in ("block", "warn"):
+                late.verdict = "monitor"            # the prompt has gone: recorded, not enforced
+                late.reason = (f"Shield would have {'blocked' if ans['action'] == 'block' else 'warned'}"
+                               f" ({', '.join(ans.get('guardrails', [])) or 'a guardrail'}); it answered"
+                               f" after the wait")
+                late.action = d.action
                 self._record(late)
         if self._executor is None:
             self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dlp-after-send")
         self._executor.submit(run)
 
     def drain(self, timeout: float = 10.0) -> None:
-        """Wait for after-send judgements (tests, shutdown)."""
+        """Wait for late Shield answers (tests, shutdown)."""
         if self._executor is not None:
             self._executor.submit(lambda: None).result(timeout=timeout)
 
@@ -462,6 +771,13 @@ class Engine:
                 self._pending[key] = (self.clock() + self.pending_ttl_s, token, also)
                 self._tokens[token] = key
             d.justify_token = token
+        exc = getattr(d, "_exc", None)
+        if d.action == "block" and exc and self.exceptions is not None:
+            why = getattr(d, "_shield_reason", None)
+            d.exception_token = self.exceptions.note_block(
+                exc["kind"], d.destination, shield_notice_reason(why) if why else d.reason,
+                text=exc.get("text"), data=exc.get("data"), name=exc.get("name", ""),
+                mime=exc.get("mime", ""))
         d.notice = self._notice(d)
         self._count({"allow": "allowed", "redact": "redacted", "block": "blocked",
                      "justify": "justify_asked"}[d.action])
@@ -476,10 +792,12 @@ class Engine:
         return d
 
     def _should_record(self, d: Decision) -> bool:
-        # Every non-allow decision, every allow in monitor mode (spec §3.3), and
-        # every decision the model could not make.
+        # Every non-allow decision and every allow in monitor mode (spec §3.3).
         return (d.verdict != "allow" or not d.enforced or d.justified
-                or d.model_state.startswith("model_"))
+                # Every message Shield judged (one per typed message), and every
+                # failure; not the background requests with no typed message
+                # (counted and logged instead: there can be many).
+                or (d.model_state.startswith("shield_") and d.model_state != "shield_no_turn"))
 
     def _record(self, d: Decision) -> None:
         if self.audit is not None:
@@ -494,7 +812,25 @@ class Engine:
             except Exception:
                 pass
 
+    def exception_url(self, d: Decision) -> str:
+        if not (d.exception_token and self.exception_base):
+            return ""
+        return f"{self.exception_base.rstrip('/')}/exception/{d.exception_token}"
+
+    def _exception_grant(self, sha: str, destination: str) -> Optional[str]:
+        if self.exceptions is None:
+            return None
+        try:
+            return self.exceptions.grant_for(sha, destination)
+        except Exception:
+            return None
+
     def _notice(self, d: Decision) -> str:
+        shield_reason = getattr(d, "_shield_reason", None)
+        if d.action == "block" and shield_reason:
+            ask = self.exception_url(d)
+            return ("Blocked by your company's AI data policy: " + shield_notice_reason(shield_reason)
+                    + (f" Ask for an exception at {ask}" if ask else ""))
         if d.action == "block":
             return ("Blocked by your company's AI data policy: "
                     + (f"this matches rule {d.rule_ids[0]}." if d.rule_ids and not d.category

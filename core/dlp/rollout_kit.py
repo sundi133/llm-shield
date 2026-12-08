@@ -26,9 +26,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 TEMPLATES = Path(__file__).resolve().parent / "kit_templates"
-MDMS = ("jamf", "kandji", "intune")
-PLATFORMS = {"jamf": ("macos",), "kandji": ("macos",), "intune": ("windows", "macos")}
-DEFAULT_PLATFORMS = {"jamf": ("macos",), "kandji": ("macos",), "intune": ("windows", "macos")}
+#: rmm: Kaseya and other RMM or software deployment tools, Windows only (a Mac
+#: needs an MDM profile). docs/specs/rmm-kit-codex-hooks.md
+MDMS = ("jamf", "kandji", "intune", "rmm")
+PLATFORMS = {"jamf": ("macos",), "kandji": ("macos",), "intune": ("windows", "macos"),
+             "rmm": ("windows",)}
+DEFAULT_PLATFORMS = {"jamf": ("macos",), "kandji": ("macos",), "intune": ("windows", "macos"),
+                     "rmm": ("windows",)}
+#: From this agent version the Windows installer sets the proxy, Firefox and
+#: extension policies itself (MSI properties), so kits need no scripts for them.
+MSI_POLICIES_SINCE = (0, 4, 0)
+#: The first release with installers without Ollama (-lite), published next
+#: to the full ones (docs/specs/device-remote-model.md, task 4).
+LITE_SINCE = (0, 5, 0)
+#: From this release there is one installer per OS and it has no Ollama
+#: (docs/specs/device-agent-no-local-model.md): no suffix.
+SINGLE_SINCE = (0, 5, 3)
 LOCAL_PORT, PROXY_PORT = 47823, 47824
 PAC_URL = f"http://127.0.0.1:{LOCAL_PORT}/proxy.pac"
 AGENT_LABEL = "ai.votal.device-agent"
@@ -39,6 +52,10 @@ CRX_UPDATE_URL = "https://clients2.google.com/service/update2/crx"
 VOTAL_EXTENSION_ID = "gcbcablddjeicimnfipalnckffoiihnb"
 VOTAL_EXTENSION_UPDATE_URL = "https://storage.googleapis.com/votal-public/extension/update.xml"
 PROFILE_NAME = "Votal-Device-Agent.mobileconfig"
+#: The same profile without the managed login item, which macOS accepts only
+#: from an MDM server. For trying a kit on one Mac by hand (double-click,
+#: approve in System Settings) before rolling it out through MDM.
+TEST_PROFILE_NAME = "Votal-Device-Agent-test-without-MDM.mobileconfig"
 _NS = uuid.UUID("0b6f1e62-3a0f-4c1e-8e51-6a8c2f4d9b17")
 
 _PATTERNS = {
@@ -95,6 +112,46 @@ class KitRequest:
 
     def resolved_platforms(self) -> tuple:
         return tuple(self.platforms) or DEFAULT_PLATFORMS.get(self.mdm, ())
+
+
+def _version_tuple(v: str) -> tuple:
+    try:
+        return tuple(int(x) for x in str(v).split("-")[0].split(".")[:3])
+    except ValueError:
+        return ()
+
+
+def installer_kind(req: KitRequest) -> str:
+    """Which installer the kit downloads. Laptops never run a local model, so a
+    kit takes the installer without Ollama whenever the release has one:
+    "single" from 0.5.3 (the only installer), "lite" for 0.5.0 to 0.5.2, else "full"
+    (releases before 0.5.0 only had the installer with Ollama)."""
+    v = _version_tuple(req.agent_version)
+    if v >= SINGLE_SINCE:
+        return "single"
+    return "lite" if v >= LITE_SINCE else "full"
+
+
+def uses_lite(req: KitRequest) -> bool:
+    return installer_kind(req) == "lite"
+
+
+def msi_policies(req: KitRequest) -> bool:
+    """Whether this kit's Windows installer sets the policies from properties."""
+    return _version_tuple(req.agent_version) >= MSI_POLICIES_SINCE
+
+
+def _msi_policy_properties(req: KitRequest) -> str:
+    if not msi_policies(req):
+        return ""
+    props = []
+    if req.include_proxy:
+        props.append("INCLUDEPROXY=1")
+    if req.include_firefox:
+        props.append("INCLUDEFIREFOX=1")
+    if req.extension_ids:
+        props.append(f"EXTENSIONUPDATEURL={req.extension_update_url}")
+    return "".join(" " + p for p in props)
 
 
 def validate(req: KitRequest) -> KitRequest:
@@ -156,6 +213,11 @@ def _values(req: KitRequest) -> dict:
         "release_page": req.release_page or req.release_base.rstrip("/").rsplit("/download", 1)[0],
         "apple_team_id": req.apple_team_id, "windows_signer": req.windows_signer,
         "extension_ids_csv": ",".join(ids),
+        "installer_suffix": "-lite" if uses_lite(req) else "",
+        # Only with a value: msiexec reads "EXTENSIONIDS= INCLUDEPROXY=1" as
+        # EXTENSIONIDS="INCLUDEPROXY=1", so an empty property swallowed the next
+        # one and the agent refused its settings (found on a win-test kit).
+        "extension_ids_property": f" EXTENSIONIDS={','.join(ids)}" if ids else "",
         "extension_ids_ps": ", ".join(f"'{i}'" for i in ids),
         "extension_update_url": req.extension_update_url,
         "pac_url": PAC_URL, "proxy_port": PROXY_PORT, "local_port": LOCAL_PORT,
@@ -167,6 +229,13 @@ def _values(req: KitRequest) -> dict:
         "windows_scripts_step": _windows_scripts_step(req),
         "firefox_policy_ps": _firefox_policy_ps(req),
         "terminal_property": " TERMINALCOVERAGE=1" if req.terminal_coverage else "",
+        "policy_properties": _msi_policy_properties(req),
+        # An RMM job must not restart a laptop someone is working on.
+        "msiexec_flags": "/qn /norestart" if req.mdm == "rmm" else "/qn",
+        "install_command_intro": (
+            "Intune (Apps > Windows > Line-of-business app), \"Command-line arguments\":"
+            if req.mdm == "intune" else
+            "Your RMM or deployment tool's arguments for the .msi, if it asks for them alone:"),
     }
 
 
@@ -191,6 +260,10 @@ def _profile_contents(req: KitRequest) -> str:
 
 def _windows_scripts_step(req: KitRequest) -> str:
     """Step 2 of the Windows README, naming only the scripts this kit has."""
+    if msi_policies(req):
+        return ("2. **The scripts.** None needed: the installer sets the proxy, Firefox and "
+                "browser extension policies from its arguments, and removes them when it is "
+                "uninstalled.")
     scripts, does = [], []
     if req.include_proxy:
         scripts.append("`windows/set-pac.ps1`")
@@ -204,6 +277,11 @@ def _windows_scripts_step(req: KitRequest) -> str:
     if not scripts:
         return ("2. **The scripts.** None needed: this kit leaves out the proxy setting "
                 "and the browser extension.")
+    if req.mdm == "rmm":
+        return (f"2. **The scripts.** After the installer, run {_join(scripts)} as System in "
+                f"64-bit PowerShell. {'It' if len(scripts) == 1 else 'They'} {_join(does)}. "
+                f"(Agent {req.agent_version} predates installer policies; 0.4.0 and later need "
+                f"no scripts.)")
     noun = "a platform script" if len(scripts) == 1 else "platform scripts"
     return (f"2. **The scripts.** Add {_join(scripts)} as {noun} (Devices, Scripts and "
             f"remediations, Platform scripts; run as system, 64-bit). "
@@ -233,10 +311,11 @@ def _firefox_policy_ps(req: KitRequest) -> str:
     if not req.include_firefox:
         return "# Firefox policy: left out of this kit."
     lines = ['$Firefox = "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox"',
-             'New-Item -Path "$Firefox\\Certificates" -Force | Out-Null',
+             # Only if missing: New-Item -Force on an existing key wipes its values.
+             'if (-not (Test-Path "$Firefox\\Certificates")) { New-Item -Path "$Firefox\\Certificates" -Force | Out-Null }',
              'Set-ItemProperty -Path "$Firefox\\Certificates" -Name "ImportEnterpriseRoots" -Type DWord -Value 1']
     if req.include_proxy:
-        lines += ['New-Item -Path "$Firefox\\Proxy" -Force | Out-Null',
+        lines += ['if (-not (Test-Path "$Firefox\\Proxy")) { New-Item -Path "$Firefox\\Proxy" -Force | Out-Null }',
                   'Set-ItemProperty -Path "$Firefox\\Proxy" -Name "Mode" -Value "autoConfig"',
                   f'Set-ItemProperty -Path "$Firefox\\Proxy" -Name "AutoConfigURL" -Value "{PAC_URL}"',
                   'Set-ItemProperty -Path "$Firefox\\Proxy" -Name "Locked" -Type DWord -Value 1']
@@ -265,7 +344,16 @@ def _uuid(*parts: str) -> str:
     return str(uuid.uuid5(_NS, "|".join(parts))).upper()
 
 
-def mac_profile(req: KitRequest) -> bytes:
+#: How block notifications show (com.apple.notificationsettings). AlertType 1 is
+#: a banner that goes away; PreviewType 1 shows the text only when unlocked.
+NOTIFICATION_SETTINGS = {
+    "BundleIdentifier": "com.apple.ScriptEditor2", "NotificationsEnabled": True,
+    "AlertType": 1, "ShowInNotificationCenter": True, "ShowInLockScreen": False,
+    "PreviewType": 1, "BadgesEnabled": False, "SoundsEnabled": False,
+    "CriticalAlertEnabled": False}
+
+
+def mac_profile(req: KitRequest, login_item: bool = True) -> bytes:
     """One profile with every payload. Its identifier is stable per tenant and
     fleet, so uploading a newer kit's profile replaces the older one instead of
     installing a second (two proxy payloads on one Mac would conflict)."""
@@ -303,7 +391,15 @@ def mac_profile(req: KitRequest) -> bytes:
         # replaces the app bundle and would delete that file.
         content.append(payload("org.mozilla.firefox", "firefox", {
             "_display": "Firefox: AI services through the device agent", **firefox_policy(req)}))
-    if req.extension_ids:
+    # The Chrome and Edge force-install only in the MDM profile. Both browsers
+    # honour an extension from outside their store (our update.xml) only on a
+    # Mac enrolled in MDM; from a hand-installed profile Chrome shows the entry
+    # as [BLOCKED] and installs nothing. Worse, the blocked entry still claims
+    # the extension's id, which an unpacked copy has had since extension 1.6.8
+    # (manifest "key"), so Chrome stops loading that copy at its next start and
+    # the test Mac is left with no extension at all. On the test Mac the
+    # extension is loaded unpacked (examples/browser-extension/README.md).
+    if req.extension_ids and login_item:
         forcelist = [f"{i};{req.extension_update_url}" for i in req.extension_ids]
         content.append(payload("com.google.Chrome", "chrome", {
             "_display": "Chrome: Votal extension", "ExtensionInstallForcelist": forcelist}))
@@ -313,15 +409,32 @@ def mac_profile(req: KitRequest) -> bytes:
             "Comment": "Votal device agent: keep it running, no background-item prompt"}
     if req.apple_team_id:
         rule["TeamIdentifier"] = req.apple_team_id
-    content.append(payload("com.apple.servicemanagement", "login-items", {
-        "_display": "Votal device agent: managed login item", "Rules": [rule]}))
+    if login_item:
+        content.append(payload("com.apple.servicemanagement", "login-items", {
+            "_display": "Votal device agent: managed login item", "Rules": [rule]}))
+        # Block notifications (docs/specs/device-agent-block-notifications.md):
+        # the agent posts them through osascript, which macOS files under Script
+        # Editor. Allowed here so no Mac asks first; MDM-only, like the login
+        # item, so the hand-installed test profile leaves it out. Hidden on the
+        # lock screen: the reason can quote a label from the blocked content.
+        content.append(payload("com.apple.notificationsettings", "notifications", {
+            "_display": "Votal device agent: block notifications",
+            "NotificationSettings": [NOTIFICATION_SETTINGS]}))
+    # The test profile keeps the identifier, so installing the MDM profile later
+    # replaces it instead of adding a second proxy payload.
     return plistlib.dumps({
         "PayloadType": "Configuration", "PayloadVersion": 1, "PayloadScope": "System",
-        "PayloadIdentifier": ident, "PayloadUUID": _uuid(req.kit_id, "profile"),
-        "PayloadDisplayName": f"Votal device agent ({req.fleet})",
-        "PayloadDescription": "Settings, root certificate, AI proxy, browser extension and "
-                              "login item for the Votal device agent. From rollout kit "
-                              f"{req.kit_id}.",
+        "PayloadIdentifier": ident,
+        "PayloadUUID": _uuid(req.kit_id, "profile" if login_item else "profile-test"),
+        "PayloadDisplayName": f"Votal device agent ({req.fleet})" + (
+            "" if login_item else ", test without MDM"),
+        "PayloadDescription": ("Settings, root certificate, AI proxy, browser extension, "
+                               "login item and block notifications for the Votal device agent. "
+                               "From rollout kit "
+                               f"{req.kit_id}." if login_item else
+                               "Settings, root certificate and AI proxy "
+                               "for trying the Votal device agent on one Mac without MDM. "
+                               f"From rollout kit {req.kit_id}."),
         "PayloadOrganization": "Votal AI", "PayloadRemovalDisallowed": True,
         "PayloadContent": content})
 
@@ -331,7 +444,8 @@ def mac_profile(req: KitRequest) -> bytes:
 MAC_HEALTH = {"jamf": "jamf-extension-attribute.sh", "kandji": "kandji-audit.sh",
               "intune": "intune-macos-attribute.sh"}
 #: Files that carry the enrollment token. Nothing else may.
-TOKEN_FILES = (f"macos/{PROFILE_NAME}", "windows/install-command.txt")
+TOKEN_FILES = (f"macos/{PROFILE_NAME}", f"macos/{TEST_PROFILE_NAME}",
+               "windows/install-command.txt")
 
 
 def files(req: KitRequest) -> dict[str, bytes]:
@@ -342,6 +456,7 @@ def files(req: KitRequest) -> dict[str, bytes]:
     out: dict[str, bytes] = {}
     if "macos" in plats:
         out[f"macos/{PROFILE_NAME}"] = mac_profile(req)
+        out[f"macos/{TEST_PROFILE_NAME}"] = mac_profile(req, login_item=False)
         out["macos/get-installer.sh"] = render("macos/get-installer.sh", v).encode()
         health = MAC_HEALTH[req.mdm]
         out[f"macos/{health}"] = render(f"macos/{health}", v).encode()
@@ -349,13 +464,15 @@ def files(req: KitRequest) -> dict[str, bytes]:
         out["windows/install-command.txt"] = render("windows/install-command.txt", v).encode()
         out["windows/get-installer.ps1"] = render("windows/get-installer.ps1", v).encode()
         out["windows/detect.ps1"] = render("windows/detect.ps1", v).encode()
-        if req.include_proxy:
+        if msi_policies(req):
+            pass          # the installer sets the policies from its arguments
+        elif req.include_proxy:
             out["windows/set-pac.ps1"] = render("windows/set-pac.ps1", v).encode()
         elif req.include_firefox:
             # No set-pac.ps1 to carry it (the customer has their own PAC), so
             # Firefox's trust in the device CA gets a script of its own.
             out["windows/firefox-policy.ps1"] = render("windows/firefox-policy.ps1", v).encode()
-        if req.extension_ids:
+        if req.extension_ids and not msi_policies(req):
             out["windows/browser-extensions.ps1"] = render("windows/browser-extensions.ps1",
                                                            v).encode()
     out["README.md"] = readme(req, v).encode()
@@ -370,8 +487,10 @@ def readme(req: KitRequest, v: dict) -> str:
     parts = [render("common/README-head.md", v)]
     if "macos" in plats:
         parts.append(render(f"macos/README-{req.mdm}.md", v))
+        parts.append(render("macos/README-test-without-mdm.md", v))
     if "windows" in plats:
-        parts.append(render("windows/README-intune.md", v))
+        parts.append(render("windows/README-intune.md" if req.mdm == "intune"
+                            else "windows/README-rmm.md", v))
     if not req.include_proxy:
         parts.append(render("common/README-own-pac.md", v))
         if req.include_firefox:
@@ -395,7 +514,8 @@ def manifest(req: KitRequest) -> dict:
             "extension_ids": list(req.extension_ids),
             "extension_update_url": req.extension_update_url, "shield_url": req.shield_url,
             "root_fingerprint_sha256": req.root_fingerprint, "token_id": req.token_id,
-            "created_at": req.created_at, "expires_at": req.expires_at}
+            "created_at": req.created_at, "expires_at": req.expires_at,
+            "installer": installer_kind(req)}
 
 
 def build(req: KitRequest) -> bytes:

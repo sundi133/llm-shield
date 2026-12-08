@@ -53,6 +53,23 @@ def covers(ca_dir: str | Path, hosts: Iterable[str]) -> bool:
     return all(h.lower() in allowed for h in hosts)
 
 
+def permitted(ca_dir: str | Path) -> tuple[str, ...]:
+    """The DNS subtrees the current CA may sign for (its name constraints, as
+    written in its metadata); () when there is no CA yet."""
+    try:
+        meta = json.loads((Path(ca_dir) / META_FILE).read_text())
+    except (OSError, ValueError):
+        return ()
+    return tuple(sorted({str(h).lower() for h in meta.get("hosts") or [] if h}))
+
+
+def host_in(host: str, subtrees: Iterable[str]) -> bool:
+    """X.509 DNS name-constraint semantics: a subtree covers itself and its
+    subdomains, never a suffix collision ("chase.com" is not "notchase.com")."""
+    h = (host or "").lower().rstrip(".")
+    return bool(h) and any(h == s or h.endswith("." + s) for s in subtrees)
+
+
 def ensure_ca(ca_dir: str | Path, hosts: Iterable[str], *, device_name: str = "") -> bool:
     """Create the CA if missing, or replace it if it does not cover `hosts`.
     Returns True when a new CA was written (it must then be trusted again)."""
@@ -151,12 +168,25 @@ def install_intermediate(ca_dir: str | Path, certificate_pem: str, root_pem: str
     (ca_dir / CERT_FILE).write_bytes(root_pem.encode())
     (ca_dir / META_FILE).write_text(json.dumps({
         "mode": "tenant", "hosts": sorted(n.value for n in nc.permitted_subtrees),
+        "root_hosts": _root_hosts(root),
         "fingerprint_sha256": root.fingerprint(hashes.SHA256()).hex(),
         "not_after": int(cert.not_valid_after_utc.timestamp())}))
 
 
+def _root_hosts(root) -> list | None:
+    """The tenant root's permitted DNS names (lowercase), or None for a root
+    without name constraints (it permits any host)."""
+    try:
+        nc = root.extensions.get_extension_for_class(x509.NameConstraints).value
+    except x509.ExtensionNotFound:
+        return None
+    return sorted({str(n.value).lower() for n in (nc.permitted_subtrees or [])
+                   if isinstance(n, x509.DNSName)})
+
+
 def status(ca_dir: str | Path, hosts: Iterable[str], now: float) -> str:
-    """ok, renew (due within a day of the 7), expired, or missing."""
+    """ok, renew (due within a day of the 7, or a policy host the root permits
+    but the intermediate does not cover), expired, or missing."""
     try:
         meta = json.loads((Path(ca_dir) / META_FILE).read_text())
     except (OSError, ValueError):
@@ -166,9 +196,27 @@ def status(ca_dir: str | Path, hosts: Iterable[str], now: float) -> str:
     left = int(meta.get("not_after", 0)) - now
     if left <= 0:
         return "expired"
-    if left < RENEW_BEFORE_S or not covers(ca_dir, hosts):
+    if left < RENEW_BEFORE_S:
+        return "renew"
+    allowed = set(meta.get("hosts") or [])
+    missing = [h.lower() for h in hosts if h.lower() not in allowed]
+    if missing and _renewal_covers(meta, missing):
         return "renew"
     return "ok"
+
+
+def _renewal_covers(meta: dict, missing: list) -> bool:
+    """Whether a new intermediate could cover any missing host: Shield
+    constrains it to the policy hosts the tenant root lists, by exact name
+    (core/dlp/device_ca.py). A host outside the root needs a reissued root;
+    renewing for it renewed and restarted the proxy every sync, forever
+    (docs/specs/device-agent-ca-renew-loop.md). The daily renewal picks up a
+    reissued root. Metadata from 0.7.5 and earlier has no root_hosts: keep the
+    old rule, so one renewal writes them."""
+    if "root_hosts" not in meta or meta["root_hosts"] is None:
+        return True
+    root = {str(h).lower() for h in meta["root_hosts"]}
+    return any(h in root for h in missing)
 
 
 def not_after(ca_dir: str | Path) -> int | None:

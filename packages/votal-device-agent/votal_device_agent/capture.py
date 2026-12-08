@@ -14,17 +14,82 @@ body exactly as the gateway does.
 
 from __future__ import annotations
 
+import html
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from typing import Optional
+from urllib.parse import parse_qs, urlsplit
 
 from votal_device_agent._deps import decode, extract, redact
 from votal_device_agent.blocks import block_response
-from votal_device_agent.engine import RULES_BUDGET_S, Decision, Engine
+from votal_device_agent.engine import RULES_BUDGET_S, Decision, Engine, _newest_turn
+from votal_device_agent.uploads import NameBook, extract_upload, match_upload
 
 BODY_METHODS = ("POST", "PUT", "PATCH")
 MAX_BODY = 1 << 20          # as the ICAP adapter: larger is an upload, not a prompt
+#: Google Search AI Mode (docs/specs/device-agent-google-ai-mode.md): the first
+#: prompt is a page load of /search, a follow-up an in-page /async/folif; both
+#: GETs with udm=50 and the prompt in q.
+AI_MODE_PAGE, AI_MODE_FOLLOW_UP = "/search", "/async/folif"
+MAX_URL_PROMPT = 8000       # the full-capture cap
+URL_REDACT_NOTICE = ("Blocked by your company's AI data policy: sensitive values cannot be "
+                     "removed from a prompt already in the address.")
+#: Signing in to the AI service itself (docs/specs/device-agent-sign-in.md).
+#: Its body is the account's own email, password, Google ID token, phone number
+#: or OAuth code: not a prompt, and a redact rule that rewrites it (an email or
+#: JWT rule) breaks the sign-in. Such a request is passed untouched, unrecorded
+#: and never sent to Shield. A request is a sign-in when its host's first label
+#: is one of SIGN_IN_HOST_LABELS (auth.openai.com) or a segment of its path is
+#: one of SIGN_IN_PATH_SEGMENTS (claude.ai/api/auth/..., .../oauth/token).
+SIGN_IN_HOST_LABELS = frozenset({"auth", "auth0", "login", "accounts", "sso"})
+SIGN_IN_PATH_SEGMENTS = frozenset({"auth", "oauth", "oauth2", "login", "log-in", "signin",
+                                   "sign-in", "signup", "sign-up", "logout", "sso"})
+#: One laptop's own switch: "on" screens sign-in requests again, as before 0.7.5.
+SCREEN_SIGN_IN_ENV = "VOTAL_SCREEN_SIGN_IN"
+#: claude.ai's web and desktop app talk Connect-RPC with the binary protobuf
+#: codec, under this path segment. Only a turn (PerformAction carrying the
+#: typed text, icap/extract.py) is a prompt. The other calls (StreamTimeline,
+#: which streams the reply, ReportViewing, PerformAction with no text) carry
+#: ids and app state. Read as raw text, a tenant redact rule (an email mask,
+#: an id pattern) matched them, protobuf cannot be redacted, so they were
+#: blocked: Claude answered, then showed "Can't connect" and retried forever
+#: (seen on a Windows laptop, agent 0.8.5, 2026-12-08). From 0.8.6 they are
+#: passed and counted, never sent to Shield.
+CLAUDE_RPC_SEGMENT = "claudeai-rpc"
+#: One laptop's own switch: "on" screens those calls again, as before 0.8.6.
+SCREEN_CLAUDE_RPC_ENV = "VOTAL_SCREEN_CLAUDE_RPC"
+
+
+def is_sign_in(host: str, path: str) -> bool:
+    """Whether a request to an AI host is the service's own sign-in."""
+    if os.environ.get(SCREEN_SIGN_IN_ENV, "").strip().lower() in ("on", "1", "true", "yes"):
+        return False
+    h = (host or "").strip().lower().split(":", 1)[0]
+    if h.count(".") >= 2 and h.split(".", 1)[0] in SIGN_IN_HOST_LABELS:
+        return True
+    try:
+        p = urlsplit(path or "").path
+    except ValueError:
+        return False
+    return any(seg.lower() in SIGN_IN_PATH_SEGMENTS for seg in p.split("/"))
+
+
+def is_claude_rpc(host: str, path: str) -> bool:
+    """Whether a request is one of claude.ai's Connect-RPC calls."""
+    h = (host or "").strip().lower().split(":", 1)[0]
+    if not (h == "claude.ai" or h.endswith(".claude.ai")):
+        return False
+    try:
+        p = urlsplit(path or "").path
+    except ValueError:
+        return False
+    return CLAUDE_RPC_SEGMENT in [seg.lower() for seg in p.split("/")]
+
+
+def _screens_claude_rpc() -> bool:
+    return os.environ.get(SCREEN_CLAUDE_RPC_ENV, "").strip().lower() in ("on", "1", "true", "yes")
 
 
 @dataclass
@@ -84,8 +149,13 @@ def rewrite_body(engine: Engine, body: bytes, applied: str, content_encoding: st
 def screen_http(engine: Engine, *, method: str, host: str, path: str, headers: dict,
                 raw_body: bytes, app: str = "", justify_base: str = "") -> Outcome:
     h = {k.lower(): v for k, v in (headers or {}).items()}
+    if engine.reads_urls(host):
+        return Outcome("pass")              # screen_url's: Google bodies are never read
     if method.upper() not in BODY_METHODS or not engine.is_ai_host(host) or not raw_body:
         return Outcome("pass")
+    if is_sign_in(host, path):
+        engine._count("sign_in_passed")
+        return Outcome("pass", reason="sign-in request: not screened")
     if len(raw_body) > MAX_BODY:
         engine.note(host, "monitor", f"request body over {MAX_BODY} bytes was not screened")
         return Outcome("pass", reason="too large to screen")
@@ -93,7 +163,11 @@ def screen_http(engine: Engine, *, method: str, host: str, path: str, headers: d
     ex = extract(body, host, path)
     if not ex.text:
         return Outcome("pass", reason="no readable text")
-    d = engine.check(ex.text, host, app=app, source="proxy", last_user=ex.last_user or None)
+    if not ex.parsed and is_claude_rpc(host, path) and not _screens_claude_rpc():
+        # parsed is set only when a typed turn was found: this call has none.
+        engine._count("claude_rpc_passed")
+        return Outcome("pass", reason="claude.ai call with no typed prompt: not screened")
+    d = engine.check(ex.text, host, app=app, source="proxy", last_user=_newest_turn(ex))
     if d.action == "allow":
         return Outcome("pass", d)
     if d.action == "redact":
@@ -111,3 +185,101 @@ def screen_http(engine: Engine, *, method: str, host: str, path: str, headers: d
                    if d.action == "justify" and d.justify_token and justify_base else None)
     status, hdrs, out = block_response(host, d.notice, justify_url=justify_url)
     return Outcome("block", d, status, hdrs, out)
+
+
+# ── file and image uploads (docs/specs/device-agent-file-screening.md) ──
+
+
+def screen_upload(engine: Engine, *, method: str, host: str, path: str, headers: dict,
+                  raw_body: bytes, names: Optional[NameBook] = None,
+                  app: str = "") -> Optional[Outcome]:
+    """Screen one file upload to ChatGPT or Claude. None when the request is
+    not an upload (or the switch is off): the caller screens it as before.
+
+    An upload is passed or blocked, never rewritten. One that holds no file
+    the agent can read is sent and noted, never blocked: a malformed request
+    is the app's business, not a policy decision."""
+    if not getattr(engine, "file_screening", False) or not engine.is_ai_host(host):
+        return None
+    h = {k.lower(): v for k, v in (headers or {}).items()}
+    kind = match_upload(method, host, path, h)
+    if kind is None:
+        return None
+    # Undone only when the request declares an encoding: an uploaded .gz file
+    # is screened as the bytes the user chose, not as what is inside it.
+    body = raw_body or b""
+    if h.get("content-encoding", "").strip().lower() not in ("", "identity"):
+        body, _applied = decode(body, h.get("content-encoding", ""))
+    f = extract_upload(kind, path, h, body, names)
+    if f is None:
+        engine._count("file_unscreened")
+        engine.note(host, "monitor", "an upload held no file the agent could read: not screened")
+        return Outcome("pass", reason="no file part")
+    d = engine.check_file(f.name, f.mime, f.data, host, app=app)
+    if d.action != "block":
+        return Outcome("pass", d)
+    status, hdrs, out = block_response(host, d.notice)
+    return Outcome("block", d, status, hdrs, out)
+
+
+# ── Google Search AI Mode: the prompt is in the URL ─────────────────────
+
+
+def ai_mode_prompt(path: str) -> Optional[str]:
+    """The prompt of an AI Mode request, "" when it has none, or None when the
+    request is not AI Mode (a normal search, any other page). Exactly one udm,
+    equal to 50, as the extension's isAiModeUrl."""
+    try:
+        parts = urlsplit(path or "")
+    except ValueError:
+        return None
+    if parts.path not in (AI_MODE_PAGE, AI_MODE_FOLLOW_UP):
+        return None
+    qs = parse_qs(parts.query, keep_blank_values=True, errors="replace")
+    if qs.get("udm") != ["50"]:
+        return None
+    return (qs.get("q") or [""])[0].strip()
+
+
+def _block_page(notice: str, justify_url: Optional[str]) -> tuple[int, dict, bytes]:
+    """A page for a blocked /search load: the browser shows it in the tab."""
+    link = (f'<p><a href="{html.escape(justify_url, quote=True)}">Give a reason</a> '
+            f"if this prompt is needed for your work.</p>" if justify_url else "")
+    body = ("<!doctype html><html><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width\">"
+            "<title>Blocked by your company's AI policy</title></head>"
+            "<body style=\"font-family:Arial,sans-serif;max-width:40rem;margin:4rem auto;"
+            "padding:0 1rem;line-height:1.5\"><h1 style=\"font-size:1.4rem\">"
+            "Not sent to Google AI Mode</h1>"
+            f"<p>{html.escape(notice)}</p>{link}</body></html>")
+    return 403, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
+                 "X-Votal-DLP": "justify" if justify_url else "block"}, body.encode("utf-8")
+
+
+def screen_url(engine: Engine, *, method: str, host: str, path: str, app: str = "",
+               justify_base: str = "") -> Outcome:
+    """Screen a Google AI Mode prompt (docs/specs/device-agent-google-ai-mode.md).
+
+    Everything that is not an AI Mode GET passes at once: normal searches and
+    Google's own POSTs are never read, logged, counted or sent to Shield. A
+    prompt in a URL cannot be redacted, so redact blocks."""
+    if method.upper() != "GET" or not engine.reads_urls(host):
+        return Outcome("pass")
+    prompt = ai_mode_prompt(path)
+    if not prompt:
+        return Outcome("pass", reason="not an AI Mode prompt")
+    if len(prompt) > MAX_URL_PROMPT:
+        engine._count("url_prompt_truncated")
+        prompt = prompt[:MAX_URL_PROMPT]
+    d = engine.check(prompt, host, app=app, source="proxy", last_user=prompt)
+    if d.action == "allow":
+        return Outcome("pass", d)
+    notice = URL_REDACT_NOTICE if d.action == "redact" else d.notice
+    justify_url = (f"{justify_base.rstrip('/')}/justify/{d.justify_token}"
+                   if d.action == "justify" and d.justify_token and justify_base else None)
+    if urlsplit(path).path == AI_MODE_PAGE:
+        status, hdrs, out = _block_page(notice, justify_url)
+    else:
+        status, hdrs, out = block_response(host, notice, justify_url=justify_url)
+    return Outcome("block", d, status, hdrs, out,
+                   reason="redaction cannot apply to a URL" if d.action == "redact" else "")

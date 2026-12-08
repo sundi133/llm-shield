@@ -2,7 +2,10 @@
 """Pack the browser extension for self-hosted (no Chrome Web Store) install.
 
 Writes a signed CRX3 package and the update.xml Chrome polls, and prints the
-extension id. The same result as Chrome's --pack-extension, without starting a
+extension id. It also writes votalai-guardrails-<version>.zip, the same files
+unsigned, for "Load unpacked" on a machine that cannot force-install the
+extension (a Mac without MDM, a Windows PC that is not domain-joined): unzip it
+and pick the folder. manifest "key" gives that copy the signed id. The same result as Chrome's --pack-extension, without starting a
 browser, so it runs in CI. See docs/enterprise-install.md.
 
     python scripts/pack_extension.py \\
@@ -27,6 +30,7 @@ derived from the Chrome one, which is never changed. Mozilla signs the .xpi
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import io
 import json
@@ -134,6 +138,7 @@ def background_modules(src: Path) -> list[str]:
 def firefox_manifest(manifest: dict, src: Path, update_url: str | None = None) -> dict:
     """The Chrome MV3 manifest, made into one Firefox runs."""
     m = json.loads(json.dumps(manifest))
+    m.pop("key", None)   # Chrome's fixed id for unpacked copies; Firefox has its gecko id
     if (m.get("background") or {}).get("service_worker") != "background.js":
         raise SystemExit("manifest.json: expected background.service_worker = background.js")
     m["background"] = {"scripts": background_modules(src)}
@@ -259,16 +264,28 @@ def main(argv=None) -> int:
     version = manifest["version"]
     key = load_or_create_key(key_path, args.new_key)
     ext_id = extension_id(public_der(key))
-    crx = build_crx(build_zip(args.src), key)
+    # manifest "key" gives an unpacked copy the signed id (extension 1.6.8), so
+    # the device agent's native host lets it in. It must be this key's.
+    if "key" in manifest and base64.b64decode(manifest["key"]) != public_der(key):
+        raise SystemExit(f"manifest.json: \"key\" is not {key_path.name}'s public key "
+                         f"(an unpacked copy would not get id {ext_id})")
+    archive = build_zip(args.src)
+    crx = build_crx(archive, key)
 
     args.out.mkdir(parents=True, exist_ok=True)
     crx_name = f"{NAME}-{version}.crx"
     (args.out / crx_name).write_bytes(crx)
+    # The same archive the .crx signs, for Load unpacked. Explorer and Finder
+    # open a .zip but not a .crx (its header comes before the zip).
+    zip_name = f"{NAME}-{version}.zip"
+    (args.out / zip_name).write_bytes(archive)
     (args.out / "update.xml").write_text(update_xml(ext_id, version, f"{base}/{crx_name}"))
     print(f"extension id   {ext_id}")
     print(f"version        {version}")
     print(f"package        {args.out / crx_name} ({len(crx)} bytes, "
           f"sha256 {hashlib.sha256(crx).hexdigest()})")
+    print(f"unpacked zip   {args.out / zip_name} ({len(archive)} bytes, "
+          f"sha256 {hashlib.sha256(archive).hexdigest()})")
     print(f"update url     {base}/update.xml")
     print(f"force-install  {ext_id};{base}/update.xml")
     return 0

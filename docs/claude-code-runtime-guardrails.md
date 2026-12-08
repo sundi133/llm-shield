@@ -168,13 +168,43 @@ smoke-agent-hooks.yml`) once the `SHIELD_SMOKE_TENANT_KEY` secret is set.
   user, laptop, fleet, session and reason. Every call goes to telemetry and
   your SIEM. File contents are never recorded: only the command, path or URL.
 
-### Claude Code settings you already manage
+### Codex
+
+The same card has a **Turn on for Codex** button (agent `codex`). The fleet's
+mode applies to every coding agent that is on. With the Votal device agent
+0.4.0 or later, the agent writes Codex's managed requirements file
+(`/etc/codex/requirements.toml` on macOS and Linux) with
+`allow_managed_hooks_only = true` and a managed hooks folder the agent owns.
+Codex then runs only those hooks, before each tool call and on each prompt,
+with nothing for the developer to approve. Developers' own Codex hooks are
+off on those laptops, as for Claude Code.
+
+Not verified yet: where Codex reads that file on Windows, and the oldest
+Codex version that honours it. Check one laptop with `verify` and a blocked
+test command before a fleet rollout.
+
+The Votal Codex plugin is not needed for this. It stays an optional developer
+install for its MCP tools; it needs each user to install it, approve its hook
+and hold a tenant key, so it is not an enforcement control.
+
+### Prompts
+
+From agent 0.4.0 the hooks also send each prompt to Shield (Claude Code and
+Codex). Prompts are checked only when the agent's runtime profile has **Check
+prompts** on: the tenant's input policies then refuse a prompt before the
+coding agent sees it ("Blocked by Votal Shield: ..."), and no tool runs.
+Otherwise the prompt goes through unchecked, as before.
+
+### Claude Code and Codex settings you already manage
 
 The agent never overwrites a Claude Code managed settings file it did not
 write. If one exists, the laptop shows **settings conflict** and the agent
 leaves it alone: merge the `hooks` and `allowManagedHooksOnly` keys (the
 **Laptops without the Votal agent** section shows them) into your file, or
-remove your file and the agent takes over at its next sync.
+remove your file and the agent takes over at its next sync. Codex works the
+same way: a `requirements.toml` the agent did not write shows **conflict** and
+is left alone; merge `allow_managed_hooks_only` and the `[hooks]` table into
+yours.
 
 ## Without the Votal device agent
 

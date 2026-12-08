@@ -1,0 +1,55 @@
+## Windows, with Kaseya or another RMM tool (3 steps)
+
+Kaseya VSA, Datto RMM, NinjaOne and other RMM or software deployment tools
+can all do this: run one installer as System with arguments, and run a
+PowerShell monitor.
+
+1. **The installer.** Run `windows/get-installer.ps1` once. It downloads
+   version {{version}}, checks its checksum and signature, and prints the
+   `.msi`. Attach it to a job or procedure that runs this, as System, with a
+   timeout of 15 minutes or more:
+
+   the `msiexec` line in `windows/install-command.txt`
+
+   Exit code 0 or 3010 (a restart is pending) means it installed. Running it
+   again repairs the install and uses no extra enrollment.
+{{windows_scripts_step}}
+3. **The health check.** Add `windows/detect.ps1` as a monitor (PowerShell,
+   as System, 64-bit). It exits 0 when the agent's own checks pass and
+   otherwise prints the failing checks. Right after install it fails until
+   the laptop has enrolled and its local model has downloaded, which normally
+   takes a few minutes.
+
+To remove it, uninstall "Votal Device Agent" with your tool (or
+`msiexec /x`). From agent 0.4.0, the proxy, Firefox and extension policies
+the installer set are removed with it.
+
+### Try it on one PC first
+
+As an administrator, run the steps above by hand: `windows/get-installer.ps1`
+in an administrator PowerShell
+(`powershell -ExecutionPolicy Bypass -File windows\get-installer.ps1`), then
+the `msiexec` line from `windows/install-command.txt`.
+
+If the line has `EXTENSIONUPDATEURL=`, the installer force-installs the
+browser extension. Chrome and Edge accept that only on a PC they treat as
+managed. Check first, in Command Prompt:
+
+    dsregcmd /status
+
+- `DomainJoined : YES`: run the line as it is. After a browser restart,
+  `chrome://extensions` shows the extension as installed by your
+  administrator.
+- Otherwise (a workgroup PC, which RMM-only PCs usually are): for the test,
+  remove ` EXTENSIONUPDATEURL=...` from the line and keep `EXTENSIONIDS=`.
+  Left in, `chrome://policy` shows the entry as `[BLOCKED]`, and the blocked
+  entry also removes a copy you load yourself. Then download
+  `votalai-guardrails-<version>.zip` from the newest `extension-v<version>`
+  release at {{release_page}}, extract it, and at `chrome://extensions` (and
+  `edge://extensions`) turn on Developer mode, click **Load unpacked** and
+  pick the folder. `EXTENSIONIDS` lets that copy reach the agent.
+
+Check it: `windows/detect.ps1` (as administrator) exits 0 a few minutes after
+install; the extension is still there after closing every browser window;
+`chrome://policy` shows no `[BLOCKED]` entry; a prompt your policy blocks is
+blocked, and the PC appears under Device DLP in the portal.

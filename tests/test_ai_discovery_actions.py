@@ -242,14 +242,12 @@ def test_ai_discovered_is_a_webhook_event_and_sources_raise_it(store, monkeypatc
 
 
 def _engine(blocked):
-    from votal_device_agent import model as vmodel
     from votal_device_agent.engine import Engine
     from votal_device_agent.trust import DEFAULT_AI_HOSTS, Trust
     policy = {"mode": "enforce", "ai_hosts": list(DEFAULT_AI_HOSTS), "rules": [], "blocklists": [],
               "thresholds": {}, "enforcement": {}, "fail_mode": "allow",
               "discovery": {"enabled": False, "blocked_hosts": blocked}}
-    m = vmodel.DecisionModel(http=lambda *a, **k: (500, b""), gate=vmodel.LatencyGate(override="never"))
-    return Engine(Trust("verified", policy, "", {"bundle_version": 1}), m)
+    return Engine(Trust("verified", policy, "", {"bundle_version": 1}))
 
 
 def test_the_engine_knows_blocked_hosts_and_the_pac_routes_them():
@@ -258,7 +256,9 @@ def test_the_engine_knows_blocked_hosts_and_the_pac_routes_them():
     assert e.is_blocked_host("chat.deepseek.com") and e.is_blocked_host("deepseek.com:443")
     assert not e.is_blocked_host("notdeepseek.com") and not e.is_blocked_host("chatgpt.com")
     from votal_device_agent.agent import Agent
-    fake = type("A", (), {"engine": e, "proxy_port": 8899})()
+    # covered_ai_hosts: every AI host, as with a CA that covers the policy.
+    fake = type("A", (), {"engine": e, "proxy_port": 8899,
+                          "covered_ai_hosts": lambda self: tuple(e.ai_hosts)})()
     pac = Agent.pac(fake)
     assert "deepseek.com" in pac and render(e.ai_hosts, 8899, fail_open=True) != pac
 

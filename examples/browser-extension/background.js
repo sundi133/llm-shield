@@ -22,6 +22,8 @@ if (typeof importScripts === "function") {
   importScripts("site_access.js");
   // Image uploads: what counts as one and how long to wait (file_kind.js).
   importScripts("file_kind.js");
+  // Google Search AI Mode: which navigations to screen first (ai_mode.js).
+  importScripts("ai_mode.js");
 }
 
 const DEFAULTS = {
@@ -103,6 +105,40 @@ const excStore = {
   async all() { return (await EXC_AREA.get(null)) || {}; },
 };
 
+// Requests asked through the device agent, for blocks it decided: kept by
+// token so the banner and the poll can say where each stands.
+const AGENT_EXC_PREFIX = "agentexc:";
+const AGENT_EXC_TTL_S = 7 * 24 * 3600;
+function agentExcKey(origin, token) { return AGENT_EXC_PREFIX + origin + ":" + token; }
+
+async function agentExceptionRequest(origin, token, reason) {
+  const r = await agentException(token, reason);
+  if (!r) return { ok: false, message: "The device agent no longer has this block. Send the prompt again and retry." };
+  if (r.message) return { ok: false, message: r.message };
+  await excStore.set(agentExcKey(origin, token), { token, destination: origin, status: r.status,
+                                                   expires_at: Date.now() / 1000 + AGENT_EXC_TTL_S });
+  return { ok: true, status: r.status };
+}
+
+// The agent's answers for this site's waiting requests. Same shape as poll().
+async function agentExceptionPoll(origin) {
+  const all = await excStore.all();
+  const now = Date.now() / 1000;
+  const changed = [];
+  for (const [key, rec] of Object.entries(all || {})) {
+    if (!key.startsWith(AGENT_EXC_PREFIX) || !rec) continue;
+    if (rec.expires_at && now > rec.expires_at) { await excStore.remove(key); continue; }
+    if (rec.destination !== origin || rec.status !== "pending") continue;
+    const r = await agentException(rec.token);
+    if (!r) { await excStore.remove(key); continue; }     // the agent restarted or forgot it
+    if (r.status === rec.status) continue;
+    const decision = { reason: r.answer || "", always: !!r.always };
+    await excStore.set(key, { ...rec, status: r.status, decision });
+    changed.push({ request_id: rec.token, status: r.status, decision, kind: "prompt", file_name: "" });
+  }
+  return changed;
+}
+
 // The headers every call to Shield carries: tenant key, proxy bearer, and who
 // is asking from where. An exception request is bound to the same identity.
 function shieldHeaders(cfg, identity, origin) {
@@ -141,7 +177,17 @@ async function screen(text, origin) {
   // A managed laptop with the Votal device agent decides locally, on the
   // tenant's signed policy: the prompt does not leave the laptop to be judged.
   const local = await agentScreen(text, origin);
-  if (local) return { ...local, identity };
+  if (local) {
+    // An earlier request for this block, asked through the agent: its state.
+    let exception = {};
+    if (local.block && local.exception_token) {
+      try {
+        const rec = await excStore.get(agentExcKey(origin, local.exception_token));
+        if (rec) exception = { status: rec.status, decision: rec.decision || null };
+      } catch (_) {}
+    }
+    return { ...local, exception, identity };
+  }
   if (!cfg.shieldUrl) return unavailableVerdict(cfg, "no shieldUrl configured", identity);
 
   // Attribution: X-Agent-Key drives the Telemetry "agent" column; device and
@@ -197,43 +243,68 @@ async function screen(text, origin) {
 // ── file attachment screening ─────────────────────────────────────────────
 const FILE_MAX_BYTES = 10 * 1024 * 1024; // keep in sync with SHIELD_FILE_MAX_BYTES
 
-function b64ToBlob(b64, type) {
+function b64ToBytes(b64) {
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new Blob([bytes], { type: type || "application/octet-stream" });
+  return bytes;
 }
 
 // Returns { block, warn, reason, error?, note?, mode, identity }
 async function screenFile(meta) {
   const cfg = await getConfig();
   const identity = await resolveIdentity();
+  // The device agent checks this site's uploads as they go out: leave them to
+  // it, so the file is checked once, under the laptop's identity, and one
+  // approval releases it (docs/specs/agent-extension-one-upload-check.md).
+  // Only on a yes from the agent; managed deferUploadsToAgent=false opts out.
+  if ((await getManaged()).deferUploadsToAgent !== false && meta.origin &&
+      (await agentScreensUploads(meta.origin)) === true) {
+    return { block: false, warn: false, reason: "", deferred: "agent", mode: cfg.mode, identity };
+  }
   if (!cfg.shieldUrl) return unavailableVerdict(cfg, "no shieldUrl configured", identity);
-  if (meta.size > FILE_MAX_BYTES) {
+  const probe = meta.size > FILE_MAX_BYTES && isArchiveFile(meta.name, meta.mime);
+  if (meta.size > FILE_MAX_BYTES && !probe) {
     // fail-open above the cap — the server would 413 anyway; skip the upload
     return { block: false, warn: false, reason: "", note: "too large to screen", mode: cfg.mode, identity };
   }
 
-  const headers = {};
-  if (cfg.tenantKey) headers["X-API-Key"] = cfg.tenantKey;
-  if (cfg.proxyToken) headers["Authorization"] = "Bearer " + cfg.proxyToken;
-  const who = identity.userId || identity.deviceId;
-  if (who) headers["X-Agent-Key"] = who;
-  if (identity.deviceId) headers["X-Device-Id"] = identity.deviceId;
-  if (meta.origin) headers["X-Shield-Destination"] = meta.origin;
+  const headers = shieldHeaders(cfg, identity, meta.origin);
+  // An archive over the cap: its name and size only, with an empty body.
+  // Shield judges it when the tenant has source code protection on, else
+  // answers 413 and it goes unscreened as before.
+  if (probe) headers["X-Shield-Upload-Size"] = String(meta.size);
   // NOTE: no Content-Type header — fetch sets the multipart boundary itself.
 
+  const bytes = probe ? new Uint8Array(0) : b64ToBytes(meta.dataB64);
+  // An approved exception for exactly these bytes and site travels with them
+  // (docs/specs/extension-upload-exception.md). A failure here only means no
+  // grant is attached: the file is screened as before.
+  const deps = { fetch: (...a) => fetch(...a), store: excStore, base: cfg.shieldUrl,
+                 headers: shieldHeaders(cfg, identity, meta.origin), now: () => Date.now() / 1000 };
+  let hash = "", exc = { grant: "", rec: null };
+  try {
+    if (!probe) {      // an approval is for exact bytes, which a probe never has
+      hash = await bytesHash(bytes);
+      exc = await grantForHash(deps, hash, meta.origin || "");
+    }
+  } catch (_) {}
+  if (exc.grant) headers[GRANT_HEADER] = exc.grant;
+
   const form = new FormData();
-  form.append("file", b64ToBlob(meta.dataB64, meta.mime), meta.name || "attachment");
+  form.append("file", new Blob([bytes], { type: meta.mime || "application/octet-stream" }), meta.name || "attachment");
   if (identity.deviceId) form.append("device_id", identity.deviceId);
 
   const url = cfg.shieldUrl.replace(/\/+$/, "") + "/guardrails/file";
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(),
-      fileTimeoutMs(meta.size, resolveTimeoutMs(cfg), isImageFile(meta.name, meta.mime)));
+      fileTimeoutMs(probe ? 0 : meta.size, resolveTimeoutMs(cfg), isImageFile(meta.name, meta.mime)));
     const resp = await fetch(url, { method: "POST", headers, body: form, signal: ctrl.signal });
     clearTimeout(t);
+    if (probe && resp.status === 413) {
+      return { block: false, warn: false, reason: "", note: "too large to screen", mode: cfg.mode, identity };
+    }
     if (!resp.ok) return unavailableVerdict(cfg, "HTTP " + resp.status, identity);
     const data = await resp.json();
     const flagged = data.safe === false || data.action === "block";
@@ -243,8 +314,16 @@ async function screenFile(meta) {
     const note = data.file && data.file.note ? data.file.note : undefined;
     // "image" when Shield ran its image check on this upload (banner wording).
     const kind = data.file && data.file.kind ? data.file.kind : undefined;
-    if (cfg.mode === "monitor") return { block: false, warn: flagged, reason, blocked_by, note, kind, mode: "monitor", identity };
-    return { block: flagged, warn: false, reason, blocked_by, note, kind, mode: "enforce", identity };
+    let outcome = "";
+    if (exc.grant) { try { outcome = await afterSendHash(deps, hash, meta.origin || "", data); } catch (_) {} }
+    const exception = {
+      released: outcome === "released" || !!(data.exception && data.exception.rule_id),
+      error: outcome && outcome !== "released" ? outcome : "",
+      status: exc.rec && outcome !== "released" ? exc.rec.status : "",   // earlier request for this file
+      decision: (exc.rec && exc.rec.decision) || null,
+    };
+    if (cfg.mode === "monitor") return { block: false, warn: flagged, reason, blocked_by, note, kind, exception, mode: "monitor", identity };
+    return { block: flagged, warn: false, reason, blocked_by, note, kind, exception, mode: "enforce", identity };
   } catch (e) {
     const timedOut = e && (e.name === "AbortError" || String(e).includes("aborted"));
     return unavailableVerdict(cfg, timedOut ? "Shield did not respond in time" : String(e), identity);
@@ -271,8 +350,31 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       .then(sendResponse, () => sendResponse({ ok: false, message: "The request could not be sent." }));
     return true;
   }
+  if (msg && msg.type === "shield-exception-request-file") {
+    // The blocked upload's bytes again, read from the File the page still holds.
+    const f = msg.file || {};
+    const run = async () => {
+      if ((f.size || 0) > FILE_MAX_BYTES) return explainError(413, {}, "file");
+      const deps = await excDeps(msg.origin);
+      return requestFileException(deps, { bytes: b64ToBytes(String(f.dataB64 || "")), name: String(f.name || ""),
+                                          mime: String(f.mime || ""), destination: String(msg.origin || ""),
+                                          reason: String(msg.reason || "") });
+    };
+    run().then((r) => sendResponse(r.ok === undefined ? { ok: false, ...r } : r),
+               () => sendResponse({ ok: false, message: "The request could not be sent." }));
+    return true;
+  }
+  if (msg && msg.type === "shield-exception-request-agent") {
+    agentExceptionRequest(String(msg.origin || ""), String(msg.token || ""), String(msg.reason || ""))
+      .then(sendResponse, () => sendResponse({ ok: false, message: "The request could not be sent." }));
+    return true;
+  }
   if (msg && msg.type === "shield-exception-poll") {
-    excDeps(msg.origin).then((deps) => poll(deps, String(msg.origin || ""))).then(sendResponse, () => sendResponse([]));
+    const origin = String(msg.origin || "");
+    Promise.all([
+      excDeps(origin).then((deps) => poll(deps, origin)).catch(() => []),
+      agentExceptionPoll(origin).catch(() => []),
+    ]).then(([a, b]) => sendResponse([...a, ...b]), () => sendResponse([]));
     return true;
   }
   if (msg && msg.type === "shield-justify") {
@@ -343,3 +445,26 @@ try {
   });
 } catch (_) {}
 refreshSiteAccess().catch(() => {});
+
+// Google Search AI Mode (ai_mode.js): the first prompt leaves as a navigation
+// where no content script runs, so it goes to ai_mode_check.html first.
+// Dynamic rules, because the check page's URL carries this install's ID.
+// Without declarativeNetRequest (an old browser) follow-ups are still
+// screened in the page; only the first prompt goes unchecked.
+async function installAiModeRules() {
+  try {
+    if (!chrome.declarativeNetRequest) return;
+    const rules = aiModeRules(chrome.runtime.getURL("ai_mode_check.html"));
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: rules.map((r) => r.id),
+      addRules: rules,
+    });
+  } catch (e) {
+    console.warn("[VotalAI Guardrails] AI Mode rules not installed:", String(e));
+  }
+}
+try {
+  chrome.runtime.onInstalled.addListener(() => { installAiModeRules(); });
+  chrome.runtime.onStartup.addListener(() => { installAiModeRules(); });
+} catch (_) {}
+installAiModeRules();

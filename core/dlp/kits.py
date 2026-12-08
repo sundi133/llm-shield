@@ -22,13 +22,14 @@ from typing import Optional
 
 from core.dlp import devices as dv
 from core.dlp import rollout_kit as rk
+from core.dlp.device_policy import effective_ai_hosts
 
 KIT_TTL_EXTRA_S = 30 * 86400
 DEFAULT_RELEASE_BASE = "https://github.com/sundi133/llm-shield/releases/download"
 #: The agent version kits pin by default: the device agent's own
 #: packages/votal-device-agent/votal_device_agent/_version.py (a test holds
 #: them equal; the server images do not ship the agent package).
-DEFAULT_AGENT_VERSION = "0.3.0"
+DEFAULT_AGENT_VERSION = "0.8.7"
 BODY_KEYS = ("fleet", "mdm", "platforms", "include_proxy", "include_firefox", "terminal_coverage",
              "extension_ids", "expires_in_days", "uses", "revoke_previous")
 
@@ -111,7 +112,8 @@ def create_kit(tenant_id: str, body: dict, *, shield_url: str, actor: str) -> di
     from storage.tenant_store import kv_set
 
     req_in = parse_body(body)
-    hosts = device_store.get_policy(tenant_id)["ai_hosts"]
+    policy = device_store.get_policy(tenant_id)
+    hosts = effective_ai_hosts(policy)
     pinned = edge_bundle.public_key_hex()
     if pinned is None:
         raise KitAPIError("bundle signing is not configured on this Shield "
@@ -182,7 +184,8 @@ def list_kits(tenant_id: str) -> list[dict]:
     from core.dlp import device_ca, device_store
     from storage.tenant_store import kv_get
     tokens = {t["token_id"]: t for t in dv.list_enrollment_tokens(tenant_id)}
-    hosts = device_store.get_policy(tenant_id)["ai_hosts"]
+    policy = device_store.get_policy(tenant_id)
+    hosts = effective_ai_hosts(policy)
     try:
         root = device_ca.get_root(tenant_id, hosts)
     except device_ca.DeviceCAError:
@@ -215,6 +218,9 @@ def list_kits(tenant_id: str) -> list[dict]:
                              + ", ".join(root["missing_hosts"]))
         if _version(rec.get("agent_version", "0")) < _version(current):
             stale.append(f"agent {rec.get('agent_version')} is older than {current}")
+        if rec.get("installer", "full") == "full" and _version(current) >= rk.LITE_SINCE:
+            stale.append("this kit's installer includes a local model that agents no longer "
+                         "use; download a new kit (smaller, checks go to Shield)")
         # Laptops left only means something while the token can still enroll.
         out.append({**rec, "status": status,
                     "uses_left": tok["uses_left"] if tok and status in ("active", "exhausted")

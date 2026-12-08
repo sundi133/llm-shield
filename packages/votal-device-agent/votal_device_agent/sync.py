@@ -20,6 +20,7 @@ from typing import Callable, Optional
 
 from votal_device_agent._deps import BundleError
 from votal_device_agent.audit import AuditLog, to_event
+from votal_device_agent import tls
 from votal_device_agent.trust import TrustStore
 
 Http = Callable[[str, str, dict, Optional[bytes]], tuple]
@@ -29,7 +30,7 @@ from votal_device_agent._version import __version__ as AGENT_VERSION  # noqa: E4
 def _urllib(method: str, url: str, headers: dict, body: Optional[bytes]) -> tuple:
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with urllib.request.urlopen(req, timeout=20, context=tls.context()) as r:
             return r.status, dict(r.headers), r.read()
     except urllib.error.HTTPError as e:
         try:
@@ -48,7 +49,6 @@ class AgentConfig:
     fleet: str
     pinned_public_key: str
     state_dir: str
-    ollama_url: str = "http://127.0.0.1:11535"
     local_port: int = 47823
     proxy_port: int = 47824
     capture: str = "proxy"                # proxy | off (the extension still asks the agent)
@@ -57,9 +57,10 @@ class AgentConfig:
     # where only an MDM profile can trust a certificate silently).
     ca_mode: str = "device"
     fallback_path: str = ""
-    model_inline: str = "auto"            # auto | always | never
-    # What the local proxy trusts upstream (upstream_trust.py): "" = mitmproxy's
-    # default, "system" = the OS root store; upstream_ca = a PEM added to the default.
+    # What the local proxy trusts upstream (upstream_trust.py): "" = the OS
+    # default (system on Windows and macOS), "system" = the bundled roots plus
+    # the OS root store, "bundled" = the bundled roots only; upstream_ca = a PEM
+    # added to whichever is in use.
     upstream_trust: str = ""
     upstream_ca: str = ""
 
@@ -70,14 +71,12 @@ class AgentConfig:
         key = cfg.pinned_public_key.strip().lower()
         if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
             raise ValueError("pinned_public_key: 64 hex characters (Ed25519 public key)")
-        if cfg.model_inline not in ("auto", "always", "never"):
-            raise ValueError("model_inline: auto, always or never")
         if cfg.capture not in ("proxy", "off"):
             raise ValueError("capture: proxy or off")
         if cfg.ca_mode not in ("device", "tenant"):
             raise ValueError("ca_mode: device or tenant")
-        if cfg.upstream_trust not in ("", "system"):
-            raise ValueError("upstream_trust: empty or system")
+        if cfg.upstream_trust not in ("", "system", "bundled"):
+            raise ValueError("upstream_trust: empty, system or bundled")
         cfg.pinned_public_key = key
         return cfg
 
@@ -122,6 +121,21 @@ class SyncError(Exception):
     pass
 
 
+class ShieldUnreachable(SyncError):
+    """No answer from Shield at all (connection refused, DNS, timeout, TLS).
+    Before 0.8.3 this escaped enrollment and crashed the Windows service
+    (0x20000001); now the agent keeps running and retries sooner."""
+
+
+def _unreachable(url: str, e: OSError) -> ShieldUnreachable:
+    reason = getattr(e, "reason", None) or e
+    host = url.split("/")[2] if url.count("/") >= 2 else url
+    return ShieldUnreachable(
+        f"Shield could not be reached at {host}: {type(reason).__name__}: {reason}. "
+        f"Check that this computer can open https://{host} (a firewall or proxy may be "
+        f"refusing it); retrying every 5 minutes")
+
+
 def _server_time(headers: dict, store: TrustStore) -> None:
     date = {k.lower(): v for k, v in (headers or {}).items()}.get("date")
     if date:
@@ -138,18 +152,30 @@ def enroll(cfg: AgentConfig, token: str, info: dict, *, http: Http = _urllib,
     this install is configured for, so Shield refuses a token for another
     fleet before spending a use or creating a device (older Shields ignore
     the two fields, and the check after the answer still catches it)."""
-    status, _h, body = http("POST", f"{cfg.shield_url.rstrip('/')}/v1/devices/enroll",
-                            {"X-Enrollment-Token": token, "Content-Type": "application/json"},
-                            json.dumps({**info, "agent_version": info.get("agent_version")
-                                        or AGENT_VERSION,
-                                        "expected_tenant_id": cfg.tenant_id,
-                                        "expected_fleet": cfg.fleet}).encode())
+    from votal_device_agent.platform.managed import clean_token
+    token = clean_token(token)
+    if not token.startswith("vde."):
+        raise SyncError("enrollment token is empty or malformed after removing spaces and "
+                        "control characters; copy it again from the rollout kit")
+    url = f"{cfg.shield_url.rstrip('/')}/v1/devices/enroll"
+    try:
+        status, _h, body = http("POST", url,
+                                {"X-Enrollment-Token": token, "Content-Type": "application/json"},
+                                json.dumps({**info, "agent_version": info.get("agent_version")
+                                            or AGENT_VERSION,
+                                            "expected_tenant_id": cfg.tenant_id,
+                                            "expected_fleet": cfg.fleet}).encode())
+    except OSError as e:          # URLError, refused, DNS, timeout, TLS: all OSError
+        raise _unreachable(url, e) from e
     if status != 200:
         try:
             detail = json.loads(body).get("detail")
         except (ValueError, AttributeError):
             detail = None
         why = detail if isinstance(detail, str) else repr(body[:200])
+        if status == 400 and not (body or b"").strip():
+            why = ("Shield's edge refused the request; check the enrollment token for "
+                   "stray characters (copy it from the kit file, not from chat or email)")
         raise SyncError(f"enrollment refused: HTTP {status}: {why[:400]}")
     out = json.loads(body)
     if out.get("pinned_public_key", "").lower() != cfg.pinned_public_key:

@@ -4,13 +4,15 @@ Installed (the .pkg / .msi; settings come from MDM):
   votal-device-agent service            the LaunchDaemon / Windows service entry point
   votal-device-agent install-hooks      run by the installer: agent.json, browser host
   votal-device-agent uninstall-hooks    run by the uninstaller
+  votal-device-agent upgrade-restore    run by the installer: the device key kept through an upgrade
   votal-device-agent verify             one line per check; exit 1 if a critical one fails
-  votal-device-agent status             the running agent's own view
+  votal-device-agent status             the running agent's own view (asked over loopback)
+  votal-device-agent status --offline   build the agent here instead (rewrites agent.json)
   votal-device-agent native-host        started by Chrome or Edge (native messaging)
 
 Development (an agent.json you wrote):
   votal-device-agent --config agent.json enroll --token vde....
-  votal-device-agent --config agent.json run | status | sync | verify-audit
+  votal-device-agent --config agent.json run | status [--offline] | sync | verify-audit
   votal-device-agent --config agent.json check --destination chatgpt.com < prompt.txt
 """
 
@@ -25,13 +27,30 @@ import threading
 from votal_device_agent._version import __version__ as VERSION  # noqa: E402
 
 
+NOT_ADMIN = ("Run this as Administrator (the agent's state is readable by SYSTEM and "
+             "Administrators only).")
+
+
 def main(argv=None) -> int:
+    try:
+        return _main(argv)
+    except PermissionError:
+        # verify and status read the state folder; without admin rights that
+        # used to end in a traceback (docs/specs/device-agent-053-windows.md, fix 6).
+        print(NOT_ADMIN, file=sys.stderr)
+        return 3
+
+
+def _main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="votal-device-agent")
     ap.add_argument("--config", help="agent.json (default: the installed location)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("service", "install-hooks", "uninstall-hooks", "verify", "version", "run",
-                 "status", "sync", "verify-audit", "claude-code-hook"):
+    for name in ("service", "install-hooks", "uninstall-hooks", "upgrade-restore", "verify",
+                 "version", "run", "sync", "verify-audit", "claude-code-hook", "notify-check"):
         sub.add_parser(name)
+    st = sub.add_parser("status")
+    st.add_argument("--offline", action="store_true",
+                    help="build the agent here instead of asking the running one")
     sub.add_parser("native-host")
     e = sub.add_parser("enroll")
     e.add_argument("--token", required=True)
@@ -44,6 +63,12 @@ def main(argv=None) -> int:
 
     if args.cmd == "version":
         print(VERSION)
+        return 0
+    if args.cmd == "notify-check":
+        # Block notifications (docs/specs/device-agent-block-notifications.md):
+        # the installer smoke test checks that the OS API made it into the build.
+        from votal_device_agent import notify
+        print(json.dumps(notify.check(), indent=2))
         return 0
     if args.cmd == "claude-code-hook":
         # What this build installs for Claude Code (agent_hooks.py): the hook
@@ -67,6 +92,10 @@ def main(argv=None) -> int:
         from votal_device_agent.installed import install_hooks
         print(json.dumps(install_hooks(), indent=2))
         return 0
+    if args.cmd == "upgrade-restore":
+        from votal_device_agent.installed import upgrade_restore
+        print(upgrade_restore())
+        return 0
     if args.cmd == "uninstall-hooks":
         from votal_device_agent.installed import uninstall_hooks
         uninstall_hooks()
@@ -76,8 +105,15 @@ def main(argv=None) -> int:
         if system() == "windows":
             from votal_device_agent.platform.winservice import dispatch
             return dispatch()
+        from votal_device_agent import logstamp
         from votal_device_agent.installed import run_installed
-        return run_installed()
+        logstamp.install()                  # launchd writes stdout to agent.log
+        try:
+            return run_installed()
+        except BaseException as e:
+            if not isinstance(e, (KeyboardInterrupt, SystemExit)):
+                logstamp.log_crash(e)
+            raise
     if args.cmd == "verify":
         from votal_device_agent.installed import verify
         ok, checks = verify()
@@ -85,6 +121,17 @@ def main(argv=None) -> int:
         for name, passed, detail in checks:
             print(f"{'ok ' if passed else 'FAIL'}  {name.ljust(width)}  {detail}")
         return 0 if ok else 1
+    if args.cmd == "status" and not args.offline:
+        # Ask the running agent: building one here would rewrite agent.json
+        # and show a fresh agent's view (docs/specs/device-agent-053-windows.md, fix 6).
+        from votal_device_agent.installed import NotRunning, running_status
+        try:
+            print(json.dumps(running_status(config=args.config), indent=2))
+        except NotRunning as err:
+            print(f"The agent is not running: {err}. Start the service, or use "
+                  f"'votal-device-agent status --offline'.", file=sys.stderr)
+            return 1
+        return 0
 
     from votal_device_agent.agent import Agent
     from votal_device_agent.sync import AgentConfig, SyncError
@@ -118,8 +165,6 @@ def main(argv=None) -> int:
         print(r.detail)
         return 0 if r.intact else 1
     # run (development)
-    agent.check_model()
-    agent.warm_up()
     port = agent.start()
     print(f"votal-device-agent: loopback API on 127.0.0.1:{port}, state {agent.state()}", flush=True)
     done = threading.Event()

@@ -40,7 +40,7 @@ MAX_FLEETS = 100
 # equal to icap.config.DEFAULT_AI_HOSTS so the two cannot drift.
 DEFAULT_AI_HOSTS = (
     "chatgpt.com", "claude.ai", "gemini.google.com", "copilot.microsoft.com",
-    "perplexity.ai", "grok.com", "deepseek.com", "meta.ai", "poe.com",
+    "copilot.com", "perplexity.ai", "grok.com", "deepseek.com", "meta.ai", "poe.com",
     "openai.com", "anthropic.com", "generativelanguage.googleapis.com",
     "githubcopilot.com", "api.cohere.ai", "mistral.ai", "api.groq.com",
     "api.x.ai", "openrouter.ai",
@@ -104,13 +104,13 @@ DEFAULT_POLICY = {
     "fleet_modes": {},
     "ai_hosts": list(DEFAULT_AI_HOSTS),
     "pinned_host_action": {"default": "allow_and_log", "hosts": {}},
-    "model": DEFAULT_MODEL,
+    "model": {**DEFAULT_MODEL, "source": "shield"},
     "questions": DEFAULT_QUESTIONS,
     "thresholds": DEFAULT_THRESHOLDS,
     "enforcement": DEFAULT_ENFORCEMENT,
     "fail_mode": "allow",
-    "model_timeout_ms": 1500,
-    "privacy": {"capture_excerpt": False, "server_screen": False},
+    "model_timeout_ms": 5000,
+    "privacy": {"capture_excerpt": False, "capture_full": False, "server_screen": False},
     "grace_s": 604800,
 }
 
@@ -122,6 +122,29 @@ DETECTOR_ACTIONS = ("off", "monitor", "redact", "block")
 DEFAULT_BUILTIN_DETECTORS = {**{d: "monitor" for d in BUILTIN_DETECTOR_IDS},
                              "decode": True, "ignore_test_values": False}
 
+# Shield is the only model (docs/specs/device-agent-no-local-model.md). "local"
+# is still read, as a policy saved before agents stopped carrying Ollama.
+MODEL_SOURCES = ("shield",)
+LEGACY_LOCAL_SOURCE = "local"
+SHIELD_MIN_WAIT_MS = 5000
+#: Google Search AI Mode (www.google.com/search?udm=50): only through the
+#: google_ai_mode switch, never as a plain AI host.
+GOOGLE_AI_MODE_HOST = "www.google.com"
+#: Where ChatGPT (web and Desktop) uploads files: routed and covered by the
+#: laptop's CA whenever file_screening is on, even on a policy whose ai_hosts
+#: predate it (docs/specs/device-agent-file-screening.md, task 2). Claude
+#: uploads to claude.ai itself, an AI host already.
+FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
+#: A service that moved: a policy listing the old host covers the new one too,
+#: so saved policies whose ai_hosts predate the move keep screening it. Consumer
+#: Copilot moved to copilot.com (copilot.microsoft.com 301s there, 2026-12).
+#: Mirrored in the agent's engine.py.
+HOST_ALIASES = {"copilot.microsoft.com": ("copilot.com",)}
+#: When the agent tells the person at the laptop that it blocked something
+#: (docs/specs/device-agent-block-notifications.md). "uploads", the default,
+#: is never stored, so a policy that does not set it keeps its hash.
+BLOCK_NOTIFICATIONS = ("uploads", "all", "off")
+DEFAULT_BLOCK_NOTIFICATIONS = "uploads"
 _HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 _FLEET = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
@@ -301,6 +324,7 @@ def _alerts(raw: Any, errors: list[str]) -> dict:
 
 
 MAX_ALLOWED_PACS = 10
+MAX_IDLE_AFTER_H = 720
 _PAC_URL = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s?#]*)?$")
 
 
@@ -311,18 +335,27 @@ def _capture(raw: Any, errors: list[str]) -> dict:
     if not isinstance(raw, dict):
         errors.append("capture: an object")
         return {"allowed_pac_urls": []}
-    _unknown(raw, {"allowed_pac_urls"}, "capture.", errors)
+    _unknown(raw, {"allowed_pac_urls", "idle_after_h"}, "capture.", errors)
+    out: dict = {}
+    if "idle_after_h" in raw:
+        # Hours without AI traffic before the self-check says `idle` (agent
+        # default 24; 0 turns `idle` off). docs/specs/device-agent-053-windows.md.
+        h = raw["idle_after_h"]
+        if isinstance(h, bool) or not isinstance(h, int) or not 0 <= h <= MAX_IDLE_AFTER_H:
+            errors.append(f"capture.idle_after_h: whole hours, 0 to {MAX_IDLE_AFTER_H}")
+        else:
+            out["idle_after_h"] = h
     urls = raw.get("allowed_pac_urls") or []
     if not isinstance(urls, list) or len(urls) > MAX_ALLOWED_PACS:
         errors.append(f"capture.allowed_pac_urls: a list of at most {MAX_ALLOWED_PACS} URLs")
-        return {"allowed_pac_urls": []}
+        return {"allowed_pac_urls": [], **out}
     clean = []
     for i, u in enumerate(urls):
         if not isinstance(u, str) or not _PAC_URL.match(u.strip()):
             errors.append(f"capture.allowed_pac_urls[{i}]: an http(s) URL without a query")
             continue
         clean.append(u.strip())
-    return {"allowed_pac_urls": clean}
+    return {"allowed_pac_urls": clean, **out}
 
 
 def validate_policy(raw: Any) -> dict:
@@ -334,7 +367,8 @@ def validate_policy(raw: Any) -> dict:
     # agent_hooks is optional and stored only when set (core/dlp/agent_hooks.py),
     # so tenants that never use it keep their policy hash and bundles.
     _unknown(raw, {*DEFAULT_POLICY, "agent_hooks", "agent_os_events", "discovery",
-                   "builtin_detectors", "capture", "alerts"}, "", errors)
+                   "builtin_detectors", "capture", "alerts", "google_ai_mode",
+                   "file_screening", "block_notifications"}, "", errors)
     p = {**default_policy(), **copy.deepcopy(raw)}
     if "agent_hooks" in p:
         from core.dlp import agent_hooks
@@ -380,6 +414,33 @@ def validate_policy(raw: Any) -> dict:
         errors.append(f"ai_hosts: a list of 1 to {MAX_HOSTS} hostnames")
         hosts = []
     p["ai_hosts"] = sorted({_host(h, f"ai_hosts[{i}]", errors) for i, h in enumerate(hosts)})
+    # google_ai_mode: optional, stored only when on, so a policy that never
+    # uses it keeps its hash (docs/specs/device-agent-google-ai-mode.md).
+    if "google_ai_mode" in p and not isinstance(p["google_ai_mode"], bool):
+        errors.append("google_ai_mode: true or false")
+    elif p.get("google_ai_mode") is False:
+        del p["google_ai_mode"]
+    # file_screening: optional, stored only when on, as google_ai_mode
+    # (docs/specs/device-agent-file-screening.md).
+    if "file_screening" in p and not isinstance(p["file_screening"], bool):
+        errors.append("file_screening: true or false")
+    elif p.get("file_screening") is False:
+        del p["file_screening"]
+    # block_notifications: optional, stored only when not the default
+    # (docs/specs/device-agent-block-notifications.md).
+    if "block_notifications" in p:
+        if p["block_notifications"] not in BLOCK_NOTIFICATIONS:
+            errors.append("block_notifications: one of " + ", ".join(BLOCK_NOTIFICATIONS))
+        elif p["block_notifications"] == DEFAULT_BLOCK_NOTIFICATIONS:
+            del p["block_notifications"]
+    if GOOGLE_AI_MODE_HOST in p["ai_hosts"] and len(p["ai_hosts"]) > 1:
+        # www.google.com as a plain AI host would sweep every Google request
+        # with the DLP rules. It is the google_ai_mode switch, which screens AI
+        # Mode prompts only: a policy saved with it by hand is moved there.
+        # Never refused, since a stored policy is validated on every read; a
+        # policy whose only host it is stays as it was.
+        p["ai_hosts"].remove(GOOGLE_AI_MODE_HOST)
+        p["google_ai_mode"] = True
 
     pin = p["pinned_host_action"]
     if not isinstance(pin, dict):
@@ -402,7 +463,18 @@ def validate_policy(raw: Any) -> dict:
     if not isinstance(m, dict):
         errors.append("model: an object")
         m = {}
-    _unknown(m, ("name", "digest", "min_ollama"), "model.", errors)
+    _unknown(m, ("name", "digest", "min_ollama", "source", "moved_from"), "model.", errors)
+    # Prompts the rules did not settle are always judged by Shield (the
+    # tenant's /guardrails/input); laptops run no model (docs/specs/
+    # device-agent-no-local-model.md). A policy saved before that, with no
+    # source or "local", moves to Shield and is marked so the portal can say so.
+    source = m.get("source")
+    moved_now = source in (None, LEGACY_LOCAL_SOURCE)
+    moved = moved_now or m.get("moved_from") == LEGACY_LOCAL_SOURCE
+    if source not in (None, LEGACY_LOCAL_SOURCE, *MODEL_SOURCES):
+        errors.append("model.source: shield")
+    if m.get("moved_from") not in (None, LEGACY_LOCAL_SOURCE):
+        errors.append("model.moved_from: local or absent")
     name = m.get("name")
     if not isinstance(name, str) or not _MODEL_NAME.match(name):
         errors.append("model.name: an Ollama model name such as tev1:0.8b")
@@ -412,7 +484,9 @@ def validate_policy(raw: Any) -> dict:
     min_ollama = m.get("min_ollama") or DEFAULT_MODEL["min_ollama"]
     if not isinstance(min_ollama, str) or not _VERSION.match(min_ollama):
         errors.append("model.min_ollama: a version such as 0.35.0")
-    p["model"] = {"name": name, "digest": digest, "min_ollama": min_ollama}
+    p["model"] = {"name": name, "digest": digest, "min_ollama": min_ollama, "source": "shield"}
+    if moved:
+        p["model"]["moved_from"] = LEGACY_LOCAL_SOURCE
 
     p["questions"] = _questions(p["questions"], errors)
     asked = set((p["questions"].get("category") or {}).get("criteria", {})) - {"none"}
@@ -456,15 +530,22 @@ def validate_policy(raw: Any) -> dict:
     p["enforcement"] = dict(sorted(enf.items()))
 
     _one_of(p["fail_mode"], FAIL_MODES, "fail_mode", errors)
-    p["model_timeout_ms"] = _int(p["model_timeout_ms"], 100, 10000, "model_timeout_ms", errors)
+    # Up to 30 s: Shield's model answers over the network (device-remote-model
+    # task 0 measured p95 2.9 s). A policy moved from the local model kept its
+    # 1.5 s wait, too short for Shield: at least 5 s.
+    p["model_timeout_ms"] = _int(p["model_timeout_ms"], 100, 30000, "model_timeout_ms", errors)
+    if moved_now and isinstance(p["model_timeout_ms"], int):
+        p["model_timeout_ms"] = max(p["model_timeout_ms"], SHIELD_MIN_WAIT_MS)
     p["grace_s"] = _int(p["grace_s"], 0, 30 * 86400, "grace_s", errors)
 
     priv = p["privacy"]
     if not isinstance(priv, dict):
         errors.append("privacy: an object")
         priv = {}
-    _unknown(priv, ("capture_excerpt", "server_screen"), "privacy.", errors)
-    priv = {"capture_excerpt": False, "server_screen": False, **priv}
+    _unknown(priv, ("capture_excerpt", "capture_full", "server_screen"), "privacy.", errors)
+    # capture_full (docs/specs/device-full-prompt-capture.md) wins over
+    # capture_excerpt: Shield keeps the whole prompt each laptop sent it.
+    priv = {"capture_excerpt": False, "capture_full": False, "server_screen": False, **priv}
     for k, v in priv.items():
         if not isinstance(v, bool):
             errors.append(f"privacy.{k}: true or false")
@@ -473,6 +554,25 @@ def validate_policy(raw: Any) -> dict:
     if errors:
         raise PolicyError(errors)
     return p
+
+
+def effective_ai_hosts(policy: dict) -> list[str]:
+    """The hosts laptops send to their proxy, and the tenant root and each
+    laptop's CA must cover: `ai_hosts`, plus www.google.com when
+    google_ai_mode is on (docs/specs/device-agent-google-ai-mode.md), and the
+    upload hosts when file_screening is on (docs/specs/device-agent-file-
+    screening.md), and the new host of a service that moved (HOST_ALIASES). A host already covered by a listed parent is not repeated."""
+    hosts = set(policy.get("ai_hosts") or [])
+    for old, new in HOST_ALIASES.items():
+        if old in hosts:
+            hosts.update(new)
+    if policy.get("google_ai_mode") is True:
+        hosts.add(GOOGLE_AI_MODE_HOST)
+    if policy.get("file_screening") is True:
+        for h in FILE_UPLOAD_HOSTS:
+            if not any(h == x or h.endswith("." + x) for x in hosts):
+                hosts.add(h)
+    return sorted(hosts)
 
 
 def for_fleet(policy: dict, fleet: str) -> dict:
@@ -484,6 +584,9 @@ def for_fleet(policy: dict, fleet: str) -> dict:
     out = {k: v for k, v in policy.items()
            if k not in ("fleet_modes", "agent_hooks", "agent_os_events")}
     out["mode"] = policy.get("fleet_modes", {}).get(fleet, policy["mode"])
+    if isinstance(out.get("model"), dict) and "moved_from" in out["model"]:
+        # A portal note only; laptops never see it.
+        out["model"] = {k: v for k, v in out["model"].items() if k != "moved_from"}
     resolved = agent_hooks.resolve(policy, fleet)
     if resolved is not None:
         out["agent_hooks"] = resolved

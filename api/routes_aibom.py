@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from api.routes_agents_registry import get_tenant_from_api_key
 from storage.admin_audit import log_admin_action
+from storage.audit_log import run_read
 from storage.aibom import (
     DECLARABLE_SECTIONS,
     VIEWS,
@@ -368,7 +369,9 @@ async def get_drift(request: Request, snapshot_id: str = None):
     never fail this request.
     """
     tenant_id = get_tenant_from_api_key(request)
-    report = compute_drift(tenant_id, snapshot_id=snapshot_id)
+    # Builds the whole BOM (a dozen Redis reads); off the event loop
+    # (docs/specs/telemetry-read-cost.md, task 1).
+    report = await run_read(compute_drift, tenant_id, snapshot_id=snapshot_id)
     if report is None:
         raise HTTPException(
             status_code=404,

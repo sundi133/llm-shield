@@ -248,8 +248,8 @@ command -v curl >/dev/null 2>&1 || fail "curl is not installed, so Shield cannot
 
 ENDPOINT="${URL%/}/v1/shield/hooks/$TARGET"
 if [ -n "$SECRET_FILE" ]; then
-    [ "$TARGET" = "claude-code" ] || fail "the Votal device agent does not install Codex hooks yet"
-    ENDPOINT="${URL%/}/v1/local/claude-code/hook"
+    # One loopback route per coding agent: /v1/local/claude-code/hook, /v1/local/codex/hook.
+    ENDPOINT="${URL%/}/v1/local/$TARGET/hook"
 fi
 USER_NAME=${USER:-$(id -un 2>/dev/null)}
 HOST_NAME=$(hostname 2>/dev/null)

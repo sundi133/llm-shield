@@ -141,7 +141,7 @@ async def _handle(request: Request, background: BackgroundTasks, target: str,
     * A Votal device agent's key (docs/specs/claude-code-fleet-rollout.md):
       tenant, device and fleet come from the device record; the agent and the
       mode (off, monitor, enforce) from the fleet's agent_hooks setting for
-      claude_code.
+      claude_code or codex (the route's target).
       X-Agent-Key and X-Device-Id are ignored.
     """
     from core.dlp import agent_hooks
@@ -152,14 +152,13 @@ async def _handle(request: Request, background: BackgroundTasks, target: str,
     except dv.DeviceError as e:
         raise HTTPException(status_code=e.status, detail=str(e))
     fleet, mode = "", "enforce"
-    if device and target == TARGET_CODEX:
-        # Fleet rollout (agent_hooks) knows Claude Code only so far.
-        raise HTTPException(status_code=400, detail="the Votal device agent does not install "
-                            "Codex hooks yet: use a tenant key with X-Agent-Key")
     if device:
         tenant_id, device_id, record = device
         fleet = str(record.get("fleet") or "")
-        setting = agent_hooks.setting_for(tenant_id, fleet, "claude_code")
+        # The fleet's setting for this coding agent (docs/specs/rmm-kit-codex-hooks.md):
+        # off when the tenant does not cover it.
+        coding_agent = "codex" if target == TARGET_CODEX else "claude_code"
+        setting = agent_hooks.setting_for(tenant_id, fleet, coding_agent)
         mode, agent = setting["mode"], setting["agent"]
         if mode == "off":
             return {}

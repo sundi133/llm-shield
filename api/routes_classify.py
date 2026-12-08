@@ -14,7 +14,17 @@ from core.run_context import resolve_run_id
 from core.policy_mode import resolve_mode, apply_to_response as apply_policy_mode
 from core.policy_scopes import request_scope
 from core.tenant_pipeline import REPLACE, run_tenant_pipeline
-from guardrails.base import _request_configs
+from guardrails.base import (_request_configs, _request_destination, _request_sanctioned,
+                             _request_upload)
+from core.image_normalize import is_image
+from guardrails.input.image_document_detection import (
+    merge_into_response as merge_image_outcome,
+    screen_upload as screen_image_upload,
+)
+from guardrails.input.image_text_ocr import (
+    merge_into_response as merge_ocr_outcome,
+    read_upload_text,
+)
 from guardrails.registry import get_by_stage, get_guardrail
 from storage.audit_log import audit_logger
 
@@ -51,6 +61,8 @@ _NAME_MAP = {
     "system_prompt_leak": "system_prompt_leak",
     "sensitive-identifiers": "sensitive_identifiers",
     "sensitive_identifiers": "sensitive_identifiers",
+    "source-code-protection": "source_code_protection",
+    "source_code_protection": "source_code_protection",
     "toxicity": "toxicity",
     "toxicity-detection": "toxicity",
     "input-toxicity": "toxicity",
@@ -181,6 +193,13 @@ def _translate_settings(guardrail_name: str, raw: dict) -> dict:
             if k in src:
                 settings[k] = src[k]
 
+    elif guardrail_name == "source_code_protection":
+        src = raw.get("settings") if isinstance(raw.get("settings"), dict) else raw
+        for k in ("github_orgs", "markers", "block_any_repo_archive", "unsanctioned_only",
+                  "sanctioned_destinations"):
+            if k in src:
+                settings[k] = src[k]
+
     elif guardrail_name == "system_prompt_leak":
         if "extra_patterns" in raw:
             settings["extra_patterns"] = raw["extra_patterns"]
@@ -226,7 +245,98 @@ def _resolve_request_identity(request, body=None):
         return ResolvedIdentity()
 
 
-def _remember_block_bg(request, message: str, result: dict) -> None:
+#: How much of a device's prompt telemetry may keep when the tenant turned
+#: excerpts on (the agent's own audit excerpt is the same length).
+DEVICE_EXCERPT_CHARS = 200
+#: ... and with the full prompt on (docs/specs/device-full-prompt-capture.md):
+#: everything the agent sends, which is at most 8,000 characters.
+DEVICE_FULL_CHARS = 8000
+
+
+def device_capture_mode(request) -> str:
+    """'full', 'excerpt' or 'hash' from the agent's X-Shield-Capture header.
+    Anything unknown is 'hash': Shield never keeps more than the laptop asked."""
+    v = (request.headers.get("x-shield-capture") or "").strip().lower()
+    return v if v in ("full", "excerpt") else "hash"
+
+
+def _device_telemetry(request, message: str) -> Optional[dict]:
+    """For a call made with a laptop's device key (docs/specs/device-remote-model.md
+    section 3): what telemetry may keep of the prompt. None for every other
+    caller, whose telemetry is unchanged.
+
+    The device agent promises that prompts are not stored on Shield unless the
+    tenant turned excerpts or the full prompt on. It says which with
+    X-Shield-Capture, from its signed policy bundle: "full" keeps the whole
+    message (up to 8,000 characters), "excerpt" the first 200, anything else
+    only the SHA-256 and the length. Free-text guardrail messages
+    (a model's explanation can quote the prompt) are dropped too; guardrail
+    names and actions stay. A prefix test and a header read: no I/O.
+    """
+    try:
+        from core.auth import _extract_api_key
+        from storage.tenant_store import DEVICE_KEY_PREFIX
+        key = _extract_api_key(request) or ""
+    except Exception:
+        return None
+    if not key.startswith(DEVICE_KEY_PREFIX):
+        return None
+    mode = device_capture_mode(request)
+    keep = {"full": DEVICE_FULL_CHARS, "excerpt": DEVICE_EXCERPT_CHARS}.get(mode, 0)
+    import hashlib
+    return {
+        "input_text": message[:keep],
+        "keep_messages": mode != "hash",
+        "meta": {"input_sha256": hashlib.sha256(message.encode("utf-8", "replace")).hexdigest(),
+                 "input_len": len(message),
+                 "capture": mode,
+                 "source": (request.headers.get("x-shield-source") or "device-agent")[:40]},
+    }
+
+
+#: How much of a file's extracted text the audit row keeps, by the laptop's
+#: X-Shield-Capture (docs/specs/device-agent-file-screening.md, task 1). Every
+#: other caller keeps FILE_AUDIT_CHARS, as before.
+FILE_AUDIT_CHARS = 400
+DEVICE_FILE_AUDIT_CHARS = {"full": FILE_AUDIT_CHARS, "excerpt": DEVICE_EXCERPT_CHARS, "hash": 0}
+
+
+def _device_file_key(request) -> Optional[str]:
+    """The presented device key on a /guardrails/file call, else None.
+    A prefix test, no I/O: every other caller pays one string comparison."""
+    try:
+        from core.auth import _extract_api_key
+        from storage.tenant_store import DEVICE_KEY_PREFIX
+        key = _extract_api_key(request) or ""
+    except Exception:
+        return None
+    return key if key.startswith(DEVICE_KEY_PREFIX) else None
+
+
+def _device_file_per_min() -> int:
+    try:
+        return max(1, int(os.getenv("SHIELD_DEVICE_FILE_PER_MIN", "30")))
+    except ValueError:
+        return 30
+
+
+async def _device_file_allowed(device_key: str, tenant_id: str) -> tuple[bool, Optional[str]]:
+    """The per-device-key minute cap on /guardrails/file. A laptop already
+    holds itself to fewer calls; this bounds what a copied key can spend.
+    Redis (or the limiter's in-memory fallback) off the event loop, since the
+    cloud client is a blocking HTTP call. A limiter that errors never refuses."""
+    import asyncio
+    import hashlib
+    from storage.rate_limiter import check_and_increment
+    tag = hashlib.sha256(device_key.encode()).hexdigest()[:16]
+    try:
+        return await asyncio.to_thread(check_and_increment, f"device-file:{tenant_id}:{tag}",
+                                       _device_file_per_min(), 100_000)
+    except Exception:
+        return True, None
+
+
+def _remember_block_bg(request, message: str, result: dict, sha: Optional[str] = None) -> None:
     try:
         import asyncio
         from core import prompt_exceptions as pe
@@ -237,12 +347,39 @@ def _remember_block_bg(request, message: str, result: dict) -> None:
         user_id, _device = pe.requester(request)
         destination = (request.headers.get("x-shield-destination") or "").strip()
         asyncio.get_running_loop().run_in_executor(
-            None, pe.remember_block, tenant_id, user_id, destination, message, blocked_by)
+            None, pe.remember_block, tenant_id, user_id, destination, message, blocked_by, sha)
     except Exception:
         pass
 
 
-def _apply_exception_grant(request, message: str, result: dict, token: str) -> dict:
+def _apply_allow_rule(request, message: str, result: dict, sha: Optional[str] = None) -> dict:
+    """Release a blocked prompt that a standing exception covers for this
+    person and AI app. No rule: the result unchanged. The store failing: the
+    block stands and says why (fail closed). Never raises."""
+    try:
+        from core import prompt_exception_rules as pxr
+        from core import prompt_exceptions as pe
+        tenant_id = getattr(request.state, "tenant_id", None) if hasattr(request, "state") else None
+        if not tenant_id:
+            return result
+        user_id, _device = pe.requester(request)
+        destination = (request.headers.get("x-shield-destination") or "").strip()
+        rule = pxr.match(tenant_id, user_id, destination, message, result, sha=sha)
+        if rule is None:
+            return result
+        try:
+            import asyncio
+            asyncio.get_running_loop().run_in_executor(
+                None, pxr.record_use, tenant_id, rule["rule_id"])
+        except Exception:
+            pass
+        return pxr.release(result, rule)
+    except Exception:
+        return {**result, "exception_error": "rule_check_failed"}
+
+
+def _apply_exception_grant(request, message: str, result: dict, token: str,
+                           sha: Optional[str] = None) -> dict:
     """Release a blocked prompt that carries a valid, unused grant for exactly
     this prompt, user and destination. Anything else leaves the block in place
     and says why. Never raises: a broken grant must not turn a block into a 500."""
@@ -252,7 +389,7 @@ def _apply_exception_grant(request, message: str, result: dict, token: str) -> d
         user_id, _device = pe.requester(request)
         rec, why = pe.redeem(token, tenant_id=tenant_id or "", user_id=user_id,
                              destination=(request.headers.get("x-shield-destination") or "").strip(),
-                             message=message, result=result)
+                             message=message, result=result, sha=sha)
         if rec is not None:
             return pe.release(result, rec)
     except Exception:
@@ -288,6 +425,8 @@ async def classify(request: Request, body: dict):
     message = body.get("message")
     if not message:
         raise HTTPException(status_code=400, detail="'message' field is required")
+    _set_destination(request, getattr(request.state, "tenant_config", None)
+                     if hasattr(request, "state") else None)
 
     start = datetime.now()
     input_overrides = body.get("input")
@@ -319,6 +458,11 @@ async def classify(request: Request, body: dict):
     _grant = request.headers.get("x-shield-exception-grant") if hasattr(request, "headers") else None
     if _grant and (result.get("safe") is False or result.get("action") == "block"):
         result = _apply_exception_grant(request, message, result, _grant)
+    # A standing exception ("Approve always", docs/specs/prompt-exception-always.md).
+    # Blocks only: a pass does no new work. Settings and rules are cached per
+    # process for 15 s, so this is at most one store read per tenant per worker.
+    if result.get("safe") is False or result.get("action") == "block":
+        result = _apply_allow_rule(request, message, result)
     # Remember what blocked it, so an exception request can name the block even
     # if a model-judged policy would answer differently a moment later. Written
     # in the background: the response does not wait for the store.
@@ -371,10 +515,12 @@ async def classify(request: Request, body: dict):
     if _policy_scope is not None:
         result["policy_scope"] = _policy_scope
 
+    _device = _device_telemetry(request, message)
+    _keep_messages = _device is None or _device["keep_messages"]
     await audit_logger.log({
         "agent_key": agent_key,
         "endpoint": "/guardrails/input",
-        "input_text": message[:500],
+        "input_text": message[:500] if _device is None else _device["input_text"],
         "action_taken": root_action,
         "guardrails_triggered": triggered,
         "latency_ms": result.get("inference_time_ms", 0),
@@ -396,15 +542,18 @@ async def classify(request: Request, body: dict):
             "device_id": device_id,
             "destination": destination,
             "blocked": blocked,
-            "block_reason": "; ".join(gr.get("message", "") for gr in guardrail_results if not gr.get("passed")) if blocked else None,
+            "block_reason": ("; ".join((gr.get("message", "") if _keep_messages else gr.get("guardrail", ""))
+                                       for gr in guardrail_results if not gr.get("passed"))
+                             if blocked else None),
             "session_id": body.get("session_id", ""),
             "exception": result.get("exception") or result.get("exception_error"),
             "tool_calls": [],
             "tool_call_count": 0,
-            "input_guardrails": [{"guardrail": gr["guardrail"], "passed": gr["passed"], "action": gr["action"], "message": gr.get("message", "")} for gr in guardrail_results],
+            "input_guardrails": [{"guardrail": gr["guardrail"], "passed": gr["passed"], "action": gr["action"], "message": gr.get("message", "") if _keep_messages else ""} for gr in guardrail_results],
             "output_guardrails": [],
             "usage": {},
             "policy_scope": _policy_scope,
+            **({"device_prompt": _device["meta"]} if _device is not None else {}),
         },
     })
 
@@ -430,6 +579,51 @@ async def classify(request: Request, body: dict):
 #
 # Fail-open by design (visibility layer): extraction problems produce a
 # filename-only screen plus a `note`, never a 500.
+
+from core.file_archives import (  # noqa: E402  (stdlib only, safe at import)
+    enabled as _archives_on, is_archive, note_for as note_for_archive, read_archive)
+
+
+def destination_host(request) -> str:
+    """The AI host named by X-Shield-Destination, normalised: lower case, no
+    scheme, path or port. The extension sends its site key (chatgpt.com), the
+    device agent and the ICAP adapter the inspected host."""
+    raw = (request.headers.get("x-shield-destination") or "").strip().lower()
+    if "://" in raw:
+        raw = raw.split("://", 1)[1]
+    raw = raw.split("/", 1)[0].split("?", 1)[0]
+    if raw.startswith("["):
+        return raw.split("]", 1)[0] + "]"
+    return raw.rsplit(":", 1)[0] if raw.count(":") == 1 else raw
+
+
+def _set_destination(request, tenant_config) -> None:
+    """Where this request's content is going, and the tenant's approved AI
+    hosts, for source_code_protection."""
+    _request_destination.set(destination_host(request))
+    _request_upload.set(None)
+    hosts = (tenant_config or {}).get("sanctioned_ai_hosts") if isinstance(tenant_config, dict) else None
+    _request_sanctioned.set(tuple(h for h in hosts if isinstance(h, str))[:200]
+                            if isinstance(hosts, list) else ())
+
+
+def _declared_size(request) -> int:
+    """X-Shield-Upload-Size: a client that does not send a file over the cap
+    (the browser extension) names its size here, with an empty body."""
+    try:
+        return max(0, int(request.headers.get("x-shield-upload-size") or 0))
+    except ValueError:
+        return 0
+
+
+def _archive_screening(filename: str, content_type: str, tenant_config) -> bool:
+    """An oversize upload is judged instead of refused when it is an archive
+    and the tenant has source code protection on."""
+    if not _archives_on() or not is_archive(filename, content_type):
+        return False
+    scp = ((tenant_config or {}).get("input_guardrails") or {}).get("source_code_protection")
+    return isinstance(scp, dict) and scp.get("enabled") is True
+
 
 def _file_max_bytes() -> int:
     return int(os.getenv("SHIELD_FILE_MAX_BYTES", str(10 * 1024 * 1024)))
@@ -483,6 +677,37 @@ _TEXTLIKE_EXTS = {
     "mkd", "mdown", "mdx", "rst", "text",
 }
 _TEXTLIKE_CONTENT_TYPES = ("application/json", "application/xml", "text/")
+
+#: Code and build files read since the source code protection work
+#: (docs/specs/github-account-restriction-and-code-uploads.md, part B). Before,
+#: they got a filename-only screen. SHIELD_FILE_MORE_CODE_TYPES=off restores
+#: the old list.
+_MORE_CODE_EXTS = {
+    "kt", "kts", "swift", "cs", "scala", "h", "hpp", "hh", "cc", "cxx", "m", "mm",
+    "tsx", "jsx", "mjs", "cjs", "vue", "svelte", "gradle", "groovy", "tf", "tfvars",
+    "hcl", "ps1", "psm1", "bat", "cmd", "pl", "pm", "lua", "r", "dart", "ex", "exs",
+    "erl", "clj", "fs", "vb", "sol", "proto", "graphql", "gql", "zsh", "bash",
+    "properties", "conf", "pem", "patch", "diff", "ipynb", "lock", "mod", "sum",
+    "dockerfile", "makefile", "cmake", "csproj", "sln", "pom", "xsd", "wsdl",
+}
+#: Files with no extension that are code all the same.
+_CODE_NAMES = {"dockerfile", "makefile", "jenkinsfile", "gemfile", "rakefile", "procfile",
+               "vagrantfile", "brewfile", "podfile", "cmakelists.txt"}
+
+
+def _more_code_types() -> bool:
+    return os.getenv("SHIELD_FILE_MORE_CODE_TYPES", "on").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _is_textlike_name(name: str) -> bool:
+    """Whether a file name (an upload's, or an archive entry's) is read as text."""
+    base = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    ext = base.rsplit(".", 1)[-1] if "." in base else ""
+    if ext in _TEXTLIKE_EXTS:
+        return True
+    if _more_code_types():
+        return ext in _MORE_CODE_EXTS or base in _CODE_NAMES or base.startswith(".git")
+    return False
 
 
 def _extract_pdf(data: bytes, max_chars: int) -> str:
@@ -578,7 +803,7 @@ def _extract_file_text(filename: str, content_type: str, data: bytes,
     ext = (filename.rsplit(".", 1)[-1] if "." in filename else "").lower()
     ctype = (content_type or "").lower()
     try:
-        if ext in _TEXTLIKE_EXTS or ctype.startswith(_TEXTLIKE_CONTENT_TYPES):
+        if _is_textlike_name(filename) or ctype.startswith(_TEXTLIKE_CONTENT_TYPES):
             return data[: max_chars * 4].decode("utf-8", errors="replace"), None
         if ext == "pdf" or ctype == "application/pdf":
             return _extract_pdf(data, max_chars), None
@@ -593,6 +818,20 @@ def _extract_file_text(filename: str, content_type: str, data: bytes,
         return "", "extraction unavailable (missing library)"
     except Exception as e:
         return "", f"extraction failed ({type(e).__name__})"
+
+
+async def screen_file_text(request, screened: str) -> dict:
+    """The verdict /guardrails/file gives on this extracted text, without the
+    image checks. For an exception request on an upload whose block Shield no
+    longer remembers (docs/specs/prompt-exception-always.md §1a)."""
+    start = datetime.now()
+    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
+    if tenant_config and "input_guardrails" in tenant_config:
+        result = await _classify_tenant(screened, tenant_config["input_guardrails"], {}, start)
+    else:
+        result = await _classify_with_defaults(screened, {}, start)
+    result = _demote_file_verdicts(result)
+    return apply_policy_mode(result, resolve_mode(tenant_config))
 
 
 @router.post("/guardrails/file")
@@ -612,12 +851,34 @@ async def screen_file(
     # token / mTLS / OIDC resolution is the only source — which is exactly why
     # this path recorded no role at all before.
     _file_identity = _resolve_request_identity(request)
+    _device_key = _device_file_key(request)
+    if _device_key is not None:
+        from storage.tenant_store import resolve_request_tenant_id
+        ok, why = await _device_file_allowed(_device_key, resolve_request_tenant_id(request) or "")
+        if not ok:
+            raise HTTPException(status_code=429, detail=why or "too many files from this device")
     max_bytes = _file_max_bytes()
     max_chars = _file_extract_max_chars()
 
     data = await file.read(max_bytes + 1)
     filename = file.filename or "attachment"
-    if len(data) > max_bytes:
+    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
+    _set_destination(request, tenant_config)
+    oversize_archive = None
+    upload_size = len(data)
+    if (len(data) > max_bytes or _declared_size(request) > max_bytes) \
+            and _archive_screening(filename, file.content_type or "", tenant_config):
+        # A repository archive is the likeliest bulk upload. With source code
+        # protection on, it is judged (blocked under action block) instead of
+        # refused unscreened. A client that does not send files over the cap
+        # (the browser extension) sends the name with an empty body and
+        # X-Shield-Upload-Size instead.
+        from core.file_archives import ArchiveRead
+        oversize_archive = ArchiveRead(kind="zip" if filename.lower().endswith((".zip", ".jar")) else "tar")
+        oversize_archive.stop(f"larger than {max_bytes // (1024 * 1024)} MB, not opened")
+        upload_size = max(len(data), _declared_size(request))
+        data = b""
+    elif len(data) > max_bytes or _declared_size(request) > max_bytes:
         # Audit BEFORE rejecting: an oversize attachment is the most likely
         # bulk-exfiltration shape, so it must leave a trace even though it
         # can't be screened.
@@ -651,16 +912,41 @@ async def screen_file(
     # Extraction is CPU-bound (pypdf/docx/openpyxl); run it off the event loop
     # so a pathological document can't stall concurrent guard-path requests.
     import asyncio
-    text, note = await asyncio.to_thread(
-        _extract_file_text, filename, file.content_type or "", data, max_chars)
+    archive = None
+    if oversize_archive is not None:
+        archive = oversize_archive
+        text, note = "", note_for_archive(archive)
+    elif _archives_on() and is_archive(filename, file.content_type or ""):
+        text, archive = await asyncio.to_thread(
+            read_archive, filename, file.content_type or "", data, max_chars, _is_textlike_name)
+        note = note_for_archive(archive)
+    else:
+        text, note = await asyncio.to_thread(
+            _extract_file_text, filename, file.content_type or "", data, max_chars)
+    if archive is not None:
+        _request_upload.set(archive.info())
     truncated = len(text) > max_chars
     if truncated:
         text = text[:max_chars]
-    if not text and note is None:
+
+    tenant_input = (tenant_config or {}).get("input_guardrails") if tenant_config else None
+
+    # Images (docs/specs/image-upload-ocr.md): the identity-document check and
+    # the OCR run together, one model round trip. OCR text joins the screened
+    # text, so the tenant's text policies judge it exactly as they judge a PDF.
+    image_outcome = ocr_outcome = None
+    if is_image(data):
+        image_outcome, ocr_outcome = await asyncio.gather(
+            screen_image_upload(data, tenant_input), read_upload_text(data, tenant_input))
+        if ocr_outcome.status == "read":
+            text = f"{text}\n\n{ocr_outcome.text}" if text else ocr_outcome.text
+        if ocr_outcome.status in ("read", "empty") or image_outcome.status in ("passed", "flagged"):
+            note = None  # the image was looked at; "unsupported type" no longer applies
+
+    if not text and note is None and image_outcome is None:
         note = "no extractable text"
     screened = f"filename: {filename}\n\n{text}" if text else f"filename: {filename}"
 
-    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
     if tenant_config and "input_guardrails" in tenant_config:
         result = await _classify_tenant(screened, tenant_config["input_guardrails"], {}, start)
     else:
@@ -668,7 +954,26 @@ async def screen_file(
     # Files block only on real policy violations; LLM-judgment guardrails are
     # demoted to warn BEFORE policy mode is applied (see _file_warn_only_guardrails).
     result = _demote_file_verdicts(result)
+    if image_outcome is not None:
+        # Before policy mode, so monitor mode covers image holds too.
+        merge_image_outcome(result, image_outcome)
+        merge_ocr_outcome(result, ocr_outcome)
     result = apply_policy_mode(result, resolve_mode(tenant_config))
+
+    # Exceptions for uploads (docs/specs/prompt-exception-always.md §1a), the
+    # same three steps as /guardrails/input, on blocks only and keyed by the
+    # hash of the file's bytes: a one-time grant, a standing exception, and
+    # remembering what blocked it so the person can ask.
+    if result.get("safe") is False or result.get("action") == "block":
+        import hashlib as _hl
+        _file_sha = _hl.sha256(data).hexdigest()
+        _grant = request.headers.get("x-shield-exception-grant")
+        if _grant:
+            result = _apply_exception_grant(request, screened, result, _grant, sha=_file_sha)
+        if result.get("safe") is False or result.get("action") == "block":
+            result = _apply_allow_rule(request, screened, result, sha=_file_sha)
+        if result.get("safe") is False or result.get("action") == "block":
+            _remember_block_bg(request, screened, result, sha=_file_sha)
 
     from storage.tenant_store import resolve_request_tenant_id
     tenant_id = resolve_request_tenant_id(request)
@@ -687,10 +992,26 @@ async def screen_file(
     if _policy_scope is not None:
         result["policy_scope"] = _policy_scope
 
+    # A laptop's upload keeps only what its tenant's capture setting allows
+    # (docs/specs/device-agent-file-screening.md, task 1): the name, size,
+    # verdict and the SHA-256 of the bytes always; extracted text only with
+    # excerpts (200) or the full prompt (400) on; guardrail messages, which
+    # can quote the file, only when text is kept. Other callers: unchanged.
+    _device_mode = device_capture_mode(request) if _device_key is not None else None
+    _keep_chars = FILE_AUDIT_CHARS if _device_mode is None else DEVICE_FILE_AUDIT_CHARS[_device_mode]
+    _keep_messages = _device_mode is None or _device_mode != "hash"
+    _audit_text = f"file:{filename}: {text[:_keep_chars]}" if _keep_chars else f"file:{filename}"
+    _device_file_meta = None
+    if _device_mode is not None:
+        import hashlib
+        _device_file_meta = {"input_sha256": hashlib.sha256(data).hexdigest(), "input_len": len(data),
+                             "capture": _device_mode,
+                             "source": (request.headers.get("x-shield-source") or "device-agent")[:40]}
+
     await audit_logger.log({
         "agent_key": agent_key,
         "endpoint": "/guardrails/file",
-        "input_text": f"file:{filename}: {text[:400]}",
+        "input_text": _audit_text,
         "action_taken": root_action,
         "guardrails_triggered": triggered,
         "latency_ms": result.get("inference_time_ms", 0),
@@ -706,31 +1027,38 @@ async def screen_file(
             "device_id": dev,
             "destination": request.headers.get("x-shield-destination", ""),
             "blocked": blocked,
-            "block_reason": "; ".join(gr.get("message", "") for gr in guardrail_results if not gr.get("passed")) if blocked else None,
+            "block_reason": ("; ".join((gr.get("message", "") if _keep_messages else gr.get("guardrail", ""))
+                                       for gr in guardrail_results if not gr.get("passed"))
+                             if blocked else None),
             "session_id": session_id,
+            **({"device_prompt": _device_file_meta} if _device_file_meta is not None else {}),
             "file": {
                 "name": filename,
-                "size": len(data),
+                "size": upload_size,
                 "content_type": file.content_type or "",
                 "extracted_chars": len(text),
                 "extraction_truncated": truncated,
+                **({"ocr": ocr_outcome.summary()} if ocr_outcome and ocr_outcome.summary() else {}),
             },
             "tool_calls": [],
             "tool_call_count": 0,
-            "input_guardrails": [{"guardrail": gr["guardrail"], "passed": gr["passed"], "action": gr["action"], "message": gr.get("message", "")} for gr in guardrail_results],
+            "input_guardrails": [{"guardrail": gr["guardrail"], "passed": gr["passed"], "action": gr["action"], "message": gr.get("message", "") if _keep_messages else ""} for gr in guardrail_results],
             "output_guardrails": [],
             "usage": {},
             "policy_scope": _policy_scope,
         },
     })
 
+    image_file_info = result.pop("file", None) or {}  # kind / image / ocr / note from the image checks
     result["file"] = {
         "name": filename,
-        "size": len(data),
+        "size": upload_size,
         "content_type": file.content_type or "",
         "extracted_chars": len(text),
         "extraction_truncated": truncated,
         "note": note,
+        **({"archive": archive.info()} if archive is not None else {}),
+        **image_file_info,
     }
     return result
 

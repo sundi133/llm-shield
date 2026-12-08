@@ -1,6 +1,6 @@
 #!/bin/sh
-# Refuse macOS older than 14: the bundled model server needs it
-# (check_minos.sh enforces the same floor on every binary at build time).
+# Refuse macOS older than 14: check_minos.sh enforces the same floor on every
+# binary at build time.
 # Checked before anything is stopped, so a refused upgrade leaves the running
 # agent alone. VOTAL_SW_VERS exists for tests only.
 MIN=14

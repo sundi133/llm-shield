@@ -115,6 +115,9 @@ async def review_entry(entry_id: str, body: Review, request: Request):
                                  note=body.note, actor=_actor(request))
     except inventory.InventoryError as e:
         raise HTTPException(status_code=e.status, detail=str(e))
+    if body.status is not None:
+        from core.discovery.actions import sync_sanctioned
+        sync_sanctioned(tenant_id)
     try:
         from storage.admin_audit import log_admin_action
         log_admin_action(action="ai_inventory_reviewed", actor=_actor(request), tenant_id=tenant_id,

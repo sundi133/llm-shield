@@ -892,6 +892,12 @@ def evaluate_rules(rules: list[dict], event: dict, *, rule_timeout_s: float | No
             outcomes[i].matched, outcomes[i].selections = m.matched, m.selections
         except Exception as e:
             outcomes[i].error = str(e)
+            # A rule that ran out of time while capped by the stage budget spent
+            # the stage. The regex engine's own timer can fire a hair before
+            # stage_end, which would otherwise let the next rule start with a
+            # few microseconds left and pass instead of erroring.
+            if remaining <= per_rule and isinstance(e, (SigmaEvalTimeout, TimeoutError)):
+                stage_end = 0.0
     return outcomes
 
 

@@ -11,11 +11,20 @@ disable it).
 | Claude | `claude.ai` |
 | ChatGPT | `chatgpt.com`, `chat.openai.com` |
 | Gemini | `gemini.google.com` |
-| Microsoft Copilot | `copilot.microsoft.com` |
+| Google Search AI Mode | `www.google.com/search?udm=50` only |
+| Microsoft Copilot | `copilot.com` (and the old `copilot.microsoft.com`, which now redirects there) |
+| Perplexity | `www.perplexity.ai`, `perplexity.ai` |
+| Grok | `grok.com` (not Grok inside x.com) |
+| DeepSeek | `chat.deepseek.com` |
 
 Selectors are per-site (see `SITES` in `content.js`); adding another site is a
 few lines. Generic fallbacks are appended so a minor markup change still has a
-chance of working.
+chance of working (not on `www.google.com`, where they would catch the search box).
+
+Google AI Mode's first prompt leaves as a navigation from Chrome's New Tab page
+or address bar, where no extension can run, so `ai_mode.js` sends AI Mode
+navigations through `ai_mode_check.html` first (spec:
+`docs/specs/extension-google-ai-mode.md`). Normal searches are never touched.
 
 ## What it does
 - Intercepts the send action on each site (Enter key + send button).
@@ -34,9 +43,23 @@ chance of working.
   turned on exception requests, it also has **Request exception**: the user
   gives a reason, an admin approves or denies it in the portal
   (Enterprise Controls, then Exception Requests), and the answer appears in the
-  banner. An approval lets that exact prompt through once, for that user and
-  that site, when they send it again. Reviewers see the prompt; the form says
-  so before anything is sent.
+  banner. An approval lets that exact prompt through, for that user and that
+  site, when they send it again: once, or every time if the admin chose
+  "every time". Reviewers see the prompt; the form says so before anything is
+  sent.
+- A blocked upload has **Request exception** too (1.6.4). The request carries
+  the same file; reviewers see its name, size and text. Once approved, the
+  same file (same bytes) uploads to that site again, once or every time; a
+  changed file is screened as new.
+- On a laptop with the Votal device agent (1.6.5, agent 0.8.1), each prompt
+  and upload is checked once: the agent checks prompts, and uploads on the
+  sites whose uploads it reads (ChatGPT, Claude); the extension checks
+  uploads elsewhere. Request exception for a block the agent decided is sent
+  through the agent, so the laptop's approval is the one that counts (from
+  1.6.7 for prompts: 1.6.5 showed an agent's prompt block with the agent's
+  127.0.0.1 link and no button). Managed
+  policy `deferUploadsToAgent: false` keeps the extension checking uploads
+  too.
 - **If Shield is unreachable or slow** (45s timeout for text, `timeoutMs`;
   files get 2s more per MB, up to 18s more): in **monitor** mode the content
   sends unscreened with a banner saying so; in **enforce** mode it is blocked
@@ -47,10 +70,30 @@ chance of working.
   set `failOpen: true` by policy to keep that. Attachments over **10 MB**
   are not screened (banner notes it); size cap is `SHIELD_FILE_MAX_BYTES`
   server-side.
+- **Archives** (zip, jar, tar, tar.gz) are opened by Shield and their file
+  list, git remotes and readable files screened. An archive over 10 MB is not
+  read or sent (1.6.11): Shield gets its name and size only, so a tenant with
+  the **Source Code Protection** guardrail on can block a repository archive
+  it could not screen; without it the archive goes unscreened as before.
+- **If the page loses contact with the extension** (the extension was updated,
+  reloaded or replaced while the AI tab stayed open, so the tab's old script
+  can no longer reach it): the same rule. In **enforce** mode the prompt or
+  file is held with "Not sent. This page lost contact with the VotalAI
+  Guardrails extension" and asks the user to reload the page; with
+  `failOpen: true` or in **monitor** mode it is sent with a "Not screened"
+  note. Before 1.6.10 such a tab sent everything unscreened, with no banner.
 
 ## Install (Load unpacked)
 1. Chrome → `chrome://extensions` → toggle **Developer mode** (top right).
 2. **Load unpacked** → select this `examples/browser-extension/` folder.
+   Without the source: download `votalai-guardrails-<version>.zip` from the
+   `extension-v<version>` GitHub release, unzip it and select that folder.
+   From 1.6.8 the copy gets the signed extension's id,
+   `gcbcablddjeicimnfipalnckffoiihnb` (manifest `key`), so on a laptop with
+   the device agent it reaches the agent with no extra setup, also after agent
+   upgrades. Remove any older unpacked copy first: it had another id. A
+   browser that force-installs the signed extension by policy already has
+   that id, so do not load it unpacked there as well.
 3. Click the extension icon → **Settings**, fill in:
    - **Shield URL**: default `https://api.guardrails.votal.ai`
    - **Tenant API key**: the key for your tenant (a runtime-scope key is enough)

@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Optional
 
 from votal_device_agent._deps import extract
-from votal_device_agent.engine import Decision, Engine
+from votal_device_agent.engine import Decision, Engine, _newest_turn
 
 MAX_MESSAGE = 1 << 20
 
@@ -19,4 +19,4 @@ def screen_ws_message(engine: Engine, *, host: str, path: str, content: bytes) -
     if not ex.text:
         return None
     return engine.check(ex.text, host, app="websocket", source="proxy",
-                        last_user=ex.last_user or None)
+                        last_user=_newest_turn(ex))

@@ -40,7 +40,7 @@ def _agent(tmp_path, http, creds=CREDS):
                             pinned_public_key="a" * 64, state_dir=str(tmp_path / "a"))
     store = SimpleNamespace(load=lambda: creds)
     offline = lambda *a, **k: (_ for _ in ()).throw(OSError("offline"))  # noqa: E731
-    return Agent(cfg, http=http, model_http=offline, credentials=store)
+    return Agent(cfg, http=http, credentials=store)
 
 
 def test_a_block_wakes_the_upload_and_an_allow_does_not(tmp_path):

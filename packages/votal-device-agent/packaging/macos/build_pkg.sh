@@ -1,13 +1,13 @@
 #!/bin/bash
 # Build the macOS installer: PyInstaller, then pkgbuild; signing and notarization
 # only when the release credentials are present (spec §10: "signing in release
-# only").
+# only"). One installer, no local model: checks go to Shield
+# (docs/specs/device-agent-no-local-model.md).
 #
 #   ./build_pkg.sh                 (version from votal_device_agent/_version.py)
 #   VERSION=0.1.1 ./build_pkg.sh   (override)
 #
 # Optional:
-#   OLLAMA_DIR=<dir from fetch_ollama.py macos>              bundle Ollama (release)
 #   MAC_APP_IDENTITY="Developer ID Application: ..."           sign the binaries
 #   MAC_INSTALLER_IDENTITY="Developer ID Installer: ..."       sign the pkg
 #   NOTARY_PROFILE=<keychain profile for notarytool>          notarize and staple
@@ -27,6 +27,7 @@ python3 -m PyInstaller --noconfirm --clean --onedir --name votal-device-agent \
   --paths "$PKG_ROOT" --paths "$REPO" --paths "$REPO/packages/shield-mavlink" \
   --collect-submodules votal_device_agent --collect-submodules icap \
   --collect-submodules shield_mavlink --collect-all mitmproxy \
+  --collect-data certifi \
   "$HERE/../entry.py"
 
 BASE="$WORK/root/Library/Application Support/Votal/DeviceAgent"
@@ -35,18 +36,7 @@ cp -R "$WORK/dist/votal-device-agent" "$BASE/bin"
 cp "$HERE/votal-native-host" "$BASE/bin/votal-native-host"
 cp "$HERE/ai.votal.device-agent.plist" "$WORK/root/Library/LaunchDaemons/"
 
-if [ -n "${OLLAMA_DIR:-}" ]; then
-  # Already checked against ollama.lock by fetch_ollama.py.
-  [ -x "$OLLAMA_DIR/ollama" ] || { echo "OLLAMA_DIR has no ollama binary" >&2; exit 1; }
-  cp -R "$OLLAMA_DIR" "$BASE/ollama"
-else
-  echo "note: no OLLAMA_DIR; this package does not bundle Ollama (development build)"
-fi
-
 if [ -n "${MAC_APP_IDENTITY:-}" ]; then
-  # Our files only. Ollama arrives signed by its maker (Developer ID, hardened
-  # runtime, timestamped), which notarization accepts; re-signing it would
-  # replace their identity with ours for code we did not build.
   find "$BASE/bin" -type f \( -perm -u+x -o -name "*.dylib" -o -name "*.so" \) -print0 |
     xargs -0 codesign --force --options runtime --timestamp --sign "$MAC_APP_IDENTITY"
 fi
@@ -58,10 +48,14 @@ SIGN=()
 pkgbuild --root "$WORK/root" --scripts "$HERE/scripts" --identifier ai.votal.device-agent \
   --version "$VERSION" --install-location / ${SIGN[@]+"${SIGN[@]}"} "$PKG"
 
+PKGS=("$PKG")
+
 if [ -n "${NOTARY_PROFILE:-}" ]; then
   KC=()
   [ -n "${NOTARY_KEYCHAIN:-}" ] && KC=(--keychain "$NOTARY_KEYCHAIN")
-  xcrun notarytool submit "$PKG" --keychain-profile "$NOTARY_PROFILE" ${KC[@]+"${KC[@]}"} --wait
-  xcrun stapler staple "$PKG"
+  for P in "${PKGS[@]}"; do
+    xcrun notarytool submit "$P" --keychain-profile "$NOTARY_PROFILE" ${KC[@]+"${KC[@]}"} --wait
+    xcrun stapler staple "$P"
+  done
 fi
-echo "$PKG"
+printf '%s\n' "${PKGS[@]}"
