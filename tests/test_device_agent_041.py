@@ -179,3 +179,28 @@ def test_test_profile_does_not_force_install_the_extension(root_pem):
 def test_mac_readme_says_to_load_the_extension_unpacked_on_the_test_mac(root_pem):
     readme = rk.files(kit_req(root_pem))["README.md"].decode()
     assert "Load unpacked" in readme and "BLOCKED" in readme
+
+
+def test_mac_readme_test_steps_link_the_zip_and_list_checks(root_pem):
+    req = kit_req(root_pem)
+    readme = rk.files(req)["README.md"].decode()
+    page = rk._values(req)["release_page"]
+    assert page.startswith("https://") and page in readme
+    assert "votalai-guardrails-<version>.zip" in readme
+    assert "edge://extensions" in readme and "### Check it" in readme
+    assert rk.VOTAL_EXTENSION_ID in readme
+
+
+def test_rmm_readme_says_how_to_test_on_an_unmanaged_pc(root_pem):
+    """On a workgroup PC the MSI's forcelist is [BLOCKED] and removes an
+    unpacked copy. machine_policies forces only with ExtensionUpdateURL, so
+    the test drops EXTENSIONUPDATEURL and keeps EXTENSIONIDS (the native host
+    allowlist) for the unpacked copy to reach the agent."""
+    files = rk.files(kit_req(root_pem, mdm="rmm", agent_version="0.8.4"))
+    readme = files["README.md"].decode()
+    assert "dsregcmd /status" in readme
+    assert "remove ` EXTENSIONUPDATEURL=...`" in readme and "keep `EXTENSIONIDS=`" in readme
+    assert "Load unpacked" in readme and "[BLOCKED]" in readme
+    # The words the README tells you to edit are the ones the command has.
+    cmd = files["windows/install-command.txt"].decode()
+    assert " EXTENSIONUPDATEURL=" in cmd and " EXTENSIONIDS=" in cmd
