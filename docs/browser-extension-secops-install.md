@@ -193,6 +193,34 @@ Replace `REPLACE_WITH_TENANT_KEY`, and replace `REPLACE_WITH_USER_ID` and
 `REPLACE_WITH_DEVICE_ID` with your MDM's email and serial-number variables
 (or delete the `userId` lines to report only the device).
 
+### Firefox on Mac
+
+Firefox (153 or later) gets its own profile, next to the Chrome and Edge one.
+Upload it the same way, after the same one edit:
+
+| MDM | File |
+|---|---|
+| Intune | [`votalai-guardrails-firefox-intune.mobileconfig`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails-firefox-intune.mobileconfig) |
+| Jamf Pro | [`votalai-guardrails-firefox-jamf.mobileconfig`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails-firefox-jamf.mobileconfig) |
+| Kandji | [`votalai-guardrails-firefox-kandji.mobileconfig`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails-firefox-kandji.mobileconfig) |
+| Another MDM | [`votalai-guardrails-firefox.mobileconfig`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails-firefox.mobileconfig): also replace `REPLACE_WITH_USER_ID` and `REPLACE_WITH_DEVICE_ID` |
+
+- It installs Votal's signed add-on, gives it the same settings as Chrome and
+  Edge, and stops users removing it. Restart Firefox afterwards;
+  `about:policies` then lists the policy as **Active**.
+- **If you already manage Firefox add-ons** (`ExtensionSettings`) in a
+  profile of your own, do not upload this file: two profiles setting the same
+  Firefox setting give an unpredictable result. Add the Votal entry to your
+  own profile instead (see the
+  [Firefox install guide](/firefox-extension-install/)).
+- On a Mac, `failOpen` set to `<true/>` in the file does make Firefox fail
+  open. On Windows, Firefox stays fail closed.
+- To check it: `sh detect-macos.sh firefox` also needs Firefox to have the
+  add-on. A Mac without Firefox is not counted as missing. Without the
+  `firefox` argument the script checks Chrome and Edge only, as before.
+- Firefox does not use the device agent yet. On a Mac with the agent, an
+  exception approved in Firefox does not release a block the agent made.
+
 ### Kaseya on Macs
 
 Kaseya can install packages and run scripts on Macs, but it cannot install a
@@ -227,7 +255,7 @@ What no browser policy covers:
 
 - **Other browsers.** The extension runs in Chrome, Edge and Firefox. Block
   or manage other browsers. On Windows the installer covers Firefox; on a Mac,
-  see the Firefox install guide.
+  the Firefox profile does (see "Firefox on Mac").
 - **Local administrators.** An administrator can delete the policy from the
   registry or remove the profile. Users should not be local administrators.
   `detect.ps1` and `detect-macos.sh` report a laptop where this happened.

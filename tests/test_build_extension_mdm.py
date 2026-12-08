@@ -146,3 +146,78 @@ def test_the_windows_script_never_recreates_an_existing_key(out):
     for line in ps1.splitlines():
         if re.search(r"\bNew-Item\b(?!Property)", line) and not line.lstrip().startswith("#"):
             assert "if (-not (Test-Path" in line, line
+
+
+# ── Firefox on Mac (docs/specs/extension-mdm-firefox-mac.md) ─────────────────
+
+FIREFOX_FILES = ["votalai-guardrails-firefox.mobileconfig",
+                 *[f"votalai-guardrails-firefox-{m}.mobileconfig" for m in ("intune", "jamf", "kandji")]]
+
+
+def _packer():
+    spec = importlib.util.spec_from_file_location("pack_extension", ROOT / "scripts" / "pack_extension.py")
+    pe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pe)
+    return pe
+
+
+def test_firefox_profiles_install_and_configure_the_add_on(out):
+    assert mdm.GECKO_ID == _packer().GECKO_ID
+    want = {"votalai-guardrails-firefox.mobileconfig": ("REPLACE_WITH_USER_ID", "REPLACE_WITH_DEVICE_ID"),
+            **{f"votalai-guardrails-firefox-{m}.mobileconfig": (v["user_id"], v["device_id"])
+               for m, v in mdm.MAC_MDM_VARIABLES.items()}}
+    assert sorted(want) == sorted(FIREFOX_FILES)
+    for name, (user, device) in want.items():
+        raw = (out / name).read_bytes()
+        p = plistlib.loads(raw)
+        assert p["PayloadType"] == "Configuration" and p["PayloadScope"] == "System"
+        assert p["PayloadRemovalDisallowed"] is True
+        (ff,) = p["PayloadContent"]
+        assert ff["PayloadType"] == "org.mozilla.firefox"
+        # Without it Firefox on macOS ignores the whole domain.
+        assert ff["EnterprisePoliciesEnabled"] is True
+        assert ff["ExtensionSettings"] == {mdm.GECKO_ID: {
+            "installation_mode": "force_installed",
+            "install_url": "https://storage.googleapis.com/votal-public/extension/firefox/votalai-guardrails.xpi"}}
+        cfg = ff["3rdparty"]["Extensions"][mdm.GECKO_ID]
+        assert cfg == mdm.settings(user, device)
+        # Real plist types: policy locks them, and Firefox reads true as true.
+        assert cfg["failOpen"] is False and cfg["timeoutMs"] == 45000
+        assert raw.count(b"REPLACE_WITH_TENANT_KEY") == 1
+
+
+def test_firefox_profiles_share_ids_and_never_touch_the_chrome_profile(out, tmp_path_factory):
+    """Uploading one Firefox file over another replaces it; it never replaces
+    the Chrome and Edge profile, which stays exactly as customers deployed it."""
+    profiles = [plistlib.loads((out / f).read_bytes()) for f in FIREFOX_FILES]
+    assert len({p["PayloadIdentifier"] for p in profiles}) == 1
+    assert len({p["PayloadUUID"] for p in profiles}) == 1
+    assert len({p["PayloadContent"][0]["PayloadUUID"] for p in profiles}) == 1
+    chrome = plistlib.loads((out / "votalai-guardrails.mobileconfig").read_bytes())
+    chrome_ids = {chrome["PayloadUUID"], *(x["PayloadUUID"] for x in chrome["PayloadContent"])}
+    assert profiles[0]["PayloadUUID"] not in chrome_ids
+    assert profiles[0]["PayloadIdentifier"] != chrome["PayloadIdentifier"]
+    assert all(x["PayloadType"] != "org.mozilla.firefox" for x in chrome["PayloadContent"])
+    again = tmp_path_factory.mktemp("again-ff")
+    mdm.main(["--id", EXT, "--update-url", URL, "--out", str(again)])
+    for f in FIREFOX_FILES:
+        assert (out / f).read_bytes() == (again / f).read_bytes()
+
+
+def test_a_self_hosted_location_gets_its_own_xpi_url():
+    p = plistlib.loads(mdm.firefox_mobileconfig(EXT, "https://dl.example.com/ext/update.xml"))
+    url = p["PayloadContent"][0]["ExtensionSettings"][mdm.GECKO_ID]["install_url"]
+    assert url == "https://dl.example.com/ext/firefox/votalai-guardrails.xpi"
+
+
+def test_readme_names_the_firefox_profiles(out):
+    text = (out / "README.txt").read_text()
+    for f in FIREFOX_FILES + ["detect-macos.sh firefox", "/firefox/votalai-guardrails.xpi"]:
+        assert f in text, f
+
+
+@pytest.mark.skipif(not pathlib.Path("/usr/bin/plutil").exists(), reason="macOS only")
+def test_plutil_accepts_every_profile(out):
+    import subprocess
+    for f in sorted(out.glob("*.mobileconfig")):
+        subprocess.run(["plutil", "-lint", str(f)], check=True, capture_output=True)

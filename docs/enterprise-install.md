@@ -73,6 +73,12 @@ sed -i '' 's/REPLACE_WITH_TENANT_KEY/<your key>/' votalai-guardrails-intune.mobi
 - Keep it in place: [`detect-macos.sh`](https://storage.googleapis.com/votal-public/extension/mdm/detect-macos.sh) exits 0 when
   Chrome and Edge both have it (a Jamf extension attribute, a Kandji audit
   script, an Intune custom attribute).
+- **Firefox:** upload the matching
+  [`votalai-guardrails-firefox-intune.mobileconfig`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails-firefox-intune.mobileconfig),
+  `-jamf`, `-kandji` (or `votalai-guardrails-firefox.mobileconfig`) as well,
+  after the same edit. Skip it if you already set Firefox's
+  `ExtensionSettings` in a profile of your own; add the Votal entry there
+  instead. Check with `detect-macos.sh firefox`.
 - **Kaseya on Macs** cannot push a configuration profile silently. Use your
   MDM for this one file; otherwise the user must approve the profile in System
   Settings and can remove it.
@@ -143,6 +149,7 @@ values left in a file before uploading it.
 |---|---|
 | Windows, any tool (recommended) | [`votalai-guardrails-setup.msi`](https://storage.googleapis.com/votal-public/extension/votalai-guardrails-setup.msi), settings on the `msiexec` command line |
 | Intune, Jamf Pro, Kandji (Mac) | `votalai-guardrails-intune.mobileconfig`, `-jamf`, `-kandji`: only the tenant key to replace |
+| Firefox on Mac | `votalai-guardrails-firefox-intune.mobileconfig`, `-jamf`, `-kandji`, or `votalai-guardrails-firefox.mobileconfig` |
 | Any other Mac MDM | [`votalai-guardrails.mobileconfig`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails.mobileconfig) |
 | Keeping it in place | [`detect.ps1`](https://storage.googleapis.com/votal-public/extension/mdm/detect.ps1) (Windows), [`detect-macos.sh`](https://storage.googleapis.com/votal-public/extension/mdm/detect-macos.sh) (Mac) |
 | Intune (Windows), Group Policy | [`install-votalai-guardrails.ps1`](https://storage.googleapis.com/votal-public/extension/mdm/install-votalai-guardrails.ps1) or [`votalai-guardrails.reg`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails.reg) |

@@ -171,6 +171,49 @@ def test_mac_detection_script(tmp_path):
     assert "k-secret" not in r.stdout
 
 
+
+@pytest.mark.skipif(not pathlib.Path("/usr/bin/plutil").exists(), reason="macOS only")
+def test_mac_detection_script_checks_firefox_on_request(tmp_path):
+    """docs/specs/extension-mdm-firefox-mac.md: with "firefox" it also needs
+    our forced entry and a tenant key in org.mozilla.firefox; without it the
+    output is exactly what Jamf smart groups already match."""
+    import plistlib
+    import subprocess
+    sh = EXT / "policy" / "macos" / "detect-macos.sh"
+    prefs, app = tmp_path / "prefs", tmp_path / "Firefox.app"
+    prefs.mkdir()
+    ext = _ps1_const("ExtId")
+    for d in ("com.google.Chrome", "com.microsoft.Edge"):
+        subprocess.run(["defaults", "write", str(prefs / d), "ExtensionInstallForcelist",
+                        "-array", f"{ext};https://u"], check=True)
+        subprocess.run(["defaults", "write", str(prefs / f"{d}.extensions.{ext}"),
+                        "tenantKey", "k-secret"], check=True)
+
+    def run(*args):
+        return subprocess.run(["sh", str(sh), *args], capture_output=True, text=True,
+                              env={"VOTAL_MANAGED_PREFS": str(prefs), "VOTAL_FIREFOX_APP": str(app)})
+
+    assert run().stdout.strip() == "<result>installed</result>"
+    # No Firefox on this Mac: not missing.
+    r = run("firefox")
+    assert r.returncode == 0 and r.stdout.strip() == "<result>installed (firefox:not-installed)</result>"
+    app.mkdir()
+    r = run("firefox")
+    assert r.returncode == 1 and "Firefox:not-forced" in r.stdout and "Firefox:no-tenant-key" in r.stdout
+    assert run().stdout.strip() == "<result>installed</result>"      # unchanged without the argument
+    gecko = _packer().GECKO_ID
+    profile = plistlib.loads(mdm.firefox_mobileconfig(ext, "https://x.example/ext/update.xml"))
+    pol = {k: v for k, v in profile["PayloadContent"][0].items() if not k.startswith("Payload")}
+    pol["3rdparty"]["Extensions"][gecko]["tenantKey"] = "k-ff-secret"
+    (prefs / "org.mozilla.firefox.plist").write_bytes(plistlib.dumps(pol, fmt=plistlib.FMT_BINARY))
+    r = run("firefox")
+    assert r.returncode == 0 and r.stdout.strip() == "<result>installed</result>", r.stdout
+    assert "k-ff-secret" not in r.stdout and "k-secret" not in r.stdout
+    pol["EnterprisePoliciesEnabled"] = False
+    (prefs / "org.mozilla.firefox.plist").write_bytes(plistlib.dumps(pol))
+    r = run("firefox")
+    assert r.returncode == 1 and "Firefox:policies-off" in r.stdout
+
 # ── Firefox (MSI 1.2.0, docs/specs/extension-msi-firefox.md) ─────────────────
 
 def _packer():

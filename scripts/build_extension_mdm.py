@@ -6,6 +6,7 @@ configuration profile (Jamf, Kandji, Intune for Mac), an Intune or GPO script
 and a .reg file for Windows, a Linux policy file, and the JSON for Google's
 Admin console. Each installs VotalAI Guardrails in Chrome and Edge from the
 self-hosted update URL and pushes its settings (tenant key, mode, user, device).
+Separate Mac profiles do the same for Firefox (docs/specs/extension-mdm-firefox-mac.md).
 See docs/enterprise-install.md.
 
     python scripts/build_extension_mdm.py \\
@@ -97,6 +98,48 @@ def mobileconfig(ext_id: str, update_url: str, user_id: str = USER_ID,
         "PayloadScope": "System",
         "PayloadRemovalDisallowed": True,
         "PayloadContent": payloads,
+    }
+    return plistlib.dumps(profile, sort_keys=False)
+
+
+#: The Firefox add-on id (scripts/pack_extension.py GECKO_ID).
+GECKO_ID = "{6080efd5-81dd-480f-af95-2d1b30ea020b}"
+
+
+def firefox_xpi_url(update_url: str) -> str:
+    """The stable name of the newest signed add-on, next to update.xml."""
+    return update_url.rsplit("/", 1)[0] + "/firefox/votalai-guardrails.xpi"
+
+
+def firefox_mobileconfig(ext_id: str, update_url: str, user_id: str = USER_ID,
+                         device_id: str = DEVICE_ID) -> bytes:
+    """A Firefox-only profile, kept apart from the Chrome and Edge one: a
+    customer who already sets Firefox's ExtensionSettings in a profile of their
+    own adds our entry there instead (two profiles setting one key give an
+    undefined winner). Firefox reads all of its policy from org.mozilla.firefox;
+    the extension's settings sit under 3rdparty > Extensions > <add-on id>."""
+    payload = {
+        "PayloadType": "org.mozilla.firefox", "PayloadVersion": 1,
+        "PayloadIdentifier": "ai.votal.guardrails.extension.firefox.policy",
+        "PayloadUUID": _uuid("firefox"),
+        "PayloadDisplayName": "Firefox: install and configure VotalAI Guardrails",
+        "EnterprisePoliciesEnabled": True,
+        "ExtensionSettings": {GECKO_ID: {"installation_mode": "force_installed",
+                                         "install_url": firefox_xpi_url(update_url)}},
+        "3rdparty": {"Extensions": {GECKO_ID: settings(user_id, device_id)}},
+    }
+    profile = {
+        "PayloadType": "Configuration", "PayloadVersion": 1,
+        "PayloadIdentifier": "ai.votal.guardrails.extension.firefox",
+        "PayloadUUID": _uuid("firefox-profile"),
+        "PayloadDisplayName": "VotalAI Guardrails for Firefox",
+        "PayloadDescription": "Installs VotalAI Guardrails in Firefox and sets your "
+                              "organisation's Shield settings. Prompts to AI tools are checked "
+                              "against your company's AI data policy.",
+        "PayloadOrganization": "Votal AI",
+        "PayloadScope": "System",
+        "PayloadRemovalDisallowed": True,
+        "PayloadContent": [payload],
     }
     return plistlib.dumps(profile, sort_keys=False)
 
@@ -253,6 +296,18 @@ REPLACE_WITH_TENANT_KEY, then upload:
 
   Check:   detect-macos.sh, exit 0 when Chrome and Edge both have it.
            Jamf: an extension attribute. Kandji: an audit script.
+
+  Firefox (153 or later): upload the matching Firefox profile as well, the
+  same way, after the same one edit:
+           votalai-guardrails-firefox-intune.mobileconfig
+           votalai-guardrails-firefox-jamf.mobileconfig
+           votalai-guardrails-firefox-kandji.mobileconfig
+           votalai-guardrails-firefox.mobileconfig (other MDMs)
+  It installs Votal's signed add-on from
+  {root}/firefox/votalai-guardrails.xpi. If you already set
+  Firefox's ExtensionSettings in a profile of your own, add the Votal entry
+  to it instead of uploading this one (two profiles setting the same key
+  give an unpredictable result). Check: detect-macos.sh firefox.
   Kaseya on Macs cannot push a profile silently: use your MDM for this one
   file, or the user must approve it in System Settings and can remove it.
 
@@ -291,8 +346,9 @@ Guide: https://github.com/sundi133/llm-shield/blob/main/docs/enterprise-install.
 """
 
 
-def _mac_for(mdm: str):
-    return lambda ext_id, update_url: mobileconfig(ext_id, update_url, **MAC_MDM_VARIABLES[mdm])
+def _mac_for(mdm: str, build=None):
+    build = build or mobileconfig
+    return lambda ext_id, update_url: build(ext_id, update_url, **MAC_MDM_VARIABLES[mdm])
 
 
 def _copy(rel: str):
@@ -303,6 +359,9 @@ def _copy(rel: str):
 FILES = {
     "votalai-guardrails.mobileconfig": mobileconfig,
     **{f"votalai-guardrails-{m}.mobileconfig": _mac_for(m) for m in MAC_MDM_VARIABLES},
+    "votalai-guardrails-firefox.mobileconfig": firefox_mobileconfig,
+    **{f"votalai-guardrails-firefox-{m}.mobileconfig": _mac_for(m, firefox_mobileconfig)
+       for m in MAC_MDM_VARIABLES},
     "detect-macos.sh": _copy("macos/detect-macos.sh"),
     "detect.ps1": _copy("windows/installer/detect.ps1"),
     "install-votalai-guardrails.ps1": powershell,
