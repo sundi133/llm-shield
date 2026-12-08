@@ -102,12 +102,12 @@ class Http:
                 resp = self.client.request(method, url, **kw)
             except httpx.HTTPError as e:
                 raise IdpError("unreachable", type(e).__name__)
-            if resp.status_code == 429 and attempt == 0:
+            if self._limited(resp) and attempt == 0:
                 self.sleep(self._retry_after(resp))
                 continue
             break
         code = resp.status_code
-        if code == 429:
+        if self._limited(resp):
             raise IdpError("rate_limited", "the identity provider asked us to slow down")
         if code == 401:
             raise IdpError("token", _err(resp))
@@ -124,9 +124,18 @@ class Http:
         return resp
 
     @staticmethod
+    def _limited(resp: httpx.Response) -> bool:
+        """429, or GitHub's rate limits, which answer 403 with Retry-After
+        (secondary limit) or x-ratelimit-remaining: 0 (primary limit)."""
+        if resp.status_code == 429:
+            return True
+        return resp.status_code == 403 and (resp.headers.get("Retry-After") is not None
+                                            or resp.headers.get("x-ratelimit-remaining") == "0")
+
+    @staticmethod
     def _retry_after(resp: httpx.Response) -> float:
         ra = resp.headers.get("Retry-After")
-        reset = resp.headers.get("X-Rate-Limit-Reset")
+        reset = resp.headers.get("X-Rate-Limit-Reset") or resp.headers.get("x-ratelimit-reset")
         wait = 5.0
         try:
             if ra is not None:
@@ -581,7 +590,159 @@ class Okta:
 
 # ── running a source ─────────────────────────────────────────────────
 
-CONNECTORS = {"entra": Entra, "okta": Okta}
+# ── GitHub (docs/specs/github-account-restriction-and-code-uploads.md, part C) ──
+
+INSTALLATIONS_MAX = 1_000
+GITHUB_API_VERSION = "2022-11-28"
+
+
+def _github_hosts(profile: dict) -> list:
+    """The app's own site (its `external_url`), never github.com itself: every
+    app's GitHub page is on github.com, which says nothing about the app."""
+    url = profile.get("external_url")
+    if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+        return []
+    host = (urlsplit(url).hostname or "").lower()
+    if not host or host == "github.com" or host.endswith((".github.com", ".github.io")):
+        return []
+    return [url]
+
+
+def _github_scopes(perms) -> list:
+    """`{"contents": "read"}` -> `["contents:read"]`."""
+    if not isinstance(perms, dict):
+        return []
+    return sorted(f"{str(k)[:60]}:{str(v)[:10]}" for k, v in perms.items()
+                  if isinstance(k, str) and v in ("read", "write", "admin"))[:50]
+
+
+class GitHub:
+    """A GitHub App the customer created and installed on its organisation,
+    with organisation permission Administration: read. Reads which GitHub Apps
+    are installed on the organisation, and what they may do."""
+    idp = "github"
+
+    def __init__(self, source: dict, secret: str, http: Http, matcher: Matcher, now: int):
+        self.s, self.secret, self.http, self.m, self.now = source, secret, http, matcher, now
+        self.api = (source.get("api_url") or f"https://{src.GITHUB_API_HOST}").rstrip("/")
+        self.org = source["github_org"]
+        self.token = ""
+        self.granted: list[str] = []
+        self.notes: list[str] = []
+
+    def _headers(self, bearer: str) -> dict:
+        return {"Authorization": f"Bearer {bearer}", "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": GITHUB_API_VERSION, "User-Agent": "votal-shield-discovery"}
+
+    def _app_jwt(self) -> str:
+        import jwt
+        now = int(time.time())
+        try:
+            # iat 60 s back for clock drift; GitHub refuses an exp over 10 minutes.
+            return jwt.encode({"iat": now - 60, "exp": now + 540, "iss": self.s["client_id"]},
+                              _okta_key(self.secret), algorithm="RS256")
+        except IdpError:
+            raise
+        except Exception:
+            raise IdpError("credential", "the private key could not sign: paste the GitHub App's "
+                                         "private key (.pem)")
+
+    def get_token(self) -> None:
+        app_jwt = self._app_jwt()
+        org = quote(self.org, safe="")
+        try:
+            inst, _ = self.http.json("GET", f"{self.api}/orgs/{org}/installation",
+                                     headers=self._headers(app_jwt))
+        except IdpError as e:
+            if e.code == "config" and "404" in e.detail:
+                raise IdpError("config", f"the GitHub App is not installed on {self.org}: "
+                                         "install it on the organisation")
+            if e.code == "token":
+                raise IdpError("token", "GitHub refused the App: check the client ID and the private key")
+            raise
+        inst_id = inst.get("id") if isinstance(inst, dict) else None
+        if not isinstance(inst_id, int):
+            raise IdpError("unreachable", "no installation id in GitHub's reply")
+        if inst.get("suspended_at"):
+            raise IdpError("token", f"the GitHub App is suspended on {self.org}")
+        try:
+            body, _ = self.http.json("POST", f"{self.api}/app/installations/{inst_id}/access_tokens",
+                                     headers=self._headers(app_jwt))
+        except IdpError as e:
+            if e.code == "permission":
+                raise IdpError("token", "GitHub refused an installation token: the App may be suspended")
+            raise
+        tok = body.get("token") if isinstance(body, dict) else None
+        if not isinstance(tok, str) or not tok:
+            raise IdpError("token", "no installation token in GitHub's reply")
+        self.token = tok
+        self.granted = _github_scopes(body.get("permissions"))
+
+    def installations(self, cap: int):
+        """The organisation's app installations, following `Link: rel="next"`."""
+        url = f"{self.api}/orgs/{quote(self.org, safe='')}/installations"
+        params: Optional[dict] = {"per_page": 100}
+        n = 0
+        while url and n < cap:
+            try:
+                body, resp = self.http.json("GET", url, headers=self._headers(self.token), params=params)
+            except IdpError as e:
+                if e.code == "permission":
+                    raise IdpError("permission", f"grant the GitHub App the organisation permission "
+                                                 f"\"Administration: read\" on {self.org}")
+                raise
+            params = None
+            rows = body.get("installations") if isinstance(body, dict) else None
+            if not isinstance(rows, list) or not rows:
+                return
+            for row in rows:
+                if isinstance(row, dict):
+                    n += 1
+                    yield row
+                    if n >= cap:
+                        return
+            nxt = (resp.links.get("next") or {}).get("url")
+            url = nxt if isinstance(nxt, str) and nxt.startswith(self.api + "/") else None
+
+    def profile(self, slug: str, cache: dict) -> dict:
+        """One app's public profile (name, owner, external_url), once a poll."""
+        if slug not in cache:
+            try:
+                body, _ = self.http.json("GET", f"{self.api}/apps/{quote(slug, safe='')}",
+                                         headers=self._headers(self.token), optional=True)
+                cache[slug] = body if isinstance(body, dict) else {}
+            except Skipped:
+                cache[slug] = {}
+        return cache[slug]
+
+    def test(self) -> dict:
+        self.get_token()
+        list(self.installations(1))
+        return {"scopes": self.granted}
+
+    def collect(self, cursor: int) -> tuple[list[dict], int, dict]:
+        self.get_token()
+        cache: dict = {}
+        obs: list[dict] = []
+        apps = 0
+        for inst in self.installations(INSTALLATIONS_MAX):
+            apps += 1
+            slug = str(inst.get("app_slug") or "").strip().lower()
+            if not slug or inst.get("suspended_at"):
+                continue
+            prof = self.profile(slug, cache)
+            owner = prof.get("owner") if isinstance(prof.get("owner"), dict) else {}
+            o = _probe("github", slug, prof.get("name") or slug, _github_hosts(prof),
+                       publisher=str(owner.get("login") or "")[:100], source_id=self.s["source_id"])
+            if self.m.match(o):
+                o["users"] = []
+                o["grant"] = {"consent": "admin", "scopes": _github_scopes(inst.get("permissions")),
+                              "repositories": inst.get("repository_selection")}
+                obs.append(o)
+        return obs, cursor, {"apps": apps, "matched": len(obs), "agents": 0, "grants": len(obs), "users": 0}
+
+
+CONNECTORS = {"entra": Entra, "okta": Okta, "github": GitHub}
 
 
 def _connector(source: dict, secret: str, http: Http, tenant_id: str, now: int):
@@ -601,6 +762,9 @@ def _http(source: dict, *, transport=None, sleep=time.sleep, deadline=None) -> H
             except src.SourceError as e:
                 raise IdpError("config", str(e))
         return Http([host], transport=transport, sleep=sleep, deadline=deadline, check_host=check)
+    if source.get("idp") == "github":
+        host = urlsplit(source.get("api_url") or f"https://{src.GITHUB_API_HOST}").hostname or ""
+        return Http([host], transport=transport, sleep=sleep, deadline=deadline)
     return Http([src.ENTRA_TOKEN_HOST, src.GRAPH_HOST], transport=transport, sleep=sleep, deadline=deadline)
 
 

@@ -440,7 +440,7 @@ def registrable_domain(host: str) -> str:
 
 #: An identity-provider app as a catalog signal: `entra:<application (client) id>`
 #: or `okta:<OIN app name or app id>` (docs/specs/discovery-idp-source.md).
-IDP_APP_ID = re.compile(r"^(entra|okta):[a-z0-9][a-z0-9._-]{0,99}$")
+IDP_APP_ID = re.compile(r"^(entra|okta|github):[a-z0-9][a-z0-9._-]{0,99}$")
 
 
 def validate_custom(raw: Any) -> list[dict]:
@@ -479,7 +479,7 @@ def validate_custom(raw: Any) -> list[dict]:
                       idp_app_ids=[str(x).strip().lower()[:120] for x in (e.get("idp_app_ids") or [])][:20]))
         for x in out[-1]["idp_app_ids"]:
             if not IDP_APP_ID.match(x):
-                errors.append(f"{where}.idp_app_ids: '{x}' is not entra:<appId> or okta:<app name or id>")
+                errors.append(f"{where}.idp_app_ids: '{x}' is not entra:<appId>, okta:<app name or id> or github:<app slug>")
     if errors:
         raise ValueError("; ".join(errors))
     return out

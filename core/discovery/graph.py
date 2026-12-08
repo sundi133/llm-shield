@@ -76,8 +76,11 @@ _SCOPE_HINTS: tuple = (
     ("auditlog.", "audit_logs"), ("offline_access", "offline_access"),
     ("okta.users.", "directory"), ("okta.groups.", "directory"), ("okta.apps.", "directory"),
     ("okta.logs.", "audit_logs"),
+    # GitHub App permissions, as "<permission>:<read|write|admin>".
+    ("contents:", "code"), ("pull_requests:", "code"), ("workflows:", "ci"),
+    ("actions:", "ci"), ("secrets:", "secrets"), ("organization_secrets:", "secrets"),
 )
-_WRITE_MARKS = ("readwrite", ".send", ".manage", ".write", "fullcontrol")
+_WRITE_MARKS = ("readwrite", ".send", ".manage", ".write", "fullcontrol", ":write", ":admin")
 
 
 def scope_hints(scopes) -> list[str]:

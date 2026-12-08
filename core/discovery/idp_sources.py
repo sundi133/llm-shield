@@ -19,7 +19,7 @@ import time
 from typing import Optional
 from urllib.parse import urlsplit
 
-IDPS = ("entra", "okta")
+IDPS = ("entra", "okta", "github")
 SOURCES_MAX = 5
 INTERVAL_DEFAULT_S = 21600
 INTERVAL_MIN_S = 3600
@@ -33,9 +33,16 @@ CLIENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 OKTA_SUFFIXES = (".okta.com", ".oktapreview.com", ".okta-emea.com", ".okta-gov.com", ".okta.mil")
 ENTRA_TOKEN_HOST = "login.microsoftonline.com"
 GRAPH_HOST = "graph.microsoft.com"
+#: GitHub's API, or GitHub Enterprise Cloud with data residency
+#: (api.<subdomain>.ghe.com). Nothing else: a source never points the poller
+#: at a host the customer typed. docs/specs/github-account-restriction-and-code-uploads.md
+GITHUB_API_HOST = "api.github.com"
+GHE_API_HOST = re.compile(r"^api\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ghe\.com$")
+GITHUB_ORG = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 #: Fields a caller may see. The vault ref is a name, not a secret, but it is
 #: an internal detail with nothing for the portal to do.
 _PUBLIC = ("source_id", "idp", "enabled", "entra_tenant", "org_url", "client_id", "key_id",
+           "github_org", "api_url",
            "poll_interval_s", "signins", "agents", "created_at", "updated_at", "created_by",
            "last_poll_at", "last_ok_at", "last_error", "last_counts", "notes", "warning")
 
@@ -225,7 +232,7 @@ def validate_new(body: dict, existing: list[dict]) -> dict:
     """The record for a new source (without the credential), or SourceError."""
     idp = str(body.get("idp") or "").strip().lower()
     if idp not in IDPS:
-        raise SourceError("idp: entra or okta")
+        raise SourceError("idp: entra, okta or github")
     sid = str(body.get("source_id") or "").strip()
     if not SOURCE_ID.match(sid):
         raise SourceError("source_id: lowercase letters, digits and -, at most 40")
@@ -241,7 +248,12 @@ def validate_new(body: dict, existing: list[dict]) -> dict:
            "poll_interval_s": interval(body.get("poll_interval_s")),
            "signins": body.get("signins") is not False, "agents": body.get("agents") is not False,
            "last_poll_at": 0, "last_ok_at": 0, "last_error": "", "last_counts": {}, "notes": []}
-    if idp == "entra":
+    if idp == "github":
+        org = str(body.get("github_org") or "").strip()
+        if not GITHUB_ORG.match(org):
+            raise SourceError("github_org: the organisation's login, such as acme-corp")
+        rec.update(github_org=org, api_url=github_api(body.get("api_url")), signins=False, agents=False)
+    elif idp == "entra":
         tenant = str(body.get("entra_tenant") or "").strip()
         if not ENTRA_TENANT.match(tenant):
             raise SourceError("entra_tenant: the directory (tenant) id or a verified domain")
@@ -267,6 +279,26 @@ def interval(v) -> int:
     return n
 
 
+def github_api(url) -> str:
+    """`https://api.github.com` (the default), or `https://api.<sub>.ghe.com`."""
+    raw = str(url or "").strip().rstrip("/")
+    if not raw:
+        return f"https://{GITHUB_API_HOST}"
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        raise SourceError("api_url: not a URL")
+    host = (parts.hostname or "").lower()
+    if (parts.scheme != "https" or parts.username or parts.password or parts.port not in (None, 443)
+            or parts.path not in ("", "/") or parts.query or parts.fragment
+            or not (host == GITHUB_API_HOST or GHE_API_HOST.match(host))):
+        raise SourceError("api_url: https://api.github.com, or https://api.<subdomain>.ghe.com "
+                          "for GitHub Enterprise Cloud with data residency")
+    return f"https://{host}"
+
+
 def credential_binding(rec: dict) -> str:
     """The one host the vault lets this source's credential be used for."""
+    if rec["idp"] == "github":
+        return urlsplit(rec.get("api_url") or f"https://{GITHUB_API_HOST}").hostname
     return ENTRA_TOKEN_HOST if rec["idp"] == "entra" else urlsplit(rec["org_url"]).hostname
