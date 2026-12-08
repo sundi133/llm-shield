@@ -260,3 +260,93 @@ def test_the_redis_path_trims_sets_the_ttl_and_moves_tab_turns():
         cm._append_sync("real", "t5", s, "tab")
         assert cm._texts(cm._read_sync("real", 8)) == ["t3", "t4", "t5"]
         assert "tab" not in r.lists and r.ttl["real"] == 600
+
+
+# ── settings API and portal (task 4) ────────────────────────────────────────
+
+import pathlib  # noqa: E402
+import re  # noqa: E402
+
+SETTINGS = "/v1/tenant/me/conversation-memory"
+
+
+def test_settings_start_off_and_say_which_checks_are_set_up(app):
+    r = _client(app).get(SETTINGS).json()
+    assert r["settings"]["enabled"] is False and r["settings"]["max_turns"] == 8
+    by = {c["name"]: c["configured"] for c in r["checks"]}
+    assert list(by) == list(cm.JOINED_CHECKS)
+    assert by["keyword_blocklist"] is True and by["source_code_protection"] is False
+    assert r["server_off"] is False
+
+
+def test_save_turns_memory_on_for_the_next_prompt(app):
+    from starlette.testclient import TestClient
+    from storage.tenant_store import create_tenant
+    t, key = "cm" + uuid.uuid4().hex[:10], "sk-cm-" + uuid.uuid4().hex
+    create_tenant(t, {"name": t, "input_guardrails": dict(GUARDS)}, api_keys=[key])
+    c = TestClient(app, headers={"X-API-Key": key, "X-Device-Id": "d1"})
+    _say(c, "the codename is project")
+    assert _say(c, "falcon")["action"] == "pass"            # off: judged alone
+    with patch("api.routes_conversation_memory_settings.log_admin_action") as audit:
+        r = c.put(SETTINGS, json={"enabled": True, "max_turns": 4, "ttl_s": 600})
+    assert r.status_code == 200, r.text
+    assert audit.call_args.kwargs["action"] == "tenant_set_conversation_memory"
+    _say(c, "the codename is project")
+    assert _say(c, "falcon")["action"] == "block"
+
+
+def test_a_partial_save_keeps_the_other_fields(app):
+    c = _client(app)
+    c.put(SETTINGS, json={"enabled": True, "max_turns": 5})
+    s = c.put(SETTINGS, json={"custom_policies": False}).json()["settings"]
+    assert (s["enabled"], s["max_turns"], s["custom_policies"]) == (True, 5, False)
+
+
+@pytest.mark.parametrize("bad", [{"max_turns": 1}, {"max_turns": 21}, {"ttl_s": 30}, {"ttl_s": "60"},
+                                 {"joined_checks": ["pii_leakage"]}, {"enabled": "yes"},
+                                 {"surprise": 1}])
+def test_bad_values_are_refused_not_corrected(app, bad):
+    r = _client(app).put(SETTINGS, json=bad)
+    assert r.status_code == 422 and r.json()["detail"]["errors"]
+
+
+def test_a_viewer_cannot_change_it(app, monkeypatch):
+    c = _client(app)
+    viewer = {"sub": "v1", "email": "viewer", "is_admin": False, "issuer": "votal-password"}
+    monkeypatch.setattr("core.auth.portal_principal", lambda request: viewer)
+    assert c.put(SETTINGS, json={"enabled": True}).status_code == 403
+
+
+def test_settings_never_return_stored_turns(app):
+    c = _client(app, **ON)
+    _say(c, "the codename is project")
+    assert "codename" not in c.get(SETTINGS).text
+
+
+def test_settings_say_when_the_server_switch_is_off(app, monkeypatch):
+    monkeypatch.setenv(cm.KILL_ENV, "off")
+    assert _client(app).get(SETTINGS).json()["server_off"] is True
+
+
+def test_the_admin_plane_mounts_the_settings():
+    import admin_app
+    from starlette.testclient import TestClient
+    from storage.tenant_store import create_tenant
+    t, key = "cm" + uuid.uuid4().hex[:10], "sk-cm-" + uuid.uuid4().hex
+    create_tenant(t, {"name": t}, api_keys=[key])
+    r = TestClient(admin_app.app).get(SETTINGS, headers={"X-API-Key": key})
+    assert r.status_code == 200, r.text
+    assert r.json()["settings"]["enabled"] is False
+
+
+HTML = (pathlib.Path(__file__).resolve().parents[1] / "static" / "tenant.html").read_text()
+
+
+def test_portal_card_loads_with_the_guardrails_page_and_saves_every_field():
+    assert 'id="cm-card"' in HTML and "arLoad(); cmLoad(); }" in HTML
+    m = re.search(r"^async function cmSave\(\)[\s\S]*?^}", HTML, re.M)
+    assert m
+    for field in ("enabled", "max_turns", "ttl_s", "joined_checks", "custom_policies"):
+        assert f"{field}:" in m.group(0)
+    assert "'/conversation-memory', { method: 'PUT'" in m.group(0)
+    assert 'onclick="cmSave()"' in HTML and "Privacy:" in HTML

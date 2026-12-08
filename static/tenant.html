@@ -3912,6 +3912,26 @@
       </div>
 
       <!-- AI replies on public AI sites (docs/specs/ai-reply-inspection.md, task 2) -->
+      <div class="card" id="cm-card" style="margin-bottom:1rem;">
+        <div class="card-header"><div><div class="card-title">Conversation memory</div>
+          <div class="card-desc">Catch a value or phrase split across several messages in one chat. Each prompt is also checked together with the earlier prompts of the same chat, using the checks below with the settings you already set for them above. Works with the device agent (0.8.8 or later) and the browser extension (1.7.1 or later). Off until you turn it on.</div></div></div>
+        <div id="cm-server-off" class="hidden" style="color:var(--warn);font-size:13px;margin-bottom:0.5rem;">Conversation memory is switched off on this Shield server (SHIELD_CONVERSATION_MEMORY=off). Saved settings take effect when it is switched back on.</div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;">
+          <label><input type="checkbox" id="cm-enabled"> Check prompts with earlier prompts in the same chat</label>
+          <label>Remember the last <input type="number" id="cm-turns" min="2" max="20" style="width:4rem;"> prompts</label>
+          <label>for <input type="number" id="cm-minutes" min="1" max="1440" style="width:5rem;"> minutes after the last one</label>
+        </div>
+        <div id="cm-checks" style="display:flex;gap:0.4rem 1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.75rem;"></div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.75rem;">
+          <label title="Custom policies see the earlier prompts too, so each check sends more text to your Shield model"><input type="checkbox" id="cm-custom"> Also give my custom policies the earlier prompts (longer model prompts, more model time)</label>
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:0.6rem;">Privacy: the text of recent prompts is kept on the Shield server for the minutes above, so they can be checked with the next prompt. It is never shown in the portal, never written to Telemetry, and is deleted on its own. If you keep only hashes of prompts in Telemetry, note that this keeps the text for that short time.</div>
+        <div style="margin-top:0.75rem;display:flex;gap:0.5rem;align-items:center;">
+          <button data-config-write class="primary small" onclick="cmSave()">Save</button>
+          <span id="cm-msg" style="font-size:13px;"></span>
+        </div>
+      </div>
+
       <div class="card" id="ar-card" style="margin-bottom:1rem;">
         <div class="card-header"><div><div class="card-title">AI replies on public AI sites</div>
           <div class="card-desc">Check what ChatGPT, Claude, Gemini, Copilot and other AI sites send back to your users, with the browser extension. Matches are masked in the page, the whole reply is hidden, or the reply is only flagged in Telemetry. The checks use the settings you already set for those guardrails above. Off until you turn it on.</div></div></div>
@@ -19384,7 +19404,7 @@ document.addEventListener('click', (e) => {
     if (tab === 'telemetry') loadTelemetry(true);
     if (tab === 'traces') trLoad();
     if (tab === 'analytics') anLoad();
-    if (tab === 'policies') { loadPolicies(); arLoad(); }
+    if (tab === 'policies') { loadPolicies(); arLoad(); cmLoad(); }
     if (tab === 'apis') { renderAllApiTabs(); loadApiKeys(); }
     if (tab === 'playground') initPlayground();
     if (tab === 'kill-switch') loadKillSwitchTools();
@@ -23106,6 +23126,52 @@ async function arSave() {
     arMsg(body.enabled ? 'Saved. Extensions pick this up within 10 minutes.' : 'Saved. AI replies are not checked.', 'ok');
   } catch (e) {
     arMsg((e.errors && e.errors.length ? e.errors.join('; ') : e.message), 'error');
+  }
+}
+// ── Conversation memory (docs/specs/conversation-memory.md, task 4) ──
+function cmMsg(text, kind) {
+  const el = document.getElementById('cm-msg');
+  el.style.color = kind === 'error' ? 'var(--danger)' : kind === 'ok' ? 'var(--success)' : 'var(--text-muted)';
+  el.textContent = text;
+}
+function cmRender(data) {
+  const s = data.settings || {};
+  document.getElementById('cm-enabled').checked = !!s.enabled;
+  document.getElementById('cm-turns').value = s.max_turns || 8;
+  document.getElementById('cm-minutes').value = Math.round((s.ttl_s || 1800) / 60);
+  document.getElementById('cm-custom').checked = s.custom_policies !== false;
+  const on = new Set(s.joined_checks || []);
+  document.getElementById('cm-checks').innerHTML = (data.checks || []).map(c =>
+    `<label${c.configured ? '' : ' title="Not set up under Input guardrails above, so it finds nothing"'}><input type="checkbox" class="cm-check" value="${arEsc(c.name)}" ${on.has(c.name) ? 'checked' : ''}> ${arEsc(c.label)}${c.configured ? '' : ' <span style="color:var(--text-muted);">(not set up)</span>'}</label>`).join('');
+  document.getElementById('cm-server-off').classList.toggle('hidden', !data.server_off);
+}
+async function cmLoad() {
+  if (!document.getElementById('cm-card')) return;
+  try {
+    cmRender(await ddApi('/conversation-memory'));
+    cmMsg('', '');
+  } catch (e) {
+    cmMsg('Could not load: ' + e.message, 'error');
+  }
+}
+async function cmSave() {
+  const minutes = parseInt(document.getElementById('cm-minutes').value, 10);
+  const body = {
+    enabled: document.getElementById('cm-enabled').checked,
+    max_turns: parseInt(document.getElementById('cm-turns').value, 10),
+    ttl_s: Number.isFinite(minutes) ? minutes * 60 : NaN,
+    joined_checks: [...document.querySelectorAll('#cm-checks .cm-check:checked')].map(x => x.value),
+    custom_policies: document.getElementById('cm-custom').checked,
+  };
+  if (!Number.isFinite(body.max_turns) || !Number.isFinite(body.ttl_s)) {
+    cmMsg('Enter a number of prompts and minutes.', 'error');
+    return;
+  }
+  try {
+    cmRender(await ddApi('/conversation-memory', { method: 'PUT', body: JSON.stringify(body) }));
+    cmMsg(body.enabled ? 'Saved. Applies to the next prompt.' : 'Saved. Prompts are checked on their own.', 'ok');
+  } catch (e) {
+    cmMsg((e.errors && e.errors.length ? e.errors.join('; ') : e.message), 'error');
   }
 }
 async function ddApi(path, options = {}) {
