@@ -1,6 +1,7 @@
 # Spec: Firefox in the Windows extension MSI
 
-Status: DRAFT (2026-12-07), awaiting approval.
+Status: APPROVED (2026-12-07). Tasks 1 to 3 built; task 0 (signing and
+hosting, the Windows checks) waits for the release operator's AMO credentials.
 Builds on: `docs/specs/extension-windows-msi.md` (the MSI, 1.0.0),
 `docs/specs/firefox-extension.md` (the Firefox build, approved and merged
 #570-#573), `docs/firefox-extension-install.md`. Follows PR #637 (MSI 1.1.0,

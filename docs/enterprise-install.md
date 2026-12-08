@@ -35,7 +35,12 @@ msiexec /i votalai-guardrails-setup.msi /qn TENANTKEY=<your key> MODE=enforce
 - Optional: `MODE=monitor` (warn only), `USERID=<who>`, `DEVICEID=<laptop>`
   (default: the computer name), `SHIELDURL=<your Shield, if not Votal's>`,
   `FAILOPEN=1` (send unscreened when Shield cannot be reached; default `0`
-  blocks), `TIMEOUTMS=<ms>` (default `45000`).
+  blocks), `TIMEOUTMS=<ms>` (default `45000`), `FIREFOX=0` (leave Firefox
+  alone; default `1`), `FIREFOXURL=<your own signed .xpi>`.
+- Firefox (installer 1.2.0 and later): the same command also force-installs
+  the extension in Firefox, unless a Firefox folder has its own
+  `distribution\policies.json` (then add the Votal entries there, or pass
+  `FIREFOX=force`). Firefox stays fail closed even with `FAILOPEN=1`.
 - `FAILOPEN` and `TIMEOUTMS` are always written, so users cannot change them
   in the extension's Settings page. To also stop Guest and private windows,
   see "Stop users working around it" in
@@ -44,7 +49,7 @@ msiexec /i votalai-guardrails-setup.msi /qn TENANTKEY=<your key> MODE=enforce
 - Remove: `msiexec /x votalai-guardrails-setup.msi /qn`. It removes only what
   it added; other forced extensions stay.
 - Keep it in place: [`detect.ps1`](https://storage.googleapis.com/votal-public/extension/mdm/detect.ps1) exits 0 when Chrome and
-  Edge both have it. In Intune, use it as a remediation's detection script; in
+  Edge both have it, and Firefox too when the installer set Firefox up. In Intune, use it as a remediation's detection script; in
   Kaseya, as a monitor.
 
 ### Mac (Intune, Jamf Pro, Kandji)
