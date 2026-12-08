@@ -2134,6 +2134,13 @@ def create_admin_app() -> FastAPI:
             device_watch.start()
         except Exception:
             pass
+        # The tenant directory from Entra ID (docs/specs/directory-ad-sync.md):
+        # due tenants every 30 s, one replica per tenant.
+        try:
+            from core.directory import sync as directory_sync
+            directory_sync.start()
+        except Exception:
+            pass
 
     return app
 

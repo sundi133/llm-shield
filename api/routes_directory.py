@@ -5,6 +5,11 @@
   GET    /v1/tenant/me/directory/users/{id}      one user, with groups
   GET    /v1/tenant/me/directory/departments     departments and their user counts
   POST   /v1/tenant/me/directory/import          a CSV export of AD (registry write)
+  GET    /v1/tenant/me/directory/source          the Entra connection, never its secret
+  PUT    /v1/tenant/me/directory/source          save it (registry write)
+  POST   /v1/tenant/me/directory/source/test     try it: a token and one page each
+  DELETE /v1/tenant/me/directory/source          remove it and the whole copy
+  POST   /v1/tenant/me/directory/sync            sync on the admin plane's next tick
 
 Mounted on both planes, like the other /v1/tenant/me routers. Off the hot path:
 nothing here runs on /guardrails/*, cap/mint or tools/call. Writes go through
@@ -13,7 +18,10 @@ the registry write gate.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+import re
+import time
+
+from fastapi import APIRouter, Body, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
 from core.auth import get_tenant_from_request, require_registry_write
@@ -59,7 +67,175 @@ async def status(request: Request):
     _on()
     src = await run_in_threadpool(st.get_source, tenant_id)
     meta = await run_in_threadpool(st.get_meta, tenant_id)
-    return {"tenant_id": tenant_id, "source": (src or {}).get("kind"), **meta}
+    meta.pop("resume", None)
+    return {"tenant_id": tenant_id, "source": (src or {}).get("kind"),
+            "enabled": bool(src and src.get("enabled", True)), **meta}
+
+
+# ── the Entra connection ─────────────────────────────────────────────
+
+_GUID = re.compile(r"^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
+_DOMAIN = re.compile(r"^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+SECRET_MAX = 1024
+
+
+def _public_source(t: str, src: dict | None) -> dict | None:
+    if not src:
+        return None
+    out = {k: src[k] for k in ("kind", "entra_tenant", "client_id", "enabled", "interval_min",
+                               "created_by", "created_at", "updated_by", "updated_at") if k in src}
+    if src.get("kind") == "entra":
+        out["has_secret"] = st.has_secret(t)
+        from core.directory import graph as gr
+        out["permissions"] = list(gr.PERMISSIONS)
+    return out
+
+
+def _validate(body: dict, existing: dict | None) -> tuple[dict, str]:
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="send a JSON object")
+    kind = body.get("kind", "entra")
+    if kind != "entra":
+        raise HTTPException(status_code=400, detail='kind must be "entra" (a CSV is imported, '
+                                                    'not connected)')
+    prev = existing if existing and existing.get("kind") == "entra" else {}
+    tenant = str(body.get("entra_tenant", prev.get("entra_tenant", ""))).strip().lower()
+    if not (_GUID.match(tenant) or _DOMAIN.match(tenant)):
+        raise HTTPException(status_code=400, detail="entra_tenant is the directory (tenant) ID, "
+                                                    "a GUID, or a domain such as contoso.onmicrosoft.com")
+    client = str(body.get("client_id", prev.get("client_id", ""))).strip().lower()
+    if not _GUID.match(client):
+        raise HTTPException(status_code=400, detail="client_id is the app registration's "
+                                                    "Application (client) ID, a GUID")
+    secret = body.get("client_secret")
+    if secret is not None and (not isinstance(secret, str) or not secret.strip()
+                               or len(secret) > SECRET_MAX):
+        raise HTTPException(status_code=400, detail="client_secret must be a non-empty string")
+    interval = body.get("interval_min", prev.get("interval_min", 15))
+    if not isinstance(interval, int) or isinstance(interval, bool) or not (5 <= interval <= 60):
+        raise HTTPException(status_code=400, detail="interval_min is 5 to 60")
+    on = body.get("enabled", prev.get("enabled", True))
+    if not isinstance(on, bool):
+        raise HTTPException(status_code=400, detail="enabled is true or false")
+    return ({"kind": "entra", "entra_tenant": tenant, "client_id": client, "enabled": on,
+             "interval_min": interval}, (secret or "").strip())
+
+
+@router.get("/source")
+async def get_source(request: Request):
+    tenant_id = get_tenant_from_request(request)
+    _on()
+    src = await run_in_threadpool(lambda: _public_source(tenant_id, st.get_source(tenant_id)))
+    if not src:
+        raise HTTPException(status_code=404, detail="no directory source")
+    return {"tenant_id": tenant_id, "source": src}
+
+
+@router.put("/source")
+async def put_source(request: Request, body: dict = Body(...)):
+    """Save the Entra connection. The secret is write-only: send it to set or
+    replace it, leave it out to keep the saved one. Saving starts a full sync.
+    Users a CSV import added are marked removed (one source owns the
+    directory); they keep resolving for 30 days."""
+    from core.directory import sync
+    tenant_id = get_tenant_from_request(request)
+    _on()
+    require_registry_write(request, tenant_id, "connect the directory")
+    existing = await run_in_threadpool(st.get_source, tenant_id)
+    rec, secret = _validate(body, existing)
+    if not secret and not await run_in_threadpool(st.has_secret, tenant_id):
+        raise HTTPException(status_code=400, detail="client_secret is required the first time")
+    actor = _actor(request, tenant_id)
+    now = int(time.time())
+    changed_target = not existing or existing.get("kind") != "entra" or \
+        existing.get("entra_tenant") != rec["entra_tenant"]
+
+    def save():
+        if secret:
+            st.set_secret(tenant_id, secret)
+        if existing and existing.get("kind") == "csv":
+            csv_ids = [u["id"] for u in st.hgetall(st.k_users(tenant_id)).values()
+                       if u.get("src") == "csv" and not u.get("removed_at")]
+            st.mark_removed(tenant_id, csv_ids)
+        if changed_target:
+            st.delete(st.k_cursor(tenant_id))
+        prev = existing if existing and existing.get("kind") == "entra" else {}
+        st.put_source(tenant_id, {**rec, "created_by": prev.get("created_by", actor),
+                                  "created_at": prev.get("created_at", now),
+                                  "updated_by": actor, "updated_at": now})
+        sync.note_source(tenant_id, rec["enabled"])
+        if rec["enabled"]:
+            sync.request(tenant_id, full=changed_target)
+        return _public_source(tenant_id, st.get_source(tenant_id))
+    try:
+        out = await run_in_threadpool(save)
+    except ValueError as e:                  # the vault refused the secret
+        raise HTTPException(status_code=400, detail=str(e))
+    _audit(request, "tenant_directory_source_save", tenant_id,
+           {"entra_tenant": rec["entra_tenant"], "client_id": rec["client_id"],
+            "enabled": rec["enabled"], "secret_changed": bool(secret)})
+    return {"tenant_id": tenant_id, "source": out}
+
+
+@router.post("/source/test")
+async def test_source(request: Request, body: dict = Body(default={})):
+    """Try the connection: the saved one, or the values in the body (to test
+    before saving). Reads one page of users and of groups."""
+    from core.directory import graph as gr
+    tenant_id = get_tenant_from_request(request)
+    _on()
+    require_registry_write(request, tenant_id, "test the directory connection")
+    existing = await run_in_threadpool(st.get_source, tenant_id)
+    rec, secret = _validate(body or {}, existing)
+    secret = secret or await run_in_threadpool(st.get_secret, tenant_id)
+    if not secret:
+        raise HTTPException(status_code=400, detail="client_secret is required")
+
+    def run():
+        http = gr.Http()
+        try:
+            return {"ok": True, **gr.EntraSync(tenant_id, rec, secret, http).test()}
+        except gr.GraphError as e:
+            return {"ok": False, "error_code": e.code, "error_detail": e.detail}
+        finally:
+            http.close()
+    res = await run_in_threadpool(run)
+    _audit(request, "tenant_directory_source_test", tenant_id,
+           {"ok": res["ok"], "error_code": res.get("error_code", "")})
+    return {"tenant_id": tenant_id, **res}
+
+
+@router.delete("/source")
+async def delete_source(request: Request):
+    """Remove the connection, its secret and the whole copy of the directory."""
+    from core.directory import sync
+    tenant_id = get_tenant_from_request(request)
+    _on()
+    require_registry_write(request, tenant_id, "remove the directory")
+
+    def drop():
+        had = bool(st.get_source(tenant_id) or st.get_meta(tenant_id))
+        sync.note_source(tenant_id, False)
+        st.delete_all(tenant_id)
+        return had
+    had = await run_in_threadpool(drop)
+    _audit(request, "tenant_directory_delete", tenant_id, {"had_directory": had})
+    return {"tenant_id": tenant_id, "deleted": had}
+
+
+@router.post("/sync")
+async def sync_now(request: Request, body: dict = Body(default={})):
+    from core.directory import sync
+    tenant_id = get_tenant_from_request(request)
+    _on()
+    require_registry_write(request, tenant_id, "sync the directory")
+    src = await run_in_threadpool(st.get_source, tenant_id)
+    if not src or src.get("kind") != "entra" or not src.get("enabled", True):
+        raise HTTPException(status_code=409, detail="no enabled Entra connection to sync")
+    full = bool((body or {}).get("full"))
+    await run_in_threadpool(sync.request, tenant_id, full)
+    _audit(request, "tenant_directory_sync", tenant_id, {"full": full})
+    return {"tenant_id": tenant_id, "requested": True, "full": full, "within_s": sync.TICK_S}
 
 
 @router.get("/users")

@@ -96,7 +96,10 @@ def reset_memory() -> None:
         _mem_str.clear()
         _mem_hash.clear()
         _mem_z.clear()
+        _mem_sets.clear()
+        _mem_locks.clear()
     _graph_cache.clear()
+    _has_cache.clear()
 
 
 def _dec(v) -> str:
@@ -295,6 +298,54 @@ def zlex(key: str, lo: str, hi: str, count: int) -> list[str]:
     except TypeError:
         v = r.zrangebylex(key, lo, hi, start=0, num=count)          # redis-py
     return [_dec(m) for m in (v or [])]
+
+
+_mem_sets: dict[str, set] = {}
+_mem_locks: dict[str, float] = {}
+
+
+def sadd(key: str, member: str) -> None:
+    r = _r()
+    if r is None:
+        _mem_sets.setdefault(key, set()).add(member)
+    else:
+        r.sadd(key, member)
+
+
+def srem(key: str, member: str) -> None:
+    r = _r()
+    if r is None:
+        _mem_sets.get(key, set()).discard(member)
+    else:
+        r.srem(key, member)
+
+
+def smembers(key: str) -> set:
+    r = _r()
+    if r is None:
+        return set(_mem_sets.get(key, set()))
+    return {_dec(m) for m in (r.smembers(key) or [])}
+
+
+def take_lock(key: str, ttl: int) -> bool:
+    """SET NX EX: True for the one caller that gets it until it expires."""
+    r = _r()
+    if r is None:
+        with _mem_lock:
+            now = time.time()
+            if _mem_locks.get(key, 0) > now:
+                return False
+            _mem_locks[key] = now + ttl
+            return True
+    return bool(r.set(key, "1", nx=True, ex=int(ttl)))
+
+
+def release_lock(key: str) -> None:
+    r = _r()
+    if r is None:
+        _mem_locks.pop(key, None)
+    else:
+        r.delete(key)
 
 
 # ── values ───────────────────────────────────────────────────────────
