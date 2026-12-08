@@ -24,8 +24,17 @@ msiexec /i votalai-guardrails-setup.msi /qn TENANTKEY=<your key> MODE=enforce
 ```
 
 See [Browser extension install for SecOps](/browser-extension-secops-install/)
-for the settings. The rest of this page is for macOS, Linux, a
-`policies.json` you manage yourself, and the release steps.
+for the settings.
+
+**On a Mac, use the ready-made profile.** Upload
+`votalai-guardrails-firefox-intune.mobileconfig`, `-jamf` or `-kandji` (or
+`votalai-guardrails-firefox.mobileconfig` for another MDM) from
+[the MDM files](https://storage.googleapis.com/votal-public/extension/mdm/), after replacing `REPLACE_WITH_TENANT_KEY`. It installs
+and configures the add-on; see "macOS configuration profile" below for what
+is in it.
+
+The rest of this page is for Linux, a `policies.json` or Firefox profile you
+manage yourself, and the release steps.
 
 <details open markdown="block">
 <summary>Contents</summary>
@@ -178,12 +187,25 @@ Mozilla's ADMX templates cover the same settings for Group Policy.
 
 ### macOS configuration profile (Jamf, Kandji, Intune)
 
-Push a profile for the `org.mozilla.firefox` preference domain with:
+The ready-made profiles (`votalai-guardrails-firefox*.mobileconfig`) hold one
+payload for the `org.mozilla.firefox` preference domain:
 
-- `EnterprisePoliciesEnabled` set to `true`;
-- `ExtensionSettings` as a dictionary;
+- `EnterprisePoliciesEnabled` set to `true`. Without it, Firefox on macOS
+  ignores the domain.
+- `ExtensionSettings` as a dictionary, with the entry shown above and the
+  hosted `install_url`.
 - `3rdparty` > `Extensions` > `{6080efd5-81dd-480f-af95-2d1b30ea020b}` as a
-  dictionary of the settings.
+  dictionary of the settings, with `failOpen` as a boolean and `timeoutMs` as
+  an integer.
+
+If your own profile already sets `ExtensionSettings`, add the Votal entry to
+it rather than uploading a second profile: when two profiles set the same key
+in `org.mozilla.firefox`, which one wins is not defined. Other keys (the
+device agent's `Certificates` and `Proxy`, for example) can stay in their own
+profiles.
+
+Install it through your MDM. A profile installed by hand may not reach
+Firefox, and the user can remove it.
 
 ## 5. Show the user and device
 
