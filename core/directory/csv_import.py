@@ -131,6 +131,8 @@ def import_csv(tenant_id: str, raw: bytes, actor: str = "") -> dict:
                               for g, name in groups.items()], "csv")
     now = int(time.time())
     c = st.counts(tenant_id)
+    from core.directory import chains
+    chains.request(tenant_id)
     st.update_meta(tenant_id, source="csv", status="ok", error_code="", error_detail="",
                    last_full=now, last_import_by=actor[:200], dup_keys=res["dup_keys"], **c)
     if not src or src.get("kind") != "csv":

@@ -71,11 +71,14 @@ def k_cursor(t: str) -> str: return f"dir_cursor:{t}"
 def k_dept(t: str) -> str: return f"dir_dept:{t}"
 def k_idx(t: str) -> str: return f"dir_idx:{t}"
 def k_dept_idx(t: str) -> str: return f"dir_dept_idx:{t}"
+# Identity policy chains (docs/specs/identity-policy-layers.md section 3.2).
+def k_chain(t: str) -> str: return f"id_chain:{t}"
+def k_chain_meta(t: str) -> str: return f"id_chain_ver:{t}"
 
 
 def all_keys(t: str) -> list[str]:
     return [k(t) for k in (k_source, k_secret, k_users, k_keys, k_groups, k_meta, k_cursor,
-                           k_dept, k_idx, k_dept_idx)]
+                           k_dept, k_idx, k_dept_idx, k_chain, k_chain_meta)]
 
 
 # ── storage primitives (Redis, or memory in dev and tests) ───────────
@@ -202,6 +205,24 @@ def hset_many(key: str, mapping: dict) -> None:
             r.hset(key, values=dict(part))
         else:
             r.hset(key, mapping=dict(part))
+
+
+def rename(src: str, dst: str) -> None:
+    """Move a hash over another at once (readers see the old or the new one).
+    An empty or missing `src` deletes `dst`."""
+    r = _r()
+    if r is None:
+        with _mem_lock:
+            h = _mem_hash.pop(src, None)
+            if h:
+                _mem_hash[dst] = h
+            else:
+                _mem_hash.pop(dst, None)
+        return
+    if not r.exists(src):
+        r.delete(dst)
+        return
+    r.rename(src, dst)
 
 
 def hdel_many(key: str, fields: Iterable[str]) -> None:
@@ -541,9 +562,12 @@ def put_users(t: str, users: list[dict], src: str) -> dict:
     stale_keys, idx_add, idx_rem = [], set(), set()
     dept_delta: dict[str, int] = {}
     didx_add, didx_rem = set(), set()
+    by_owner: dict[str, set] = {}
+    for k, o in keep_keys.items():
+        by_owner.setdefault(o, set()).add(k)
     for u in users:
         prev = old.get(u["id"])
-        mine = {k for k, o in keep_keys.items() if o == u["id"]}
+        mine = by_owner.get(u["id"], set())
         if prev:
             stale_keys += [k for k in join_keys(prev) if k not in mine]
             idx_rem |= {f"{term} {u['id']}" for term in index_terms(prev)}

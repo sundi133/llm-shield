@@ -43,6 +43,9 @@ COPY core/policy_mode.py core/
 # Policy scopes (docs/specs/policy-scopes.md): selection, merge and validation,
 # imported at module load by api/routes_policy_scopes.py. Stdlib only.
 COPY core/policy_scopes.py core/
+# Identity policy layers (docs/specs/identity-policy-layers.md): the effective
+# view and assignment routes in api/routes_policy_scopes.py. Stdlib only.
+COPY core/identity_scopes.py core/
 COPY core/prompt_exceptions.py core/
 COPY core/prompt_exception_rules.py core/
 COPY core/run_context.py core/

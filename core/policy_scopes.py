@@ -817,6 +817,8 @@ def validate_scopes(scopes: dict, tenant_config: dict,
     if globs_total > MAX_GLOBS_TOTAL:
         errors.append(f"rules: {globs_total} glob patterns in total, the limit is {MAX_GLOBS_TOTAL}")
 
+    errors.extend(validate_identity(scopes.get("identity")))
+
     bindings = scopes.get("key_bindings") or {}
     if not isinstance(bindings, dict):
         errors.append("key_bindings: must be an object")
@@ -832,4 +834,61 @@ def validate_scopes(scopes: dict, tenant_config: dict,
                     errors.append(f"key_bindings.{prefix}: '{a}' is not a valid value or glob")
                 elif not _is_glob(a) and normalize_value(a) in (MISSING, INVALID):
                     errors.append(f"key_bindings.{prefix}: '{a}' is not a valid value")
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# Identity assignments (docs/specs/identity-policy-layers.md section 3.1)
+# ---------------------------------------------------------------------------
+
+IDENTITY_LAYERS = ("fleet", "dept", "group", "user")
+MAX_ASSIGNMENTS = 2000
+MAX_PRIORITY = 1000
+_TARGET_ID_MAX = 256
+
+
+def assignment_key(a: dict) -> tuple[str, str]:
+    """(type, id) with departments lowercased: at most one assignment each."""
+    target = a.get("target") or {}
+    t, i = str(target.get("type") or ""), str(target.get("id") or "").strip()
+    return t, (i.lower() if t == "dept" else i)
+
+
+def validate_identity(identity) -> list[str]:
+    """Shape and limits of ``policy_scopes.identity``. Whether each rule still
+    exists is checked when assignments are saved, not here, so deleting a
+    rule is never blocked by an assignment (the merge ignores it and the read
+    route warns)."""
+    if identity is None:
+        return []
+    if not isinstance(identity, dict):
+        return ["identity: must be an object"]
+    errors = []
+    if not isinstance(identity.get("enabled", False), bool):
+        errors.append("identity.enabled: must be true or false")
+    assignments = identity.get("assignments") or []
+    if not isinstance(assignments, list):
+        return errors + ["identity.assignments: must be a list"]
+    if len(assignments) > MAX_ASSIGNMENTS:
+        errors.append(f"identity.assignments: at most {MAX_ASSIGNMENTS}")
+    seen: set = set()
+    for n, a in enumerate(assignments):
+        where = f"identity.assignments[{n}]"
+        if not isinstance(a, dict) or not isinstance(a.get("target"), dict):
+            errors.append(f"{where}: needs a target {{type, id}} and a rule")
+            continue
+        t, i = assignment_key(a)
+        if t not in IDENTITY_LAYERS:
+            errors.append(f"{where}.target.type: one of {', '.join(IDENTITY_LAYERS)}")
+        if not i or len(i) > _TARGET_ID_MAX or not i.isprintable():
+            errors.append(f"{where}.target.id: 1 to {_TARGET_ID_MAX} printable characters")
+        rule = a.get("rule")
+        if not isinstance(rule, str) or not _RULE_ID_RE.match(rule):
+            errors.append(f"{where}.rule: must name a rule id")
+        prio = a.get("priority", 0)
+        if not isinstance(prio, int) or isinstance(prio, bool) or not 0 <= prio <= MAX_PRIORITY:
+            errors.append(f"{where}.priority: an integer from 0 to {MAX_PRIORITY}")
+        if (t, i) in seen:
+            errors.append(f"{where}: {t} '{i}' already has an assignment")
+        seen.add((t, i))
     return errors
