@@ -188,9 +188,15 @@ class ShieldModel:
 
     def judge_file(self, name: str, mime: str, data: bytes, *, destination: str,
                    capture: str, timeout_s: float, use_cache: bool = True,
-                   grant: Optional[str] = None) -> dict:
+                   grant: Optional[str] = None, declared_size: int = 0) -> dict:
         """The tenant's /guardrails/file on one uploaded file. `grant`: as for
         judge(), sent with the upload and never cached.
+
+        `declared_size`: an archive too large to send. Its name goes with an
+        empty body and `X-Shield-Upload-Size: <bytes>`, so the tenant's
+        source_code_protection can still refuse it as not screenable; Shield
+        answers 413 (shield_file_too_large) when that guardrail is off. Never
+        cached: every such probe has the same empty body.
 
         Returns judge()'s answer plus "kind" and "note" from Shield's `file`
         block, or raises ModelUnavailable with one of: shield_timeout,
@@ -201,11 +207,13 @@ class ShieldModel:
         shield_not_enrolled. Never changes the prompt model's state."""
         import hashlib
         import secrets
-        if grant:
+        if grant or declared_size:
             use_cache = False
         key = self.key()
         if not key:
             raise self._file_fail("shield_not_enrolled")
+        if declared_size:
+            data = b""
         if len(data) > FILE_MAX_BYTES:
             raise ModelUnavailable("shield_file_too_large", f"{len(data)} bytes")
         digest = hashlib.sha256(data).hexdigest()
@@ -241,6 +249,8 @@ class ShieldModel:
             headers["X-Device-Id"] = dev
         if grant:
             headers["X-Shield-Exception-Grant"] = grant
+        if declared_size:
+            headers["X-Shield-Upload-Size"] = str(int(declared_size))
         t0 = time.perf_counter()
         try:
             status, raw = self.http("POST", self.file_url, headers, body, timeout_s)

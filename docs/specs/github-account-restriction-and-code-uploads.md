@@ -404,6 +404,12 @@ guardrail passes there.
      `block`.
    - Otherwise Shield answers 413 and the archive goes unscreened, as
      before.
+
+   The device agent (0.8.7) does the same for uploads it reads (ChatGPT and
+   Claude in the browser and desktop apps): an archive over 10 MB goes to
+   Shield as name and size instead of being sent unscreened. Other files over
+   the cap are unchanged, and no exception request is offered for such an
+   archive (approving it would mean sending bytes Shield never read).
 6. **C (optional):** the GitHub discovery source.
 7. **Docs:**
    - a SecOps page, "Company-only GitHub accounts", with prerequisites,

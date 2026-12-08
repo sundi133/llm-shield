@@ -591,7 +591,13 @@ What to know:
   minute from each laptop's key (over that it answers 429). A file over
   either limit is not checked and `fail_mode` decides. An image with both image guardrails on takes a few
   seconds to check.
-- **Over 10 MB** a file is sent and noted, never blocked for its size.
+- **Over 10 MB** a file is sent and noted, never blocked for its size. From
+  agent 0.8.7 an archive over 10 MB (zip, jar, tar, tgz, gz) is the exception:
+  its name and size go to Shield without its content. If the tenant's
+  `source_code_protection` guardrail is on, Shield treats it as an archive it
+  could not open and applies that guardrail's action (block, warn or log) for
+  an AI site not marked sanctioned in Discovery. With the guardrail off it is
+  sent and noted as before. No exception request is offered for it.
 - **`fail_mode: block`** blocks every upload while Shield is unreachable.
 - **One laptop off:** `VOTAL_FILE_SCREENING=off` in the agent's environment,
   then restart the agent.
