@@ -45,7 +45,7 @@ _GUID = re.compile(r"^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
 
 #: Fields a user record may carry; anything else from a source is dropped.
 USER_FIELDS = ("id", "upn", "mail", "display", "department", "title", "enabled", "sid",
-               "sam", "domain", "groups", "src", "updated", "removed_at")
+               "sam", "domain", "groups", "src", "updated", "removed_at", "sync")
 
 
 class DirectoryError(Exception):
@@ -652,7 +652,8 @@ def put_groups(t: str, groups: list[dict], src: str) -> int:
             "id": str(g["id"])[:80], "name": clean(g.get("name")) or str(g["id"])[:80],
             "parents": list(dict.fromkeys(str(p)[:80] for p in (g.get("parents") or [])))[:DIRECT_GROUPS_MAX],
             "members_n": int(g.get("members_n") or 0), "src": src, "updated": now,
-            **({"sid": g["sid"]} if valid_sid(g.get("sid")) else {})}
+            **({"sid": g["sid"]} if valid_sid(g.get("sid")) else {}),
+            **({"sync": str(g["sync"])[:40]} if g.get("sync") else {})}
     hset_many(k_groups(t), recs)
     _graph_cache.pop(t, None)
     return len(recs)
@@ -692,6 +693,8 @@ def transitive(t: str, direct: list[str]) -> list[str]:
         if gid in seen:
             continue
         seen.add(gid)
+        if gid not in graph:
+            continue                     # deleted since; the next full sync drops it
         out.append(gid)
         stack.extend((graph.get(gid) or {}).get("parents") or [])
     return out
