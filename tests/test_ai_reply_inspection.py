@@ -224,3 +224,82 @@ def test_callers_without_source_are_unchanged(app):
     r = c.post("/guardrails/output", json={"output": REPLY}).json()
     assert "inspection" not in r and "reply_action" not in r and "action" in r
 
+
+# ── settings API and portal (task 2) ────────────────────────────────────────
+
+import pathlib  # noqa: E402
+import re  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
+SETTINGS = "/v1/tenant/me/ai-reply-inspection"
+
+
+def test_settings_start_off_with_mask_and_list_the_checks(app):
+    r = _client(app).get(SETTINGS).json()
+    assert r["settings"]["enabled"] is False and r["settings"]["action"] == "mask"
+    assert [c["name"] for c in r["checks"]] == list(ai_reply.CHECKS)
+    assert r["server_off"] is False
+
+
+def test_save_turns_it_on_for_the_reply_check(app):
+    c = _client(app)
+    with patch("api.routes_ai_reply_settings.log_admin_action") as audit:
+        r = c.put(SETTINGS, json={"enabled": True, "action": "hide", "checks": ["keyword_blocklist"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["settings"]["action"] == "hide"
+    assert audit.call_args.kwargs["action"] == "tenant_set_ai_reply_inspection"
+    out = c.post("/guardrails/output", json=REPLY_BODY).json()
+    assert out["reply_action"] == "hide" and out["safe"] is False
+
+
+def test_a_partial_save_keeps_the_other_fields(app):
+    c = _client(app)
+    c.put(SETTINGS, json={"enabled": True, "action": "flag"})
+    r = c.put(SETTINGS, json={"hold_while_streaming": True}).json()["settings"]
+    assert r["enabled"] is True and r["action"] == "flag" and r["hold_while_streaming"] is True
+
+
+@pytest.mark.parametrize("bad", [{"action": "delete"}, {"checks": ["nope"]}, {"checks": "pii"},
+                                 {"enabled": "yes"}, {"max_chars": 10}, {"surprise": 1}])
+def test_bad_values_are_refused_not_corrected(app, bad):
+    r = _client(app).put(SETTINGS, json=bad)
+    assert r.status_code == 422 and r.json()["detail"]["errors"]
+
+
+def test_a_viewer_cannot_change_it(app, monkeypatch):
+    c = _client(app)
+    viewer = {"sub": "v1", "email": "viewer", "is_admin": False, "issuer": "votal-password"}
+    monkeypatch.setattr("core.auth.portal_principal", lambda request: viewer)
+    assert c.put(SETTINGS, json={"enabled": True}).status_code == 403
+
+
+def test_settings_say_when_the_server_switch_is_off(app, monkeypatch):
+    monkeypatch.setenv(ai_reply.KILL_ENV, "off")
+    assert _client(app).get(SETTINGS).json()["server_off"] is True
+
+
+HTML = (pathlib.Path(__file__).resolve().parents[1] / "static" / "tenant.html").read_text()
+
+
+def _fn(name: str) -> str:
+    m = re.search(rf"^(?:async )?function {name}\(", HTML, re.M)
+    assert m, name
+    nxt = re.search(r"^(?:async )?function \w+\(|^const |^let |^//", HTML[m.end():], re.M)
+    return HTML[m.start():m.end() + (nxt.start() if nxt else len(HTML))]
+
+
+def test_portal_card_loads_with_the_guardrails_page_and_saves_every_field():
+    assert 'id="ar-card"' in HTML and "loadPolicies(); arLoad(); }" in HTML
+    save = _fn("arSave")
+    for field in ("enabled", "action", "checks", "custom_policies", "hold_while_streaming"):
+        assert f"{field}:" in save
+    assert "'/ai-reply-inspection', { method: 'PUT'" in save
+    assert 'data-config-write class="primary small" onclick="arSave()"' in HTML
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_portal_escapes_check_labels():
+    out = subprocess.run(["node", "-e", _fn("arEsc") + '\nconsole.log(arEsc("<b x=\\"1\\">"))'],
+                         capture_output=True, text=True, check=True).stdout
+    assert "<b" not in out and "&lt;b" in out

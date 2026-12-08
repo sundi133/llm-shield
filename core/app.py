@@ -49,6 +49,7 @@ from api.routes_runtime_policy import router as runtime_profiles_router, edge_ro
 from api.routes_embodied import router as embodied_profiles_router, edge_router as embodied_bundle_router
 from api.routes_embodied_check import router as embodied_check_router
 from api.routes_device_dlp import router as device_dlp_router, edge_router as device_dlp_bundle_router
+from api.routes_ai_reply_settings import router as ai_reply_settings_router
 from api.routes_exceptions import router as exceptions_router
 from api.routes_exception_review import tenant_router as exceptions_tenant_router
 from api.routes_hooks_portal import router as hooks_portal_router
@@ -160,6 +161,7 @@ def create_app() -> FastAPI:
     app.include_router(embodied_bundle_router)
     app.include_router(embodied_check_router)   # data plane only
     app.include_router(device_dlp_router)
+    app.include_router(ai_reply_settings_router)
     app.include_router(exceptions_router)          # ask and poll: data plane only
     app.include_router(exceptions_tenant_router)   # /v1/tenant/me/exceptions
     app.include_router(hooks_portal_router)        # /v1/tenant/me/hooks/claude-code
