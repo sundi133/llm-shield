@@ -169,8 +169,8 @@ consent; task 0 verifies names and shapes on a live tenant):
   - Write-only: never returned, logged or put in `dir_source`.
   - Stored in the secret vault under `dir_secret:{t}` when `SECRET_VAULT_ENABLED`,
     bound to `login.microsoftonline.com`.
-  - **Decision needed (section 10):** where it goes when the vault is off, which is the
-    production admin plane today.
+  - With the vault off (the production admin plane today), stored in Redis under
+    `dir_secret:{t}`, as SIEM tokens are (section 10).
 - **Least privilege.** Read-only application permissions on users and group
   membership. No mail, files, sign-in logs or write scopes. The portal shows the exact
   permissions to grant.
@@ -301,18 +301,11 @@ server; the script parses.
 6. **Docs:** setup guide (app registration, the two permissions, admin consent, what
    is stored), the AD CSV export, the runbook section, privacy note.
 
-## 10. Decisions needed before building
+## 10. Decisions (approved 2026-12-07)
 
-1. **Where the Entra client secret is stored when the vault is off** (production admin
-   plane today):
-   - (a) In Redis like SIEM tokens, write-only through the API, with the vault used
-     when enabled. Works in prod now.
-   - (b) Vault only: refuse to save without it, so ops enables `SECRET_VAULT_ENABLED`
-     and `SECRET_VAULT_KEK` on the admin plane first.
-   - (c) A certificate instead of a secret: Shield makes a key pair per tenant, and you
-     upload the public certificate to the app registration. No secret is typed or
-     expires, but the private key is stored as in (a) or (b).
-2. **Where the Directory page lives:**
-   - Endpoint DLP > Directory (next to Devices), since laptops are the only consumer
-     today;
-   - or a top-level Identity area for 3b.
+1. **The Entra client secret** is stored in the secret vault under `dir_secret:{t}`
+   when `SECRET_VAULT_ENABLED`, else in Redis under `dir_secret:{t}` like SIEM tokens.
+   Either way it is write-only through the API, never returned, logged or copied into
+   `dir_source`. Section 5's "decision needed" is this choice.
+2. **The Directory page** is a sub-tab of Endpoint DLP, next to Devices. It can move
+   to an Identity area when 3b adds policies by group.
