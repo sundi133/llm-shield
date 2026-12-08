@@ -1,6 +1,6 @@
 # Spec: Version history, compare and restore for policies
 
-Status: draft, awaiting approval (2026-12-08). Spec 7 of the NDML RFP set (ADM-07).
+Status: approved 2026-12-08. Spec 7 of the NDML RFP set (ADM-07).
 
 ## 1. Problem & outcome
 
