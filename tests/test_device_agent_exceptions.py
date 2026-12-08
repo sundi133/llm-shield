@@ -507,3 +507,61 @@ def test_a_once_approval_also_works_proxy_first(world, shield, monkeypatch):
     world.exceptions.poll_once()
     assert _proxy(world).action == "allow"
     assert _proxy(world).action == "block"
+
+
+# ── 0.8.5: a desktop app resends the approved prompt with the retry in one turn ──
+
+RETRY = "try now"
+
+
+def _approve(world, shield, d, **decision):
+    _local(world.port, "/v1/local/exception", {"token": d.exception_token, "reason": "Needed"})
+    [req] = _pending(shield)
+    shield.post(f"{REVIEW}/{req['request_id']}/approve", json=decision)
+    world.exceptions.poll_once()
+
+
+def test_an_approved_prompt_resent_with_the_retry_in_the_same_turn_passes(world, shield):
+    """Claude's desktop app: blocked, approved, then the person types "try now"
+    and the app sends "<blocked prompt>\\n<try now>" as one turn. 0.8.4 checked
+    that turn as a new prompt and blocked it again."""
+    d = _proxy(world)
+    assert d.action == "block"
+    _approve(world, shield, d, reason="once")
+    d = _proxy(world, f"{PROMPT}\n{RETRY}")
+    assert d.action == "allow", d.reason
+    assert world.engine.counters.get("exception_inside_turn") == 1
+    # Once: the grant is spent.
+    assert _proxy(world, f"{PROMPT}\n{RETRY}\n{RETRY}").action == "block"
+
+
+def test_an_every_time_approval_also_covers_the_longer_turn(world, shield):
+    d = _proxy(world)
+    _approve(world, shield, d, reason="Audit season", always={"scope": "prompt"})
+    assert world.exceptions.get(d.exception_token).always
+    for n in range(1, 4):
+        assert _proxy(world, PROMPT + f"\n{RETRY}" * n).action == "allow"
+
+
+def test_the_retry_text_is_still_checked_and_does_not_spend_the_approval(world, shield):
+    d = _proxy(world)
+    _approve(world, shield, d, reason="once")
+    d = _proxy(world, f"{PROMPT}\n{OTHER}")              # the new text is blocked itself
+    assert d.action == "block" and d.exception_token
+    assert world.exceptions.get(d.exception_token).text == OTHER
+    assert _proxy(world, f"{PROMPT}\n{RETRY}").action == "allow"    # approval still there
+
+
+def test_an_approved_prompt_is_only_found_on_whole_lines(world, shield):
+    d = _proxy(world)
+    _approve(world, shield, d, reason="once")
+    assert _proxy(world, f"please {PROMPT} now").action == "block"
+    assert world.exceptions.approved_inside(f"x{PROMPT}\n{RETRY}", DEST) is None
+    assert world.exceptions.approved_inside(f"{PROMPT}\n{RETRY}", "claude.ai") is None
+    assert world.exceptions.approved_inside(f"{RETRY}\n{PROMPT}", DEST) == (PROMPT, RETRY)
+
+
+def test_no_approval_means_the_longer_turn_is_checked_whole(world, shield):
+    _proxy(world)
+    assert world.exceptions.approved_inside(f"{PROMPT}\n{RETRY}", DEST) is None
+    assert _proxy(world, f"{PROMPT}\n{RETRY}").action == "block"

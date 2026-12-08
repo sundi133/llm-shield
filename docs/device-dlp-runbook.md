@@ -131,6 +131,14 @@ are only accepted from this page." in every browser, and so did the reason
 page (`/justify/...`). Upgrade to 0.8.4. Requests made with the extension's
 **Request exception** button were not affected.
 
+Before agent 0.8.5, an approved prompt could still be blocked in Claude's
+desktop app and Claude Code. When the person sends again after a block (for
+example "try now"), the app puts the new text in the same message as the
+blocked prompt, so the agent saw a new prompt that the approval did not cover.
+From 0.8.5 the agent finds the approved prompt inside that message, lets the
+approval apply to it, and checks the new text on its own as usual. Upgrade to
+0.8.5.
+
 Requests arrive on the Exception Requests page with the laptop's name
 (`device:dev_...`, and its hostname). When you approve, choose:
 
