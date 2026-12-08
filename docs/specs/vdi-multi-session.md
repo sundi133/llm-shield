@@ -1,6 +1,6 @@
 # Spec: Device agent on VDI and multi-session Windows hosts
 
-Status: draft, awaiting approval (2026-12-08). Spec 6 of the NDML RFP "Not supported" set.
+Status: approved 2026-12-08. Spec 6 of the NDML RFP "Not supported" set.
 
 ## 1. Problem & outcome
 
