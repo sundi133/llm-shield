@@ -199,6 +199,42 @@ log. Tenants that don't use team policies see no change.
 | Header sent twice with different values, or with characters outside letters, digits and `. _ - : @ /` | Treated as invalid: the unmatched policy, or global if you have none |
 | A change saved in the portal | Live traffic within a minute; **Try it** at once |
 
+## Policies by person (laptops)
+
+Prompts and uploads screened by the Votal device agent carry no team header.
+Instead, a team rule can be **assigned** to the person signed in at the
+laptop, their AD or Entra group, their department or the laptop's fleet. It
+needs agent 0.11.0 or later (0.12.0 to follow a user switch within 10
+seconds), **Record the signed-in user** on in the DLP policy, a connected
+directory for user, group and department assignments, and
+`SHIELD_IDENTITY_SCOPES=on` on the guardrail server.
+
+1. **+ New team rule**, and under **Who gets it** choose **People, groups,
+   departments or fleets**. Such a rule has no header value: only assignments
+   select it. A header rule can be assigned too.
+2. In **People and groups**, tick **Apply these assignments to laptops**, add
+   assignments (Department, Group, User or Fleet, then the team rule) and
+   **Save assignments**.
+3. **Effective policy for a person** shows what someone gets and which layer
+   set each guardrail.
+
+How layers combine:
+
+- User, then group, then department, then fleet. A more specific layer's
+  setting for a guardrail **replaces** a less specific one's, so a person can
+  be allowed what their department is not. A keyword list in the user's rule
+  replaces the department's list; repeat any word that should stay.
+- Two groups: the higher priority wins; equal priorities give the stricter
+  setting.
+- The global policy is still the floor. Layers can loosen each other, never
+  below global.
+
+A device call then reports `"policy_scope": {"rule": "identity", "value":
+"fleet:sales>dept:finance", "header": "X-Shield-User"}`. Calls from anything
+other than the device agent keep header selection exactly as above. The
+device runbook (`docs/device-dlp-runbook.md`, "Policies by person, group,
+department and fleet") covers how fast changes apply and troubleshooting.
+
 ## API
 
 Everything in the portal is available over the API, with the tenant's key or a
@@ -213,6 +249,9 @@ portal session. Writes need the same permission as editing the global policy.
 | `PUT` / `DELETE /v1/tenant/me/policy-scopes/key-bindings/{key_prefix}` | Bind a key to teams, or unbind it |
 | `POST /v1/tenant/me/policy-scopes/preview` | Which rule a set of headers lands in, and the policy it would run |
 | `GET /v1/tenant/me/policy-scopes/discovered` | Values seen in the last 30 days |
+| `GET` / `PUT /v1/tenant/me/policy-scopes/identity` | Assignments of team rules to users, groups, departments and fleets, and the on or off switch |
+| `GET /v1/tenant/me/policy-scopes/effective?user=&fleet=` | A person's layers and effective policy, with the source of each guardrail |
+| `POST /v1/tenant/me/policy-scopes/identity/recompute` | Rebuild everyone's layers now (they are rebuilt after every change anyway) |
 
 A rule that would weaken the global policy is refused with `422` and a list of
 every reason. Send `expected_version` from your last read to get `409` instead
@@ -236,6 +275,7 @@ Platform operators have the same routes under
 | Team rules | 200 |
 | Exact values per rule | 20 |
 | Patterns, all rules together | 100 |
+| Assignments (people, groups, departments, fleets) | 2,000, one per name; priority 0 to 1,000 |
 | Team headers | 5 (credential headers such as `Authorization` and `X-API-Key` are refused) |
 | Discovered values kept | 2,000 per tenant for 30 days; further new values are counted as `(overflow)` |
 | Custom policies per stage, global and team together | 25 enabled natural-language and 100 enabled Sigma (`SHIELD_MAX_POLICIES_PER_STAGE`, `SHIELD_SIGMA_MAX_POLICIES_PER_STAGE`). Disabled policies don't count. A team can switch on a global policy that is off globally, which uses one of its slots |
@@ -245,6 +285,7 @@ Platform operators have the same routes under
 | Environment variable | Effect |
 |---|---|
 | `SHIELD_DISABLE_POLICY_SCOPES=1` | Every tenant gets its global policy only. Takes effect without a restart. |
+| `SHIELD_IDENTITY_SCOPES=on` | Guardrail server: let device calls use policies by person. Off by default; read live. |
 | `SHIELD_POLICY_SCOPE_DISCOVERY=off` | Stop recording discovered values. |
 | `SHIELD_POLICY_SCOPE_FLUSH_SECONDS` | How often discovered values are written to Redis (default 15). |
 | `SHIELD_POLICY_SCOPE_BODY_HEADERS=off` | Don't read team headers from `request_headers` in LiteLLM guardrail calls; real headers only. Takes effect without a restart. |

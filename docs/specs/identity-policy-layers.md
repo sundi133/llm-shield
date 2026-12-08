@@ -93,8 +93,10 @@ Worked example (the NDML E2E): global screens Perplexity prompts with `warn`; th
 
 - `identity.enabled` works on its own: a tenant may use identity layers with header
   selection off (`enabled: false`), or both.
-- `target.id`: a directory user id or group id (2b store), a department name
-  (lowercased, as 2b's `dir_dept` keeps it), or a fleet name.
+- `target.id`: a directory user id or group id (2b store), a department name, or a
+  fleet name. A department is stored as the admin wrote it and matched
+  case-insensitively (`Finance` and `finance` are the same department, so only one
+  assignment each).
 - `rule` must name a rule in `rules`. A rule marked `"assigned_only": true` may have
   an empty `match`; it is never selected by a header, only by assignments. Without
   the mark, an empty match stays a validation error as today, so existing configs
@@ -107,12 +109,14 @@ Worked example (the NDML E2E): global screens Perplexity prompts with `warn`; th
 
 | Key | Type | Value |
 |---|---|---|
-| `id_chain:{t}` | HASH | field = laptop user key (`sid:S-1-...`), value = `{"chain": [[layer, rule], ...], "dept": "...", "v": n}` |
-| `id_chain_ver:{t}` | STRING | incremented by every recompute |
+| `id_chain:{t}` | HASH | field = laptop user key (`sid:S-1-...`), value = `{"chain": [[layer, rule, priority], ...]}` |
+| `id_chain_ver:{t}` | STRING | JSON of the last recompute: `{at, users, stored, ms, v}` |
 | `id_recompute` | SET | tenant ids waiting for a recompute |
 
 - `chain` lists the user's own layers in precedence order, without fleet. For example,
-  `[["dept","finance"],["group","traders"],["user","cfo-override"]]`.
+  `[["dept","finance",0],["group","traders",10],["user","cfo-override",0]]`.
+- A SID two directory users claim keeps the chain of the user 2b's `dir_keys` names
+  as its owner (2b section 3.1).
 - Fleet comes from the device at request time, so a laptop moved to another fleet (3a)
   needs no recompute.
 - Only users with at least one non-fleet layer are stored. A missing field means
@@ -168,7 +172,7 @@ policy-scopes writes, and are audited.
 | Route | What |
 |---|---|
 | `GET /v1/tenant/me/policy-scopes/identity` | `{enabled, assignments, warnings[]}`. Warnings flag an assignment whose rule is gone, or whose user or group the directory no longer has |
-| `PUT /v1/tenant/me/policy-scopes/identity` | Replace `{enabled, assignments}` with `base_version`, which gives 409 on a concurrent edit (as the existing scopes writes do). Validated. Queues a recompute |
+| `PUT /v1/tenant/me/policy-scopes/identity` | Replace `{enabled, assignments}` with `expected_version`, which gives 409 on a concurrent edit (as the existing scopes writes do). Validated. Queues a recompute |
 | `GET /v1/tenant/me/policy-scopes/effective?user=<directory user id or laptop key>&fleet=<name>` | Resolves live from the directory and assignments, not from `id_chain`. Returns `{user, match, chain:[{layer, target, rule}], stages:{input_guardrails:{name:{action, from}}}, floor_raised:[...]}`. `from` is the layer that set each guardrail, or `global`. `floor_raised` lists the guardrails where global overrode a looser layer. A UPN-only match answers with the chain it would have, plus `applies: false` and the reason |
 | `POST /v1/tenant/me/policy-scopes/identity/recompute` | Queue a recompute now; answers 202 |
 
