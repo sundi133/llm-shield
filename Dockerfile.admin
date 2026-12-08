@@ -58,6 +58,7 @@ COPY core/dlp_settings.py core/
 COPY core/policy_library.py core/
 # Deterministic DLP floor, imported at module load by admin_app.py.
 COPY core/dlp/ core/dlp/
+COPY core/directory/ core/directory/
 # Onboarding scan (admin plane only; the scanner import is optional).
 COPY core/mcp_scan.py core/
 # OAuth brokering for upstream MCP servers (admin plane only).
@@ -179,6 +180,7 @@ COPY api/routes_device_dlp.py api/
 COPY api/routes_exception_review.py api/
 COPY api/routes_hooks_portal.py api/
 COPY api/routes_devices.py api/
+COPY api/routes_directory.py api/
 COPY api/routes_tool_catalog.py api/
 COPY api/routes_guardrail_metrics.py api/
 COPY api/routes_siem.py api/

@@ -457,3 +457,31 @@ def test_agent_detection_decoy_settings(kind, client_env, backend):
     st = decoys.save(tenant, {"enabled": True, "key_prefix": "acme_pk_"})
     assert decoys.load(tenant)["seed"] == st["seed"] and decoys.load(tenant)["enabled"] is True
     assert decoys.plan(tenant) == decoys.plan(tenant, decoys.load(tenant))
+
+
+@live
+@pytest.mark.parametrize("kind", ["upstash", "redis-py"])
+def test_directory_store(kind, client_env, backend):
+    """docs/specs/directory-ad-sync.md: batched HSET (values= vs mapping=),
+    HMGET, HSCAN, HINCRBY, lex ranges and delete on both clients."""
+    from core.directory import csv_import, store as st
+    raw, created = backend
+    _use(kind, client_env, raw)
+    tenant = f"compat-{kind}-{secrets.token_hex(4)}"
+    created.add(f"dir_*:{tenant}")
+    st.reset_memory()
+    rows = "".join(f"S-1-5-21-1-2-3-{1000 + i},u{i:04d}@ndml.in,,User {i:04d},"
+                   f"{'Finance' if i % 2 else 'Sales'},,True,All-Staff\n" for i in range(1200))
+    res = csv_import.import_csv(tenant, ("sid,upn,mail,display,department,title,enabled,groups\n"
+                                         + rows).encode())
+    assert res["added"] == 1200 and res["errors"] == []
+    assert st.counts(tenant)["users"] == 1200
+    assert {d["name"]: d["users"] for d in st.departments(tenant)} == {"Finance": 600, "Sales": 600}
+    users, cursor = st.search(tenant, "user 00", limit=50)
+    assert len(users) == 50 and cursor
+    assert st.search(tenant, department="finance", limit=100)[0][0]["department"] == "Finance"
+    got = st.resolve(tenant, [{"key": "sid:S-1-5-21-1-2-3-1001"}, {"key": "local:x", "upn": "u0002@ndml.in"}])
+    assert got["sid:S-1-5-21-1-2-3-1001"]["display"] == "User 0001"
+    assert got["local:x"]["match"] == "upn"
+    st.delete_all(tenant)
+    assert st.counts(tenant)["users"] == 0
