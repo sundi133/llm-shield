@@ -96,7 +96,9 @@ To try a Mac kit on one Mac without MDM, install the `.pkg` with
 `sudo installer` and double-click
 `macos/Votal-Device-Agent-test-without-MDM.mobileconfig` (from agent 0.4.1
 kits). It is the MDM profile without the managed login item, which macOS
-accepts only from an MDM server; the kit's `README.md` has the steps.
+accepts only from an MDM server, and without the Chrome and Edge extension
+install, which those browsers block on a Mac without MDM (load the extension
+unpacked there instead); the kit's `README.md` has the steps.
 
 The kit's `get-installer` script downloads the installer and checks that it is
 the release's and signed by Votal before you upload it. The Mac profile holds

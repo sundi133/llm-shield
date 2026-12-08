@@ -15,3 +15,14 @@ approved MDM server"). Without it, a local administrator can turn the agent
 off in Login Items; that is fine for a test, not for a rollout. Installing the
 MDM profile later replaces the test profile. Remove it afterwards in Device
 Management (it holds this kit's enrollment token).
+
+The test profile does not install the browser extension either. Chrome and
+Edge accept an extension from outside their store only on a Mac enrolled in
+MDM; from this profile `chrome://policy` would show the entry as `[BLOCKED]`,
+and a blocked entry also stops a copy you load yourself. To try the extension
+on the test Mac, use **Load unpacked** at `chrome://extensions` (Developer
+mode on) with the extension folder from Votal. It gets the same id as the
+signed extension, so it reaches the agent with no other setup. Kits made
+before this change put the entry in the test profile: install the test
+profile from a new kit, which replaces the old one, then load the extension
+unpacked again.
