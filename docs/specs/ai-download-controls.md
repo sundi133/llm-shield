@@ -1,6 +1,6 @@
 # Spec: Control and hand off files downloaded from AI sites
 
-Status: draft, awaiting approval (2026-12-08). Spec 5 of the NDML RFP "Not supported" set.
+Status: approved 2026-12-08. Spec 5 of the NDML RFP "Not supported" set.
 
 ## 1. Problem & outcome
 
