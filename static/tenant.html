@@ -4396,6 +4396,14 @@
               <option value="">All teams</option>
             </select>
           </div>
+          <!-- Department filter (docs/specs/directory-ad-sync.md). Shown once the
+               tenant has a directory. -->
+          <div class="field hidden" id="telemetry-dept-field" style="margin-bottom:0;">
+            <label for="telemetry-dept-filter">Department</label>
+            <select id="telemetry-dept-filter">
+              <option value="">All departments</option>
+            </select>
+          </div>
           <div class="telemetry-filter-action">
             <button class="primary" onclick="loadTelemetry()">Apply</button>
           </div>
@@ -6123,6 +6131,7 @@ if __name__ == "__main__":
         <button class="dd-subtab active" data-subtab="devices" onclick="switchDDSubtab('devices')">Devices</button>
         <button class="dd-subtab" data-subtab="enrollment" onclick="switchDDSubtab('enrollment')">Enrollment</button>
         <button class="dd-subtab" data-subtab="policy" onclick="switchDDSubtab('policy')">Policy</button>
+        <button class="dd-subtab" data-subtab="directory" onclick="switchDDSubtab('directory')">Directory</button>
       </div>
 
       <div id="dd-sub-devices" class="dd-subtab-pane">
@@ -6245,6 +6254,53 @@ if __name__ == "__main__":
           <button class="primary small" onclick="ddSave()">Save policy</button>
         </div>
         <div id="dd-msg" style="margin-top:0.75rem;font-size:13px;"></div>
+      </div>
+      </div>
+
+      <!-- Directory (docs/specs/directory-ad-sync.md): email, department and groups
+           for the people laptops report, from Entra ID or a CSV export of AD. -->
+      <div id="dd-sub-directory" class="dd-subtab-pane" style="display:none;">
+      <div class="card">
+        <div class="card-header"><div><div class="card-title">Directory</div>
+          <div class="card-desc">Who the people at your laptops are: email, department and groups from Microsoft Entra ID, kept current every few minutes, or from a CSV export of Active Directory. Telemetry and Devices then show each person's email and department, and Telemetry can be filtered by department. Needs <b>Record the signed-in user</b> in the DLP policy.</div></div>
+          <button class="small" onclick="dirLoad()">Refresh</button></div>
+        <div id="dir-status" style="margin-bottom:0.75rem;font-size:13px;"></div>
+        <details id="dir-connect-box" style="margin-bottom:0.75rem;">
+          <summary style="cursor:pointer;font-weight:600;">Connect Microsoft Entra ID</summary>
+          <div class="muted" style="font-size:12px;margin:0.5rem 0;">In the Entra admin center, register an app (App registrations &gt; New registration), add the Microsoft Graph <b>application</b> permissions <code>User.Read.All</code> and <code>GroupMember.Read.All</code>, grant admin consent, and create a client secret. Shield only reads; it never changes your directory.</div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0.5rem;">
+            <label style="font-size:13px;">Directory (tenant) ID<input id="dir-tenant" type="text" autocomplete="off" maxlength="253" placeholder="GUID or contoso.onmicrosoft.com"></label>
+            <label style="font-size:13px;">Application (client) ID<input id="dir-client" type="text" autocomplete="off" maxlength="36" placeholder="GUID"></label>
+            <label style="font-size:13px;">Client secret<input id="dir-secret" type="password" autocomplete="new-password" maxlength="1024" placeholder="Leave empty to keep the saved one"></label>
+            <label style="font-size:13px;">Sync every (minutes)<input id="dir-interval" type="number" min="5" max="60" value="15"></label>
+          </div>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.6rem;">
+            <button class="small" data-config-write onclick="dirTest()">Test connection</button>
+            <button class="primary small" data-config-write onclick="dirSave()">Save and sync</button>
+            <button class="small" data-config-write onclick="dirSync(false)">Sync now</button>
+            <button class="small" data-config-write onclick="dirSync(true)">Full sync</button>
+            <button class="small danger" data-config-write onclick="dirDelete()">Disconnect and delete</button>
+          </div>
+          <div id="dir-connect-msg" style="margin-top:0.5rem;font-size:13px;"></div>
+        </details>
+        <details style="margin-bottom:0.75rem;">
+          <summary style="cursor:pointer;font-weight:600;">Import a CSV from Active Directory</summary>
+          <div class="muted" style="font-size:12px;margin:0.5rem 0;">For AD without Entra sync. Columns: <code>sid, upn, mail, display, department, title, enabled, groups</code> (groups separated by <code>;</code>); each row needs a sid or a upn. An import replaces the previous one. The PowerShell export is in the Device DLP guide.</div>
+          <input id="dir-file" type="file" accept=".csv,text/csv">
+          <button class="small" data-config-write onclick="dirImport()">Import</button>
+          <div id="dir-import-msg" style="margin-top:0.5rem;font-size:13px;"></div>
+        </details>
+        <div class="filter-bar">
+          <input id="dir-q" type="text" autocomplete="off" maxlength="128" placeholder="Search people: name, email or UPN (starts with)" oninput="dirSearchSoon()" style="flex:1;min-width:200px;">
+          <select id="dir-dept" style="width:auto;" onchange="dirSearch()"><option value="">All departments</option></select>
+        </div>
+        <div id="dir-users"></div>
+        <div id="dir-user" style="margin-top:0.75rem;"></div>
+      </div>
+      <div class="card">
+        <div class="card-header"><div><div class="card-title">Seen on laptops, not in the directory</div>
+          <div class="card-desc">Users laptops reported in the last 30 days that the directory has no match for: local Mac accounts, accounts not synced to Entra, or shared logins.</div></div></div>
+        <div id="dir-unmatched"></div>
       </div>
       </div>
     </div>
@@ -11136,6 +11192,29 @@ async function loadTelemetryTeams() {
   field.classList.remove('hidden');
 }
 
+// The Department filter: the tenant's directory departments, hidden without one.
+async function loadTelemetryDepartments() {
+  const field = document.getElementById('telemetry-dept-field');
+  const select = document.getElementById('telemetry-dept-filter');
+  if (!field || !select) return;
+  const previous = select.value;
+  let depts = [];
+  try {
+    depts = ((await apiCall('/v1/tenant/me/directory/departments')) || {}).departments || [];
+  } catch (e) {
+    depts = [];
+  }
+  if (!depts.length) {
+    select.innerHTML = '<option value="">All departments</option>';
+    field.classList.add('hidden');
+    return;
+  }
+  select.innerHTML = '<option value="">All departments</option>' + depts
+    .map(d => `<option value="${escapeHtml(d.name)}">${escapeHtml(d.name)} (${escapeHtml(d.users)})</option>`).join('');
+  select.value = depts.some(d => d.name === previous) ? previous : '';
+  field.classList.remove('hidden');
+}
+
 function renderTelemetryToolRows(toolCalls) {
   if (!toolCalls || !toolCalls.length) {
     return '<div class="telemetry-empty">No tool calls for this message.</div>';
@@ -11256,10 +11335,19 @@ function telemetryAgentCell(entry, dp) {
     const title = entry.device_hostname && entry.device_id ? ` title="${escapeHtml(entry.device_id)}"` : '';
     const u = entry.device_user;
     if (u && u.name) {
-      const tip = [u.upn, u.key, entry.device_id].filter(Boolean).join('\n');
+      // The directory's name, email and department when it knows the person
+      // (docs/specs/directory-ad-sync.md); the account the laptop reported otherwise.
+      const who = u.display || u.name;
+      const tip = [u.display ? u.name : '', u.email, u.upn, u.department, u.key,
+                   u.match === 'upn' ? 'Matched to the directory by the UPN the laptop reported' : '',
+                   entry.device_id].filter(Boolean).join('\n');
+      const facts = [u.email, u.department].filter(Boolean).map(escapeHtml).join(' &middot; ');
+      const gone = u.removed ? ' <span class="badge badge-warn">Not in directory</span>'
+        : u.enabled === false ? ' <span class="badge badge-warn">Account disabled</span>' : '';
       return `
-      <div class="telemetry-row-strong" title="${escapeHtml(tip)}">${escapeHtml(u.name)} <span class="telemetry-row-sub">on</span> ${escapeHtml(name)}</div>
-      <div class="telemetry-row-sub">Device agent${telemetryDeviceUserBadge(u)}</div>`;
+      <div class="telemetry-row-strong" title="${escapeHtml(tip)}">${escapeHtml(who)} <span class="telemetry-row-sub">on</span> ${escapeHtml(name)}</div>
+      ${facts ? `<div class="telemetry-row-sub">${facts}</div>` : ''}
+      <div class="telemetry-row-sub">Device agent${telemetryDeviceUserBadge(u)}${gone}</div>`;
     }
     return `
       <div class="telemetry-row-strong"${title}>${escapeHtml(name)}</div>
@@ -11418,7 +11506,7 @@ async function loadTelemetry(reloadTeams = false) {
   errorEl.textContent = '';
 
   try {
-    if (reloadTeams || !TELEMETRY_TEAMS_LOADED) await loadTelemetryTeams();
+    if (reloadTeams || !TELEMETRY_TEAMS_LOADED) { await loadTelemetryTeams(); await loadTelemetryDepartments(); }
     const params = new URLSearchParams({ limit: '200' });
     const q = (document.getElementById('telemetry-search').value || '').trim();
     const status = document.getElementById('telemetry-status-filter').value;
@@ -11436,6 +11524,10 @@ async function loadTelemetry(reloadTeams = false) {
     const teamField = document.getElementById('telemetry-team-field');
     const team = (teamEl && teamField && !teamField.classList.contains('hidden')) ? teamEl.value : '';
     if (team) params.set('team', team);
+    const deptEl = document.getElementById('telemetry-dept-filter');
+    const deptField = document.getElementById('telemetry-dept-field');
+    const dept = (deptEl && deptField && !deptField.classList.contains('hidden')) ? deptEl.value : '';
+    if (dept) params.set('department', dept);
     params.set('since', _sinceDate(days));
 
     let data = await apiCall(`/v1/tenant/me/telemetry?${params.toString()}`).catch(() => null);
@@ -23214,6 +23306,171 @@ function ddLoadSub(name) {
   if (name === 'devices') ddDevices();
   else if (name === 'enrollment') { ddTokens(); ddMdm(); dkLoad(); dkPlatforms(); diLoad(); }
   else if (name === 'policy') ddPolicy();
+  else if (name === 'directory') dirLoad();
+}
+// Directory (docs/specs/directory-ad-sync.md): connect Entra ID or import a
+// CSV, then search people and see who laptops report that it does not know.
+const DIR_ERRORS = { token: 'Entra refused the app ID or secret (check both, and that the secret has not expired).',
+  permission: 'The app is missing a permission: grant User.Read.All and GroupMember.Read.All (application) with admin consent.',
+  unreachable: 'Microsoft Graph could not be reached.', rate_limited: 'Microsoft Graph asked Shield to slow down; it retries on its own.',
+  config: 'Check the tenant ID, the app ID and the secret.', internal: 'Shield hit an error; it retries on the next sync.' };
+let dirQTimer = null;
+let dirSeq = 0;
+function dirWhen(t) { return t ? new Date(t * 1000).toLocaleString() : 'never'; }
+async function dirLoad() {
+  dirStatus();
+  dirSource();
+  dirDepartments();
+  dirSearch();
+  dirUnmatched();
+}
+async function dirStatus() {
+  try {
+    const s = await ddApi('/directory/status');
+    if (!s.source) {
+      document.getElementById('dir-status').innerHTML = '<span class="muted">No directory yet. Connect Entra ID or import a CSV below.</span>';
+      return;
+    }
+    const src = s.source === 'entra' ? 'Microsoft Entra ID' : 'CSV import';
+    const state = s.status === 'error'
+      ? `<span class="badge badge-danger">error</span> ${xfEsc(DIR_ERRORS[s.error_code] || s.error_code || '')}${s.error_detail ? ` <code>${xfEsc(s.error_detail)}</code>` : ''}`
+      : s.status === 'syncing' ? '<span class="badge badge-warn">syncing</span>'
+      : s.source === 'entra' && !s.last_full ? '<span class="badge badge-warn">first sync pending</span>'
+      : '<span class="badge">ok</span>';
+    document.getElementById('dir-status').innerHTML =
+      `<b>${xfEsc(src)}</b> ${state}${s.source === 'entra' && !s.enabled ? ' <span class="badge badge-warn">off</span>' : ''}
+       <div class="muted">${xfEsc(s.users || 0)} people, ${xfEsc(s.groups || 0)} groups, ${xfEsc(s.disabled || 0)} disabled.
+       Last full sync ${xfEsc(dirWhen(s.last_full))}${s.last_delta ? `, last update ${xfEsc(dirWhen(s.last_delta))}` : ''}${s.next_sync_at && s.source === 'entra' ? `, next ${xfEsc(dirWhen(s.next_sync_at))}` : ''}.
+       ${s.dup_keys ? `${xfEsc(s.dup_keys)} people share an email or UPN with someone else; the first keeps it.` : ''}</div>`;
+  } catch (e) { xfMsg('dir-status', xfErrors(e), 'error'); }
+}
+async function dirSource() {
+  try {
+    const src = (await ddApi('/directory/source')).source;
+    if (src.kind !== 'entra') return;
+    document.getElementById('dir-tenant').value = src.entra_tenant || '';
+    document.getElementById('dir-client').value = src.client_id || '';
+    document.getElementById('dir-interval').value = src.interval_min || 15;
+    document.getElementById('dir-secret').placeholder = src.has_secret ? 'Saved. Type a new one to replace it' : 'Client secret value';
+  } catch (e) {
+    if (e.status !== 404) xfMsg('dir-connect-msg', xfErrors(e), 'error');
+  }
+}
+function dirBody() {
+  const body = { entra_tenant: document.getElementById('dir-tenant').value.trim(),
+                 client_id: document.getElementById('dir-client').value.trim(),
+                 interval_min: parseInt(document.getElementById('dir-interval').value, 10) || 15 };
+  const secret = document.getElementById('dir-secret').value;
+  if (secret) body.client_secret = secret;
+  return body;
+}
+async function dirTest() {
+  xfMsg('dir-connect-msg', 'Testing...');
+  try {
+    const r = await ddApi('/directory/source/test', { method: 'POST', body: JSON.stringify(dirBody()) });
+    if (r.ok) xfMsg('dir-connect-msg', 'Connected: Shield can read users and groups.', 'ok');
+    else xfMsg('dir-connect-msg', xfEsc(DIR_ERRORS[r.error_code] || r.error_code) + (r.error_detail ? ` <code>${xfEsc(r.error_detail)}</code>` : ''), 'error');
+  } catch (e) { xfMsg('dir-connect-msg', xfErrors(e), 'error'); }
+}
+async function dirSave() {
+  try {
+    await ddApi('/directory/source', { method: 'PUT', body: JSON.stringify(dirBody()) });
+    document.getElementById('dir-secret').value = '';
+    xfMsg('dir-connect-msg', 'Saved. The first sync starts within 30 seconds; large directories take a few minutes.', 'ok');
+    dirStatus(); dirSource();
+  } catch (e) { xfMsg('dir-connect-msg', xfErrors(e), 'error'); }
+}
+async function dirSync(full) {
+  try {
+    await ddApi('/directory/sync', { method: 'POST', body: JSON.stringify({ full: !!full }) });
+    xfMsg('dir-connect-msg', (full ? 'Full sync' : 'Sync') + ' starts within 30 seconds.', 'ok');
+  } catch (e) { xfMsg('dir-connect-msg', xfErrors(e), 'error'); }
+}
+async function dirDelete() {
+  if (!confirm('Disconnect the directory and delete Shield\'s copy of it? Telemetry and Devices go back to account names. Your directory itself is not changed.')) return;
+  try {
+    await ddApi('/directory/source', { method: 'DELETE' });
+    ['dir-tenant', 'dir-client', 'dir-secret'].forEach(id => { document.getElementById(id).value = ''; });
+    xfMsg('dir-connect-msg', 'Disconnected and deleted.', 'ok');
+    dirLoad();
+  } catch (e) { xfMsg('dir-connect-msg', xfErrors(e), 'error'); }
+}
+async function dirImport() {
+  const f = document.getElementById('dir-file').files[0];
+  if (!f) return xfMsg('dir-import-msg', 'Choose a CSV file first.', 'error');
+  xfMsg('dir-import-msg', 'Importing...');
+  try {
+    const r = await fetch(`${BASE_URL}/v1/tenant/me/directory/import`, {
+      method: 'POST', headers: { 'X-API-Key': API_KEY, 'Content-Type': 'text/csv' }, body: f });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error((typeof d.detail === 'string' && d.detail) || `HTTP ${r.status}`), { errors: [] });
+    const errs = (d.errors || []).map(x => `line ${x.line}: ${x.reason}`);
+    xfMsg('dir-import-msg', `${xfEsc(d.added)} added, ${xfEsc(d.updated)} updated, ${xfEsc(d.unchanged)} unchanged, ${xfEsc(d.removed)} removed, ${xfEsc(d.groups)} groups.`
+      + (errs.length ? `<ul style="margin:0.4rem 0 0 1.1rem;">${errs.map(x => `<li>${xfEsc(x)}</li>`).join('')}</ul>` : ''), errs.length ? '' : 'ok');
+    dirLoad();
+  } catch (e) { xfMsg('dir-import-msg', xfErrors(e), 'error'); }
+}
+async function dirDepartments() {
+  const sel = document.getElementById('dir-dept');
+  const cur = sel.value;
+  try {
+    const depts = (await ddApi('/directory/departments')).departments || [];
+    sel.innerHTML = '<option value="">All departments</option>' + depts
+      .map(d => `<option value="${xfEsc(d.name)}">${xfEsc(d.name)} (${xfEsc(d.users)})</option>`).join('');
+    sel.value = depts.some(d => d.name === cur) ? cur : '';
+  } catch (e) { /* the list still works without the choice */ }
+}
+function dirSearchSoon() {
+  clearTimeout(dirQTimer);
+  dirQTimer = setTimeout(dirSearch, 300);
+}
+async function dirSearch() {
+  const seq = ++dirSeq;
+  const p = new URLSearchParams({ limit: '50' });
+  const q = document.getElementById('dir-q').value.trim();
+  const dept = document.getElementById('dir-dept').value;
+  if (q) p.set('q', q);
+  if (dept) p.set('department', dept);
+  try {
+    const d = await ddApi(`/directory/users?${p}`);
+    if (seq !== dirSeq) return;
+    document.getElementById('dir-users').innerHTML = !d.users.length
+      ? `<div class="muted">${q || dept ? 'No one matches.' : 'No people yet.'}</div>`
+      : `<table style="width:100%;border-collapse:collapse;"><thead><tr style="text-align:left;color:var(--text-dim);">
+          <th style="${DD_TD}">Name</th><th style="${DD_TD}">Email</th><th style="${DD_TD}">Department</th><th style="${DD_TD}">Groups</th><th style="${DD_TD}"></th></tr></thead>
+        <tbody>${d.users.map(u => `<tr>
+          <td style="${DD_TD}"><b>${xfEsc(u.display || u.upn || u.id)}</b>${u.enabled ? '' : ' <span class="badge badge-warn">disabled</span>'}${u.sam ? `<div class="muted" style="font-size:var(--t-xs);">${xfEsc(u.domain ? `${u.domain}\\${u.sam}` : u.sam)}</div>` : ''}</td>
+          <td style="${DD_TD}">${xfEsc(u.mail || u.upn || '')}</td>
+          <td style="${DD_TD}">${xfEsc(u.department || '')}</td>
+          <td style="${DD_TD}">${xfEsc(u.groups_n)}</td>
+          <td style="${DD_TD}"><button class="small secondary" data-id="${xfEsc(u.id)}" onclick="dirUser(this.dataset.id)">Details</button></td></tr>`).join('')}</tbody></table>
+        ${d.next_cursor ? '<div class="muted" style="margin-top:0.4rem;">Showing the first 50; type more of the name to narrow it.</div>' : ''}`;
+  } catch (e) { if (seq === dirSeq) xfMsg('dir-users', xfErrors(e), 'error'); }
+}
+async function dirUser(id) {
+  try {
+    const u = (await ddApi(`/directory/users/${encodeURIComponent(id)}`)).user;
+    const names = gs => gs.length ? gs.map(g => xfEsc(g.name)).join(', ') : '<span class="muted">none</span>';
+    const devs = (u.devices || []).map(d => `${xfEsc(d.hostname || d.device_id)} <span class="muted">(${xfEsc(ddAgo(d.last))})</span>`).join(', ');
+    document.getElementById('dir-user').innerHTML = `<div style="border:1px solid var(--border);border-radius:8px;padding:0.75rem;font-size:13px;">
+      <div style="font-weight:600;">${xfEsc(u.display || u.upn || u.id)}</div>
+      <div class="muted">${[u.mail, u.upn, u.department, u.title].filter(Boolean).map(xfEsc).join(' &middot; ')}${u.sid ? ` &middot; <code>${xfEsc(u.sid)}</code>` : ''}</div>
+      <div style="margin-top:0.4rem;"><b>Groups:</b> ${names(u.groups || [])}</div>
+      <div><b>Member of (including nested):</b> ${names(u.member_of || [])}</div>
+      <div><b>Laptops (last 30 days):</b> ${devs || '<span class="muted">none reported</span>'}</div></div>`;
+  } catch (e) { xfMsg('dir-user', xfErrors(e), 'error'); }
+}
+async function dirUnmatched() {
+  try {
+    const rows = (await ddApi('/directory/unmatched?limit=200')).users || [];
+    document.getElementById('dir-unmatched').innerHTML = !rows.length
+      ? '<div class="muted">Every user laptops reported is in the directory.</div>'
+      : `<table style="width:100%;border-collapse:collapse;"><thead><tr style="text-align:left;color:var(--text-dim);">
+          <th style="${DD_TD}">Account</th><th style="${DD_TD}">UPN</th><th style="${DD_TD}">Laptops</th><th style="${DD_TD}">Last seen</th></tr></thead>
+        <tbody>${rows.map(u => `<tr><td style="${DD_TD}" title="${xfEsc(u.key)}"><b>${xfEsc(u.name)}</b></td>
+          <td style="${DD_TD}">${xfEsc(u.upn || '')}</td><td style="${DD_TD}">${xfEsc(u.devices)}</td>
+          <td style="${DD_TD}">${xfEsc(ddAgo(u.last))}</td></tr>`).join('')}</tbody></table>`;
+  } catch (e) { xfMsg('dir-unmatched', xfErrors(e), 'error'); }
 }
 function switchDDSubtab(name) {
   ddSub = name;
@@ -23341,12 +23598,14 @@ function ddUser(r) {
   const m = r.matched_user;
   if (!u && !recent.length && !m) return '<span class="muted">-</span>';
   const tips = [];
-  if (u) tips.push(`Signed in now: ${u.name}${u.upn ? ` (${u.upn})` : ''}`, u.key);
+  if (u) tips.push(`Signed in now: ${u.display ? `${u.display}, ` : ''}${u.name}${u.upn ? ` (${u.upn})` : ''}`,
+                   ...[u.email, u.department].filter(Boolean), u.key);
   else tips.push('No one signed in at the console');
   const others = sessions.filter(s => !u || s.key !== u.key);
   if (others.length) tips.push('Other sessions: ' + others.map(s => `${s.name} (${s.type || '?'}, ${s.state || '?'})`).join(', '));
   if (recent.length) tips.push('Last 30 days:\n' + recent.map(x => `  ${x.name}${x.upn ? ` (${x.upn})` : ''}, last ${ddWhen(x.last)}`).join('\n'));
-  const label = u ? `<b>${xfEsc(u.name)}</b>${u.upn ? `<div class="muted" style="font-size:var(--t-xs);">${xfEsc(u.upn)}</div>` : ''}`
+  const sub = u ? [u.email || u.upn, u.department].filter(Boolean) : [];
+  const label = u ? `<b>${xfEsc(u.display || u.name)}</b>${sub.length ? `<div class="muted" style="font-size:var(--t-xs);">${sub.map(xfEsc).join(' &middot; ')}</div>` : ''}`
                   : '<span class="muted">no one signed in</span>';
   const was = m && (!u || m.key !== u.key)
     ? `<div class="muted" style="font-size:var(--t-xs);">${xfEsc(m.name)} used it ${xfEsc(ddAgo(m.last))}</div>` : '';
