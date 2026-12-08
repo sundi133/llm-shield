@@ -363,3 +363,28 @@ def test_connect_github_without_a_key_or_permission_stores_nothing(api, rsa_pem)
     r = c.post(f"{BASE}/sources", json={**body, "private_key": pem})
     assert r.status_code == 400 and r.json()["detail"]["error"] == "permission"
     assert vault_store.list_vault_entries(T) == [] and src.list_sources(T) == []
+
+
+# ── portal ───────────────────────────────────────────────────────────
+
+
+def _portal_js() -> str:
+    from tests.test_discovery_idp import _portal_idp_js
+    return _portal_idp_js()
+
+
+def test_portal_offers_github_with_its_own_fields():
+    from tests.test_discovery_idp import _tenant_html
+    html = _tenant_html()
+    assert '<option value="github">GitHub</option>' in html
+    assert 'id="ai-idp-gh-org"' in html and 'id="ai-idp-gh-api"' in html
+    js = _portal_js()
+    assert "Administration: Read-only" in js
+    assert "github_org: v('ai-idp-gh-org'), api_url: v('ai-idp-gh-api'), private_key: v('ai-idp-secret')" in js
+
+
+def test_portal_shows_github_sources_and_grants_escaped():
+    js = _portal_js()
+    assert "pfpEsc(aiIdpWhere(s))" in js
+    assert "pfpEsc(AI_IDP_NAMES[g.idp] || g.idp)" in js
+    assert "pfpEsc(g.repositories === 'all'" in js
