@@ -4,6 +4,7 @@
   GET    /v1/tenant/me/directory/users           search (q, department) or list
   GET    /v1/tenant/me/directory/users/{id}      one user, with groups
   GET    /v1/tenant/me/directory/departments     departments and their user counts
+  GET    /v1/tenant/me/directory/unmatched       laptop users the directory does not know
   POST   /v1/tenant/me/directory/import          a CSV export of AD (registry write)
   GET    /v1/tenant/me/directory/source          the Entra connection, never its secret
   PUT    /v1/tenant/me/directory/source          save it (registry write)
@@ -259,6 +260,20 @@ async def departments(request: Request):
     return {"tenant_id": tenant_id, "departments": await run_in_threadpool(st.departments, tenant_id)}
 
 
+@router.get("/unmatched")
+async def unmatched(request: Request, limit: int = 200):
+    """Users laptops reported in the last 30 days (Record the signed-in user)
+    that the directory has no match for: local Mac accounts, accounts not
+    synced to Entra, or a directory not connected yet."""
+    from core.directory import enrich
+    tenant_id = get_tenant_from_request(request)
+    _on()
+    if not (1 <= limit <= 500):
+        raise HTTPException(status_code=400, detail="limit is 1 to 500")
+    rows = await run_in_threadpool(enrich.unmatched, tenant_id, limit)
+    return {"tenant_id": tenant_id, "users": rows}
+
+
 @router.get("/users/{user_id}")
 async def user(request: Request, user_id: str):
     tenant_id = get_tenant_from_request(request)
@@ -276,11 +291,35 @@ async def user(request: Request, user_id: str):
         out = st.public_user(u)
         out["groups"] = [{"id": g, "name": (names.get(g) or {}).get("name", g)} for g in direct]
         out["member_of"] = [{"id": g, "name": (names.get(g) or {}).get("name", g)} for g in member_of]
+        out["devices"] = _devices_of(tenant_id, u)
         return out
     got = await run_in_threadpool(load)
     if not got:
         raise HTTPException(status_code=404, detail="no such user")
     return {"tenant_id": tenant_id, "user": got}
+
+
+def _devices_of(tenant_id: str, u: dict) -> list[dict]:
+    """Laptops whose users of the last 30 days include this person (by any of
+    their join keys), newest first. Uses 2a's by-user index on the UPN or
+    account name, then checks each hit's key."""
+    try:
+        from core.dlp import device_index
+        keys = {k.split(":", 1)[1] for k in st.join_keys(u) if k.startswith("sid:")}
+        terms = [t for t in (u.get("upn"), u.get("sam")) if t]
+        seen, out = set(), []
+        for term in terms:
+            for row in device_index.by_user(tenant_id, term, 20):
+                m = row.get("matched_user") or {}
+                ok = (m.get("key", "").startswith("sid:") and m["key"][4:] in keys) or \
+                    (u.get("upn") and (m.get("upn") or "").lower() == u["upn"])
+                if ok and row["device_id"] not in seen:
+                    seen.add(row["device_id"])
+                    out.append({"device_id": row["device_id"], "hostname": row.get("hostname"),
+                                "last": m.get("last"), "key": m.get("key")})
+        return sorted(out, key=lambda d: -int(d.get("last") or 0))[:20]
+    except Exception:       # noqa: BLE001 - devices are context, never required
+        return []
 
 
 @router.post("/import")

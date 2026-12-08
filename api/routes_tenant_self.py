@@ -783,6 +783,35 @@ def _add_device_hostnames(tenant_id: str, rows: list[dict]) -> None:
                       **({"upn": hit["upn"]} if hit.get("upn") else {}))
         else:
             du["verified"] = False
+    # The directory's email, name and department (docs/specs/directory-ad-sync.md).
+    try:
+        from core.directory import enrich
+        enrich.telemetry_rows(tenant_id, rows)
+    except Exception:       # noqa: BLE001 - an image without the module, or a store error
+        pass
+
+
+def _directory_prefetch(tenant_id: str, entries: list[dict]) -> dict:
+    """{laptop user key: directory hit} for the device rows of a read window,
+    so the department filter and q can use the directory. {} for a tenant
+    without a directory (one cached GET)."""
+    try:
+        from core.directory import enrich
+        if not enrich.active(tenant_id):
+            return {}
+        pairs = []
+        for e in entries:
+            md = e.get("metadata") or {}
+            du = md.get("device_user")
+            if isinstance(du, dict) and du.get("key") and md.get("device_id"):
+                pairs.append((md["device_id"], du["key"]))
+        if not pairs:
+            return {}
+        from core.dlp import devices as dv
+        upns = {k: v.get("upn") for (_d, k), v in dv.users_for(tenant_id, pairs).items() if v.get("upn")}
+        return enrich.lookup(tenant_id, [{"key": k, "upn": upns.get(k)} for k in {k for _d, k in pairs}])
+    except Exception:       # noqa: BLE001
+        return {}
 
 
 def _counted_view_ok(since, agent_key, status, tool_name, q, team) -> bool:
@@ -852,6 +881,9 @@ async def get_my_telemetry(
     until: Optional[str] = Query(None, description="ISO timestamp — only return entries before this time"),
     team: Optional[str] = Query(None, description="A team rule id, 'global', 'unmatched', "
                                                   "or '(none)' for rows with no team recorded"),
+    department: Optional[str] = Query(None, max_length=128,
+                                      description="Device rows whose signed-in user is in this "
+                                                  "directory department (case ignored)"),
 ):
     """Return tenant-scoped agent activity: chat telemetry and, merged in,
     coding-agent hook decisions. docs/specs/unified-agent-telemetry.md;
@@ -874,7 +906,8 @@ async def get_my_telemetry(
     # only the newest rows. Anything else, or counts that fail their check,
     # reads the whole window exactly as before.
     window = None
-    countable = source != "coding-agent" and \
+    department = (department or "").strip().lower() or None
+    countable = source != "coding-agent" and not department and \
         _counted_view_ok(since, agent_key, status, tool_name, q, team)
     if countable:
         window = await run_read(_counted_window, tenant_id, filters, offset + limit)
@@ -890,6 +923,10 @@ async def get_my_telemetry(
             # rewrite them from it in the background for the next load.
             _schedule_count_repair(tenant_id, filters, raw_entries)
     telemetry_entries = []
+    # The directory facts of every device row's user, when a filter needs them
+    # (docs/specs/directory-ad-sync.md, task 4): two HMGETs for the window.
+    dir_hits = await run_read(_directory_prefetch, tenant_id, raw_entries) \
+        if (department or q) else {}
 
     for entry in raw_entries:
         metadata = entry.get("metadata") or {}
@@ -908,6 +945,11 @@ async def get_my_telemetry(
         tool_calls = metadata.get("tool_calls") or []
         if tool_name and not any(tc.get("tool_name") == tool_name for tc in tool_calls):
             continue
+        du_key = ((metadata.get("device_user") or {}).get("key")
+                  if isinstance(metadata.get("device_user"), dict) else None)
+        hit = dir_hits.get(du_key) if du_key else None
+        if department and (not hit or (hit.get("department") or "").lower() != department):
+            continue
 
         if q:
             haystacks = [
@@ -918,6 +960,9 @@ async def get_my_telemetry(
                 metadata.get("device_id") or "",
                 ((metadata.get("device_user") or {}).get("name") or "")
                 if isinstance(metadata.get("device_user"), dict) else "",
+                (hit or {}).get("email") or "",
+                (hit or {}).get("display") or "",
+                (hit or {}).get("department") or "",
             ]
             for tc in tool_calls:
                 haystacks.append(tc.get("tool_name") or "")
@@ -968,7 +1013,7 @@ async def get_my_telemetry(
     # leaves them out.
     coding_rows = []
     if source != "chat" and _coding_agent_telemetry_enabled() \
-            and team in (None, TEAM_NONE):
+            and team in (None, TEAM_NONE) and not department:
         coding_rows = await run_read(_coding_agent_rows, tenant_id, agent_key=agent_key,
                                      status=status, tool_name=tool_name, q=q,
                                      since=since, until=until)

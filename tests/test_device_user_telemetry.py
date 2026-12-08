@@ -242,7 +242,10 @@ def test_nothing_that_decides_reads_the_user():
             text = f.read_text(errors="ignore")
             if "device_user" in text or "x-shield-user-name" in text.lower():
                 readers.append(str(f.relative_to(root)))
-    assert set(readers) <= {"core/dlp/devices.py", "core/dlp/device_index.py"}, readers
+    # core/directory/enrich.py adds directory facts on read routes (2b); the
+    # guard path never imports it (tests/test_directory_enrich.py).
+    assert set(readers) <= {"core/dlp/devices.py", "core/dlp/device_index.py",
+                            "core/directory/enrich.py"}, readers
 
 
 def test_the_guard_path_key_shape_matches_the_store():
