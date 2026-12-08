@@ -1,6 +1,6 @@
 # Spec: Find and categorise AI sites that are not in the catalog
 
-Status: draft, awaiting approval (2026-12-08). Spec 4 of the NDML RFP "Not supported" set.
+Status: approved 2026-12-08. Spec 4 of the NDML RFP "Not supported" set.
 
 ## 1. Problem & outcome
 
