@@ -95,7 +95,14 @@ navigations through `ai_mode_check.html` first (spec:
   checked once per text (a regenerated reply is checked again). If Shield is
   slow or down the reply is shown unchanged. A tenant that has not turned
   this on answers "off", and the extension stops asking for 10 minutes.
-  Other AI sites and "blur until checked" come in 1.7.1.
+  Other AI sites and "blur until checked" come in a later release.
+- **Conversation memory** (1.7.1): each prompt carries the chat it belongs
+  to, read from the page URL (ChatGPT `/c/<id>`, Claude and Grok
+  `/chat/<id>`, Gemini `/app/<id>`), as `context.conversation_key`. A new
+  chat with no id yet uses a random key for the page and hands its turns to
+  the real id once it appears. A tenant with **Conversation memory** on
+  checks the prompt together with that chat's earlier prompts, so a value
+  split across messages is caught. Tenants without it see no change.
 
 ## Install (Load unpacked)
 1. Chrome → `chrome://extensions` → toggle **Developer mode** (top right).
@@ -216,6 +223,7 @@ inject the device identifier. Cross-platform: same code on Chrome/Edge for
 | `manifest.json` | MV3 manifest, permissions, content-script + background wiring |
 | `background.js` | calls Shield `/guardrails/input` (prompts) and `/guardrails/output` (AI replies) with headers; verdict logic |
 | `content.js` | intercepts send on the AI sites; banner UI; exception request form; approved-replay |
+| `conversation_key.js` | which chat a prompt belongs to, from the page URL (conversation memory) |
 | `reply_watch.js` | AI replies: finds finished replies on ChatGPT and Claude, sends them through the background, masks or hides what Shield names |
 | `verdict_text.js` | turns a verdict into the policy name and reason the banner shows |
 | `exception_client.js` | exception requests: ask, poll, and attach an approval's grant to the resend |

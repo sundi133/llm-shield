@@ -192,10 +192,15 @@
     return disconnectedVerdict(shieldMode, shieldFailOpen);
   }
 
+  // Which chat this prompt belongs to (conversation_key.js, 1.7.1).
+  const convTracker = typeof conversationTracker === "function" ? conversationTracker() : null;
+
   function screen(text) {
+    let conv = null;
+    try { conv = convTracker ? convTracker.next(location.pathname) : null; } catch (_) {}
     return new Promise((resolve) => {
       try {
-        chrome.runtime.sendMessage({ type: "shield-screen", text, origin: CFG.name }, (r) =>
+        chrome.runtime.sendMessage({ type: "shield-screen", text, origin: CFG.name, conv }, (r) =>
           resolve(r || disconnected())
         );
       } catch (_) {
