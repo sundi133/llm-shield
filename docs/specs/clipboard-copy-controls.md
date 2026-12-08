@@ -1,6 +1,6 @@
 # Spec: Copy and paste controls around AI apps
 
-Status: draft, awaiting approval (2026-12-08). Spec 3 of the NDML RFP "Not supported" set.
+Status: approved 2026-12-08. Spec 3 of the NDML RFP "Not supported" set.
 
 ## 1. Problem & outcome
 
