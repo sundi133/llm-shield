@@ -126,6 +126,11 @@ exception from the laptop:
   reason box for each. Notifications cannot hold a link, so the person types
   the address into a browser.
 
+Before agent 0.8.4, sending the form on that page answered "Refused. Requests
+are only accepted from this page." in every browser, and so did the reason
+page (`/justify/...`). Upgrade to 0.8.4. Requests made with the extension's
+**Request exception** button were not affected.
+
 Requests arrive on the Exception Requests page with the laptop's name
 (`device:dev_...`, and its hostname). When you approve, choose:
 

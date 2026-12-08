@@ -137,12 +137,18 @@ class LocalApi:
                 self.wfile.write(data)
 
             def _page(self, status: int, body: str) -> None:
+                # same-origin, not no-referrer: under no-referrer a browser sends
+                # "Origin: null" when the page's own form posts back here, and the
+                # submit handlers refuse that, so every request from these pages
+                # was "Refused" (0.8.3 and earlier). Under same-origin the form
+                # sends this page's origin; a form posted from any other site
+                # still arrives as null or that site, and is still refused.
                 self._send_raw(status, "text/html; charset=utf-8",
                                _PAGE.format(body=body).encode(), {
                                    "Content-Security-Policy": "default-src 'none'; "
                                    "style-src 'unsafe-inline'; form-action 'self'; "
                                    "frame-ancestors 'none'",
-                                   "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"})
+                                   "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin"})
 
             def _allowed(self) -> bool:
                 if not self._host_ok():
