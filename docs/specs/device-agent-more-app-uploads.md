@@ -8,7 +8,11 @@ description: The laptop agent screens files uploaded from AI apps beyond ChatGPT
 
 # Spec: file uploads from more AI apps on the device agent
 
-> Status: **DRAFT**, awaiting approval (2026-12-08).
+> Status: **APPROVED** (2026-12-08, "approved, start with task 1").
+> Task 1 built before task 0: it is behaviour-neutral, because only ChatGPT
+> and Claude can be turned on (`READY_FILE_SCREENING_APPS`). The other apps
+> show greyed out in the portal and are refused by validation ("not
+> available yet") until their agent task ships after task 0 measures them.
 > Asked for: "write the spec for desktop app uploads", after testing
 > source code protection showed that uploads from desktop AI apps other than
 > ChatGPT and Claude reach the AI service without a check.
@@ -309,7 +313,11 @@ cover yet shows as `not_covered`.
    ChatGPT and Claude are installed on the Mac today).
 1. **Admin plane:** `file_screening_apps` (validation, default, hash rule),
    the `FILE_UPLOAD_HOSTS` table, `effective_ai_hosts`, the portal checkboxes
-   and the root warning.
+   and the root warning. Built: `FILE_UPLOAD_HOSTS_BY_APP`,
+   `READY_FILE_SCREENING_APPS` (an app joins it in its agent task),
+   `CLOUD_PARENT_HOSTS` (no upload host may be one, held by a test).
+   Unticking ChatGPT or Claude takes effect on agents from task 2 on; agents
+   0.8.7 and earlier screen both whatever is ticked.
 2. **Agent, Perplexity and Copilot:**
    - matchers, extractors, name cache, destination mapping;
    - the per-app switch and `VOTAL_FILE_SCREENING_APPS`;

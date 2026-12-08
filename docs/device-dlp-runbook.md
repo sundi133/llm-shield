@@ -598,6 +598,11 @@ What to know:
   could not open and applies that guardrail's action (block, warn or log) for
   an AI site not marked sanctioned in Discovery. With the guardrail off it is
   sent and noted as before. No exception request is offered for it.
+- **Which apps.** Under the checkbox, one box per app. ChatGPT and Claude
+  are ticked by default; Perplexity, Microsoft Copilot, Gemini, Grok, DeepSeek
+  and "any other upload" show as not available yet until the agent supports
+  them (docs/specs/device-agent-more-app-uploads.md). Agents 0.8.7 and earlier
+  screen ChatGPT and Claude whatever is ticked.
 - **`fail_mode: block`** blocks every upload while Shield is unreachable.
 - **One laptop off:** `VOTAL_FILE_SCREENING=off` in the agent's environment,
   then restart the agent.
