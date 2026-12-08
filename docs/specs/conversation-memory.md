@@ -1,6 +1,6 @@
 # Spec: Judge a prompt together with the earlier prompts of the same chat
 
-Status: draft, awaiting approval (2026-12-08). Spec 2 of the NDML RFP "Not supported" set.
+Status: approved 2026-12-08. Spec 2 of the NDML RFP "Not supported" set.
 
 ## 1. Problem & outcome
 
