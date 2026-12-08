@@ -8,6 +8,7 @@ from typing import Optional
 from core.identity_resolution import resolve_identity
 from fastapi import APIRouter, HTTPException, Request
 
+from core import ai_reply as _ai_reply
 from core.models import GuardrailResult, PipelineResult
 from core.pipeline import run_pipeline
 from core.policy_scopes import request_scope
@@ -458,6 +459,11 @@ async def classify_output(request: Request, body: dict):
     guardrail_overrides = body.get("guardrails")
     context = body.get("context", {})
 
+    # An AI site's reply shown to the user (docs/specs/ai-reply-inspection.md).
+    # Only callers that say so take this branch; everyone else is unchanged.
+    if isinstance(context, dict) and context.get("source") == _ai_reply.SOURCE:
+        return await _classify_ai_reply(request, str(output), context)
+
     # Multi-turn awareness: lift request `messages` into conversation_history so
     # opted-in custom output policies (and any history-aware guardrail) can judge
     # the output in context. Mirrors the input route; no-op if already supplied.
@@ -621,6 +627,34 @@ async def classify_output(request: Request, body: dict):
     })
 
     return response
+
+
+async def _classify_ai_reply(request: Request, output: str, context: dict) -> dict:
+    """Inspect an AI reply with the tenant's reply profile; off unless the
+    tenant turned it on. The answer and Telemetry carry offsets and types,
+    never the reply text or the matched values."""
+    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
+    settings = _ai_reply.tenant_settings(tenant_config)
+    if settings is None:
+        return _ai_reply.off_response()
+    ctx = {"source": _ai_reply.SOURCE,
+           "destination": str(context.get("destination") or request.headers.get("x-shield-destination") or ""),
+           "session_id": context.get("session_id") or "",
+           "truncated": context.get("truncated") is True}
+    body = await _ai_reply.inspect(output, tenant_config, settings, ctx)
+
+    tenant_id = getattr(request.state, "tenant_id", None) if hasattr(request, "state") else None
+    from storage.tenant_store import resolve_request_tenant_id
+    tenant_id = tenant_id or resolve_request_tenant_id(request) or ""
+    try:
+        await audit_logger.log(_ai_reply.telemetry_row(
+            body, ctx, tenant_id=tenant_id,
+            agent_id=request.headers.get("X-Agent-ID") or "",
+            device_id=request.headers.get("x-device-id", ""),
+            run_id=resolve_run_id(request, context)))
+    except Exception:
+        pass        # Telemetry never changes the answer
+    return body
 
 
 def _build_response(pipeline_result: PipelineResult, start: datetime) -> dict:
