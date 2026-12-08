@@ -1,6 +1,6 @@
 # Spec: Firefox on Mac in the extension's MDM profiles
 
-Status: DRAFT (2026-12-08), awaiting approval.
+Status: APPROVED (2026-12-08). Tasks 1 to 3 built; task 0 waits for the hosted add-on and a test Mac.
 Builds on: `docs/specs/extension-msi-firefox.md` (Firefox in the Windows MSI,
 released as installer 1.2.0), `docs/specs/firefox-extension.md` (the Firefox
 build), `docs/firefox-extension-install.md`. Shares its task 0 (signing and
@@ -102,9 +102,10 @@ These are the same `MAC_MDM_VARIABLES` the Chrome and Edge profiles use, and
 they are added to `votalai-guardrails-mdm.zip`.
 
 `detect-macos.sh`:
-- **No argument:** unchanged. Chrome and Edge are required. It also appends
-  Firefox's state (`firefox:installed`, `firefox:not-set`) to the result
-  without failing on it, so existing Jamf extension attributes keep working.
+- **No argument:** unchanged, output included. Chrome and Edge are required.
+  Existing Jamf extension attributes and smart groups that match
+  `<result>installed</result>` keep working. (The draft appended Firefox's
+  state here; dropped in the build because it changes that exact string.)
 - **`firefox` argument:** Firefox is required too. It reads
   `/Library/Managed Preferences/org.mozilla.firefox.plist` for our
   `force_installed` entry and a `tenantKey`. It never prints the key.
@@ -188,8 +189,7 @@ they are added to `votalai-guardrails-mdm.zip`.
     today's build);
   - the four files are in the README and zip lists.
 - `tests/test_mdm_macos_script.py` (managed prefs under a temp dir):
-  - no argument: unchanged result for Chrome and Edge, with Firefox state
-    appended;
+  - no argument: the result is unchanged, byte for byte;
   - `firefox`: missing entry gives exit 1, present gives exit 0, Firefox
     not installed gives exit 0;
   - the key is never printed.
