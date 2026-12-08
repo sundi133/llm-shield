@@ -233,6 +233,36 @@ def test_the_pages_refuse_other_hosts_and_origins(world):
     assert _page(world.port, "GET", "/exception/nope")[0] == 404
 
 
+def _browser_form_origin(page_headers, page_origin):
+    """The Origin a browser sends when a page's own form POSTs back to the
+    same origin (Fetch, "serializing a request origin"): "null" under
+    Referrer-Policy no-referrer, else the page's origin."""
+    policy = (page_headers.get("Referrer-Policy") or "").strip().lower()
+    return "null" if policy == "no-referrer" else page_origin
+
+
+def test_the_page_own_form_is_accepted_as_a_browser_sends_it(world, shield):
+    # 0.8.3 and earlier served the page with Referrer-Policy no-referrer, so a
+    # browser posted the form with "Origin: null" and every request was "Refused".
+    d = _check(world)
+    s, _body, h = _page(world.port, "GET", f"/exception/{d.exception_token}")
+    assert s == 200 and h["Referrer-Policy"] == "same-origin"
+    origin = _browser_form_origin(h, f"http://127.0.0.1:{world.port}")
+    s, body, _h = _page(world.port, "POST", f"/exception/{d.exception_token}",
+                        {"reason": "The auditor asked for it"}, {"Origin": origin})
+    assert s == 200 and "Sent for review" in body
+    assert len(_pending(shield)) == 1
+
+
+def test_a_null_origin_is_still_refused(world):
+    # A form on another site (or a sandboxed page) posts as "Origin: null".
+    d = _check(world)
+    s, body, _h = _page(world.port, "POST", f"/exception/{d.exception_token}",
+                        {"reason": "from a sandboxed page"}, {"Origin": "null"})
+    assert s == 403 and "Refused" in body
+    assert world.exceptions.get(d.exception_token).status == "blocked"
+
+
 def test_a_short_reason_is_refused_on_the_page(world):
     d = _check(world)
     s, body, _h = _ask(world, d.exception_token, "no")
