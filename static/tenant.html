@@ -23508,12 +23508,24 @@ function ddSetGoogle(on) {
 // optional file_screening switch. Off writes nothing (Shield drops false), so
 // an untouched policy keeps its hash.
 const DD_FILE_HOSTS = ['oaiusercontent.com'];
-function ddFilesWarning(on, root) {
+// Whose uploads are screened (docs/specs/device-agent-more-app-uploads.md),
+// held equal to core/dlp/device_policy.py by a test. file_screening_apps is
+// written only when it differs from the default, so a policy keeps its hash.
+const DD_FILE_APPS = [['chatgpt', 'ChatGPT'], ['claude', 'Claude'], ['perplexity', 'Perplexity'], ['copilot', 'Microsoft Copilot'], ['gemini', 'Gemini'], ['grok', 'Grok'], ['deepseek', 'DeepSeek'], ['generic', 'Any other upload to an AI site (generic)']];
+const DD_FILE_APPS_DEFAULT = ['chatgpt', 'claude'];
+const DD_FILE_APPS_READY = ['chatgpt', 'claude'];
+const DD_FILE_APP_HOSTS = {"chatgpt": ["oaiusercontent.com"]};
+function ddFileApps(pol) {
+  const apps = Array.isArray(pol && pol.file_screening_apps) ? pol.file_screening_apps : DD_FILE_APPS_DEFAULT;
+  return DD_FILE_APPS.map(a => a[0]).filter(k => apps.includes(k));
+}
+function ddFilesWarning(on, root, apps) {
   if (!on) return '';
   if (root === null) return '<div class="muted">Could not check the root certificate for Macs; see Enrollment.</div>';
-  const missing = DD_FILE_HOSTS.filter(h => ((root && root.missing_hosts) || []).includes(h));
+  const hosts = (apps || DD_FILE_APPS_DEFAULT).flatMap(a => DD_FILE_APP_HOSTS[a] || []);
+  const missing = hosts.filter(h => ((root && root.missing_hosts) || []).includes(h));
   if (!missing.length) return '';
-  return `<div style="color:var(--danger);">The root certificate for Macs does not cover ${xfEsc(missing.join(', '))} yet, where ChatGPT uploads files. Reissue it (Enrollment, or download a new kit) and upload the new profile to your MDM; until then ChatGPT keeps working on Macs but its uploads are not inspected there.</div>`;
+  return `<div style="color:var(--danger);">The root certificate for Macs does not cover ${xfEsc(missing.join(', '))} yet, where the apps you picked upload files. Reissue it (Enrollment, or download a new kit) and upload the new profile to your MDM; until then those apps keep working on Macs but their uploads are not inspected there.</div>`;
 }
 async function ddRenderFiles() {
   const pol = ddPolicyJson();
@@ -23522,14 +23534,41 @@ async function ddRenderFiles() {
   const on = pol.file_screening === true;
   box.innerHTML = '<div style="border:1px solid var(--border);border-radius:8px;padding:0.75rem;">'
     + '<div style="font-weight:600;margin-bottom:0.25rem;">File and image uploads</div>'
-    + `<label style="font-size:13px;"><input type="checkbox" data-config-write ${on ? 'checked' : ''} onchange="ddSetFiles(this.checked)"> Screen files and images uploaded to ChatGPT and Claude (web and desktop apps)</label>`
+    + `<label style="font-size:13px;"><input type="checkbox" data-config-write ${on ? 'checked' : ''} onchange="ddSetFiles(this.checked)"> Screen files and images uploaded to AI apps (web and desktop apps)</label>`
     + '<div class="muted" style="font-size:12px;margin-top:0.4rem;">Agent 0.6.0 or later. Each upload waits for your Shield guardrails (at least 15 s for images) and is blocked in enforce mode when a guardrail blocks it. Text in PDF, Word, Excel and PowerPoint files is checked by your input guardrails. For images, turn on Read Text in Images (so a PAN or Aadhaar number in a photo is checked like typed text) and Identity Document Images under Guardrails. Files over 10 MB are sent unscreened and recorded. Laptops also route oaiusercontent.com, where ChatGPT uploads files.</div>'
+    + (on ? ddFileAppsHtml(ddFileApps(pol)) : '')
     + '<div id="dd-files-warn" style="font-size:12px;margin-top:0.4rem;"></div></div>';
   if (!on) return;
   let root = null;
   try { root = await ddApi('/devices/root-ca'); } catch (e) { root = null; }
   const warn = document.getElementById('dd-files-warn');
-  if (warn) warn.innerHTML = ddFilesWarning(on, root);
+  if (warn) warn.innerHTML = ddFilesWarning(on, root, ddFileApps(pol));
+}
+function ddFileAppsHtml(apps) {
+  return '<div style="margin-top:0.5rem;font-size:13px;"><div style="font-weight:600;margin-bottom:0.2rem;">Apps</div>'
+    + DD_FILE_APPS.map(([k, label]) => {
+        const ready = DD_FILE_APPS_READY.includes(k);
+        const tick = apps.includes(k) ? ' checked' : '';
+        const off = ready ? '' : ' disabled';
+        const note = ready ? '' : ' <span class="muted">(not available yet)</span>';
+        return `<label style="display:block;"><input type="checkbox" data-config-write${tick}${off} onchange="ddSetFileApp('${k}', this.checked)"> ${xfEsc(label)}${note}</label>`;
+      }).join('')
+    + '<div class="muted" style="font-size:12px;margin-top:0.2rem;">Agents 0.8.7 and earlier screen ChatGPT and Claude uploads whatever is ticked here.</div></div>';
+}
+function ddSetFileApp(app, on) {
+  const pol = ddPolicyJson();
+  if (!pol) return xfMsg('dd-msg', 'Fix the policy JSON first.', 'error');
+  const cur = ddFileApps(pol);
+  const next = DD_FILE_APPS.map(a => a[0]).filter(k => k === app ? on : cur.includes(k));
+  if (!next.length) {
+    xfMsg('dd-msg', 'Keep at least one app, or turn off file and image screening.', 'error');
+    return ddRenderFiles();
+  }
+  if (next.join(',') === DD_FILE_APPS_DEFAULT.join(',')) delete pol.file_screening_apps;
+  else pol.file_screening_apps = next;
+  document.getElementById('dd-policy').value = JSON.stringify(pol, null, 2);
+  xfMsg('dd-msg', 'Changed which apps\' uploads are screened. Save the policy to apply it.');
+  ddRenderFiles();
 }
 function ddSetFiles(on) {
   const pol = ddPolicyJson();
