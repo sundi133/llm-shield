@@ -170,7 +170,7 @@ def test_shield_unavailable_follows_fail_mode(mode, state):
 
 def test_too_large_is_always_sent_even_under_fail_mode_block():
     e, fake = _engine(fail_mode="block")
-    d = e.check_file("big.zip", "application/zip", b"x" * (vmodel.FILE_MAX_BYTES + 1), "chatgpt.com")
+    d = e.check_file("big.mp4", "video/mp4", b"x" * (vmodel.FILE_MAX_BYTES + 1), "chatgpt.com")
     assert d.action == "allow" and d.model_state == "shield_file_too_large"
     assert "over 10 MB was not screened" in d.reason and fake.seen == []
     fake.mode = "too_large"                  # Shield's own cap answers 413

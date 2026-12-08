@@ -7917,7 +7917,7 @@ const INPUT_GUARDRAILS = [
   'adversarial_detection', 'keyword_blocklist', 'topic_restriction',
   'language_detection', 'adversarial_rate_limiting', 'system_prompt_leak',
   'toxicity', 'regex_pattern', 'sensitive_identifiers', 'image_document_detection',
-  'image_text_ocr'
+  'image_text_ocr', 'source_code_protection'
 ];
 const OUTPUT_GUARDRAILS = [
   'hallucinated_links', 'tone_enforcement', 'bias_detection',
@@ -7932,6 +7932,7 @@ const GUARDRAIL_META = {
   system_prompt_leak:        { label: 'System Prompt Leak',                desc: 'Detect attempts to extract or reveal the system prompt',                            icon: '🔒', color: '#f59e0b' },
   toxicity:                  { label: 'Toxicity',                          desc: 'Classify input for toxicity, hate speech, harassment, and self-harm',               icon: '⚠', color: '#ef4444' },
   regex_pattern:             { label: 'Custom Regex',                      desc: 'Block or flag inputs matching custom regex patterns',                               icon: '✏', color: '#eab308' },
+  source_code_protection:    { label: 'Source Code Protection',            desc: 'Company code (your GitHub orgs, your markers, repository archives) going to AI tools you have not approved', icon: '🧾', color: 'var(--c-green)' },
   sensitive_identifiers:     { label: 'Financial Identifiers & SSNs',      desc: 'Validated card numbers, IBANs, routing and account numbers and SSNs, also when encoded', icon: '💳', color: '#0ea5e9' },
   image_document_detection:  { label: 'Identity Document Images',          desc: 'Stop uploaded images of passports, Aadhaar cards or any document type you choose (file uploads only)', icon: '🪪', color: '#0891b2' },
   image_text_ocr:            { label: 'Read Text in Images',               desc: 'Read the text in uploaded images and apply your policies to it, as for a PDF (file uploads only)', icon: '🔎', color: 'var(--c-blue)' },
@@ -7965,6 +7966,16 @@ const GUARDRAIL_SETTINGS_EXAMPLES = {
       include_custom_policies: false,
       min_confidence: 0.8,
       fail_open: false
+    }
+  },
+  source_code_protection: {
+    _desc: "Blocks or warns when your company's code goes to an AI tool you have not approved: a git remote of your GitHub organisations, one of your markers (package prefix, copyright line), a repository archive (with block_any_repo_archive), or an archive Shield could not fully read. Start on warn: a link to your org's repo in plain text also matches. sanctioned_destinations follows the AI hosts you approve in Discovery. Regex only, no model call.",
+    example: {
+      github_orgs: ["acme-corp"],
+      markers: ["com.acme.", "Copyright (c) Acme Corp"],
+      block_any_repo_archive: false,
+      unsanctioned_only: true,
+      sanctioned_destinations: []
     }
   },
   sensitive_identifiers: {

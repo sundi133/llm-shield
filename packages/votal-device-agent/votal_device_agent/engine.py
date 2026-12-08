@@ -165,6 +165,23 @@ FILE_SCREENING_ENV = "VOTAL_FILE_SCREENING"
 #: model call (the extension's IMAGE_MIN_TIMEOUT_MS).
 IMAGE_MIN_TIMEOUT_S = 15.0
 _IMAGE_EXT = re.compile(r"\.(png|jpe?g|jfif|gif|webp|bmp|tiff?|heic|heif|avif)$", re.I)
+#: Archives, as Shield's core/file_archives.is_archive and the extension's
+#: isArchiveFile name them: by extension, by content type only when the name
+#: has none (a .docx is a zip too).
+_ARCHIVE_EXT = re.compile(r"\.(zip|jar|tar|tgz|gz)$", re.I)
+_ARCHIVE_TYPES = frozenset((
+    "application/zip", "application/x-zip-compressed", "application/java-archive",
+    "application/x-tar", "application/gzip", "application/x-gzip",
+    "application/x-compressed-tar", "application/x-gtar"))
+
+
+def is_archive(name: str, mime: str) -> bool:
+    name = (name or "").strip()
+    if _ARCHIVE_EXT.search(name):
+        return True
+    if "." in name.replace("\\", "/").rsplit("/", 1)[-1]:
+        return False
+    return (mime or "").lower().split(";")[0].strip() in _ARCHIVE_TYPES
 
 
 def _host(h: str) -> str:
@@ -620,13 +637,22 @@ class Engine:
         if image:
             wait = max(wait, IMAGE_MIN_TIMEOUT_S)
         kind = "image" if image else "file"
+        # An archive over the cap is not skipped: its name and size go to
+        # Shield, which can refuse it as not screenable (source_code_protection).
+        # Other files over the cap are sent unscreened, as before.
+        probe = len(data) > FILE_MAX_BYTES and is_archive(name, mime)
         try:
-            if len(data) > FILE_MAX_BYTES:
+            if len(data) > FILE_MAX_BYTES and not probe:
                 raise ModelUnavailable("shield_file_too_large", f"{len(data)} bytes")
-            grant = self._exception_grant(d.prompt_sha256, host)
-            ans = self.shield.judge_file(name, mime, data, destination=host,
-                                         capture=self._shield_capture(), timeout_s=wait,
-                                         **({"grant": grant} if grant else {}))
+            if probe:
+                ans = self.shield.judge_file(name, mime, b"", destination=host,
+                                             capture=self._shield_capture(), timeout_s=wait,
+                                             declared_size=len(data))
+            else:
+                grant = self._exception_grant(d.prompt_sha256, host)
+                ans = self.shield.judge_file(name, mime, data, destination=host,
+                                             capture=self._shield_capture(), timeout_s=wait,
+                                             **({"grant": grant} if grant else {}))
         except ModelUnavailable as e:
             d.model_state = e.state
             self._count("file_unscreened")
@@ -642,7 +668,9 @@ class Engine:
             self._shield_log(d, f"{kind} {mime or '-'} {str(e)[:60]}")
             return self._finish(d, t0)
         self._apply_shield(d, ans)
-        if ans["action"] == "block":
+        # No exception request for an archive too large to send: approving it
+        # would mean uploading the bytes Shield could not read.
+        if ans["action"] == "block" and not probe:
             d._exc = {"kind": "file", "data": data, "name": name, "mime": mime}
         if ans.get("note"):
             d.reason = (d.reason + "; " if d.reason else "") + "Shield: " + ans["note"]

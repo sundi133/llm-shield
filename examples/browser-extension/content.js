@@ -560,13 +560,16 @@
   }
 
   async function screenOneFile(file) {
-    if (file.size > FILE_MAX_BYTES) {
+    const oversizeArchive = file.size > FILE_MAX_BYTES && isArchiveFile(file.name, file.type);
+    if (file.size > FILE_MAX_BYTES && !oversizeArchive) {
       // don't read 100MB into memory just to skip it
       return { block: false, note: "too large to screen" };
     }
     let dataB64 = "";
     try {
-      dataB64 = await readAsB64(file);
+      // An archive over the cap is never read: Shield gets the name and size
+      // only, with dataB64: "" (background.js sends X-Shield-Upload-Size).
+      if (!oversizeArchive) dataB64 = await readAsB64(file);
     } catch (_) {
       return { block: false, error: "could not read file" };
     }
