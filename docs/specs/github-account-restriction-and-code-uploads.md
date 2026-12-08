@@ -441,3 +441,100 @@ guardrail passes there.
 - [GitHub: Restricting access to GitHub.com using a corporate proxy](https://docs.github.com/en/enterprise-cloud@latest/admin/configuring-settings/hardening-security-for-your-enterprise/restricting-access-to-githubcom-using-a-corporate-proxy)
 - [GitHub changelog: multiple enterprises (up to 20 IDs)](https://github.blog/changelog/2025-10-06-enterprise-access-restrictions-now-supports-multiple-enterprises/)
 - [GitHub changelog: generally available](https://github.blog/changelog/2025-09-15-enterprise-access-restrictions-with-corporate-proxies-is-now-generally-available/)
+
+## Amendment 1: part C design (2026-12-08, before task 6)
+
+Status: DRAFT, awaiting approval. It replaces the thin part C above with a
+design that builds on the identity-provider discovery source (PR #588,
+`docs/specs/discovery-idp-source.md`), which task 6 lands on.
+
+### Task 0 for C: what GitHub's REST docs say
+
+| Read | Endpoint | Who may call it |
+|---|---|---|
+| Apps installed on an org | `GET /orgs/{org}/installations` | Org owner; classic tokens need `admin:read`. The docs do not say whether a GitHub App installation token may call it. **(V1)** |
+| SAML SSO credential authorisations (per member: PATs, SSH keys, OAuth app tokens, GitHub App tokens) | `GET /orgs/{org}/credential-authorizations` | Org owner; classic tokens need `read:org`. |
+| Fine-grained PAT grants on the org | `GET /orgs/{org}/personal-access-tokens` | GitHub Apps only. |
+| OAuth apps the org approved | none | No REST endpoint exists. |
+| One app's public profile | `GET /apps/{app_slug}` | Any token. Gives `name`, `owner`, `external_url`, `description`. |
+
+No single credential reads all of it, and the spec's "GitHub App installation
+in the MCP credential store" does not match #588, which keeps every source's
+credential in the secret vault.
+
+### Design
+
+- **One new connector, `github`,** in `core/discovery/idp.py`
+  `CONNECTORS`, using #588's source records, poller, lock, status, error
+  events, routes and portal card unchanged. `IDPS` gains `"github"`.
+- **Credential: a GitHub App the customer creates** in their org, with
+  organisation permission **Administration: read** only (V1). The private
+  key (PEM) is sealed in the vault under `idp:{source_id}`, bound to the API
+  host, as Okta's key is. The source record holds `github_org`, the App's
+  `client_id` (or app ID) and an optional `api_url`.
+  - Token: a 9-minute RS256 JWT (`iss` = client ID, `iat` 60 s in the past),
+    then `GET /orgs/{org}/installation` to find the installation and
+    `POST /app/installations/{id}/access_tokens` for a 1-hour token. **(V2:
+    JWT claims, as the JWT docs page could not be read.)**
+  - `api_url` is `https://api.github.com` by default. The only other value
+    accepted is `https://api.<sub>.ghe.com` (GitHub Enterprise Cloud with
+    data residency). Nothing else, so a source cannot point the poller at an
+    arbitrary host.
+- **What it reads:** the org's app installations (`app_slug`, `app_id`,
+  `permissions`, `repository_selection`, `created_at`, `suspended_at`), then
+  `GET /apps/{app_slug}` once per app for its name, owner and
+  `external_url`. At most 1,000 installations per org.
+- **Into the AI inventory:** one `idp_app` observation per installation,
+  `idp: "github"`, `app_id` = the slug, `hosts` = the `external_url` host.
+  #588's `resolve()` matches it to a catalog AI app by the catalog's new
+  `github:<slug>` `idp_app_ids` values or by host; anything else is dropped,
+  as for Okta and Entra. Catalog slugs are left empty until verified, as #588
+  did.
+- **Grant record:** `consent: "admin"` (an owner installed it),
+  `scopes` = `["contents:read", "pull_requests:write", ...]` from
+  `permissions`, `repository_selection` (`all` or `selected`), no user
+  counts. `graph.py` maps `contents`, `pull_requests`, `workflows` and
+  `secrets` to new hints `code`, `code`, `ci` and `secrets`, and marks
+  `:write` as write access.
+- **Portal:** the Identity providers card gets **Connect GitHub**, listing the
+  one permission and how to create the App (name, permission, generate a
+  private key, install it on the org). The details table shows "Installed on
+  GitHub org acme-corp, all repositories" and the permissions.
+- **Not in this task:** SAML credential authorisations (need an org owner's
+  token, a second credential type) and fine-grained PAT grants (they name
+  people's tokens, not AI apps). Both are possible follow-ups. OAuth apps
+  cannot be listed by any API.
+
+### Planes, compatibility, failures
+
+- Admin plane only (the #588 poller thread). Nothing on the guard path.
+  `Dockerfile.admin` needs no new module: the connector lives in
+  `core/discovery/idp.py`, already listed by #588. No new dependency: PyJWT
+  with RS256 is already used for Okta.
+- Opt-in: nothing runs until an admin connects a GitHub source.
+  `SHIELD_DISCOVERY_IDP=off` stops it with the others.
+- The connection test (on create) mints the token and lists installations;
+  a 403 there gives `permission: grant the App "Administration: read" on the
+  organisation`. A suspended or uninstalled App gives `token`. GitHub's
+  secondary rate limit (403 or 429 with `retry-after`) waits within #588's
+  per-source budget, then reports `rate_limited`.
+
+### Tests
+
+Recorded GitHub responses through #588's transport stub: JWT and token flow,
+installation lookup, pagination (`Link` header), `/apps/{slug}` caching per
+poll, a match by host and by `idp_app_ids`, an unmatched app dropped, 403,
+404 on the installation, a suspended app, `api_url` validation (only
+`api.github.com` and `api.<sub>.ghe.com`), the permission-to-hint map, and
+the portal card (escaping). Full suite in a clean venv.
+
+### Task 6, split
+
+- **6a:** the connector, source validation for `github`, catalog and graph
+  changes, tests. Admin plane.
+- **6b:** the portal card and details table, and a "Connect GitHub" section
+  in `docs/discovery-identity-providers.md`.
+- Live check (V1, V2) on a real org before customers use it: create the App,
+  connect, confirm installations are listed.
+
+Both land after #588 merges.
