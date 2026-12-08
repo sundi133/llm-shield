@@ -330,7 +330,66 @@ async function screenFile(meta) {
   }
 }
 
+// ── AI reply inspection (docs/specs/ai-reply-inspection.md, task 3) ───────────
+// The page (reply_watch.js) sends each finished reply; Shield answers with the
+// tenant's reply action and match offsets, never the matched values. A tenant
+// that has not turned this on answers "inspection: off": stop asking for 10
+// minutes. At most 4 reply checks run at once per browser. Replies fail open.
+const REPLY_OFF_TTL_MS = 10 * 60 * 1000;
+const REPLY_MAX_CONCURRENT = 4;
+const replyOff = new Map();          // shieldUrl|tenantKey -> off until (ms)
+let replyActive = 0;
+const replyQueue = [];
+
+function replyOffKey(cfg) { return (cfg.shieldUrl || "") + "|" + (cfg.tenantKey || ""); }
+
+async function withReplySlot(fn) {
+  if (replyActive >= REPLY_MAX_CONCURRENT) await new Promise((r) => replyQueue.push(r));
+  replyActive++;
+  try { return await fn(); } finally {
+    replyActive--;
+    const next = replyQueue.shift();
+    if (next) next();
+  }
+}
+
+async function screenReply(msg) {
+  const cfg = await getConfig();
+  if (!cfg.shieldUrl) return { inspection: "off" };
+  const key = replyOffKey(cfg);
+  if ((replyOff.get(key) || 0) > Date.now()) return { inspection: "off" };
+  const identity = await resolveIdentity();
+  const origin = String(msg.origin || "");
+  const headers = { "Content-Type": "application/json", ...shieldHeaders(cfg, identity, origin) };
+  const url = cfg.shieldUrl.replace(/\/+$/, "") + "/guardrails/output";
+  const body = JSON.stringify({
+    output: String(msg.text || ""),
+    context: { source: "ai_reply", destination: origin, session_id: String(msg.session || ""),
+               truncated: msg.truncated === true },
+  });
+  return withReplySlot(async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), resolveTimeoutMs(cfg));
+    try {
+      const r = await fetch(url, { method: "POST", headers, body, signal: ctrl.signal });
+      if (!r.ok) return { error: "HTTP " + r.status };
+      const data = await r.json();
+      if (data && data.inspection === "off") replyOff.set(key, Date.now() + REPLY_OFF_TTL_MS);
+      return { inspection: data.inspection, reply_action: data.reply_action,
+               matches: Array.isArray(data.matches) ? data.matches : [], reason: data.reason || "" };
+    } catch (e) {
+      return { error: String(e && e.name === "AbortError" ? "timeout" : e) };
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg && msg.type === "shield-screen-reply") {
+    screenReply(msg).then(sendResponse, () => sendResponse({ error: "reply check failed" }));
+    return true;
+  }
   if (msg && msg.type === "shield-screen") {
     screen(String(msg.text || ""), msg.origin).then(sendResponse);
     return true; // async
