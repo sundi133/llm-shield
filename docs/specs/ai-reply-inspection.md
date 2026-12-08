@@ -1,6 +1,6 @@
 # Spec: Inspect AI replies on public AI sites
 
-Status: draft, awaiting approval (2026-12-08). Spec 1 of the NDML RFP "Not supported" set.
+Status: approved 2026-12-08 (default action: mask). Spec 1 of the NDML RFP "Not supported" set.
 
 ## 1. Problem & outcome
 
@@ -74,7 +74,7 @@ No new Redis keys. The tenant config document `tenant:{tenant_id}`
 ```json
 "ai_reply_inspection": {
   "enabled": false,
-  "action": "flag",                 // flag | mask | hide
+  "action": "mask",                 // flag | mask | hide (default mask)
   "checks": ["pii_leakage", "sensitive_identifiers", "source_code_protection",
              "regex_pattern", "keyword_blocklist"],
   "custom_policies": false,         // also run the tenant's output custom policies (LLM)
@@ -83,7 +83,8 @@ No new Redis keys. The tenant config document `tenant:{tenant_id}`
 }
 ```
 
-- Absent block = disabled (today's behaviour).
+- Absent block = disabled (today's behaviour). When an admin turns it on,
+  the action starts as `mask`.
 - `checks` names guardrails the tenant already configures; their settings
   (patterns, markers, keyword lists) are reused from the tenant's input and
   output guardrail config, so a secret regex written once applies to prompts
