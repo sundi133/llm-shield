@@ -187,6 +187,8 @@ class Agent:
     # ── lifecycle ──────────────────────────────────────────────────────
 
     ENROLL_RETRY_S = 3600
+    #: Shield did not answer at all (0.8.3): try again sooner than a refusal.
+    ENROLL_RETRY_UNREACHABLE_S = 300
 
     def enroll_if_needed(self, token: str = "", info: Optional[dict] = None) -> sync.Credentials:
         if self.creds is None:
@@ -201,8 +203,10 @@ class Agent:
                                          store=self.credentials)
             except sync.SyncError as e:
                 self.enroll_error = str(e)[:300]
+                self._enroll_unreachable = isinstance(e, sync.ShieldUnreachable)
                 raise
             self.enroll_error = ""
+            self._enroll_unreachable = False
             self.audit.device_id = self.creds.device_id
         return self.creds
 
@@ -210,7 +214,9 @@ class Agent:
         token = getattr(self, "_enroll_token", "")
         if self.creds is not None or not token:
             return
-        if time.time() - getattr(self, "_enroll_tried", 0) < self.ENROLL_RETRY_S:
+        wait = (self.ENROLL_RETRY_UNREACHABLE_S if getattr(self, "_enroll_unreachable", False)
+                else self.ENROLL_RETRY_S)
+        if time.time() - getattr(self, "_enroll_tried", 0) < wait:
             return
         try:
             self.enroll_if_needed(token, getattr(self, "_enroll_info", None))

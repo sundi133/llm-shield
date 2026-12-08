@@ -197,6 +197,29 @@ Laptops keep enforcing without Shield:
 After an outage, devices may show as stale until their next heartbeat, a few
 minutes after Shield returns. No action is needed.
 
+### A new laptop cannot reach Shield to enroll
+
+The agent keeps running and tries again every 5 minutes (agent 0.8.3). Its
+log (`%ProgramData%\Votal\DeviceAgent\logs\agent.log` on Windows) and
+`votal-device-agent status` say `Shield could not be reached at <host>`. The
+usual cause is the laptop's network: a firewall or proxy refusing
+`<host>:443`. Allow it, and the laptop enrolls at the next try.
+
+Agents before 0.8.3 crashed instead: on Windows the service stopped at every
+start with `WIN32_EXIT_CODE 1066` and service-specific error `0x20000001`,
+and the log ended in `service crashed: URLError(...)`. Upgrade to 0.8.3; the
+network still has to allow Shield.
+
+On Windows, the service runs as SYSTEM, so a proxy set only for the
+signed-in user does not apply to it. To check what the service sees, run in
+an administrator Command Prompt:
+
+```
+curl.exe -sS -o NUL -w "%{http_code}\n" https://api.guardrails.votal.ai/health
+netsh winhttp show proxy
+reg query "HKU\S-1-5-18\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyServer
+```
+
 ## Many laptops cannot use the model
 
 The decision model is your Shield's `/guardrails/input`. A laptop reports
