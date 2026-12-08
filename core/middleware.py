@@ -19,7 +19,7 @@ from core.signup.trial import refusal as _trial_refusal
 from storage.rate_limiter import check_and_increment
 from storage.tenant_models import effective_quota
 from core.feature_flags import CERT_IDENTITY_ENABLED
-from core import policy_scopes
+from core import identity_guard, identity_scopes, policy_scopes
 
 logger = logging.getLogger(__name__)
 
@@ -525,7 +525,21 @@ class ShieldMiddleware(BaseHTTPMiddleware):
                     # from a request header. Before the quota, so a refused
                     # request does not spend it; after the agent checks, so a
                     # refused caller is still recorded.
-                    if path in self._POLICY_SCOPE_PATHS:
+                    # Identity policy layers (docs/specs/identity-policy-
+                    # layers.md): a laptop's call runs the signed-in user's
+                    # layered policy instead of header selection. Behind a
+                    # server flag and a tenant setting; anything else costs
+                    # one string comparison.
+                    _identity_done = False
+                    if path in identity_guard.PATHS and api_key \
+                            and api_key.startswith(DEVICE_KEY_PREFIX) \
+                            and identity_scopes.flag_on():
+                        _id_res = await identity_guard.resolve(request, tenant_id, tenant_config, api_key)
+                        if _id_res is not None:
+                            request.state.tenant_config, request.state.policy_scope = _id_res
+                            tenant_config = _id_res[0]
+                            _identity_done = True
+                    if path in self._POLICY_SCOPE_PATHS and not _identity_done:
                         # LiteLLM sends the caller's headers in the body, so a
                         # team header may only be there (spec section 10). The
                         # body is read only for tenants that select by header.

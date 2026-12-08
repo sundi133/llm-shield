@@ -817,3 +817,11 @@ def resolve(t: str, users: list[dict]) -> dict[str, dict]:
             hit["removed"] = True
         out[k] = {f: v for f, v in hit.items() if v not in ("",)}
     return out
+
+
+def _mem_field(key: str, field: str) -> Optional[str]:
+    return _mem_hash.get(key, {}).get(field)
+
+
+from core import identity_guard as _identity_guard  # noqa: E402
+_identity_guard.register_memory_reader("id_chain", _mem_field)
