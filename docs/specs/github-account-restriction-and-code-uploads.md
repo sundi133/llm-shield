@@ -149,9 +149,18 @@ Git remotes are matched in `.git/config` text inside an archive, or as
 `action` is `block` or `warn`. It defaults to `warn` the first time it is
 turned on.
 
-`sanctioned_destinations` is written by the admin plane when Discovery marks
-an AI host sanctioned. It is a copy, so the guard path never reads the
-inventory. The list holds at most 200 entries.
+`sanctioned_destinations` is the admin's own extra list. Discovery's list is
+kept separately (amended while building, 2026-12-08). The admin plane
+writes it to a top-level tenant config field, `sanctioned_ai_hosts`,
+whenever an inventory entry's status changes or an entry is blocked. Keeping
+it at the top level means saving guardrail policies (`set_tenant_policies`,
+which replaces `input_guardrails`) can never wipe it. Either way, the guard
+path reads only the tenant config the request already loaded, never the
+inventory. Each list holds at most 200 entries.
+
+The guardrail only judges `/guardrails/input` and `/guardrails/file`. Shield's
+own chat proxies and gateway send content to the tenant's own model, so the
+guardrail passes there.
 
 **C.**
 - `discovery_source:{tenant_id}:github` holds the connector config (the org
@@ -383,9 +392,18 @@ inventory. The list holds at most 200 entries.
    - the `source_code_protection` guardrail and its registration;
    - `X-Shield-Destination` on the data plane;
    - the portal form;
-   - Discovery writes `sanctioned_destinations`.
-5. **B3, extension:** send `X-Shield-Destination`; extension release. The
-   agent side of the header ships in task 2.
+   - Discovery writes `sanctioned_ai_hosts`.
+5. **B3, extension:** the extension, device agent and ICAP adapter already
+   send `X-Shield-Destination`, so nothing is needed for it (found while
+   building).
+
+   What this task ships instead (extension 1.6.11): an archive over the 10 MB
+   cap is never read or sent. The extension posts its name with an empty body
+   and `X-Shield-Upload-Size`.
+   - With source code protection on, Shield judges it: blocked under
+     `block`.
+   - Otherwise Shield answers 413 and the archive goes unscreened, as
+     before.
 6. **C (optional):** the GitHub discovery source.
 7. **Docs:**
    - a SecOps page, "Company-only GitHub accounts", with prerequisites,

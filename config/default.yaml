@@ -71,6 +71,20 @@ guardrails:
       decode: true
       ignore_test_values: false
 
+  # The company's source code going to an AI it has not approved: git remotes
+  # of its GitHub orgs, its markers, repository archives, archives Shield could
+  # not fully read. Regex only, no model call. Off by default.
+  # docs/specs/github-account-restriction-and-code-uploads.md
+  source_code_protection:
+    enabled: false
+    action: warn
+    settings:
+      github_orgs: []
+      markers: []
+      block_any_repo_archive: false
+      unsanctioned_only: true
+      sanctioned_destinations: []
+
   toxicity:
     enabled: true
     action: block
