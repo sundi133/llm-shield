@@ -253,6 +253,22 @@ async def users(request: Request, q: str = "", department: str = "", include_dis
     return {"tenant_id": tenant_id, "users": rows, "next_cursor": nxt or None}
 
 
+@router.get("/groups")
+async def groups(request: Request, q: str = "", limit: int = 50):
+    """Groups whose name contains `q` (case ignored), by name; for pickers."""
+    tenant_id = get_tenant_from_request(request)
+    _on()
+    if len(q) > 128 or not (1 <= limit <= 200):
+        raise HTTPException(status_code=400, detail="q too long or limit not 1 to 200")
+    graph = await run_in_threadpool(st.group_graph, tenant_id)
+    needle = q.strip().lower()
+    rows = sorted(({"id": gid, "name": g.get("name") or gid, "members_n": g.get("members_n"),
+                    "security": g.get("security")}
+                   for gid, g in graph.items() if needle in (g.get("name") or gid).lower()),
+                  key=lambda g: str(g["name"]).lower())
+    return {"tenant_id": tenant_id, "groups": rows[:limit], "total": len(rows)}
+
+
 @router.get("/departments")
 async def departments(request: Request):
     tenant_id = get_tenant_from_request(request)

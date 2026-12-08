@@ -347,7 +347,8 @@ def _identity_details(tenant_id: str, scopes: dict, ident: dict) -> tuple[list[s
     groups = [assignment_key(a)[1] for a in assignments if assignment_key(a)[0] == "group"]
     found_u = store.get_users(tenant_id, users)
     graph = store.group_graph(tenant_id)
-    depts = {d["name"].lower() for d in store.departments(tenant_id)}
+    dept_names = {d["name"].lower(): d["name"] for d in store.departments(tenant_id)}
+    depts = set(dept_names)
     for uid in users:
         u = found_u.get(uid)
         if not u or u.get("removed_at"):
@@ -367,7 +368,17 @@ def _identity_details(tenant_id: str, scopes: dict, ident: dict) -> tuple[list[s
         t, i = assignment_key(a)
         if t == "dept" and i not in depts:
             warnings.append(f"department {i}: no directory user has it")
+        elif t == "dept":
+            names[f"dept:{i}"] = dept_names[i]
     return warnings, names
+
+
+def _fleets(tenant_id: str) -> list[str]:
+    try:
+        from core.dlp import device_index
+        return sorted(device_index._smembers(device_index._fleets_key(tenant_id)))[:500]
+    except Exception:       # noqa: BLE001
+        return []
 
 
 def _get_identity(tenant_id: str) -> dict:
@@ -380,6 +391,7 @@ def _get_identity(tenant_id: str) -> dict:
             "identity": ident, "warnings": warnings, "names": names,
             "server_flag": ids.flag_on(), "capture_user": _capture_user(tenant_id),
             "directory": _directory_on(tenant_id), "chains": chains.meta(tenant_id),
+            "fleets": _fleets(tenant_id),
             "rules": [{"id": r.get("id"), "assigned_only": bool(r.get("assigned_only"))}
                       for r in scopes.get("rules") or () if isinstance(r, dict)]}
 

@@ -84,6 +84,7 @@ def test_save_and_read_assignments(org):
     assert got["identity"]["assignments"][0]["target"] == {"type": "dept", "id": "finance"}
     assert got["names"][f"user:{uid(SID[1105])}"] == "Chief Fin"
     assert got["names"][f"group:{csv_import.group_id('Traders')}"] == "Traders"
+    assert got["names"]["dept:finance"] == "Finance"          # the directory's spelling
     assert got["capture_user"] is True and got["directory"] is True
     assert {r["id"] for r in got["rules"]} >= {"finance", "cfo"}
     # Only the flag warning (off by default on this server).
@@ -371,3 +372,10 @@ def test_no_user_is_the_fleet_and_global_view(org):
     got = _eff(org, fleet="branch-mumbai")
     assert got["user"] is None and got["tag"] == "fleet:branch"
     assert _eff(org)["stages"]["input_guardrails"][KB]["from"] == "global"
+
+
+def test_the_group_picker_route(org):
+    rows = org.get(f"{DIR}/groups", params={"q": "trad"}).json()
+    assert [g["name"] for g in rows["groups"]] == ["Traders"] and rows["total"] == 1
+    assert org.get(f"{DIR}/groups", params={"limit": 0}).status_code == 400
+    assert len(org.get(f"{DIR}/groups").json()["groups"]) == 3
