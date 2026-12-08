@@ -139,6 +139,17 @@ From 0.8.5 the agent finds the approved prompt inside that message, lets the
 approval apply to it, and checks the new text on its own as usual. Upgrade to
 0.8.5.
 
+Before agent 0.8.6, Claude (claude.ai and the desktop app) could answer and
+then show "Can't connect. Retrying" for ever. The browser's Network tab shows
+every `StreamTimeline` request answered 403 with `blocked_by_votal_dlp`. That
+call carries the reply stream, not a prompt, but the agent read its binary body
+as text; a redact rule in the policy (for example an email mask) matched it,
+and a binary body cannot be redacted, so it was blocked. From 0.8.6 the agent
+screens only the prompt the person typed in Claude and passes Claude's other
+calls. Upgrade to 0.8.6. Until then, setting the fleet to monitor stops the
+blocks. To screen those calls again on one laptop, set the environment
+variable `VOTAL_SCREEN_CLAUDE_RPC=on` for the agent.
+
 Requests arrive on the Exception Requests page with the laptop's name
 (`device:dev_...`, and its hostname). When you approve, choose:
 

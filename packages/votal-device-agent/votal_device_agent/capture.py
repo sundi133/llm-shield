@@ -48,6 +48,18 @@ SIGN_IN_PATH_SEGMENTS = frozenset({"auth", "oauth", "oauth2", "login", "log-in",
                                    "sign-in", "signup", "sign-up", "logout", "sso"})
 #: One laptop's own switch: "on" screens sign-in requests again, as before 0.7.5.
 SCREEN_SIGN_IN_ENV = "VOTAL_SCREEN_SIGN_IN"
+#: claude.ai's web and desktop app talk Connect-RPC with the binary protobuf
+#: codec, under this path segment. Only a turn (PerformAction carrying the
+#: typed text, icap/extract.py) is a prompt. The other calls (StreamTimeline,
+#: which streams the reply, ReportViewing, PerformAction with no text) carry
+#: ids and app state. Read as raw text, a tenant redact rule (an email mask,
+#: an id pattern) matched them, protobuf cannot be redacted, so they were
+#: blocked: Claude answered, then showed "Can't connect" and retried forever
+#: (seen on a Windows laptop, agent 0.8.5, 2026-12-08). From 0.8.6 they are
+#: passed and counted, never sent to Shield.
+CLAUDE_RPC_SEGMENT = "claudeai-rpc"
+#: One laptop's own switch: "on" screens those calls again, as before 0.8.6.
+SCREEN_CLAUDE_RPC_ENV = "VOTAL_SCREEN_CLAUDE_RPC"
 
 
 def is_sign_in(host: str, path: str) -> bool:
@@ -62,6 +74,22 @@ def is_sign_in(host: str, path: str) -> bool:
     except ValueError:
         return False
     return any(seg.lower() in SIGN_IN_PATH_SEGMENTS for seg in p.split("/"))
+
+
+def is_claude_rpc(host: str, path: str) -> bool:
+    """Whether a request is one of claude.ai's Connect-RPC calls."""
+    h = (host or "").strip().lower().split(":", 1)[0]
+    if not (h == "claude.ai" or h.endswith(".claude.ai")):
+        return False
+    try:
+        p = urlsplit(path or "").path
+    except ValueError:
+        return False
+    return CLAUDE_RPC_SEGMENT in [seg.lower() for seg in p.split("/")]
+
+
+def _screens_claude_rpc() -> bool:
+    return os.environ.get(SCREEN_CLAUDE_RPC_ENV, "").strip().lower() in ("on", "1", "true", "yes")
 
 
 @dataclass
@@ -135,6 +163,10 @@ def screen_http(engine: Engine, *, method: str, host: str, path: str, headers: d
     ex = extract(body, host, path)
     if not ex.text:
         return Outcome("pass", reason="no readable text")
+    if not ex.parsed and is_claude_rpc(host, path) and not _screens_claude_rpc():
+        # parsed is set only when a typed turn was found: this call has none.
+        engine._count("claude_rpc_passed")
+        return Outcome("pass", reason="claude.ai call with no typed prompt: not screened")
     d = engine.check(ex.text, host, app=app, source="proxy", last_user=_newest_turn(ex))
     if d.action == "allow":
         return Outcome("pass", d)
