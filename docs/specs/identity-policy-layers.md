@@ -1,6 +1,6 @@
 # Spec: policies by user, group, department and fleet (NDML 3b)
 
-Status: draft, awaiting approval. Builds on 2a (`docs/specs/device-user-identity.md`,
+Status: approved 2026-12-07. Builds on 2a (`docs/specs/device-user-identity.md`,
 PR #644) and 2b (`docs/specs/directory-ad-sync.md`, PR #645). Branch
 `spec/identity-policy-layers`, stacked on `spec/directory-ad-sync`.
 
@@ -349,16 +349,10 @@ numbers in the PR.
    migration note.
 6. **(Optional) Agent 0.12.0:** a heartbeat within 10 s of a console user change.
 
-## 10. Decisions needed
+## 10. Decisions (approved 2026-12-07)
 
-- **D1, AI site access per group or user.** v1 covers guardrails on prompts and
-  uploads only. `ai_access` (which AI sites a laptop opens) is in PR #642, not merged.
-  Choose one:
-  - v1 per fleet only, as #642 has it; per group or user later, as a separate spec
-    once #642 and #643 merge (recommended);
-  - include it in 3b. This needs #642 merged first, and an agent change to apply the
-    console user's profile.
-- **D2, task 6 (agent heartbeat on user switch).** Choose one:
-  - include it (recommended for shared laptops);
-  - leave it for later. A switched user then gets the previous console user's layers
-    or the fleet layer for up to 5 minutes.
+- **D1, AI site access per group or user:** not in 3b. v1 covers guardrails on
+  prompts and uploads. Per-group and per-user `ai_access` gets its own spec once
+  #642 and #643 merge.
+- **D2, agent heartbeat on user switch:** included as task 6 (agent 0.12.0).
+- Spec approved as written: tasks 1 to 6.
