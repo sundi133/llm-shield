@@ -419,6 +419,8 @@ class _Compiled:
                 continue
             rid = rule["id"]
             self.rules[rid] = rule
+            if rule.get("assigned_only") is True:
+                continue        # identity assignments only, never a header
             match = rule.get("match") or {}
             for v in (match.get("exact") or ())[:MAX_EXACT_PER_RULE]:
                 nv = normalize_value(v)
@@ -727,7 +729,13 @@ def validate_rule(rule: dict, tenant_config: dict, check_stages: bool = True) ->
     match = rule.get("match") or {}
     exact = match.get("exact") or []
     globs = match.get("glob") or []
-    if not exact and not globs:
+    assigned_only = rule.get("assigned_only", False)
+    if not isinstance(assigned_only, bool):
+        errors.append(f"{where}.assigned_only: must be true or false")
+    elif assigned_only and (exact or globs):
+        errors.append(f"{where}.match: an assigned_only rule is never selected by a header, "
+                      f"leave match empty")
+    if not exact and not globs and assigned_only is not True:
         errors.append(f"{where}.match: needs at least one exact value or glob")
     if len(exact) > MAX_EXACT_PER_RULE:
         errors.append(f"{where}.match.exact: at most {MAX_EXACT_PER_RULE} values")

@@ -78,7 +78,7 @@ Worked example (the NDML E2E): global screens Perplexity prompts with `warn`; th
 ```json
 "policy_scopes": {
   "enabled": false,
-  "selectors": [], "rules": [ {"id": "finance", "match": {}, "input_guardrails": {...}} ],
+  "selectors": [], "rules": [ {"id": "finance", "assigned_only": true, "match": {}, "input_guardrails": {...}} ],
   "identity": {
     "enabled": true,
     "assignments": [
@@ -95,9 +95,10 @@ Worked example (the NDML E2E): global screens Perplexity prompts with `warn`; th
   selection off (`enabled: false`), or both.
 - `target.id`: a directory user id or group id (2b store), a department name
   (lowercased, as 2b's `dir_dept` keeps it), or a fleet name.
-- `rule` must name a rule in `rules`. A rule may now have an empty `match`. It is
-  then never selected by a header, only by assignments. Today an empty match is a
-  validation error. This change only relaxes validation and does not change selection.
+- `rule` must name a rule in `rules`. A rule marked `"assigned_only": true` may have
+  an empty `match`; it is never selected by a header, only by assignments. Without
+  the mark, an empty match stays a validation error as today, so existing configs
+  and tests are unchanged.
 - `priority`: an integer from 0 to 1000, default 0. It only breaks ties between
   targets of the same type.
 - Limits: 2,000 assignments; at most one assignment per (type, id).
@@ -329,8 +330,8 @@ numbers in the PR.
 ## 9. Tasks (one branch, one commit each)
 
 1. **Merge:** `core/identity_scopes.py` (overlay, precedence, ties, the chain tag),
-   with the precedence table and the property test. Validation lets a rule's `match`
-   be empty.
+   with the precedence table and the property test. Validation lets an `assigned_only`
+   rule have an empty `match`.
 2. **Assignments and chains:**
    - validation;
    - the `identity` routes and the effective viewer;
