@@ -547,3 +547,56 @@ def extract(
         truncated=sink.truncated,
         parsed=True,
     )
+
+
+# ── conversation keys (docs/specs/conversation-memory.md, task 2) ────────────
+#
+# Which chat a turn belongs to, so Shield can check it together with the turns
+# this chat already sent. "" when the request does not say: the turn is then
+# judged alone, as before. Never raises.
+
+_CONV_KEY_MAX = 200
+_CLAUDE_CONV_FIELD = (1, 2)          # the ids block's conversation uuid, see above
+_CLAUDE_CONV_PATH = re.compile(r"/chat_conversations/([0-9A-Za-z-]{8,64})(?:/|$)")
+
+
+def _clean_key(v: Any) -> str:
+    return v.strip()[:_CONV_KEY_MAX] if isinstance(v, str) and v.strip() else ""
+
+
+def conversation_key(body: bytes | str, host: str = "", path: str = "") -> str:
+    h = (host or "").lower()
+    p = (path or "").split("?", 1)[0]
+    try:
+        if "claude.ai" in h:
+            m = _CLAUDE_CONV_PATH.search(p)
+            if m:
+                return m.group(1)
+            if _method_is(p, _CLAUDE_TURN_METHOD) and isinstance(body, bytes):
+                ids = [s for s in protowire.strings_at(body, _CLAUDE_CONV_FIELD) if s.strip()]
+                return _clean_key(ids[0]) if ids else ""
+            return ""
+        if "gemini.google.com" in h and _method_is(p, _GEMINI_TURN_METHOD):
+            raw = body.decode("utf-8") if isinstance(body, bytes) else body
+            inner = json.loads(json.loads(parse_qs(raw)["f.req"][0])[1])
+            ids = inner[2] if len(inner) > 2 else None
+            return _clean_key(ids[0]) if isinstance(ids, list) and ids else ""
+        if any(h == d or h.endswith("." + d) for d in _COPILOT_HOSTS):
+            raw = body if isinstance(body, bytes) else (body or "").encode()
+            for record in raw.split(_SIGNALR_RS):
+                if not record.strip():
+                    continue
+                obj = json.loads(record)
+                args = obj.get("arguments") if isinstance(obj, dict) else None
+                if isinstance(args, list) and args and isinstance(args[0], dict):
+                    k = _clean_key(args[0].get("conversationId"))
+                    if k:
+                        return k
+            return ""
+        obj = json.loads(body.decode("utf-8") if isinstance(body, bytes) else body)
+        # chatgpt.com: a new chat has no conversation_id until its first reply;
+        # that first turn is then judged alone.
+        return _clean_key(obj.get("conversation_id")) if isinstance(obj, dict) else ""
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeDecodeError,
+            RecursionError):
+        return ""

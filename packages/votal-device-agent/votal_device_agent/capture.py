@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 from urllib.parse import parse_qs, urlsplit
 
-from votal_device_agent._deps import decode, extract, redact
+from votal_device_agent._deps import conversation_key, decode, extract, redact
 from votal_device_agent.blocks import block_response
 from votal_device_agent.engine import RULES_BUDGET_S, Decision, Engine, _newest_turn
 from votal_device_agent.uploads import NameBook, extract_upload, match_upload
@@ -167,7 +167,8 @@ def screen_http(engine: Engine, *, method: str, host: str, path: str, headers: d
         # parsed is set only when a typed turn was found: this call has none.
         engine._count("claude_rpc_passed")
         return Outcome("pass", reason="claude.ai call with no typed prompt: not screened")
-    d = engine.check(ex.text, host, app=app, source="proxy", last_user=_newest_turn(ex))
+    d = engine.check(ex.text, host, app=app, source="proxy", last_user=_newest_turn(ex),
+                     conversation_key=conversation_key(body, host, path))
     if d.action == "allow":
         return Outcome("pass", d)
     if d.action == "redact":
