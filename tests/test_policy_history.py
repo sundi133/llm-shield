@@ -385,3 +385,56 @@ def test_policy_restored_sends_policy_changed():
     from storage import admin_audit
     assert "policy_restored" in admin_audit.POLICY_CHANGE_ACTIONS
 
+
+# ── the portal (task 3) ──────────────────────────────────────────────────────
+
+import json as _json  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
+HTML = (ROOT / "static" / "tenant.html").read_text()
+
+
+def _fn(name: str) -> str:
+    m = re.search(rf"^(?:async )?function {name}\(", HTML, re.M)
+    assert m, name
+    nxt = re.search(r"^(?:async )?function \w+\(|^const |^let |^for \(|^//", HTML[m.end():], re.M)
+    return HTML[m.start():m.end() + (nxt.start() if nxt else len(HTML))]
+
+
+def test_history_opens_from_guardrails_device_policy_and_activity():
+    assert "phOpen('guardrails','tenant')" in HTML
+    assert "phOpen('device_policy','tenant')" in HTML
+    assert 'id="ph-docs"' in HTML and "phLoadDocs(); }" in HTML
+    assert 'id="ph-modal"' in HTML and 'id="ph-reason"' in HTML
+
+
+def test_restore_asks_for_a_reason_and_confirmation_and_sends_the_live_hash():
+    restore = _fn("phRestore")
+    assert "reason.length < 3" in restore and "confirm(" in restore
+    assert "expected_current_sha: PH.currentSha" in restore
+    assert "/restore`" in restore and "method: 'POST'" in restore
+
+
+def test_restore_is_offered_only_to_those_who_may_write():
+    assert "canWriteConfig()" in _fn("phCanRestore") and "canWriteRegistry()" in _fn("phCanRestore")
+    assert "phCanRestore(PH.kind)" in _fn("phSelect")
+
+
+def test_history_calls_read_an_object_detail():
+    """A 409 detail is an object; apiCall would show "[object Object]"."""
+    block = HTML[HTML.index("const PH = {"):HTML.index("async function loadActivity()")]
+    assert "apiCall(" not in block
+    assert "d && d.message" in _fn("phCall")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_values_from_a_policy_are_escaped():
+    js = _fn("phEsc") + _fn("phVal")
+    probe = "<img src=x onerror=alert(1)>"
+    out = subprocess.run(["node", "-e", js + f"\nconsole.log(JSON.stringify([phEsc({_json.dumps(probe)}),"
+                          f" phVal({{a: {_json.dumps(probe)}}}), phVal(null)]));"],
+                         capture_output=True, text=True, check=True).stdout
+    esc, val, none = _json.loads(out)
+    assert "<img" not in esc and "&lt;img" in esc
+    assert "<img" not in val and "(none)" in none
