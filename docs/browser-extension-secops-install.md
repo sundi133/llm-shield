@@ -40,7 +40,8 @@ All files are at
 ## Windows
 
 Use the installer, `votalai-guardrails-setup.msi`. There is nothing to edit:
-the settings go on the command line.
+the settings go on the command line. From installer 1.2.0 it covers Chrome,
+Edge and Firefox.
 
 ```
 msiexec /i votalai-guardrails-setup.msi /qn TENANTKEY=<your key> MODE=enforce
@@ -55,11 +56,35 @@ msiexec /i votalai-guardrails-setup.msi /qn TENANTKEY=<your key> MODE=enforce
 | `SHIELDURL` | no | `https://api.guardrails.votal.ai`. Change it only if you run your own Shield. |
 | `FAILOPEN` | no | `0`: in `enforce` mode, a prompt is blocked when Shield cannot be reached. `1` sends it unscreened instead. |
 | `TIMEOUTMS` | no | `45000` (45 seconds): how long to wait for Shield. From `1000` to `120000`. |
+| `FIREFOX` | no | `1`: set up Firefox too. `0` leaves Firefox alone. `force`: see "Firefox" below. |
+| `FIREFOXURL` | no | Votal's signed Firefox add-on. Change it only if you host the `.xpi` yourself (https only). |
 
 The installer always writes `FAILOPEN` and `TIMEOUTMS`, with these defaults
 when you leave them out. A setting written by policy cannot be changed in the
 extension's Settings page, so a user cannot turn on fail open or shorten the
 timeout to get prompts through unchecked.
+
+### Firefox
+
+The installer force-installs the Votal add-on in Firefox 153 or later and
+passes it the same settings as Chrome and Edge. Restart Firefox afterwards;
+`about:policies` then lists the policy as **Active**.
+
+- **Your own `policies.json`:** if a Firefox folder has
+  `distribution\policies.json`, the installer leaves Firefox alone, because
+  its registry policy would replace that file. Add the two Votal entries to
+  your `policies.json` instead (see the
+  [Firefox install guide](/firefox-extension-install/)), or pass
+  `FIREFOX=force` to write the registry policy anyway.
+- **Other Firefox policy** (another tool's `ExtensionSettings`, the device
+  agent's certificate and proxy settings) is kept. The installer changes
+  only the Votal entry.
+- **Fail open:** Firefox does not apply `FAILOPEN=1`. It stays fail closed.
+- **The device agent:** Firefox does not use the agent yet. On a laptop with
+  the agent, an exception approved in Firefox does not release a block the
+  agent made.
+- `detect.ps1` also checks Firefox when the installer set it up, and says when
+  it was left alone.
 
 ### Intune
 
@@ -104,9 +129,11 @@ without a transform.)
   `TIMEOUTMS=45000`, so a user who had turned on fail open or changed the
   timeout in the Settings page goes back to the defaults. If your company
   wants fail open, pass `FAILOPEN=1`.
+- **Upgrading to installer 1.2.0:** it adds Firefox, unless you pass
+  `FIREFOX=0`. Chrome and Edge are unchanged.
 - **Remove:** `msiexec /x votalai-guardrails-setup.msi /qn`, or uninstall from
-  Intune. It removes only what it added. Other extensions your company forces
-  stay installed.
+  Intune. It removes only what it added, in Chrome, Edge and Firefox. Other
+  extensions your company forces stay installed.
 
 ## Mac
 
@@ -198,8 +225,9 @@ categories). With Kaseya or Group Policy, they are `REG_DWORD` values under
 
 What no browser policy covers:
 
-- **Other browsers.** The extension runs in Chrome and Edge. Block or manage
-  other browsers (Firefox has its own install guide).
+- **Other browsers.** The extension runs in Chrome, Edge and Firefox. Block
+  or manage other browsers. On Windows the installer covers Firefox; on a Mac,
+  see the Firefox install guide.
 - **Local administrators.** An administrator can delete the policy from the
   registry or remove the profile. Users should not be local administrators.
   `detect.ps1` and `detect-macos.sh` report a laptop where this happened.

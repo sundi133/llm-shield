@@ -2,7 +2,7 @@ name: Extension installer
 
 # The extension-only Windows MSI (docs/specs/extension-windows-msi.md): built
 # with WiX on a Windows runner, then installed, upgraded and uninstalled for
-# real, checking the Chrome and Edge policy it writes and takes away. A tag
+# real, checking the Chrome, Edge and Firefox policy it writes and takes away. A tag
 # extension-installer-v<VERSION> attaches the MSI to a GitHub release.
 on:
   pull_request:
@@ -30,6 +30,11 @@ jobs:
       DIR: examples/browser-extension/policy/windows/installer
       EXT: gcbcablddjeicimnfipalnckffoiihnb
       FOREIGN: aaaabbbbccccddddeeeeffffgggghhhh;https://example.com/update.xml
+      GECKO: "{6080efd5-81dd-480f-af95-2d1b30ea020b}"
+      XPI: https://storage.googleapis.com/votal-public/extension/firefox/votalai-guardrails.xpi
+      # Another add-on's ExtensionSettings entry, with a one-item array that
+      # Windows PowerShell 5.1 likes to rewrite.
+      FOREIGN_FF: '{"foreign@example.com":{"installation_mode":"allowed","allowed_types":["extension"]}}'
     steps:
       - uses: actions/checkout@v4
 
@@ -39,19 +44,35 @@ jobs:
           $root = "HKCU:\Software\VotalExtTest"
           trap { Write-Host "--- registry under $root"; Get-ChildItem $root -Recurse | ForEach-Object { $k = $_; Write-Host $k.Name; foreach ($n in $k.GetValueNames()) { Write-Host "  [$n] = $($k.GetValue($n))" } }; break }
           $ps1 = (Resolve-Path "$env:DIR\extension-policy.ps1").Path
+          # A stand-in Firefox install folder, for the policies.json check.
+          $ffdir = Join-Path $env:RUNNER_TEMP "firefox-install"
+          New-Item "$ffdir\distribution" -ItemType Directory -Force | Out-Null
           function Run([string[]]$a) {
             # Out-Host: the script's own output must not become this function's return value.
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps1 @a -Root $root | Out-Host
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps1 @a -Root $root -FirefoxDirs $ffdir | Out-Host
             return $LASTEXITCODE
           }
           function Val($k, $n) { (Get-Item "$root\$k" -ErrorAction SilentlyContinue)?.GetValue($n) }
           $list = "Policies\Google\Chrome\ExtensionInstallForcelist"
           $cfg = "Policies\Google\Chrome\3rdparty\extensions\$env:EXT\policy"
+          $ffk = "Policies\Mozilla\Firefox"
+          $ffcfg = "$ffk\3rdparty\Extensions\$env:GECKO"
+          $st = "Votal\GuardrailsExtension"
+          function FFSettings { $r = Val $ffk "ExtensionSettings"; if (-not $r) { return @{} }; try { $r | ConvertFrom-Json -AsHashtable } catch { @{} } }
+          function Ours { (FFSettings)[$env:GECKO] }
+          function Foreign { (FFSettings)["foreign@example.com"] }
           New-Item "$root\$list" -Force | Out-Null
           New-ItemProperty "$root\$list" -Name 1 -Value $env:FOREIGN -Force | Out-Null
+          # Policy other tools wrote under the Firefox key (the device agent, a GPO).
+          New-Item "$root\$ffk" -Force | Out-Null
+          New-ItemProperty "$root\$ffk" -Name ExtensionSettings -Value $env:FOREIGN_FF -Force | Out-Null
+          New-ItemProperty "$root\$ffk" -Name DisableTelemetry -Value 1 -PropertyType DWord -Force | Out-Null
 
           if ((Run @("-Action","Install","-TenantKey","=","-Mode","=")) -eq 0) { throw "installed without a tenant key" }
           if (Val $cfg "tenantKey") { throw "wrote settings before failing" }
+          if ((Val $ffk "ExtensionSettings") -ne $env:FOREIGN_FF) { throw "changed Firefox before failing" }
+          if ((Run @("-Action","Install","-TenantKey","=k","-Firefox","=maybe")) -eq 0) { throw "accepted FIREFOX=maybe" }
+          if ((Run @("-Action","Install","-TenantKey","=k","-FirefoxUrl","=http://example.org/a.xpi")) -eq 0) { throw "accepted an http FIREFOXURL" }
           if ((Run @("-Action","Install","-TenantKey","=k","-Mode","=off")) -eq 0) { throw "accepted MODE=off" }
 
           if ((Run @("-Action","Install","-TenantKey","=k1","-Mode","=monitor","-UserId","=asha")) -ne 0) { throw "install failed" }
@@ -62,16 +83,27 @@ jobs:
           # Always written, as REG_DWORD, so the Settings page cannot change them.
           if ((Get-Item "$root\$cfg").GetValueKind("failOpen") -ne "DWord") { throw "failOpen not a DWORD" }
           if ((Val $cfg "failOpen") -ne 0 -or (Val $cfg "timeoutMs") -ne 45000) { throw "lock defaults" }
+          # Firefox: our entry merged in, the other add-on's kept as it was.
+          if ((Ours).installation_mode -ne "force_installed" -or (Ours).install_url -ne $env:XPI) { throw "Firefox entry" }
+          if (-not (Val $ffk "ExtensionSettings").Contains('"allowed_types":["extension"]')) { throw "Firefox foreign entry rewritten" }
+          if ((Foreign).installation_mode -ne "allowed") { throw "Firefox foreign entry lost" }
+          if ((Val $ffk "DisableTelemetry") -ne 1) { throw "other Firefox policy lost" }
+          if ((Val $ffcfg "tenantKey") -ne "k1" -or (Val $ffcfg "mode") -ne "monitor" -or (Val $ffcfg "userId") -ne "asha") { throw "Firefox settings" }
+          if ((Val $ffcfg "shieldUrl") -ne "https://api.guardrails.votal.ai" -or (Val $ffcfg "deviceId") -ne $env:COMPUTERNAME) { throw "Firefox defaults" }
+          if ((Get-Item "$root\$ffcfg").GetValueKind("timeoutMs") -ne "DWord" -or (Val $ffcfg "timeoutMs") -ne 45000) { throw "Firefox timeoutMs" }
+          if ((Val $st "Firefox") -ne "written") { throw "Firefox state" }
           if ((Run @("-Action","Install","-FailOpen","=yes")) -eq 0) { throw "accepted FAILOPEN=yes" }
           if ((Run @("-Action","Install","-TimeoutMs","=500")) -eq 0) { throw "accepted TIMEOUTMS=500" }
           if ((Run @("-Action","Install","-FailOpen","=1","-TimeoutMs","=20000")) -ne 0) { throw "lock values failed" }
           if ((Val $cfg "failOpen") -ne 1 -or (Val $cfg "timeoutMs") -ne 20000) { throw "lock values" }
+          if ((Val $ffcfg "failOpen") -ne 1 -or (Val $ffcfg "timeoutMs") -ne 20000) { throw "Firefox lock values" }
 
           # A rerun with nothing given keeps the earlier values and the entry.
           if ((Run @("-Action","Install")) -ne 0) { throw "rerun failed" }
           if ((Val $cfg "tenantKey") -ne "k1" -or (Val $cfg "mode") -ne "monitor") { throw "rerun lost values" }
           if ((Val $cfg "failOpen") -ne 1 -or (Val $cfg "timeoutMs") -ne 20000) { throw "rerun lost the lock values" }
           if (Val $list "3") { throw "rerun added a second entry" }
+          if ((Val $ffcfg "tenantKey") -ne "k1" -or (Ours).install_url -ne $env:XPI) { throw "rerun lost Firefox" }
 
           # A new update URL replaces our entry in place.
           if ((Run @("-Action","Install","-UpdateUrl","=https://example.org/u.xml")) -ne 0) { throw "url change failed" }
@@ -82,6 +114,10 @@ jobs:
           if ((Val $list "1") -ne $env:FOREIGN) { throw "foreign entry removed" }
           if (Test-Path "$root\$cfg") { throw "settings left behind" }
           if (Test-Path "$root\Votal\GuardrailsExtension") { throw "state left behind" }
+          if (Ours) { throw "Firefox entry left behind" }
+          if ((Foreign).installation_mode -ne "allowed") { throw "Firefox foreign entry removed" }
+          if (Test-Path "$root\$ffk\3rdparty") { throw "Firefox settings left behind" }
+          if ((Val $ffk "DisableTelemetry") -ne 1) { throw "other Firefox policy removed" }
 
           # An identical entry someone else wrote is kept, and outlives our uninstall.
           New-ItemProperty "$root\$list" -Name 2 -Value "$env:EXT;https://storage.googleapis.com/votal-public/extension/update.xml" -Force | Out-Null
@@ -89,7 +125,49 @@ jobs:
           if (Val $list "3") { throw "duplicated an existing entry" }
           if ((Run @("-Action","Uninstall")) -ne 0) { throw "uninstall failed" }
           if (-not (Val $list "2")) { throw "removed an entry it did not write" }
+
+          # FIREFOX=0 writes nothing for Firefox, and a rerun keeps that choice.
+          function Snap { Get-ChildItem "$root\Policies\Google", "$root\Policies\Microsoft" -Recurse | ForEach-Object { $k = $_; $k.GetValueNames() | ForEach-Object { "$($k.Name)|$_|$($k.GetValue($_))" } } | Sort-Object }
+          if ((Run @("-Action","Install","-TenantKey","=k3","-Firefox","=0")) -ne 0) { throw "FIREFOX=0 install failed" }
+          if ((Ours) -or (Test-Path "$root\$ffcfg")) { throw "FIREFOX=0 wrote Firefox" }
+          if ((Val $st "Firefox") -ne "off") { throw "FIREFOX=0 state" }
+          $chromeEdge = Snap
+          if ((Run @("-Action","Install")) -ne 0) { throw "rerun after FIREFOX=0 failed" }
+          if (Ours) { throw "rerun forgot FIREFOX=0" }
+
+          # A policies.json in a Firefox folder: skipped and recorded; force writes anyway.
+          Set-Content "$ffdir\distribution\policies.json" '{"policies":{}}'
+          if ((Run @("-Action","Install","-Firefox","=1")) -ne 0) { throw "policies.json install failed" }
+          if (Ours) { throw "wrote Firefox despite policies.json" }
+          if ((Val $st "Firefox") -ne "skipped:policies.json") { throw "policies.json skip not recorded" }
+          if ((Run @("-Action","Install","-Firefox","=force","-FirefoxUrl","=https://example.org/g.xpi")) -ne 0) { throw "FIREFOX=force failed" }
+          if ((Ours).install_url -ne "https://example.org/g.xpi" -or (Val $ffcfg "tenantKey") -ne "k3") { throw "FIREFOX=force did not write" }
+          # A policies.json that turns up later: our registry entry is taken away.
+          if ((Run @("-Action","Install","-Firefox","=1")) -ne 0) { throw "rerun with policies.json failed" }
+          if ((Ours) -or (Test-Path "$root\$ffcfg")) { throw "kept Firefox policy over a policies.json" }
+          if ((Run @("-Action","Install","-Firefox","=force","-FirefoxUrl","=https://example.org/g.xpi")) -ne 0) { throw "FIREFOX=force failed" }
+          # Chrome and Edge are exactly what they were with Firefox off.
+          if (Compare-Object $chromeEdge (Snap)) { throw "Firefox changed Chrome or Edge policy" }
+
+          # An entry an admin changed after install is not ours to remove.
+          $es = Val $ffk "ExtensionSettings" | ConvertFrom-Json -AsHashtable
+          $es[$env:GECKO].install_url = "https://admin.example/votal.xpi"
+          New-ItemProperty "$root\$ffk" -Name ExtensionSettings -Value ($es | ConvertTo-Json -Depth 10 -Compress) -Force | Out-Null
+          if ((Run @("-Action","Uninstall")) -ne 0) { throw "uninstall failed" }
+          if ((Ours).install_url -ne "https://admin.example/votal.xpi") { throw "removed an entry an admin changed" }
+          if (Test-Path "$root\$ffcfg") { throw "Firefox settings left behind" }
+
+          # ExtensionSettings that is not JSON: skipped and left as it was.
+          Remove-Item "$ffdir\distribution\policies.json"
+          New-ItemProperty "$root\$ffk" -Name ExtensionSettings -Value "{not json" -Force | Out-Null
+          if ((Run @("-Action","Install","-TenantKey","=k4")) -ne 0) { throw "install over bad JSON failed" }
+          if ((Val $ffk "ExtensionSettings") -ne "{not json") { throw "overwrote invalid ExtensionSettings" }
+          if ((Val $st "Firefox") -notlike "skipped:*JSON*") { throw "invalid JSON skip not recorded" }
+          if (Test-Path "$root\$ffcfg") { throw "wrote Firefox settings while skipped" }
+          if ((Run @("-Action","Uninstall")) -ne 0) { throw "uninstall failed" }
+          if ((Val $ffk "ExtensionSettings") -ne "{not json") { throw "uninstall touched invalid ExtensionSettings" }
           Remove-Item $root -Recurse -Force
+          Remove-Item $ffdir -Recurse -Force
           "script checks passed"
           exit 0   # a check that expected a non-zero exit must not fail the step
 
@@ -106,7 +184,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           # A made-up key per run, to check it never reaches the MSI log.
           $env:SECRET = "test-" + [guid]::NewGuid().ToString("N")
-          trap { foreach ($b in @("Google\Chrome", "Microsoft\Edge")) { Get-ChildItem "HKLM:\SOFTWARE\Policies\$b" -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $k = $_; Write-Host $k.Name; foreach ($n in $k.GetValueNames()) { if ($n -ne "tenantKey") { Write-Host "  [$n] = $($k.GetValue($n))" } } } }; break }
+          trap { foreach ($b in @("Google\Chrome", "Microsoft\Edge", "Mozilla\Firefox")) { Get-ChildItem "HKLM:\SOFTWARE\Policies\$b" -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $k = $_; Write-Host $k.Name; foreach ($n in $k.GetValueNames()) { if ($n -ne "tenantKey") { Write-Host "  [$n] = $($k.GetValue($n))" } } } }; break }
           $ver = (Get-Content "$env:DIR\VERSION" -Raw).Trim()
           $msi = "$env:RUNNER_TEMP\msi\votalai-guardrails-setup-$ver.msi"
           $next = "$env:RUNNER_TEMP\msi-next\votalai-guardrails-setup-9.9.9.msi"
@@ -119,11 +197,21 @@ jobs:
             New-Item "HKLM:\SOFTWARE\$b\ExtensionInstallForcelist" -Force | Out-Null
             New-ItemProperty "HKLM:\SOFTWARE\$b\ExtensionInstallForcelist" -Name 1 -Value $env:FOREIGN -Force | Out-Null
           }
+          $ffk = "Policies\Mozilla\Firefox"
+          $ffcfg = "$ffk\3rdparty\Extensions\$env:GECKO"
+          if (-not (Test-Path "HKLM:\SOFTWARE\$ffk")) { New-Item "HKLM:\SOFTWARE\$ffk" -Force | Out-Null }
+          New-ItemProperty "HKLM:\SOFTWARE\$ffk" -Name ExtensionSettings -Value $env:FOREIGN_FF -Force | Out-Null
+          function FFSettings { $r = Val $ffk "ExtensionSettings"; if (-not $r) { return @{} }; try { $r | ConvertFrom-Json -AsHashtable } catch { @{} } }
+          # The runner's Firefox has its own distribution\policies.json, which
+          # a plain install leaves alone; FIREFOX=force writes the policy anyway.
+          $runnerPolicies = @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ -and (Test-Path "$_\Mozilla Firefox\distribution\policies.json") }
+          Write-Host "runner policies.json: $runnerPolicies"
 
           if ((Msi "/i `"$msi`" /qn") -eq 0) { throw "installed without TENANTKEY" }
           if ((Msi "/i `"$msi`" /qn TENANTKEY=k FAILOPEN=maybe") -eq 0) { throw "accepted FAILOPEN=maybe" }
+          if ((Msi "/i `"$msi`" /qn TENANTKEY=k FIREFOX=maybe") -eq 0) { throw "accepted FIREFOX=maybe" }
 
-          $code = Msi "/i `"$msi`" /qn TENANTKEY=$env:SECRET MODE=monitor /l*v `"$log`""
+          $code = Msi "/i `"$msi`" /qn TENANTKEY=$env:SECRET MODE=monitor FIREFOX=force /l*v `"$log`""
           if ($code -ne 0) { Get-Content $log -Tail 80; throw "install exit $code" }
           foreach ($b in $browsers) {
             if ((Val "$b\ExtensionInstallForcelist" "2") -ne "$env:EXT;https://storage.googleapis.com/votal-public/extension/update.xml") { throw "$b forcelist" }
@@ -134,6 +222,12 @@ jobs:
             if ((Val $cfg "shieldUrl") -ne "https://api.guardrails.votal.ai") { throw "$b shieldUrl" }
             if ((Val $cfg "failOpen") -ne 0 -or (Val $cfg "timeoutMs") -ne 45000) { throw "$b lock values" }
           }
+          $ff = (FFSettings)[$env:GECKO]
+          if ($ff.installation_mode -ne "force_installed" -or $ff.install_url -ne $env:XPI) { throw "Firefox entry" }
+          if ((FFSettings)["foreign@example.com"].installation_mode -ne "allowed") { throw "Firefox foreign entry" }
+          if ((Val $ffcfg "tenantKey") -ne $env:SECRET -or (Val $ffcfg "mode") -ne "monitor") { throw "Firefox settings" }
+          if ((Val $ffcfg "timeoutMs") -ne 45000) { throw "Firefox lock values" }
+          if ((Val "Votal\GuardrailsExtension" "Firefox") -ne "written") { throw "Firefox state" }
           if (Select-String -Path $log -Pattern $env:SECRET -SimpleMatch -Quiet) { throw "the tenant key is in the MSI log" }
           if ((Detect) -ne 0) { throw "detect.ps1 says missing after install" }
 
@@ -145,6 +239,7 @@ jobs:
             if (Val "$b\ExtensionInstallForcelist" "3") { throw "$b entry duplicated in upgrade" }
             if ((Val "$b\3rdparty\extensions\$env:EXT\policy" "mode") -ne "monitor") { throw "$b mode lost in upgrade" }
           }
+          if (-not (FFSettings)[$env:GECKO] -or (Val $ffcfg "mode") -ne "monitor") { throw "Firefox lost in upgrade" }
 
           $code = Msi "/x `"$next`" /qn"
           if ($code -ne 0) { throw "uninstall exit $code" }
@@ -155,6 +250,18 @@ jobs:
           }
           if (Test-Path "HKLM:\SOFTWARE\Votal\GuardrailsExtension") { throw "state left behind" }
           if (Test-Path "$env:ProgramFiles\Votal\GuardrailsExtension\extension-policy.ps1") { throw "files left behind" }
+          if ((FFSettings)[$env:GECKO]) { throw "Firefox entry left behind" }
+          if ((FFSettings)["foreign@example.com"].installation_mode -ne "allowed") { throw "Firefox foreign entry removed" }
+          if (Test-Path "HKLM:\SOFTWARE\$ffcfg") { throw "Firefox settings left behind" }
+
+          # A plain install on this runner: Firefox follows its policies.json rule.
+          $code = Msi "/i `"$msi`" /qn TENANTKEY=k-plain"
+          if ($code -ne 0) { throw "plain install exit $code" }
+          $want = if ($runnerPolicies) { "skipped:policies.json" } else { "written" }
+          if ((Val "Votal\GuardrailsExtension" "Firefox") -ne $want) { throw "plain install Firefox state, want $want" }
+          if ((Detect) -ne 0) { throw "detect.ps1 says missing after a plain install" }
+          if ((Msi "/x `"$msi`" /qn") -ne 0) { throw "plain uninstall failed" }
+          if ((FFSettings)[$env:GECKO]) { throw "Firefox entry left after plain uninstall" }
           if ((Detect) -ne 1) { throw "detect.ps1 says installed after uninstall" }
           "install checks passed"
           exit 0   # a check that expected a non-zero exit must not fail the step
@@ -193,4 +300,4 @@ jobs:
           if ($tag -ne "extension-installer-v$ver") { throw "tag $tag does not match VERSION ($ver)" }
           gh release create $tag "$env:RUNNER_TEMP\msi\votalai-guardrails-setup-$ver.msi" `
             --prerelease --title "VotalAI Guardrails extension installer $ver (UNSIGNED)" `
-            --notes "Windows MSI that force-installs the VotalAI Guardrails extension in Chrome and Edge, without the device agent. See docs/enterprise-install.md."
+            --notes "Windows MSI that force-installs the VotalAI Guardrails extension in Chrome, Edge and Firefox, without the device agent. See docs/enterprise-install.md and docs/firefox-extension-install.md."

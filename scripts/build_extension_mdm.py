@@ -225,7 +225,8 @@ Use the MSI. Nothing to edit: settings go on the command line.
            above, then the msiexec line. Exit code 0 is success.
   Remove:  msiexec /x {MSI_NAME} /qn (removes only what it added).
 
-  Check:   detect.ps1, exit 0 when Chrome and Edge both have it.
+  Check:   detect.ps1, exit 0 when Chrome and Edge both have it (and
+           Firefox, when the installer set it up).
            Intune: a remediation's detection script. Kaseya: a monitor.
 
   Without the MSI: install-votalai-guardrails.ps1 (Intune platform script or
