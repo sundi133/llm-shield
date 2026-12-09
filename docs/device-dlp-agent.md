@@ -198,6 +198,8 @@ to:
   - `stopped`: the agent was stopped while the machine kept running, for more
     than 15 minutes (reported when it comes back);
   - `capture_disabled`: the laptop's proxy setting no longer points at the agent;
+  - `uninstalled`: the agent was uninstalled from the laptop (agent 0.9.3 or
+    later). Sent at once, since no heartbeat follows. Upgrades do not raise it;
   - `silent`: no heartbeat for longer than you chose (off unless you set it);
   - `returned`: healthy again.
 
