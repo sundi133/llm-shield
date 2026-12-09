@@ -399,6 +399,72 @@ async def validate(assertion: str, resource: str, *, now: Optional[int] = None,
     }
 
 
+async def check_assertion(wip: dict, assertion: str, resource: str = "") -> dict:
+    """Run the grant's checks for one registration and report each, for the
+    admin's "test an assertion" button. Uses only this registration (so it
+    reveals nothing about other tenants), and never consumes the jti, creates
+    an agent or issues a token."""
+    from storage.wip_store import jti_seen
+    checks: list[dict] = []
+
+    def add(name: str, ok: bool, detail: str = "") -> bool:
+        checks.append({"check": name, "ok": ok, "detail": detail})
+        return ok
+
+    def done() -> dict:
+        return {"ok": all(c["ok"] for c in checks), "checks": checks}
+
+    if not add("server issuer", bool(_audiences()),
+               _audiences()[0] if _audiences() else "SHIELD_OAUTH_ISSUER_URL is not set"):
+        return done()
+    if not isinstance(assertion, str) or not assertion or \
+            len(assertion.encode()) > MAX_ASSERTION_BYTES:
+        add("format", False, "assertion is missing or larger than 16 KiB")
+        return done()
+    try:
+        header, claims = _unverified(assertion)
+        add("format", True, "a JWT")
+        _check_header(header)
+        add("header", True, f"typ {header.get('typ')}, alg {header.get('alg')}")
+    except WAGError as e:
+        add("header" if checks and checks[-1]["check"] == "format" else "format",
+            False, e.description)
+        return done()
+    if not add("issuer", claims.get("iss") == wip["issuer"],
+               f"assertion iss {str(claims.get('iss'))[:200]!r}, registration {wip['issuer']!r}"):
+        return done()
+    tc = wip.get("tenant_claim")
+    if tc and not add("tenant claim", claims.get(tc["name"]) == tc["value"],
+                      f"{tc['name']} must be {tc['value']!r}"):
+        return done()
+    try:
+        claims = await _verify_signature(assertion, wip, header)
+        add("signature", True, f"verified with kid {header.get('kid') or '(none)'}")
+    except WAGError as e:
+        add("signature", False, e.description)
+        return done()
+    try:
+        _check_claims(claims, wip, int(time.time()))
+        add("claims", True, f"sub {str(claims.get('sub'))[:100]!r}, expires {claims.get('exp')}")
+    except WAGError as e:
+        add("claims", False, e.description)
+    if resource:
+        try:
+            _check_resource(resource, wip)
+            add("resource", True, resource)
+        except WAGError as e:
+            add("resource", False, e.description)
+    try:
+        add("scope", True, f"granted {_granted_scope(claims, wip)!r}")
+    except WAGError as e:
+        add("scope", False, e.description)
+    jti = claims.get("jti")
+    if isinstance(jti, str) and jti:
+        used = jti_seen(wip["tenant_id"], wip["id"], jti)
+        add("not used yet", not used, "already used" if used else "unused")
+    return done()
+
+
 def agent_roles(wip: dict, claims: dict) -> list[str]:
     """The registration's default roles, plus any role the platform asserts in
     its role claim that the registration allows. Never more than that."""

@@ -173,6 +173,7 @@ COPY storage/identity_policy.py storage/
 COPY storage/principal_store.py storage/
 # Trusted agent platforms for the Workload Authorization Grant (core/oauth/wag.py)
 COPY storage/wip_store.py storage/
+COPY api/routes_wips.py api/
 COPY api/routes_a2a.py api/
 COPY api/routes_agentic_control_plane.py api/
 COPY api/routes_identity_config.py api/

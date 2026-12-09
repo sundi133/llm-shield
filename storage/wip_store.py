@@ -334,6 +334,50 @@ def create_wip(tenant_id: str, *, name: str, issuer: str, keys: dict,
     return doc
 
 
+UPDATABLE = ("name", "keys", "tenant_claim", *DEFAULTS)
+
+
+def update_wip(tenant_id: str, wip_id: str, **changes: Any) -> Optional[dict]:
+    """Change a registration. The issuer cannot change (register a new
+    platform instead): agents are keyed on the registration, and a new issuer
+    is a different platform. Same input checks and conflict rule as create."""
+    doc = get_wip(tenant_id, wip_id)
+    if doc is None:
+        return None
+    if "issuer" in changes:
+        raise ValueError("issuer cannot change; register the new issuer as another platform")
+    unknown = set(changes) - set(UPDATABLE)
+    if unknown:
+        raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+    if "name" in changes:
+        name = changes["name"]
+        if not isinstance(name, str) or not name.strip() or len(name) > 120:
+            raise ValueError("name is required (at most 120 characters)")
+        doc["name"] = name.strip()
+    if "keys" in changes:
+        doc["keys"] = _check_keys(changes["keys"])
+    if "tenant_claim" in changes:
+        tc = _check_tenant_claim(changes["tenant_claim"])
+        for other in candidates_for_issuer(doc["issuer"]):
+            if other["id"] != wip_id and _conflicts(tc, other.get("tenant_claim")):
+                raise WIPConflict(
+                    "another registration of this issuer would become ambiguous; both "
+                    "need a tenant_claim with different values")
+        doc["tenant_claim"] = tc
+    doc.update(_check_options({k: v for k, v in changes.items() if k in DEFAULTS}))
+    doc["updated_at"] = int(time.time())
+    _put(_key(tenant_id, wip_id), json.dumps(doc))
+    return doc
+
+
+def jti_seen(tenant_id: str, wip_id: str, jti: str) -> bool:
+    """Whether this assertion id has been used (read only; for the test button)."""
+    key = _jti_key(tenant_id, wip_id, jti)
+    if _get_redis():
+        return bool(_get(key))
+    return key in _fallback_store and _mem_expiry.get(key, 0) > time.time()
+
+
 def set_wip_status(tenant_id: str, wip_id: str, status: str) -> Optional[dict]:
     if status not in (STATUS_ACTIVE, STATUS_DISABLED):
         raise ValueError("status must be active or disabled")

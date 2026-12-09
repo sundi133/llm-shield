@@ -13,7 +13,8 @@ description: Let an agent from a trusted agent platform (Claude Managed Agents, 
 > `storage/wip_store.py`, `api/routes_oauth.py`, `core/oauth/authz_server.py`,
 > `scripts/wag_dev_platform.py`. Task 2 built 2026-12-09 on the same branch:
 > `storage/principal_store.py`, `core/oauth/wag.py`, `core/mcp/principal.py`,
-> `api/routes_principals.py`, one label in `static/tenant.html`. See "As built" at the end.
+> `api/routes_principals.py`, one label in `static/tenant.html`. Task 3 built
+> 2026-12-09: `api/routes_wips.py`, `admin_app.py`, `Dockerfile.admin`. See "As built" at the end.
 > Standard: IETF `draft-carleton-workload-authz-grant-02` (individual draft, informational, 2 Nov 2026)
 > and the MCP `ext-auth` experimental "workload identity federation" extension.
 > Related: `docs/specs/mcp-verified-callers-and-user-credentials.md` (principals, A2/A3),
@@ -548,14 +549,9 @@ export SHIELD_OAUTH_ISSUER_URL=http://localhost:8001 SHIELD_PUBLIC_GATEWAY_URL=h
 python admin_app.py
 ```
 
-Register the platform. Until task 3 ships the API, write it straight into the
-store with the same Redis env as Shield:
-
-```bash
-SHIELD_WAG_ALLOW_PRIVATE_JWKS=on python scripts/wag_dev_platform.py register --tenant $TENANT
-```
-
-After task 3, use the portal (Settings > Agent platforms) or:
+Register the platform with the admin API (the portal card comes in task 4),
+or with `python scripts/wag_dev_platform.py register --tenant $TENANT`, which
+writes straight into the store:
 
 ```bash
 curl -s -X POST http://localhost:8001/v1/tenant/me/agent-platforms -H "X-API-Key: $TENANT_KEY" -H 'content-type: application/json' -d '{"name":"dev platform","issuer":"http://localhost:8790","keys":{"mode":"jwks_uri","jwks_uri":"http://localhost:8790/.well-known/jwks.json"},"default_roles":["mcp-reader"],"allowed_scopes":["mcp"]}'
@@ -710,3 +706,35 @@ Built as specified, with these notes:
 Tests: `tests/test_wag_agents.py` (§8.3 A1 to A12, the type-to-method guard from
 §8.6, store-down fail-closed), `tests/test_wag_gateway.py` (§8.4 E1 to E4, E6, on
 the real `MCPGatewayRouter` with a "verified callers only" route).
+
+### Task 3 (2026-12-09)
+
+Built as specified in §4.3, with these notes:
+
+- **Auth and audit** reuse `api/routes_principals.py`'s `_admin` (portal
+  administrator for a session, registry write gate for a key) and `_audit`.
+  Reads need only the tenant. Audit actions: `agent_platform_created`,
+  `_updated` (field names changed, before/after values, never key material),
+  `_disabled` (with `agents_suspended`), `_enabled`, `_removed` (with
+  `agents_deprovisioned`).
+- **Disable** takes an optional `{"suspend_agents": true}` that also suspends
+  every active agent of the platform. **Enable** does not reactivate agents;
+  that stays a per-agent decision in People.
+- **Delete** calls `core.oauth.wag.remove_platform` (task 2).
+- **PATCH** cannot change `issuer` (422): agents are keyed on the registration,
+  and a new issuer is another platform. Changing `tenant_claim` re-runs the
+  conflict rule against every other registration of the issuer (409).
+- **Test an assertion** (`POST /{wip_id}/test`, administrators only, since it can
+  make Shield fetch keys) runs every check against this registration only and
+  reports each: server issuer, format, header, issuer, tenant claim, signature,
+  claims, resource (when given), scope, and whether the `jti` was already used.
+  It consumes nothing, creates no agent and issues no token.
+- **Inline JWKS** are shown in responses by `kid`, `kty`, `alg`, `crv`, `use` only.
+- Mounted on the admin plane only (`admin_app.py`); `Dockerfile.admin` copies
+  `api/routes_wips.py`. 404 for every route while `SHIELD_WAG_ENABLED` is off.
+
+Tests: `tests/test_wips_api.py` (§8.5 API part: flag off, CRUD, input checks
+including private addresses and private key members, 409 conflicts, other
+tenant 404, non-admin 403, registry write gate 403, every write audited, disable
+/ enable / delete effects on grants, the test endpoint not consuming the `jti`,
+and that `admin_app` mounts the routes, non-vacuously on nested-router FastAPI).

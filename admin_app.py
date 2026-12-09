@@ -152,6 +152,7 @@ _admin_auth_router = None
 _mcp_signin_router = None
 _mcp_connect_router = None
 _principals_router = None
+_agent_platforms_router = None
 _service_accounts_router = None
 _a2a_router = None
 
@@ -203,6 +204,11 @@ try:
 except Exception as _e:      # noqa: BLE001
     import logging as _logging
     _logging.getLogger("votal.admin").warning("principals routes not mounted: %s", _e)
+try:
+    from api.routes_wips import router as _agent_platforms_router
+except Exception as _e:      # noqa: BLE001
+    import logging as _logging
+    _logging.getLogger("votal.admin").warning("agent platform routes not mounted: %s", _e)
 try:
     from api.routes_a2a import router as _a2a_router
 except Exception:
@@ -1204,6 +1210,8 @@ def create_admin_app() -> FastAPI:
         app.include_router(_principals_router)         # /v1/tenant/me/principals
     if _service_accounts_router:
         app.include_router(_service_accounts_router)   # /v1/tenant/me/service-accounts
+    if _agent_platforms_router:
+        app.include_router(_agent_platforms_router)    # /v1/tenant/me/agent-platforms (WAG)
     if _a2a_router:
         app.include_router(_a2a_router)                # /.well-known/agent.json, /a2a/*
 
