@@ -296,6 +296,20 @@ class Agent:
         self.engine._count("copy_" + ans["copy_action"])
         return ans
 
+    def inspect_download(self, body: dict) -> tuple[int, dict]:
+        """A finished download from an AI site, handed over by the extension
+        (docs/specs/ai-download-controls.md, task 3): the path is checked at
+        once; hash, Defender scan and the Telemetry row follow in the
+        background (downloads.py)."""
+        insp = getattr(self, "_downloads", None)
+        if insp is None:
+            from votal_device_agent import downloads
+            from votal_device_agent import platform as plat
+            insp = downloads.DownloadInspector(
+                lambda ctx: self.shield.post_download(ctx), plat.system(), count=self.engine._count)
+            self._downloads = insp
+        return insp.accept(body)
+
     def coding_agent_hook(self, coding_agent: str, body: dict, user: str = "") -> dict:
         """Ask Shield about one Claude Code or Codex hook call (a tool call or
         a prompt), with this device's key. No answer, or an answer that is not

@@ -322,6 +322,23 @@ class ShieldModel:
                 "reason": str(j.get("reason") or "")[:300],
                 "ms": round((time.perf_counter() - t0) * 1000.0, 1)}
 
+    def post_download(self, context: dict, *, timeout_s: float = 10.0) -> int:
+        """The Telemetry row for a download from an AI site, after the hash and
+        the Defender scan (downloads.py). Returns Shield's HTTP status; raises
+        ModelUnavailable when not enrolled. No text is sent."""
+        key = self.key()
+        if not key:
+            raise ModelUnavailable("shield_not_enrolled")
+        dest = str(context.get("destination") or "")[:255]
+        headers = {"Content-Type": "application/json", "X-API-Key": key,
+                   "X-Shield-Source": "device-agent", "X-Shield-Destination": dest}
+        dev = self.device_id()
+        if dev:
+            headers["X-Device-Id"] = dev
+        body = json.dumps({"output": "", "context": {**context, "source": "ai_download"}}).encode()
+        status, _raw = self.http("POST", self.output_url, headers, body, timeout_s)
+        return status
+
     # ── files and images (docs/specs/device-agent-file-screening.md) ──
 
     def _file_fail(self, state: str, detail: str = "") -> ModelUnavailable:
