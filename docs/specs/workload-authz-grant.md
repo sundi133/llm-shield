@@ -15,7 +15,9 @@ description: Let an agent from a trusted agent platform (Claude Managed Agents, 
 > `storage/principal_store.py`, `core/oauth/wag.py`, `core/mcp/principal.py`,
 > `api/routes_principals.py`, one label in `static/tenant.html`. Task 3 built
 > 2026-12-09: `api/routes_wips.py`, `admin_app.py`, `Dockerfile.admin`. Task 4
-> built 2026-12-09: `static/tenant.html`. See "As built" at the end.
+> built 2026-12-09: `static/tenant.html`. Task 5 docs 2026-12-09:
+> `docs/agent-platforms-runbook.md`, `openshift/`; the 9.2 staging run is NOT
+> done yet. See "As built" at the end.
 > Standard: IETF `draft-carleton-workload-authz-grant-02` (individual draft, informational, 2 Nov 2026)
 > and the MCP `ext-auth` experimental "workload identity federation" extension.
 > Related: `docs/specs/mcp-verified-callers-and-user-credentials.md` (principals, A2/A3),
@@ -603,7 +605,8 @@ Only on a staging host (`staging.*`), public https issuer URL configured:
 4. Rotate: ask the platform to rotate keys (or wait for its rotation) and confirm
    grants keep working (forced JWKS refresh).
 
-Record the result of 9.2 in this spec's "As built" section; do not claim
+Status: not run yet (see "As built", task 5). Record the result of 9.2 in
+this spec's "As built" section; do not claim
 interoperability with a platform we have not run against.
 
 ## 10. Task breakdown (one PR each, in order, one branch per batch)
@@ -775,3 +778,31 @@ refresh loads platforms, a failed list keeps the panel hidden, every call goes
 to the platform API, destructive actions confirm first). Checked by hand in a
 browser against the admin app: register, list, details, save, disable and
 enable, test an assertion (every check passed), and Approve on a pending agent.
+
+### Task 5 (2026-12-09)
+
+- **Admin runbook**: `docs/agent-platforms-runbook.md` ("Trust an agent
+  platform"): how it works, settings on both planes, trusting a platform in the
+  portal or API, testing a grant, per-platform options, day-to-day actions,
+  key rotation, every refusal message with what to do, and turning it off.
+  Linked from `docs/enterprise-features.md` §9.
+- **On-prem**: the bundle is `openshift/` (Kustomize), which sets optional
+  settings with `oc set env` rather than a ConfigMap, so the note went where
+  the other optional URLs are: an "Agent platforms (optional)" section in
+  `openshift/README.md`, and a comment in the headers of
+  `openshift/base/admin.yaml` and `openshift/base/guardrail.yaml`. Nothing is
+  set by default.
+- **9.1 local run**: done during task 1 with real HTTP key fetching (token
+  issued; replay, bad signature, `typ` JWT, a 7200 s grant and another
+  tenant's resource each refused) and the portal checked in a browser in task 4.
+- **9.2 staging run: not done.** It needs this branch deployed to a staging
+  Shield with a public https `SHIELD_OAUTH_ISSUER_URL`, and an account on a
+  real platform (Claude Managed Agents or Claude Tag, or Defakto). Until it is
+  run, Shield implements the draft and is tested against a stand-in platform
+  only; interoperability with a named platform is not claimed. When it is run,
+  record here per platform: issuer, key mode, whether the first grant issued a
+  token (`wag grant ok` log line), whether tool calls showed the agent's own
+  principal, and whether a key rotation kept grants working.
+
+Tests: the docs front-matter and link tests cover the new page; the OpenShift
+manifest tests still pass with the new comments.
