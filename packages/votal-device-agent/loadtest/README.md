@@ -47,3 +47,17 @@ run is invalid, 2 for a harness error.
   outcomes, not failures.
 
 The budgets are our own proposals from the spec, not an industry standard.
+
+## Observe mode tunnel (unknown AI discovery)
+
+`tunnel_bench.py` is observe mode's release gate (`docs/specs/unknown-ai-sites.md`,
+task 4): what a raw tunnel through the agent adds to a connection that is not
+to an AI host, against a local TLS server, through and around the agent's
+real proxy.
+
+```bash
+/tmp/lt/bin/python packages/votal-device-agent/loadtest/tunnel_bench.py --connections 400 --mb 256
+```
+
+Budgets: added connection setup (CONNECT and TLS handshake) p50 under 2 ms,
+and at least 500 Mbit/s through the tunnel. Exit code 0 when both pass.

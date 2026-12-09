@@ -1,0 +1,32 @@
+{
+  "what": "observe-mode tunnel (docs/specs/unknown-ai-sites.md, task 4)",
+  "machine": "arm64 Darwin 27.0.0",
+  "python": "3.14.7",
+  "at": 1796778149,
+  "connections": 400,
+  "mb": 256,
+  "setup_ms": {
+    "direct_p50": 6.012,
+    "tunnel_p50": 8.003,
+    "added_p50": 1.99,
+    "added_p95": 0.848
+  },
+  "throughput_mbit": {
+    "direct": 22119.6,
+    "tunnel": 10044.1
+  },
+  "counted": [
+    {
+      "d": "127.0.0.1",
+      "n": 412
+    }
+  ],
+  "budgets": {
+    "added_setup_p50_ms": 2.0,
+    "tunnel_mbit": 500.0
+  },
+  "pass": {
+    "setup": true,
+    "throughput": true
+  }
+}

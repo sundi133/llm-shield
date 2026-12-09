@@ -506,7 +506,28 @@ class Agent:
         # Blocked hosts go to the proxy too, which refuses them. AI hosts only
         # when the CA covers them (covered_ai_hosts).
         return render(self.covered_ai_hosts() + tuple(getattr(self.engine, "blocked_hosts", ())), self.proxy_port,
-                      fail_open=self.engine.policy.get("fail_mode") != "block")
+                      fail_open=self.engine.policy.get("fail_mode") != "block",
+                      observe=Agent.observe_tally(self) is not None)
+
+    # ── observe mode (docs/specs/unknown-ai-sites.md, task 4) ──────────
+
+    def observe_tally(self):
+        """The host counter when the trusted bundle turns observe mode on,
+        else None (and the proxy counts nothing)."""
+        from votal_device_agent import observe
+        s = observe.settings(getattr(self.engine, "policy", None))
+        trust = getattr(self.engine, "trust", None)
+        if s is None or getattr(trust, "status", "") not in ("verified", "grace"):
+            if getattr(self.engine, "observe_tally", None) is not None:
+                self.engine.observe_tally = None
+            return None
+        tally = getattr(self.engine, "observe_tally", None)
+        if tally is None:
+            tally = self.engine.observe_tally = observe.Tally(s.get("common_domains") or (),
+                                                            s.get("exclude_domains") or ())
+        else:
+            tally.update(s.get("common_domains") or (), s.get("exclude_domains") or ())
+        return tally
 
     def sync_once(self) -> dict:
         """Pull the bundle, push the audit log, send a heartbeat. Offline is fine."""
@@ -537,6 +558,9 @@ class Agent:
             payload = {**payload, "capture": capture_check.legacy(payload["capture"])}
             out["heartbeat"] = sync.heartbeat(self.cfg, self.creds, payload, self.store,
                                               http=self.http)
+        if out["heartbeat"] != 204 and payload.get("domains_seen") \
+                and getattr(self.engine, "observe_tally", None) is not None:
+            self.engine.observe_tally.put_back(payload["domains_seen"])
         if out["heartbeat"] == 204 and "ai_inventory" in payload:
             # Only now is the inventory known to have reached Shield.
             self._disc_sent = (self._disc_pending, time.time())
@@ -716,6 +740,11 @@ class Agent:
         posture = self.device_posture()
         if posture is not None:
             out["posture"] = posture
+        tally = self.observe_tally()
+        if tally is not None and tally.due():
+            seen = tally.take()
+            if seen:
+                out["domains_seen"] = seen
         return out
 
     # ── AI inventory (docs/specs/ai-discovery.md, task 2) ──────────────

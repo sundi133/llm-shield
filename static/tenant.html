@@ -6529,6 +6529,7 @@ if __name__ == "__main__":
           <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A tool policy check could not run (model error or timeout). At most one alert per 5 minutes, with a count."><input type="checkbox" class="wh-event" value="check_unavailable"> check_unavailable</label>
           <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A laptop's device agent blocked a prompt. At most one alert per laptop and category per 5 minutes; never the prompt."><input type="checkbox" class="wh-event" value="device_dlp_blocked"> device_dlp_blocked</label>
           <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A laptop's agent was stopped, restarted without a reboot, lost the proxy setting, or went silent; and when it is healthy again."><input type="checkbox" class="wh-event" value="device_agent_alert"> device_agent_alert</label>
+          <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="An AI site that is not in the catalog was seen on your laptops or in an imported log, and Shield classified it as AI. Once per site."><input type="checkbox" class="wh-event" value="unknown_ai_detected"> unknown_ai_detected</label>
         </div>
       </div>
       <div class="card">
@@ -7094,6 +7095,36 @@ if __name__ == "__main__":
         <tbody id="ai-inv-rows"><tr><td colspan="8" class="empty-state">Loading…</td></tr></tbody>
       </table></div>
       <div id="ai-inv-more" style="margin-top:0.75rem;"></div>
+
+      <!-- Unknown AI sites (docs/specs/unknown-ai-sites.md, task 3) -->
+      <div class="card" id="ua-card" style="margin-top:1.25rem;">
+        <h3 style="margin:0 0 0.25rem;">Unknown AI sites</h3>
+        <div style="font-size:13px;color:var(--text-dim);margin-bottom:0.75rem;">AI sites that are not in the catalog, found on your laptops and in imported DNS or proxy logs, and sorted into AI or not AI by Shield. Add one to the catalog to have laptops inspect it, block it, or mark it not AI. Off until you turn it on.</div>
+        <div id="ua-server-off" class="toast error" style="position:static;display:none;margin-bottom:0.75rem;">Unknown AI discovery is switched off on this Shield server (SHIELD_UNKNOWN_AI_DISCOVERY=off). Saved settings take effect when it is switched back on.</div>
+        <label style="display:block;margin-bottom:0.5rem;"><input type="checkbox" id="ua-enabled"> Find AI sites that are not in the catalog</label>
+        <div style="display:flex;flex-wrap:wrap;gap:1rem;font-size:13px;margin-bottom:0.5rem;">
+          <span>From:</span>
+          <label><input type="checkbox" id="ua-src-device_agent"> Device agent</label>
+          <label><input type="checkbox" id="ua-src-extension"> Browser extension</label>
+          <label><input type="checkbox" id="ua-src-log_imports"> Imported DNS and proxy logs</label>
+        </div>
+        <div style="font-size:13px;margin-bottom:0.5rem;">Alert (unknown_ai_detected webhook) when a site classified as AI was seen on at least <input type="number" id="ua-min-devices" min="1" max="50" style="width:4rem;"> laptops <label style="margin-left:0.75rem;"><input type="checkbox" id="ua-webhook"> Send the alert</label></div>
+        <div style="font-size:13px;margin-bottom:0.5rem;">Never report these domains (one per line, subdomains included):<br><textarea id="ua-exclude" rows="3" style="width:100%;max-width:480px;font-family:monospace;font-size:12px;"></textarea></div>
+        <div style="font-size:12px;color:var(--text-dim);margin-bottom:0.75rem;">Privacy: when this is on, laptops send Shield the names of the sites they visit that are not common sites (search, Microsoft, Google, banks, news and similar are dropped on the laptop), with a count, never full addresses or page content. For a site classified not AI, which laptops visited it is deleted. Some organisations must tell staff about this (for example works councils or DPDP notices). Shield reads the front page of a new site to classify it, unless your Shield server turns that off.</div>
+        <button class="small" onclick="uaSave()">Save</button> <span id="ua-msg" style="font-size:12px;margin-left:0.5rem;"></span>
+        <div class="filter-bar" style="margin-top:1rem;">
+          <select id="ua-status" onchange="uaLoad()">
+            <option value="ai">Classified AI</option><option value="pending">Not classified yet</option>
+            <option value="added">Added to the catalog</option><option value="blocked">Blocked</option>
+            <option value="not_ai">Not AI</option><option value="">All</option>
+          </select>
+          <span id="ua-dropped" style="font-size:12px;color:var(--text-dim);"></span>
+        </div>
+        <div style="overflow-x:auto;"><table class="gov-table" style="width:100%;font-size:13px;">
+          <thead><tr><th>Site</th><th>Category</th><th>Evidence</th><th>Laptops</th><th>Visits</th><th>Last seen</th><th></th></tr></thead>
+          <tbody id="ua-rows"><tr><td colspan="7" class="empty-state">Loading…</td></tr></tbody>
+        </table></div>
+      </div>
     </div>
 
     <div id="tab-aibom" class="tab-pane hidden">
@@ -13178,6 +13209,69 @@ async function aiInvAct(entryId, action) {
 // A draft least-privilege policy for one agent: questions first, then each line
 // with its evidence and risk, a replay of recent calls, and Apply. Every value
 // shown is escaped; nothing is applied until the reviewer presses Apply.
+// ── Unknown AI sites (docs/specs/unknown-ai-sites.md, task 3) ──
+const UA_SOURCES = ['device_agent', 'extension', 'log_imports'];
+function uaMsg(text, ok) {
+  const el = document.getElementById('ua-msg');
+  if (el) { el.textContent = text; el.style.color = ok ? 'var(--c-green)' : 'var(--c-red)'; }
+}
+function uaRenderSettings(v) {
+  const s = v.settings;
+  document.getElementById('ua-enabled').checked = !!s.enabled;
+  UA_SOURCES.forEach(k => { document.getElementById('ua-src-' + k).checked = !!s.sources[k]; });
+  document.getElementById('ua-min-devices').value = s.min_devices;
+  document.getElementById('ua-webhook').checked = !!s.auto_category_webhook;
+  document.getElementById('ua-exclude').value = (s.exclude_domains || []).join('\n');
+  document.getElementById('ua-server-off').style.display = v.server_off ? 'block' : 'none';
+}
+async function uaLoad() {
+  if (!document.getElementById('ua-card')) return;
+  try { uaRenderSettings(await apiCall('/v1/tenant/me/discovery/unknown-ai/settings')); }
+  catch (e) { uaMsg(e.message, false); }
+  const tbody = document.getElementById('ua-rows');
+  const status = document.getElementById('ua-status').value;
+  try {
+    const r = await apiCall('/v1/tenant/me/discovery/unknown-ai' + (status ? '?status=' + encodeURIComponent(status) : ''));
+    document.getElementById('ua-dropped').textContent = r.dropped ? `${r.dropped} sites not kept (the list is full)` : '';
+    if (!r.rows.length) { tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No sites here yet.</td></tr>'; return; }
+    tbody.innerHTML = r.rows.map(x => {
+      const cat = x.category ? `${pfpEsc(x.category.replace('_', ' '))}${x.confidence ? ` <span style="color:var(--text-dim)">(${pfpEsc(x.confidence)})</span>` : ''}` : '<span style="color:var(--text-dim)">-</span>';
+      const ev = (x.evidence || []).slice(0, 3).map(pfpEsc).join('<br>') || '<span style="color:var(--text-dim)">-</span>';
+      const laptops = x.device_count ? `<span title="${pfpEsc((x.devices || []).join(', '))}">${x.device_count}</span>` : '<span style="color:var(--text-dim)">-</span>';
+      const last = x.last_seen ? new Date(x.last_seen * 1000).toLocaleString() : '';
+      const d = pfpEsc(x.domain);
+      const btns = ['added', 'blocked'].includes(x.status) ? `<span style="color:var(--text-dim)">${x.status === 'added' ? 'In the catalog' : 'Blocked'}</span>`
+        : `<button class="small" onclick="uaDecide('${d}','add')">Add to catalog</button> <button class="small" onclick="uaDecide('${d}','block')">Block</button>` +
+          (x.status !== 'not_ai' ? ` <button class="small" onclick="uaDecide('${d}','not_ai')">Not AI</button>` : '');
+      return `<tr><td><strong>${d}</strong><div style="font-size:var(--t-xs);color:var(--text-dim)">${pfpEsc((x.sources || []).join(', ').replace('_', ' '))}</div></td><td>${cat}</td><td style="font-size:12px;">${ev}</td><td>${laptops}</td><td>${x.hits}</td><td style="font-size:12px;">${pfpEsc(last)}</td><td style="white-space:nowrap;">${btns}</td></tr>`;
+    }).join('');
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="7"><div class="toast error" style="position:static;">${pfpEsc(e.message)}</div></td></tr>`;
+  }
+}
+async function uaSave() {
+  const sources = {};
+  UA_SOURCES.forEach(k => { sources[k] = document.getElementById('ua-src-' + k).checked; });
+  const body = { enabled: document.getElementById('ua-enabled').checked, sources,
+    min_devices: parseInt(document.getElementById('ua-min-devices').value, 10) || 1,
+    auto_category_webhook: document.getElementById('ua-webhook').checked,
+    exclude_domains: document.getElementById('ua-exclude').value.split(/\s+/).map(x => x.trim()).filter(Boolean) };
+  try {
+    uaRenderSettings(await apiCall('/v1/tenant/me/discovery/unknown-ai/settings', { method: 'PUT', body: JSON.stringify(body) }));
+    uaMsg('Saved', true);
+  } catch (e) { uaMsg(e.message, false); }
+}
+async function uaDecide(domain, decision) {
+  const what = { add: `Add ${domain} to the catalog? Laptops start inspecting it at their next sync.`,
+                 block: `Block ${domain} on laptops and the proxy?`, not_ai: `Mark ${domain} as not AI? Which laptops visited it is deleted.` }[decision];
+  if (!confirm(what)) return;
+  try {
+    await apiCall(`/v1/tenant/me/discovery/unknown-ai/${encodeURIComponent(domain)}/decision`,
+                  { method: 'POST', body: JSON.stringify({ decision }) });
+    showToast(decision === 'add' ? 'Added to the catalog' : decision === 'block' ? 'Blocked' : 'Marked not AI', 'success');
+  } catch (e) { showToast(e.message, 'error'); }
+  uaLoad();
+}
 function pfpEsc(v) {
   if (v == null) return '';
   return String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -19621,7 +19715,7 @@ document.addEventListener('click', (e) => {
     if (tab === 'guardrail-metrics') { loadGuardrailDashboard(); loadGuardrailMetrics(); }
     if (tab === 'board-report') { loadBoardReport(); loadShadowReport(); }
     if (tab === 'aibom') loadAibom();
-    if (tab === 'ai-inventory') aiInvLoad();
+    if (tab === 'ai-inventory') { aiInvLoad(); uaLoad(); }
     if (tab === 'model-routing') mrLoad();
     if (tab === 'mcp-gateway') loadMcpGateway();
     if (tab === 'agents') loadAgentData();

@@ -193,6 +193,13 @@ class DeviceProxyAddon:
         host = flow.request.pretty_host
         if self.engine.is_blocked_host(host):
             flow.response = self._blocked_response(host)
+            return
+        # Observe mode (docs/specs/unknown-ai-sites.md, task 4): count the
+        # name of a host that is not an AI host. Its tunnel is never decrypted
+        # (tls_clienthello ignores it) and nothing else is read.
+        tally = getattr(self.engine, "observe_tally", None)
+        if tally is not None and not self.engine.is_ai_host(host):
+            tally.see(host)
 
     # ── TLS ────────────────────────────────────────────────────────────
 

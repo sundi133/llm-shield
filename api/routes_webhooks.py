@@ -75,6 +75,9 @@ VALID_EVENTS = [
     # A device agent was stopped, restarted without a reboot, lost the system
     # proxy setting, or went silent (opt-in); and 'returned' when healthy again.
     "device_agent_alert",
+    # An AI site that is not in the catalog was seen and classified as AI.
+    # Once per domain per tenant. Spec: docs/specs/unknown-ai-sites.md
+    "unknown_ai_detected",
 ]
 
 
