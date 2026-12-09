@@ -130,6 +130,12 @@ SHIELD_MIN_WAIT_MS = 5000
 #: Google Search AI Mode (www.google.com/search?udm=50): only through the
 #: google_ai_mode switch, never as a plain AI host.
 GOOGLE_AI_MODE_HOST = "www.google.com"
+#: Microsoft 365 Copilot chat (NDML RFP AG-01): its turns go over a SignalR
+#: socket to substrate.office.com/m365Copilot/Chathub. The same host carries
+#: Outlook mail and calendar, so it is only routed with the m365_copilot
+#: switch, and the agent reads only /m365Copilot/ paths on it. Mirrors the
+#: ICAP proxy's SHIELD_M365_COPILOT (docs/spec-copilot-coverage.md).
+M365_COPILOT_HOST = "substrate.office.com"
 #: Where ChatGPT (web and Desktop) uploads files: routed and covered by the
 #: laptop's CA whenever file_screening is on, even on a policy whose ai_hosts
 #: predate it (docs/specs/device-agent-file-screening.md, task 2). Claude
@@ -368,7 +374,7 @@ def validate_policy(raw: Any) -> dict:
     # so tenants that never use it keep their policy hash and bundles.
     _unknown(raw, {*DEFAULT_POLICY, "agent_hooks", "agent_os_events", "discovery",
                    "builtin_detectors", "capture", "alerts", "google_ai_mode",
-                   "file_screening", "block_notifications"}, "", errors)
+                   "file_screening", "block_notifications", "m365_copilot"}, "", errors)
     p = {**default_policy(), **copy.deepcopy(raw)}
     if "agent_hooks" in p:
         from core.dlp import agent_hooks
@@ -420,6 +426,11 @@ def validate_policy(raw: Any) -> dict:
         errors.append("google_ai_mode: true or false")
     elif p.get("google_ai_mode") is False:
         del p["google_ai_mode"]
+    # m365_copilot: optional, stored only when on, as google_ai_mode.
+    if "m365_copilot" in p and not isinstance(p["m365_copilot"], bool):
+        errors.append("m365_copilot: true or false")
+    elif p.get("m365_copilot") is False:
+        del p["m365_copilot"]
     # file_screening: optional, stored only when on, as google_ai_mode
     # (docs/specs/device-agent-file-screening.md).
     if "file_screening" in p and not isinstance(p["file_screening"], bool):
@@ -568,6 +579,8 @@ def effective_ai_hosts(policy: dict) -> list[str]:
             hosts.update(new)
     if policy.get("google_ai_mode") is True:
         hosts.add(GOOGLE_AI_MODE_HOST)
+    if policy.get("m365_copilot") is True:
+        hosts.add(M365_COPILOT_HOST)
     if policy.get("file_screening") is True:
         for h in FILE_UPLOAD_HOSTS:
             if not any(h == x or h.endswith("." + x) for x in hosts):

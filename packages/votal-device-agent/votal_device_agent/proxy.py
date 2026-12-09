@@ -137,6 +137,11 @@ def _issuer(data) -> str:
         return "unknown"
 
 
+def _ignores(engine, host: str, path: str) -> bool:
+    fn = getattr(engine, "ignores_path", None)
+    return bool(fn and fn(host, path))
+
+
 def _conversation_id(req) -> str:
     """ChatGPT's conversation id from the request body, when it names one
     (a new chat does not): only to put the reply next to its prompt in
@@ -360,6 +365,8 @@ class DeviceProxyAddon:
             return
         if not self.engine.is_ai_host(host):
             return
+        if _ignores(self.engine, host, req.path):        # Outlook on substrate.office.com
+            return
         if getattr(self.engine, "file_screening", False):
             # A file upload (docs/specs/device-agent-file-screening.md): held
             # until Shield answers, then sent or answered with a block.
@@ -462,7 +469,8 @@ class DeviceProxyAddon:
         if not message.from_client:
             return
         host = flow.request.pretty_host
-        if not self.engine.is_ai_host(host) or self.engine.reads_urls(host):
+        if not self.engine.is_ai_host(host) or self.engine.reads_urls(host) \
+                or _ignores(self.engine, host, flow.request.path):
             return
         d = await asyncio.to_thread(screen_ws_message, self.engine, host=host,
                                     path=flow.request.path, content=message.content)
