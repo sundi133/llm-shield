@@ -143,6 +143,13 @@ def bundle_policy(tenant_id: str, fleet: str) -> dict:
         # (docs/specs/ai-discovery.md, task 2). Only when discovery is on.
         from core.discovery import catalog
         out["discovery_catalog"] = catalog.device_bundle(tenant_id)
+    # Observe mode for unknown AI discovery (docs/specs/unknown-ai-sites.md,
+    # task 4). Absent when off, so a tenant without it keeps the same bundle.
+    from core.discovery import unknown_ai
+    unk = unknown_ai.settings_for(tenant_id)
+    if unk and unk["sources"]["device_agent"]:
+        out["unknown_ai"] = {"enabled": True, "exclude_domains": unk["exclude_domains"],
+                             "common_domains": sorted(unknown_ai.common_domains())}
     return out
 
 
