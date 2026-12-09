@@ -14,7 +14,8 @@ description: Let an agent from a trusted agent platform (Claude Managed Agents, 
 > `scripts/wag_dev_platform.py`. Task 2 built 2026-12-09 on the same branch:
 > `storage/principal_store.py`, `core/oauth/wag.py`, `core/mcp/principal.py`,
 > `api/routes_principals.py`, one label in `static/tenant.html`. Task 3 built
-> 2026-12-09: `api/routes_wips.py`, `admin_app.py`, `Dockerfile.admin`. See "As built" at the end.
+> 2026-12-09: `api/routes_wips.py`, `admin_app.py`, `Dockerfile.admin`. Task 4
+> built 2026-12-09: `static/tenant.html`. See "As built" at the end.
 > Standard: IETF `draft-carleton-workload-authz-grant-02` (individual draft, informational, 2 Nov 2026)
 > and the MCP `ext-auth` experimental "workload identity federation" extension.
 > Related: `docs/specs/mcp-verified-callers-and-user-credentials.md` (principals, A2/A3),
@@ -549,8 +550,8 @@ export SHIELD_OAUTH_ISSUER_URL=http://localhost:8001 SHIELD_PUBLIC_GATEWAY_URL=h
 python admin_app.py
 ```
 
-Register the platform with the admin API (the portal card comes in task 4),
-or with `python scripts/wag_dev_platform.py register --tenant $TENANT`, which
+Register the platform in the portal (MCP Gateway > Agent platforms), with the
+admin API, or with `python scripts/wag_dev_platform.py register --tenant $TENANT`, which
 writes straight into the store:
 
 ```bash
@@ -738,3 +739,39 @@ including private addresses and private key members, 409 conflicts, other
 tenant 404, non-admin 403, registry write gate 403, every write audited, disable
 / enable / delete effects on grants, the test endpoint not consuming the `jti`,
 and that `admin_app` mounts the routes, non-vacuously on nested-router FastAPI).
+
+### Task 4 (2026-12-09)
+
+All in `static/tenant.html`, no server change:
+
+- **Agent platforms panel** on the MCP Gateway page, right under "Who can call
+  your servers" (agents appear in that list, so the two sit together). Hidden
+  until `GET /v1/tenant/me/agent-platforms` answers, so a server with
+  `SHIELD_WAG_ENABLED` off shows nothing. Refreshes with the People list.
+- **Register form**: platform preset (Claude, Defakto, Okta, Other) fills the
+  name and key mode; issuer; signing keys found from the issuer, a JWKS URL, or
+  a pasted JWK Set; roles every agent gets; "new agents wait for approval".
+- **List**: name, issuer and key source in one cell (keys are shown by URL or
+  count, never material), agent count, roles, status, and Details, Disable or
+  Enable, Remove. Disable asks a second question: also suspend every agent.
+  Remove and Disable confirm first.
+- **Details**: edit roles, allowed scopes, max agents and approval; the 20 most
+  recent agents with status and last seen; and "Test an assertion" (paste a WAG
+  and optionally the server URL) showing each check as pass or fail with its
+  detail.
+- **People rows for agents**: named by nickname with the platform's agent id
+  underneath (or by the id alone when there is no nickname); kind `agent` or
+  `agent (awaiting approval)`; a pending agent's Reactivate button reads
+  **Approve**. Approval clears `pending_approval` on the agent's next grant
+  (task 2).
+- Every server-supplied string goes through `_esc`, including values put back
+  into edit inputs.
+
+Tests: `tests/test_wag_portal.py` runs the render functions under node (list,
+detail, test result, key summary never showing material, agent rows, Approve
+for pending, escaping of name, issuer, roles, nickname, `wag_sub` and check
+details) and checks the wiring (panel placement and hidden start, People
+refresh loads platforms, a failed list keeps the panel hidden, every call goes
+to the platform API, destructive actions confirm first). Checked by hand in a
+browser against the admin app: register, list, details, save, disable and
+enable, test an assertion (every check passed), and Approve on a pending agent.
