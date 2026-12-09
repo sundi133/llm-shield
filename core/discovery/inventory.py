@@ -46,7 +46,7 @@ OBS_KINDS = ("domain", "app", "extension", "binary", "port", "package", "mcp_ser
              "process", "idp_app")
 #: An `idp_app` observation: an app an identity provider knows about, with the
 #: access it was granted and who uses it (docs/specs/discovery-idp-source.md).
-IDPS = ("entra", "okta")
+IDPS = ("entra", "okta", "github")
 GRANTS_MAX = 50
 SCOPES_MAX = 50
 SIGNIN_WINDOW_S = 30 * 86400
@@ -719,6 +719,8 @@ def _record_idp(tenant_id: str, eid: str, o: dict, seen_at: int, hash_users: boo
         "sso": g.get("sso") is True, "agent": o.get("agent") is True,
         "consent": consent, "scopes": scopes,
         "resource_hints": graph.scope_hints(scopes), "writes": graph.scopes_write(scopes),
+        # GitHub: an installation reaches every repository or a chosen few.
+        "repositories": g.get("repositories") if g.get("repositories") in ("all", "selected") else "",
         "users_consented": count("users_consented"), "users_assigned": count("users_assigned"),
         "signin_users": seen_in,
         "first_seen": int(prev.get("first_seen") or seen_at), "last_seen": seen_at,

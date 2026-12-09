@@ -90,6 +90,50 @@ is missing, for example "sign-ins: grant AuditLog.Read.All".
 If you use a custom Okta domain, your Votal operator must allow it first with
 `SHIELD_DISCOVERY_IDP_OKTA_HOSTS`.
 
+## Connect GitHub
+
+GitHub is not an identity provider, but it is where AI apps get access to
+your code. This source lists the GitHub Apps installed on your organisation
+(AI code review, coding agents, ChatGPT and Claude connectors) and what each
+may do. Votal only reads.
+
+1. In GitHub, open your organisation's **Settings** > **Developer settings** >
+   **GitHub Apps** > **New GitHub App**.
+2. Give it a name (such as "Votal AI inventory") and any homepage URL. Clear
+   **Webhook > Active**.
+3. Under **Permissions** > **Organization permissions**, set
+   **Administration** to **Read-only**. Leave every other permission at **No
+   access**.
+4. Under **Where can this GitHub App be installed?**, choose **Only on this
+   account**, then **Create GitHub App**.
+5. On the App's page, note the **Client ID**, then **Generate a private key**
+   and keep the `.pem` file.
+6. Select **Install App** and install it on the organisation.
+7. In the Votal portal, open **AI Inventory**, select **Connect**, choose
+   **GitHub**, and enter the organisation name (such as `acme-corp`), the
+   Client ID and the private key. Leave the API URL empty unless you use
+   GitHub Enterprise Cloud with data residency (`https://api.SUBDOMAIN.ghe.com`).
+
+Votal tests the App before saving it: it gets a token, then lists the
+organisation's installations. If the App can change anything (any write
+permission), the source shows a warning: discovery only needs Administration
+read.
+
+What you see: an installed AI app shows **GitHub** under **Where**, with
+**all repositories** or **selected repositories**, and its permissions, such
+as `contents:write`. Code, CI and secrets permissions show as what it
+reaches; write permissions are marked **can write**. The catalog knows these
+GitHub Apps by name: Claude, ChatGPT Codex Connector, Copilot coding agent,
+Cursor, Devin, Jules, Gemini Code Assist, Amazon Q Developer, Replit,
+CodeRabbit and Greptile. Other apps are not listed unless their website is an
+AI app in the catalog. To add one of your own, give a custom catalog entry
+`idp_app_ids: ["github:<app slug>"]`.
+
+Not covered: OAuth apps your organisation approved (GitHub has no API that
+lists them) and people's personal access tokens. See
+[Company-only GitHub accounts](/company-only-github-accounts/) for limiting
+GitHub to company accounts.
+
 ## How often it runs
 
 Each source is read every 6 hours by default (1 to 24 hours can be set). The
@@ -113,7 +157,9 @@ stopped, at most 30 days back.
 | Source row says | Do this |
 |---|---|
 | `token` | The secret or key is wrong or expired. Select **Remove** and connect again with a new one. |
-| `permission` | The app cannot list apps. Grant `Application.Read.All` (Entra) or `okta.apps.read` (Okta). |
+| `permission` | The app cannot list apps. Grant `Application.Read.All` (Entra), `okta.apps.read` (Okta), or **Administration: Read-only** (GitHub App). |
+| `config: the GitHub App is not installed on ...` | Install the App on the organisation (step 6 of Connect GitHub). |
+| `token: the GitHub App is suspended ...` | Unsuspend the App in the organisation's **Settings** > **GitHub Apps**. |
 | `credential missing` | The credential was deleted from the secret vault. Connect the source again. |
 | `rate_limited` | The identity provider asked Votal to slow down. The next poll resumes. |
 | DPoP | Turn off **Require DPoP** for the Okta API Services app. |

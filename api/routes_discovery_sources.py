@@ -43,8 +43,10 @@ class NewSource(BaseModel):
     entra_tenant: str = ""
     org_url: str = ""
     key_id: str = ""
+    github_org: str = ""        # GitHub only
+    api_url: str = ""           # GitHub only: empty for api.github.com
     secret: str = ""            # Entra client secret
-    private_key: str = ""       # Okta service app private key (PEM or JWK)
+    private_key: str = ""       # Okta service app or GitHub App private key (PEM or JWK)
     poll_interval_s: Optional[int] = None
     signins: bool = True
     agents: bool = True
@@ -85,6 +87,7 @@ def _credential(rec: dict, secret: Optional[str], private_key: Optional[str]) ->
     cred = cred.strip()
     if not cred:
         raise HTTPException(400, "secret: the app's client secret" if rec["idp"] == "entra"
+                            else "private_key: the GitHub App's private key (.pem)" if rec["idp"] == "github"
                             else "private_key: the service app's private key (PEM or JWK)")
     if len(cred.encode()) > CREDENTIAL_MAX:
         raise HTTPException(400, "the credential is too large")
@@ -99,7 +102,7 @@ async def _test(tenant_id: str, rec: dict, cred: str) -> dict:
 
 
 def _warning(rec: dict, tested: dict) -> str:
-    writes = [s for s in tested.get("scopes") or [] if s.endswith(".manage")]
+    writes = [s for s in tested.get("scopes") or [] if s.endswith((".manage", ":write", ":admin"))]
     if writes:
         return ("this credential can change the directory (" + ", ".join(sorted(writes))
                 + "); discovery only needs read scopes")

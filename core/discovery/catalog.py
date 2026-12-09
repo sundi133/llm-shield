@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable, Optional
 
-VERSION = "2026.11.1"
+VERSION = "2026.12.1"
 KINDS = ("app", "agent", "ai_service", "model_runtime", "framework", "mcp_server")
 CUSTOM_MAX = 500
 
@@ -35,7 +35,8 @@ def _e(id, name, vendor, kind, *, domains=(), app_ids=(), ide_extensions=(), bin
 BUILTIN: list[dict] = [
     # ── assistants and chat apps ─────────────────────────────────────
     _e("chatgpt", "ChatGPT", "OpenAI", "app", domains=["chatgpt.com", "chat.openai.com"],
-       app_ids=["com.openai.chat", "ChatGPT.exe"], process_names=["ChatGPT"]),
+       app_ids=["com.openai.chat", "ChatGPT.exe"], process_names=["ChatGPT"],
+       idp_app_ids=["github:chatgpt-codex-connector"]),
     _e("openai-api", "OpenAI API", "OpenAI", "ai_service", domains=["api.openai.com"],
        packages=["openai", "npm:openai"]),
     _e("claude", "Claude", "Anthropic", "app", domains=["claude.ai"],
@@ -59,7 +60,7 @@ BUILTIN: list[dict] = [
        domains=["bedrock-runtime.*.amazonaws.com", "bedrock.*.amazonaws.com",
                 "bedrock-agent-runtime.*.amazonaws.com"]),
     _e("aws-q", "Amazon Q", "Amazon", "app", domains=["q.*.amazonaws.com", "codewhisperer.*.amazonaws.com"],
-       ide_extensions=["amazonwebservices.amazon-q-vscode"], binaries=["q"]),
+       ide_extensions=["amazonwebservices.amazon-q-vscode"], binaries=["q"], idp_app_ids=["github:amazon-q-developer"]),
     _e("mistral", "Mistral", "Mistral AI", "ai_service",
        domains=["api.mistral.ai", "chat.mistral.ai", "mistral.ai", "codestral.mistral.ai"],
        packages=["mistralai", "npm:@mistralai/mistralai"]),
@@ -160,9 +161,9 @@ BUILTIN: list[dict] = [
     # ── coding assistants, IDEs and app builders ─────────────────────
     _e("github-copilot", "GitHub Copilot", "GitHub", "app",
        domains=["githubcopilot.com", "*.githubcopilot.com", "copilot-proxy.githubusercontent.com"],
-       ide_extensions=["github.copilot", "github.copilot-chat"]),
+       ide_extensions=["github.copilot", "github.copilot-chat"], idp_app_ids=["github:copilot-swe-agent"]),
     _e("cursor", "Cursor", "Anysphere", "app", domains=["api2.cursor.sh", "*.cursor.sh", "cursor.com"],
-       app_ids=["com.todesktop.230313mzl4w4u92", "Cursor.exe"], binaries=["cursor-agent"], process_names=["Cursor"]),
+       app_ids=["com.todesktop.230313mzl4w4u92", "Cursor.exe"], binaries=["cursor-agent"], process_names=["Cursor"], idp_app_ids=["github:cursor"]),
     _e("windsurf", "Windsurf", "Windsurf", "app",
        domains=["windsurf.com", "server.codeium.com", "*.codeium.com"],
        app_ids=["com.exafunction.windsurf", "Windsurf.exe"], ide_extensions=["codeium.codeium"], process_names=["Windsurf"]),
@@ -176,7 +177,7 @@ BUILTIN: list[dict] = [
     _e("roo-code", "Roo Code", "Roo Code", "app", ide_extensions=["rooveterinaryinc.roo-cline"]),
     _e("kilo-code", "Kilo Code", "Kilo Code", "app", ide_extensions=["kilocode.kilo-code"]),
     _e("gemini-code-assist", "Gemini Code Assist", "Google", "app",
-       domains=["cloudcode-pa.googleapis.com"], ide_extensions=["google.geminicodeassist"]),
+       domains=["cloudcode-pa.googleapis.com"], ide_extensions=["google.geminicodeassist"], idp_app_ids=["github:gemini-code-assist"]),
     _e("supermaven", "Supermaven", "Supermaven", "app", domains=["supermaven.com", "*.supermaven.com"],
        ide_extensions=["supermaven.supermaven"]),
     _e("blackbox", "Blackbox AI", "Blackbox", "app", domains=["blackbox.ai", "www.blackbox.ai"],
@@ -184,7 +185,7 @@ BUILTIN: list[dict] = [
     _e("codegpt", "CodeGPT", "CodeGPT", "app", domains=["codegpt.co"],
        ide_extensions=["danielsanmedium.dscodegpt"]),
     _e("claude-code", "Claude Code", "Anthropic", "agent", ide_extensions=["anthropic.claude-code"],
-       binaries=["claude"], packages=["npm:@anthropic-ai/claude-code"]),
+       binaries=["claude"], packages=["npm:@anthropic-ai/claude-code"], idp_app_ids=["github:claude"]),
     _e("codex", "Codex CLI", "OpenAI", "agent", ide_extensions=["openai.chatgpt"],
        binaries=["codex"], packages=["npm:@openai/codex"]),
     _e("gemini-cli", "Gemini CLI", "Google", "agent", binaries=["gemini"],
@@ -196,8 +197,13 @@ BUILTIN: list[dict] = [
        packages=["npm:@sourcegraph/amp"]),
     _e("crush", "Crush", "Charm", "agent", binaries=["crush"]),
     _e("qwen-code", "Qwen Code", "Alibaba", "agent", binaries=["qwen"], packages=["npm:@qwen-code/qwen-code"]),
-    _e("devin", "Devin", "Cognition", "agent", domains=["devin.ai", "app.devin.ai", "api.devin.ai"]),
-    _e("replit", "Replit Agent", "Replit", "app", domains=["replit.com"]),
+    _e("devin", "Devin", "Cognition", "agent", domains=["devin.ai", "app.devin.ai", "api.devin.ai"], idp_app_ids=["github:devin-ai-integration"]),
+    # AI code review and coding agents seen only as GitHub Apps (matched by slug, no domains:
+    # their sites stay in the unknown-AI feed and out of shield-mcp's signals)
+    _e("jules", "Jules", "Google", "agent", idp_app_ids=["github:google-labs-jules"]),
+    _e("coderabbit", "CodeRabbit", "CodeRabbit", "app", idp_app_ids=["github:coderabbitai"]),
+    _e("greptile", "Greptile", "Greptile", "app", idp_app_ids=["github:greptile-apps"]),
+    _e("replit", "Replit Agent", "Replit", "app", domains=["replit.com"], idp_app_ids=["github:replit"]),
     _e("v0", "v0", "Vercel", "app", domains=["v0.dev", "v0.app"]),
     _e("bolt", "Bolt", "StackBlitz", "app", domains=["bolt.new"]),
     _e("lovable", "Lovable", "Lovable", "app", domains=["lovable.dev"]),
@@ -440,7 +446,7 @@ def registrable_domain(host: str) -> str:
 
 #: An identity-provider app as a catalog signal: `entra:<application (client) id>`
 #: or `okta:<OIN app name or app id>` (docs/specs/discovery-idp-source.md).
-IDP_APP_ID = re.compile(r"^(entra|okta):[a-z0-9][a-z0-9._-]{0,99}$")
+IDP_APP_ID = re.compile(r"^(entra|okta|github):[a-z0-9][a-z0-9._-]{0,99}$")
 
 
 def validate_custom(raw: Any) -> list[dict]:
@@ -479,7 +485,7 @@ def validate_custom(raw: Any) -> list[dict]:
                       idp_app_ids=[str(x).strip().lower()[:120] for x in (e.get("idp_app_ids") or [])][:20]))
         for x in out[-1]["idp_app_ids"]:
             if not IDP_APP_ID.match(x):
-                errors.append(f"{where}.idp_app_ids: '{x}' is not entra:<appId> or okta:<app name or id>")
+                errors.append(f"{where}.idp_app_ids: '{x}' is not entra:<appId>, okta:<app name or id> or github:<app slug>")
     if errors:
         raise ValueError("; ".join(errors))
     return out

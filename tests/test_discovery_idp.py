@@ -450,8 +450,9 @@ def test_a_bad_secret_is_a_token_error_and_one_event_a_day(vault):
     entra_source()
     fake = FakeGraph()
     fake.status["/oauth2/v2.0/token"] = 401
-    assert poll(fake)["error"] == "token"
-    assert poll(fake, now=NOW + 3600)["error"] == "token"
+    day = NOW - NOW % 86400          # both polls in one UTC day, whatever the hour
+    assert poll(fake, now=day + 60)["error"] == "token"
+    assert poll(fake, now=day + 3600)["error"] == "token"
     evs = [e for e in inv.events(T) if e["type"] == "discovery_source_error"]
     assert len(evs) == 1 and evs[0]["error"] == "token"
     assert inv.all_entries(T) == []

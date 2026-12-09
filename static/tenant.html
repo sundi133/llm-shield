@@ -7102,19 +7102,21 @@ if __name__ == "__main__":
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
           <div>
             <div style="font-weight:600;">Identity providers</div>
-            <div class="muted" style="font-size:var(--t-xs);">AI apps your Okta or Microsoft Entra ID knows about: access granted to company data, single sign-on, and agent identities. Read-only; nothing is changed in your directory.</div>
+            <div class="muted" style="font-size:var(--t-xs);">AI apps your Okta or Microsoft Entra ID knows about (access granted to company data, single sign-on, agent identities), and AI apps installed on your GitHub organisation. Read-only; nothing is changed.</div>
           </div>
           <button class="small secondary" id="ai-idp-connect-btn" onclick="aiIdpForm(true)">Connect</button>
         </div>
         <div id="ai-idp-rows" style="margin-top:0.5rem;font-size:13px;"></div>
         <div id="ai-idp-form" class="hidden" style="margin-top:0.75rem;display:grid;gap:0.5rem;max-width:560px;">
           <select id="ai-idp-kind" onchange="aiIdpFormKind()">
-            <option value="entra">Microsoft Entra ID</option><option value="okta">Okta</option>
+            <option value="entra">Microsoft Entra ID</option><option value="okta">Okta</option><option value="github">GitHub</option>
           </select>
           <div id="ai-idp-help" class="muted" style="font-size:var(--t-xs);"></div>
           <input id="ai-idp-id" placeholder="Name for this source, such as entra-main" maxlength="40">
           <input id="ai-idp-tenant" placeholder="Directory (tenant) ID or domain, such as contoso.onmicrosoft.com">
           <input id="ai-idp-org" class="hidden" placeholder="Okta org URL, such as https://acme.okta.com">
+          <input id="ai-idp-gh-org" class="hidden" placeholder="GitHub organisation, such as acme-corp" maxlength="39">
+          <input id="ai-idp-gh-api" class="hidden" placeholder="API URL, only for GitHub Enterprise Cloud with data residency (https://api.SUBDOMAIN.ghe.com)">
           <input id="ai-idp-client" placeholder="Application (client) ID">
           <input id="ai-idp-kid" class="hidden" placeholder="Key ID (kid), optional">
           <textarea id="ai-idp-secret" rows="3" placeholder="Client secret" autocomplete="off" spellcheck="false"></textarea>
@@ -13129,6 +13131,7 @@ function aiInvHints(e) {
 // is never shown again. Every value shown is escaped with pfpEsc.
 const AI_IDP_HELP = {
   entra: 'Register an app in Entra ID with a client secret and these Microsoft Graph application permissions, admin-consented: Application.Read.All, DelegatedPermissionGrant.Read.All, User.Read.All, and AuditLog.Read.All for sign-ins (needs Entra ID P1 or P2).',
+  github: 'Create a GitHub App owned by the organisation (Settings, Developer settings, GitHub Apps): no webhook, one permission, Organization permissions > Administration: Read-only. Generate a private key, install the App on the organisation, then paste its Client ID and the private key (.pem).',
   okta: 'Create an API Services app in Okta with public key / private key client authentication (DPoP off), grant it okta.apps.read, okta.users.read and okta.logs.read (okta.appGrants.read optional), and paste its private key (PEM or JWK).',
 };
 function aiIdpForm(show) {
@@ -13137,14 +13140,25 @@ function aiIdpForm(show) {
   else document.getElementById('ai-idp-secret').value = '';
 }
 function aiIdpFormKind() {
-  const okta = document.getElementById('ai-idp-kind').value === 'okta';
-  document.getElementById('ai-idp-help').textContent = AI_IDP_HELP[okta ? 'okta' : 'entra'];
-  document.getElementById('ai-idp-tenant').classList.toggle('hidden', okta);
-  document.getElementById('ai-idp-org').classList.toggle('hidden', !okta);
-  document.getElementById('ai-idp-kid').classList.toggle('hidden', !okta);
-  document.getElementById('ai-idp-client').placeholder = okta ? 'Client ID of the API Services app' : 'Application (client) ID';
-  document.getElementById('ai-idp-secret').placeholder = okta ? 'Private key (PEM or JWK)' : 'Client secret';
-  document.getElementById('ai-idp-secret').rows = okta ? 6 : 2;
+  const kind = document.getElementById('ai-idp-kind').value;
+  const okta = kind === 'okta', github = kind === 'github';
+  const show = (id, on) => document.getElementById(id).classList.toggle('hidden', !on);
+  document.getElementById('ai-idp-help').textContent = AI_IDP_HELP[kind] || AI_IDP_HELP.entra;
+  show('ai-idp-tenant', !okta && !github);
+  show('ai-idp-org', okta);
+  show('ai-idp-kid', okta);
+  show('ai-idp-gh-org', github);
+  show('ai-idp-gh-api', github);
+  // GitHub has no sign-ins to read.
+  document.getElementById('ai-idp-signins').parentElement.classList.toggle('hidden', github);
+  document.getElementById('ai-idp-client').placeholder = github ? 'Client ID of the GitHub App' : okta ? 'Client ID of the API Services app' : 'Application (client) ID';
+  document.getElementById('ai-idp-secret').placeholder = github ? 'Private key (.pem)' : okta ? 'Private key (PEM or JWK)' : 'Client secret';
+  document.getElementById('ai-idp-secret').rows = okta || github ? 6 : 2;
+}
+const AI_IDP_NAMES = { okta: 'Okta', entra: 'Entra', github: 'GitHub' };
+function aiIdpWhere(s) {
+  if (s.idp === 'github') return 'GitHub ' + (s.github_org || '') + (s.api_url && s.api_url !== 'https://api.github.com' ? ' (' + s.api_url + ')' : '');
+  return s.idp === 'okta' ? 'Okta ' + (s.org_url || '') : 'Entra ' + (s.entra_tenant || '');
 }
 function aiIdpStatus(s) {
   if (!s.enabled) return '<span class="badge">paused</span>';
@@ -13168,7 +13182,7 @@ async function aiIdpLoad() {
     const counts = s.last_ok_at ? `${pfpEsc(c.matched || 0)} AI apps of ${pfpEsc(c.apps || 0)}, ${pfpEsc(c.agents || 0)} agents, ${pfpEsc(c.users || 0)} users` : '';
     const noteHtml = [...(s.notes || []), s.warning || ''].filter(Boolean).map(n => `<div class="muted" style="font-size:var(--t-xs);">${pfpEsc(n)}</div>`).join('');
     return `<div style="display:flex;gap:0.5rem;align-items:flex-start;justify-content:space-between;padding:0.4rem 0;border-top:1px solid var(--border);flex-wrap:wrap;">
-      <div><strong>${pfpEsc(s.source_id)}</strong> <span class="muted">${pfpEsc(s.idp === 'okta' ? 'Okta ' + (s.org_url || '') : 'Entra ' + (s.entra_tenant || ''))}</span>
+      <div><strong>${pfpEsc(s.source_id)}</strong> <span class="muted">${pfpEsc(aiIdpWhere(s))}</span>
         <div>${aiIdpStatus(s)}${counts ? ' · ' + counts : ''}</div>${noteHtml}</div>
       <div style="display:flex;gap:0.3rem;">
         <button class="small secondary" data-src="${pfpEsc(s.source_id)}" onclick="aiIdpPoll(this.dataset.src)">Poll now</button>
@@ -13184,6 +13198,7 @@ async function aiIdpConnect() {
   const body = { idp, source_id: v('ai-idp-id'), client_id: v('ai-idp-client'),
                  signins: document.getElementById('ai-idp-signins').checked };
   if (idp === 'okta') Object.assign(body, { org_url: v('ai-idp-org'), key_id: v('ai-idp-kid'), private_key: v('ai-idp-secret') });
+  else if (idp === 'github') Object.assign(body, { github_org: v('ai-idp-gh-org'), api_url: v('ai-idp-gh-api'), private_key: v('ai-idp-secret'), signins: false });
   else Object.assign(body, { entra_tenant: v('ai-idp-tenant'), secret: v('ai-idp-secret') });
   try {
     const s = await apiCall('/v1/tenant/me/discovery/sources', { method: 'POST', body: JSON.stringify(body) });
@@ -13212,7 +13227,7 @@ async function aiIdpRemove(id) {
     aiIdpLoad();
   } catch (e) { showToast(e.message, 'error'); }
 }
-const AI_IDP_CONSENT = { admin: 'admin, for everyone', user: 'users', none: 'no consent' };
+const AI_IDP_CONSENT = { admin: 'admin, for everyone', user: 'users', none: 'no consent' };  // GitHub installs are admin
 async function aiIdpGrants(entryId) {
   // "Access granted in your identity provider" for one entry's Details.
   let d;
@@ -13223,7 +13238,7 @@ async function aiIdpGrants(entryId) {
     const users = [g.users_consented ? g.users_consented + ' consented' : '', g.users_assigned ? g.users_assigned + ' assigned' : '',
                    g.users_signed_in_30d ? `${g.users_signed_in_30d} signed in (30 days)` : ''].filter(Boolean).join(', ');
     return `<tr><td>${pfpEsc(g.app_name)}${g.verified_publisher ? ' <span class="badge badge-success" title="Verified publisher">verified</span>' : ''}<div class="muted">${pfpEsc(g.publisher)}</div></td>
-      <td>${pfpEsc(g.idp === 'okta' ? 'Okta' : 'Entra')}${g.sso ? ' · SSO' : ''}${g.agent ? ' · agent' : ''}</td>
+      <td>${pfpEsc(AI_IDP_NAMES[g.idp] || g.idp)}${g.sso ? ' · SSO' : ''}${g.agent ? ' · agent' : ''}${g.repositories ? pfpEsc(g.repositories === 'all' ? ' · all repositories' : ' · selected repositories') : ''}</td>
       <td>${pfpEsc(AI_IDP_CONSENT[g.consent] || g.consent)}${g.writes ? ' <span class="badge badge-danger">can write</span>' : ''}</td>
       <td style="max-width:280px;"><code>${pfpEsc((g.scopes || []).join(' '))}</code></td>
       <td>${pfpEsc((g.resource_hints || []).join(', '))}</td>
