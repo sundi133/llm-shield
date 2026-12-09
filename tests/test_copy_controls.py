@@ -340,3 +340,15 @@ def test_portal_card_loads_with_the_guardrails_page_and_saves_every_field():
         assert f"{field}:" in m.group(0), field
     assert "'/copy-controls', { method: 'PUT'" in m.group(0)
     assert 'onclick="ccSave()"' in HTML
+
+
+# ── the extension's work apps match the server's (task 4) ───────────────────
+
+def test_every_work_app_host_is_in_the_extension_manifest():
+    import json
+    m = json.loads((pathlib.Path(__file__).resolve().parents[1]
+                    / "examples" / "browser-extension" / "manifest.json").read_text())
+    paste = next(c for c in m["content_scripts"] if "paste_watch.js" in c["js"])
+    want = {f"https://{h}/*" for hosts in cc.APPS.values() for h in hosts}
+    assert set(paste["matches"]) == want
+    assert want <= set(m["host_permissions"])

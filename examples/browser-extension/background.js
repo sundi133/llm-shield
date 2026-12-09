@@ -24,6 +24,8 @@ if (typeof importScripts === "function") {
   importScripts("file_kind.js");
   // Google Search AI Mode: which navigations to screen first (ai_mode.js).
   importScripts("ai_mode.js");
+  // Fingerprints of text copied out of AI sites, for pastes into work apps (provenance.js).
+  importScripts("provenance.js");
 }
 
 const DEFAULTS = {
@@ -400,6 +402,70 @@ async function screenCopy(msg) {
   }
 }
 
+// ── Paste of AI text into work apps (docs/specs/clipboard-copy-controls.md, task 4) ──
+// Fingerprints of recent copies (never the text) in chrome.storage.session,
+// memory only; a plain variable where that is missing.
+const COPIES_KEY = "votal_copies";
+let copiesFallback = [];
+
+async function loadCopies() {
+  try {
+    if (chrome.storage && chrome.storage.session) {
+      const r = await chrome.storage.session.get(COPIES_KEY);
+      return Array.isArray(r[COPIES_KEY]) ? r[COPIES_KEY] : [];
+    }
+  } catch (_) {}
+  return copiesFallback;
+}
+
+async function saveCopies(list) {
+  copiesFallback = list;
+  try {
+    if (chrome.storage && chrome.storage.session) await chrome.storage.session.set({ [COPIES_KEY]: list });
+  } catch (_) {}
+}
+
+function copyWindowMs(settings) {
+  const c = settings && settings.copy_controls;
+  const min = Number(c && c.paste_into_apps && c.paste_into_apps.window_min) || 60;
+  return Math.max(5, Math.min(1440, min)) * 60 * 1000;
+}
+
+async function recordCopy(msg) {
+  const { settings } = await extensionSettings();
+  const c = settings && settings.copy_controls;
+  if (!c || c.enabled !== true) return { recorded: false };
+  const list = provRecord(await loadCopies(), String(msg.text || ""), String(msg.site || ""),
+                          ["script", "code", "text"].includes(msg.kind) ? msg.kind : "text",
+                          Date.now(), copyWindowMs(settings));
+  await saveCopies(list);
+  return { recorded: true };
+}
+
+async function copyEntries() {
+  const { settings } = await extensionSettings();
+  const now = Date.now(), win = copyWindowMs(settings);
+  return { settings, entries: (await loadCopies()).filter((e) => e && now - e.ts < win) };
+}
+
+// The Telemetry row for a paste into a work app: no text, fire and forget.
+async function logPaste(msg) {
+  const cfg = await getConfig();
+  if (!cfg.shieldUrl) return;
+  const identity = await resolveIdentity();
+  const dest = String(msg.destination || "");
+  try {
+    await fetch(cfg.shieldUrl.replace(/\/+$/, "") + "/guardrails/output", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...shieldHeaders(cfg, identity, dest) },
+      body: JSON.stringify({ output: "", context: {
+        source: "app_paste", destination: dest, origin_site: String(msg.origin_site || ""),
+        copy_kind: String(msg.copy_kind || "text"), chars: Number(msg.chars) || 0,
+        paste_action: String(msg.paste_action || "log") } }),
+    });
+  } catch (_) {}
+}
+
 // ── AI reply inspection (docs/specs/ai-reply-inspection.md, task 3) ───────────
 // The page (reply_watch.js) sends each finished reply; Shield answers with the
 // tenant's reply action and match offsets, never the matched values. A tenant
@@ -458,6 +524,18 @@ async function screenReply(msg) {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg && msg.type === "shield-ext-settings") {
     extensionSettings().then(sendResponse, () => sendResponse({ settings: null, failOpen: false }));
+    return true;
+  }
+  if (msg && msg.type === "shield-copy-record") {
+    recordCopy(msg).then(sendResponse, () => sendResponse({ recorded: false }));
+    return true;
+  }
+  if (msg && msg.type === "shield-copy-entries") {
+    copyEntries().then(sendResponse, () => sendResponse({ settings: null, entries: [] }));
+    return true;
+  }
+  if (msg && msg.type === "shield-paste-log") {
+    logPaste(msg).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
     return true;
   }
   if (msg && msg.type === "shield-screen-copy") {

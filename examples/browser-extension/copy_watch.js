@@ -172,17 +172,31 @@ if (typeof document !== "undefined" && typeof chrome !== "undefined" && chrome.r
       }
     }
 
+    // Fingerprints of a copy that went ahead, so a paste into a work app can
+    // be recognised (provenance.js, kept by the background; never the text).
+    function record(text, kind) {
+      try { chrome.runtime.sendMessage({ type: "shield-copy-record", text, site, kind: kind || "text" }); }
+      catch (_) {}
+    }
+
     // Decide a copy. Resolves to true when the copy may go ahead.
     async function decide(text) {
       const c = CW.controls(settings);
       const mode = CW.copyMode(c);
-      if (mode === "off" || String(text || "").trim().length < CW.MIN_COPY_CHARS) return true;
+      if (mode === "off") return true;
+      if (String(text || "").trim().length < CW.MIN_COPY_CHARS) { record(text); return true; }
       if (mode === "after") {
-        ask(text).then((resp) => tell(CW.decideCopy(resp, true)));
+        record(text);
+        ask(text).then((resp) => {
+          tell(CW.decideCopy(resp, true));
+          if (resp && resp.copy_kind && resp.copy_kind !== "text") record(text, resp.copy_kind);
+        });
         return true;
       }
-      const d = CW.decideCopy(await ask(text), failOpen);
+      const resp = await ask(text);
+      const d = CW.decideCopy(resp, failOpen);
       tell(d);
+      if (d.kind !== "refuse") record(text, resp && resp.copy_kind);
       return d.kind !== "refuse";
     }
 

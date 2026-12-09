@@ -106,6 +106,22 @@ navigations through `ai_mode_check.html` first (spec:
   AI composer (40 characters or more) is checked at paste time and a banner
   says if it would be blocked when sent; the paste is never delayed and the
   send-time check still applies. Nothing else on the clipboard is read.
+- **Pasting AI text into work apps** (1.8.1): on Outlook on the web, Teams,
+  Gmail, SharePoint and OneDrive, Slack, and Jira and Confluence, a paste
+  whose text was copied out of an AI site in the last hour (the tenant sets
+  the window) is logged, warned about or refused, as the tenant chose for
+  each app it listed. The decision is made in the browser at once, from
+  fingerprints (hashes) of recent copies kept in memory only; the text is
+  never stored and nothing waits on the network. A paste of a whole reply,
+  of one long paragraph of it, or of its first 2,000 characters matches;
+  reworded text does not. Copies in another browser or profile are not
+  known. Telemetry gets a row with the app, the AI site and the length.
+
+  **Release note (new permissions):** 1.8.1 adds the work-app sites above to
+  the extension's site access. Browsers that force-install the extension
+  (Chrome or Edge policy, the Windows MSI, MDM profiles) accept this without
+  asking. A copy the user installed by hand is turned off by Chrome until
+  the user accepts the new permissions from the extensions menu.
 - **Conversation memory** (1.7.1): each prompt carries the chat it belongs
   to, read from the page URL (ChatGPT `/c/<id>`, Claude and Grok
   `/chat/<id>`, Gemini `/app/<id>`), as `context.conversation_key`. A new
@@ -233,6 +249,8 @@ inject the device identifier. Cross-platform: same code on Chrome/Edge for
 | `manifest.json` | MV3 manifest, permissions, content-script + background wiring |
 | `background.js` | calls Shield `/guardrails/input` (prompts), `/guardrails/output` (AI replies, copies) and `/v1/shield/extension-settings`, with headers; verdict logic |
 | `content.js` | intercepts send on the AI sites; banner UI; exception request form; approved-replay |
+| `provenance.js` | fingerprints of text copied out of AI sites, and matching a paste against them |
+| `paste_watch.js` | work apps: notices a paste of recent AI text and logs, warns or refuses it |
 | `copy_watch.js` | copy out of AI replies and paste into AI composers: asks Shield, applies block, warn or log |
 | `copy_hook.js` | runs in the AI page itself (world MAIN): wraps `navigator.clipboard` so the sites' Copy buttons are checked |
 | `conversation_key.js` | which chat a prompt belongs to, from the page URL (conversation memory) |
