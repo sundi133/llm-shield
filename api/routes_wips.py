@@ -77,8 +77,14 @@ class TestRequest(BaseModel):
 
 
 def _admin(request: Request, action: str) -> str:
-    from api.routes_principals import _admin as principals_admin
-    return principals_admin(request, action)
+    """The tenant, for a change: a signed-in person must be a portal
+    administrator, and a key must pass the registry write gate (the same rule
+    as service accounts in api/routes_principals.py)."""
+    from core.auth import require_portal_admin, require_registry_write
+    tenant_id = get_tenant_from_request(request)
+    require_portal_admin(request)
+    require_registry_write(request, tenant_id, action=action)
+    return tenant_id
 
 
 def _audit(request: Request, tenant_id: str, action: str, after: dict) -> None:
