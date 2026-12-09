@@ -6,6 +6,7 @@ configuration profile (Jamf, Kandji, Intune for Mac), an Intune or GPO script
 and a .reg file for Windows, a Linux policy file, and the JSON for Google's
 Admin console. Each installs VotalAI Guardrails in Chrome and Edge from the
 self-hosted update URL and pushes its settings (tenant key, mode, user, device).
+Separate Mac profiles do the same for Firefox (docs/specs/extension-mdm-firefox-mac.md).
 See docs/enterprise-install.md.
 
     python scripts/build_extension_mdm.py \\
@@ -39,10 +40,18 @@ def _uuid(name: str) -> str:
     return str(uuid.uuid5(_NS, name)).upper()
 
 
+#: Pushed so a user cannot change them in the extension's Settings page (policy
+#: wins): fail closed when Shield cannot be reached, and the 45 s default
+#: timeout, so a short timeout cannot let prompts through unscreened.
+FAIL_OPEN = False
+TIMEOUT_MS = 45000
+
+
 def settings(user_id: str = USER_ID, device_id: str = DEVICE_ID) -> dict:
     """The managed settings every platform pushes (managed_schema.json)."""
     return {"shieldUrl": SHIELD_URL, "tenantKey": TENANT_KEY, "mode": "enforce",
-            "userId": user_id, "deviceId": device_id}
+            "userId": user_id, "deviceId": device_id,
+            "failOpen": FAIL_OPEN, "timeoutMs": TIMEOUT_MS}
 
 
 #: Ready-made Mac profiles: each MDM fills in who and which Mac by itself, so
@@ -93,6 +102,48 @@ def mobileconfig(ext_id: str, update_url: str, user_id: str = USER_ID,
     return plistlib.dumps(profile, sort_keys=False)
 
 
+#: The Firefox add-on id (scripts/pack_extension.py GECKO_ID).
+GECKO_ID = "{6080efd5-81dd-480f-af95-2d1b30ea020b}"
+
+
+def firefox_xpi_url(update_url: str) -> str:
+    """The stable name of the newest signed add-on, next to update.xml."""
+    return update_url.rsplit("/", 1)[0] + "/firefox/votalai-guardrails.xpi"
+
+
+def firefox_mobileconfig(ext_id: str, update_url: str, user_id: str = USER_ID,
+                         device_id: str = DEVICE_ID) -> bytes:
+    """A Firefox-only profile, kept apart from the Chrome and Edge one: a
+    customer who already sets Firefox's ExtensionSettings in a profile of their
+    own adds our entry there instead (two profiles setting one key give an
+    undefined winner). Firefox reads all of its policy from org.mozilla.firefox;
+    the extension's settings sit under 3rdparty > Extensions > <add-on id>."""
+    payload = {
+        "PayloadType": "org.mozilla.firefox", "PayloadVersion": 1,
+        "PayloadIdentifier": "ai.votal.guardrails.extension.firefox.policy",
+        "PayloadUUID": _uuid("firefox"),
+        "PayloadDisplayName": "Firefox: install and configure VotalAI Guardrails",
+        "EnterprisePoliciesEnabled": True,
+        "ExtensionSettings": {GECKO_ID: {"installation_mode": "force_installed",
+                                         "install_url": firefox_xpi_url(update_url)}},
+        "3rdparty": {"Extensions": {GECKO_ID: settings(user_id, device_id)}},
+    }
+    profile = {
+        "PayloadType": "Configuration", "PayloadVersion": 1,
+        "PayloadIdentifier": "ai.votal.guardrails.extension.firefox",
+        "PayloadUUID": _uuid("firefox-profile"),
+        "PayloadDisplayName": "VotalAI Guardrails for Firefox",
+        "PayloadDescription": "Installs VotalAI Guardrails in Firefox and sets your "
+                              "organisation's Shield settings. Prompts to AI tools are checked "
+                              "against your company's AI data policy.",
+        "PayloadOrganization": "Votal AI",
+        "PayloadScope": "System",
+        "PayloadRemovalDisallowed": True,
+        "PayloadContent": [payload],
+    }
+    return plistlib.dumps(profile, sort_keys=False)
+
+
 def powershell(ext_id: str, update_url: str) -> str:
     s = settings()
     return f'''# VotalAI Guardrails: force-install in Chrome and Edge, and set its settings.
@@ -135,6 +186,9 @@ foreach ($Browser in @("Google\\Chrome", "Microsoft\\Edge")) {{
   foreach ($Name in $Values.Keys) {{
     New-ItemProperty -Path $Cfg -Name $Name -Value $Values[$Name] -PropertyType String -Force | Out-Null
   }}
+  # Locked so users cannot change them in the extension's Settings page.
+  New-ItemProperty -Path $Cfg -Name failOpen -Value {int(s["failOpen"])} -PropertyType DWord -Force | Out-Null
+  New-ItemProperty -Path $Cfg -Name timeoutMs -Value {s["timeoutMs"]} -PropertyType DWord -Force | Out-Null
 }}
 Write-Output "VotalAI Guardrails set for Chrome and Edge"
 '''
@@ -150,8 +204,15 @@ def reg(ext_id: str, update_url: str) -> str:
         base = f"HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\{browser}"
         lines += [f"[{base}\\ExtensionInstallForcelist]", f'"1"="{ext_id};{update_url}"', "",
                   f"[{base}\\3rdparty\\extensions\\{ext_id}\\policy]"]
-        lines += [f'"{k}"="{v}"' for k, v in s.items()] + [""]
+        lines += [_reg_value(k, v) for k, v in s.items()] + [""]
     return "\r\n".join(lines)
+
+
+def _reg_value(name: str, value) -> str:
+    """A .reg line: booleans and integers are REG_DWORD, as Chrome reads them."""
+    if isinstance(value, bool) or isinstance(value, int):
+        return f'"{name}"=dword:{int(value):08x}'
+    return f'"{name}"="{value}"'
 
 
 def linux(ext_id: str, update_url: str) -> str:
@@ -196,7 +257,9 @@ Use the MSI. Nothing to edit: settings go on the command line.
   msiexec /i {MSI_NAME} /qn TENANTKEY=<your key> MODE=enforce
 
   Optional: MODE=monitor (warn only), USERID=<who>, DEVICEID=<laptop>
-  (default: the computer name), SHIELDURL=<your Shield, if not Votal's>.
+  (default: the computer name), SHIELDURL=<your Shield, if not Votal's>,
+  FAILOPEN=1 (send unscreened when Shield cannot be reached; default 0
+  blocks), TIMEOUTMS=<ms> (default 45000).
 
   Intune:  Apps > Windows > Add > Line-of-business app, upload the MSI,
            Command-line arguments: TENANTKEY=<your key> MODE=enforce
@@ -205,7 +268,8 @@ Use the MSI. Nothing to edit: settings go on the command line.
            above, then the msiexec line. Exit code 0 is success.
   Remove:  msiexec /x {MSI_NAME} /qn (removes only what it added).
 
-  Check:   detect.ps1, exit 0 when Chrome and Edge both have it.
+  Check:   detect.ps1, exit 0 when Chrome and Edge both have it (and
+           Firefox, when the installer set it up).
            Intune: a remediation's detection script. Kaseya: a monitor.
 
   Without the MSI: install-votalai-guardrails.ps1 (Intune platform script or
@@ -232,6 +296,18 @@ REPLACE_WITH_TENANT_KEY, then upload:
 
   Check:   detect-macos.sh, exit 0 when Chrome and Edge both have it.
            Jamf: an extension attribute. Kandji: an audit script.
+
+  Firefox (153 or later): upload the matching Firefox profile as well, the
+  same way, after the same one edit:
+           votalai-guardrails-firefox-intune.mobileconfig
+           votalai-guardrails-firefox-jamf.mobileconfig
+           votalai-guardrails-firefox-kandji.mobileconfig
+           votalai-guardrails-firefox.mobileconfig (other MDMs)
+  It installs Votal's signed add-on from
+  {root}/firefox/votalai-guardrails.xpi. If you already set
+  Firefox's ExtensionSettings in a profile of your own, add the Votal entry
+  to it instead of uploading this one (two profiles setting the same key
+  give an unpredictable result). Check: detect-macos.sh firefox.
   Kaseya on Macs cannot push a profile silently: use your MDM for this one
   file, or the user must approve it in System Settings and can remove it.
 
@@ -253,13 +329,26 @@ CHECK ON ONE LAPTOP FIRST
   Off-store force-install works only on managed machines (MDM, domain-joined,
   or Chrome Browser Cloud Management).
 
+LOCK IT DOWN
+------------
+  Every file here sets failOpen and timeoutMs as well as the key and mode:
+  a value set by policy cannot be changed in the extension's Settings page.
+  A force-installed extension has no Remove or Turn off. Extensions do not
+  run in Guest windows, and the user may be able to keep it out of
+  InPrivate/Incognito, so also set these browser policies (same names in
+  Chrome and Edge): BrowserGuestModeEnabled = 0 and
+  IncognitoModeAvailability = 1 (Edge: InPrivateModeAvailability = 1).
+  Block or manage other browsers, and users must not be local
+  administrators (an administrator can delete the policy).
+
 Files: {base}/
 Guide: https://github.com/sundi133/llm-shield/blob/main/docs/enterprise-install.md
 """
 
 
-def _mac_for(mdm: str):
-    return lambda ext_id, update_url: mobileconfig(ext_id, update_url, **MAC_MDM_VARIABLES[mdm])
+def _mac_for(mdm: str, build=None):
+    build = build or mobileconfig
+    return lambda ext_id, update_url: build(ext_id, update_url, **MAC_MDM_VARIABLES[mdm])
 
 
 def _copy(rel: str):
@@ -270,6 +359,9 @@ def _copy(rel: str):
 FILES = {
     "votalai-guardrails.mobileconfig": mobileconfig,
     **{f"votalai-guardrails-{m}.mobileconfig": _mac_for(m) for m in MAC_MDM_VARIABLES},
+    "votalai-guardrails-firefox.mobileconfig": firefox_mobileconfig,
+    **{f"votalai-guardrails-firefox-{m}.mobileconfig": _mac_for(m, firefox_mobileconfig)
+       for m in MAC_MDM_VARIABLES},
     "detect-macos.sh": _copy("macos/detect-macos.sh"),
     "detect.ps1": _copy("windows/installer/detect.ps1"),
     "install-votalai-guardrails.ps1": powershell,
