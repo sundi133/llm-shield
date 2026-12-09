@@ -52,7 +52,11 @@ def app(monkeypatch):
     tenant_store.create_tenant(TENANT, dict(TENANT_CFG))
     tenant_store.add_api_key(TENANT, ADMIN_KEY, scope="admin")
     tenant_store.add_api_key(TENANT, RUNTIME_KEY, scope="runtime")
-    with patch("config.schema.load_config", return_value=cfg):
+    # core.app binds load_config when first imported; patch that name too, or
+    # an earlier test that imported core.app makes create_app load the real
+    # config (keyword blocklist off) and the guard-path test sees "pass".
+    with patch("config.schema.load_config", return_value=cfg), \
+         patch("core.app.load_config", return_value=cfg):
         from core.app import create_app
         app = create_app()
     yield app
@@ -195,8 +199,8 @@ def test_a_change_lost_to_a_concurrent_write_is_409(client, monkeypatch, audit):
     import api.routes_tenant_self as tenant_self
     from storage import tenant_store
 
-    def update_then_overwritten(tenant_id, updates):
-        tenant_store.update_tenant(tenant_id, updates)
+    def update_then_overwritten(tenant_id, updates, **kw):
+        tenant_store.update_tenant(tenant_id, updates, **kw)
         # another writer that read the record before ours lands after it
         tenant_store.update_tenant(tenant_id, {"policy_mode": "enforce"})
 

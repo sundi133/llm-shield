@@ -3899,6 +3899,7 @@
         <div style="display:flex;gap:0.5rem;margin-top:0.5rem;">
           <button class="small" onclick="loadPolicies()">Refresh</button>
           <button class="small" onclick="copyFullPoliciesJSON()">Copy Full Config</button>
+          <button class="small" onclick="phOpen('guardrails','tenant')" title="Earlier versions of these policies: compare and restore">History</button>
           <button data-config-write class="primary small" onclick="savePolicies()">Save Changes</button>
         </div>
       </div>
@@ -4332,6 +4333,36 @@
       </div>
       <div class="card">
         <pre id="activity-log" class="mono">Loading…</pre>
+      </div>
+      <!-- Policy version history (docs/specs/policy-version-history.md, ADM-07) -->
+      <div class="card" style="margin-top:1rem;">
+        <div class="card-header"><div><div class="card-title">Policy history</div>
+          <div class="card-desc">Every saved version of your guardrail policies, device DLP policy and runtime profiles. Open one to compare it with what is live now, or restore it.</div></div></div>
+        <div id="ph-docs" style="font-size:13px;">Loading…</div>
+      </div>
+    </div>
+
+    <div id="ph-modal" class="modal hidden">
+      <div class="modal-overlay" onclick="phClose()"></div>
+      <div class="modal-content" style="max-width:1100px;width:95vw;max-height:88vh;display:flex;flex-direction:column;">
+        <div class="modal-header" style="display:flex;justify-content:space-between;align-items:center;">
+          <h3 id="ph-title">Policy history</h3>
+          <button type="button" class="cp-close" onclick="phClose()" aria-label="Close">×</button>
+        </div>
+        <div class="modal-body" style="display:grid;grid-template-columns:330px 1fr;gap:1rem;overflow:hidden;min-height:0;flex:1;">
+          <div id="ph-versions" style="overflow:auto;font-size:13px;border-right:1px solid var(--border);padding-right:0.75rem;">Loading…</div>
+          <div style="overflow:auto;min-height:0;">
+            <div id="ph-diff" style="font-size:13px;color:var(--text-muted);">Pick a version to compare it with what is live now.</div>
+            <div id="ph-restore" class="hidden" style="margin-top:1rem;border-top:1px solid var(--border);padding-top:0.75rem;">
+              <label for="ph-reason" style="font-size:13px;display:block;margin-bottom:0.35rem;">Why are you restoring this version? (recorded in the audit log)</label>
+              <textarea id="ph-reason" rows="2" maxlength="500" style="width:100%;padding:0.5rem;background:var(--bg-3);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-family:inherit;font-size:13px;"></textarea>
+              <div style="display:flex;gap:0.5rem;align-items:center;margin-top:0.5rem;">
+                <button id="ph-restore-btn" class="primary small" onclick="phRestore()">Restore this version</button>
+                <span id="ph-restore-note" style="font-size:12px;color:var(--text-muted);"></span>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -6228,7 +6259,8 @@ if __name__ == "__main__":
       <div id="dd-sub-policy" class="dd-subtab-pane" style="display:none;">
       <div class="card">
         <div class="card-header"><div><div class="card-title">DLP policy</div>
-          <div class="card-desc">What every laptop enforces, signed into its bundle. <code>mode</code> is monitor or enforce, per fleet in <code>fleet_modes</code>. Rules come from your Data Policies; what the rules do not settle is checked by your Shield guardrails.</div></div></div>
+          <div class="card-desc">What every laptop enforces, signed into its bundle. <code>mode</code> is monitor or enforce, per fleet in <code>fleet_modes</code>. Rules come from your Data Policies; what the rules do not settle is checked by your Shield guardrails.</div></div>
+          <button class="small" onclick="phOpen('device_policy','tenant')" title="Earlier versions of the DLP policy: compare and restore">History</button></div>
         <div id="dd-model" style="margin-bottom:0.75rem;"></div>
         <div id="dd-detectors" style="margin-bottom:0.75rem;"></div>
         <div id="dd-google" style="margin-bottom:0.75rem;"></div>
@@ -11030,6 +11062,176 @@ async function loadUsage() {
 }
 
 // ── Activity ──────────────────────────────
+// ── Policy version history (docs/specs/policy-version-history.md, ADM-07) ──
+const PH = { kind: null, name: null, versions: [], currentSha: null, selected: null };
+const PH_LABELS = { guardrails: 'Input & output guardrails', device_policy: 'Device DLP policy',
+                    runtime_profile: 'Runtime profile' };
+function phEsc(v) {
+  return String(v === null || v === undefined ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+// apiCall shows an object `detail` as "[object Object]"; history errors carry one.
+async function phCall(path, options = {}) {
+  options.headers = { ...(options.headers || {}), 'X-API-Key': API_KEY, 'Content-Type': 'application/json' };
+  const r = await fetch(`${BASE_URL}${path}`, options);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const d = data.detail;
+    const msg = typeof d === 'string' ? d : (d && d.message) || data.error || `HTTP ${r.status}`;
+    throw new Error(msg);
+  }
+  return data;
+}
+function phWhen(at) { return at ? new Date(at * 1000).toLocaleString() : ''; }
+function phVal(v) {
+  if (v === null || v === undefined) return '<span style="color:var(--text-muted);">(none)</span>';
+  const t = typeof v === 'object' ? JSON.stringify(v, null, 1) : String(v);
+  return `<code style="white-space:pre-wrap;word-break:break-word;">${phEsc(t.length > 600 ? t.slice(0, 600) + '…' : t)}</code>`;
+}
+function phPath(kind, name) {
+  return `/v1/tenant/me/policy-history/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`;
+}
+function phCanRestore(kind) {
+  try { return kind === 'guardrails' ? canWriteConfig() : canWriteRegistry(); } catch (e) { return true; }
+}
+
+async function phLoadDocs() {
+  const box = document.getElementById('ph-docs');
+  if (!box) return;
+  try {
+    const data = await phCall('/v1/tenant/me/policy-history');
+    const docs = data.documents || [];
+    const off = data.recording === false
+      ? '<div style="color:var(--warn);margin-bottom:0.5rem;">Recording is off on this server (SHIELD_POLICY_HISTORY=off). Earlier versions are still shown.</div>' : '';
+    if (!docs.length) {
+      box.innerHTML = off + 'No versions yet. The next policy save records the policy as it was and as it is now.';
+      return;
+    }
+    box.innerHTML = off + `<table style="width:100%;border-collapse:collapse;">
+      <tr style="text-align:left;color:var(--text-muted);"><th>Policy</th><th>Latest</th><th>Saved</th><th>By</th><th></th></tr>
+      ${docs.map(d => `<tr style="border-top:1px solid var(--border);">
+        <td style="padding:0.4rem 0;">${phEsc(PH_LABELS[d.kind] || d.kind)}${d.kind === 'runtime_profile' ? ': ' + phEsc(d.name) : ''}</td>
+        <td>v${phEsc(d.latest.v)}</td><td>${phEsc(phWhen(d.latest.at))}</td><td>${phEsc(d.latest.actor || '')}</td>
+        <td style="text-align:right;"><button class="small" onclick="phOpen('${phEsc(d.kind)}','${phEsc(d.name)}')">Open</button></td></tr>`).join('')}
+    </table>`;
+  } catch (e) {
+    box.textContent = 'Could not load policy history: ' + e.message;
+  }
+}
+
+async function phOpen(kind, name) {
+  Object.assign(PH, { kind, name, versions: [], currentSha: null, selected: null });
+  document.getElementById('ph-title').textContent =
+    'History: ' + (PH_LABELS[kind] || kind) + (kind === 'runtime_profile' ? ' ' + name : '');
+  document.getElementById('ph-diff').innerHTML = 'Pick a version to compare it with what is live now.';
+  document.getElementById('ph-restore').classList.add('hidden');
+  document.getElementById('ph-modal').classList.remove('hidden');
+  await phLoadVersions();
+}
+function phClose() { document.getElementById('ph-modal').classList.add('hidden'); }
+
+async function phLoadVersions() {
+  const box = document.getElementById('ph-versions');
+  box.textContent = 'Loading…';
+  try {
+    const data = await phCall(phPath(PH.kind, PH.name));
+    PH.versions = data.versions || [];
+    PH.currentSha = data.current_sha256 || null;
+    if (!PH.versions.length) {
+      box.innerHTML = 'No versions yet. The next save records the policy as it was and as it is now.';
+      return;
+    }
+    box.innerHTML = PH.versions.map((v, i) => {
+      const live = PH.currentSha && v.sha256 === PH.currentSha;
+      const why = v.reason === 'restore' && v.restored_from ? `restored from v${v.restored_from}`
+                : v.reason === 'baseline' ? 'as it was before history started' : (v.reason || 'save');
+      return `<div class="ph-ver" data-v="${phEsc(v.v)}" onclick="phSelect(${Number(v.v)})"
+        style="padding:0.5rem;border-radius:var(--radius-sm);cursor:pointer;margin-bottom:0.25rem;border:1px solid transparent;">
+        <div><strong>v${phEsc(v.v)}</strong> ${live ? '<span class="badge" style="margin-left:0.3rem;">live</span>' : ''}
+          ${v.restorable === false ? '<span class="badge" style="margin-left:0.3rem;" title="Too large to keep">metadata only</span>' : ''}</div>
+        <div style="color:var(--text-muted);font-size:12px;">${phEsc(phWhen(v.at))} · ${phEsc(v.actor || 'unknown')}</div>
+        <div style="color:var(--text-muted);font-size:12px;">${phEsc(why)}</div></div>`;
+    }).join('');
+  } catch (e) {
+    box.textContent = 'Could not load versions: ' + e.message;
+  }
+}
+
+async function phSelect(v) {
+  PH.selected = v;
+  document.querySelectorAll('#ph-versions .ph-ver').forEach(el => {
+    const on = Number(el.dataset.v) === v;
+    el.style.borderColor = on ? 'var(--accent)' : 'transparent';
+    el.style.background = on ? 'var(--bg-3)' : '';
+  });
+  const meta = PH.versions.find(x => x.v === v) || {};
+  const diffBox = document.getElementById('ph-diff');
+  const restore = document.getElementById('ph-restore');
+  restore.classList.add('hidden');
+  if (meta.restorable === false) {
+    diffBox.innerHTML = `v${v} was too large to keep, so it cannot be compared or restored.`;
+    return;
+  }
+  diffBox.textContent = 'Comparing…';
+  try {
+    const d = await phCall(`${phPath(PH.kind, PH.name)}/diff?from=${v}&to=current`);
+    const changes = d.changes || [];
+    diffBox.innerHTML = !changes.length
+      ? `<div>v${v} is the same as what is live now.</div>`
+      : `<div style="margin-bottom:0.5rem;">${changes.length} field${changes.length === 1 ? '' : 's'} differ between v${v} and what is live now.</div>
+        <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
+          <tr style="text-align:left;color:var(--text-muted);"><th style="width:34%;">Field</th><th style="width:33%;">In v${v}</th><th style="width:33%;">Live now</th></tr>
+          ${changes.map(c => `<tr style="border-top:1px solid var(--border);vertical-align:top;">
+            <td style="padding:0.35rem 0.4rem 0.35rem 0;word-break:break-word;"><code>${phEsc(c.path)}</code></td>
+            <td style="padding:0.35rem 0.4rem;">${c.added ? '<span style="color:var(--text-muted);">(not set)</span>' : phVal(c.from)}</td>
+            <td style="padding:0.35rem 0.4rem;">${c.removed ? '<span style="color:var(--text-muted);">(not set)</span>' : phVal(c.to)}</td></tr>`).join('')}
+        </table>`;
+    if (changes.length) {
+      restore.classList.remove('hidden');
+      document.getElementById('ph-reason').value = '';
+      const btn = document.getElementById('ph-restore-btn');
+      const note = document.getElementById('ph-restore-note');
+      const allowed = phCanRestore(PH.kind);
+      btn.disabled = !allowed;
+      btn.style.opacity = allowed ? '' : '0.5';
+      note.textContent = allowed ? 'Saves v' + v + ' as a new version. Nothing is deleted.'
+                                 : 'Only workspace administrators can restore.';
+    }
+  } catch (e) {
+    diffBox.textContent = 'Could not compare: ' + e.message;
+  }
+}
+
+async function phRestore() {
+  const v = PH.selected;
+  const reason = document.getElementById('ph-reason').value.trim();
+  if (reason.length < 3) { showToast('Say why you are restoring (at least 3 characters)', 'error'); return; }
+  if (!confirm(`Restore v${v}? It becomes the live policy now and is saved as a new version.`)) return;
+  const btn = document.getElementById('ph-restore-btn');
+  btn.disabled = true;
+  try {
+    const r = await phCall(`${phPath(PH.kind, PH.name)}/${v}/restore`, {
+      method: 'POST', body: JSON.stringify({ reason, expected_current_sha: PH.currentSha })
+    });
+    showToast(`Restored v${v}` + (r.new_version ? ` as v${r.new_version}` : ''), 'success');
+    await phLoadVersions();
+    document.getElementById('ph-diff').innerHTML = 'Pick a version to compare it with what is live now.';
+    document.getElementById('ph-restore').classList.add('hidden');
+    phLoadDocs();
+    try {
+      if (PH.kind === 'guardrails' && typeof loadPolicies === 'function') loadPolicies();
+      if (PH.kind === 'device_policy' && typeof ddLoad === 'function') ddLoad();
+      if (PH.kind === 'runtime_profile' && typeof rpLoad === 'function') rpLoad();
+    } catch (e) { /* the page refreshes on its next open */ }
+  } catch (e) {
+    const msg = /changed since/.test(e.message) ? 'Someone saved this policy since you opened history. Pick the version again to see the latest difference.' : e.message;
+    showToast('Restore failed: ' + msg, 'error');
+    if (/changed since/.test(e.message)) await phLoadVersions();
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function loadActivity() {
   try {
     const data = await apiCall('/v1/tenant/me/audit?limit=50');
@@ -19355,7 +19557,7 @@ document.addEventListener('click', (e) => {
     if (tab === 'governance') loadGovernance();
     if (tab === 'tool-policies') switchTPSubtab('data-policies');
     if (tab === 'usage') loadUsage();
-    if (tab === 'activity') loadActivity();
+    if (tab === 'activity') { loadActivity(); phLoadDocs(); }
     if (tab === 'telemetry') loadTelemetry(true);
     if (tab === 'traces') trLoad();
     if (tab === 'analytics') anLoad();
@@ -23508,12 +23710,24 @@ function ddSetGoogle(on) {
 // optional file_screening switch. Off writes nothing (Shield drops false), so
 // an untouched policy keeps its hash.
 const DD_FILE_HOSTS = ['oaiusercontent.com'];
-function ddFilesWarning(on, root) {
+// Whose uploads are screened (docs/specs/device-agent-more-app-uploads.md),
+// held equal to core/dlp/device_policy.py by a test. file_screening_apps is
+// written only when it differs from the default, so a policy keeps its hash.
+const DD_FILE_APPS = [['chatgpt', 'ChatGPT'], ['claude', 'Claude'], ['perplexity', 'Perplexity'], ['copilot', 'Microsoft Copilot'], ['gemini', 'Gemini'], ['grok', 'Grok'], ['deepseek', 'DeepSeek'], ['generic', 'Any other upload to an AI site (generic)']];
+const DD_FILE_APPS_DEFAULT = ['chatgpt', 'claude'];
+const DD_FILE_APPS_READY = ['chatgpt', 'claude'];
+const DD_FILE_APP_HOSTS = {"chatgpt": ["oaiusercontent.com"]};
+function ddFileApps(pol) {
+  const apps = Array.isArray(pol && pol.file_screening_apps) ? pol.file_screening_apps : DD_FILE_APPS_DEFAULT;
+  return DD_FILE_APPS.map(a => a[0]).filter(k => apps.includes(k));
+}
+function ddFilesWarning(on, root, apps) {
   if (!on) return '';
   if (root === null) return '<div class="muted">Could not check the root certificate for Macs; see Enrollment.</div>';
-  const missing = DD_FILE_HOSTS.filter(h => ((root && root.missing_hosts) || []).includes(h));
+  const hosts = (apps || DD_FILE_APPS_DEFAULT).flatMap(a => DD_FILE_APP_HOSTS[a] || []);
+  const missing = hosts.filter(h => ((root && root.missing_hosts) || []).includes(h));
   if (!missing.length) return '';
-  return `<div style="color:var(--danger);">The root certificate for Macs does not cover ${xfEsc(missing.join(', '))} yet, where ChatGPT uploads files. Reissue it (Enrollment, or download a new kit) and upload the new profile to your MDM; until then ChatGPT keeps working on Macs but its uploads are not inspected there.</div>`;
+  return `<div style="color:var(--danger);">The root certificate for Macs does not cover ${xfEsc(missing.join(', '))} yet, where the apps you picked upload files. Reissue it (Enrollment, or download a new kit) and upload the new profile to your MDM; until then those apps keep working on Macs but their uploads are not inspected there.</div>`;
 }
 async function ddRenderFiles() {
   const pol = ddPolicyJson();
@@ -23522,14 +23736,41 @@ async function ddRenderFiles() {
   const on = pol.file_screening === true;
   box.innerHTML = '<div style="border:1px solid var(--border);border-radius:8px;padding:0.75rem;">'
     + '<div style="font-weight:600;margin-bottom:0.25rem;">File and image uploads</div>'
-    + `<label style="font-size:13px;"><input type="checkbox" data-config-write ${on ? 'checked' : ''} onchange="ddSetFiles(this.checked)"> Screen files and images uploaded to ChatGPT and Claude (web and desktop apps)</label>`
+    + `<label style="font-size:13px;"><input type="checkbox" data-config-write ${on ? 'checked' : ''} onchange="ddSetFiles(this.checked)"> Screen files and images uploaded to AI apps (web and desktop apps)</label>`
     + '<div class="muted" style="font-size:12px;margin-top:0.4rem;">Agent 0.6.0 or later. Each upload waits for your Shield guardrails (at least 15 s for images) and is blocked in enforce mode when a guardrail blocks it. Text in PDF, Word, Excel and PowerPoint files is checked by your input guardrails. For images, turn on Read Text in Images (so a PAN or Aadhaar number in a photo is checked like typed text) and Identity Document Images under Guardrails. Files over 10 MB are sent unscreened and recorded. Laptops also route oaiusercontent.com, where ChatGPT uploads files.</div>'
+    + (on ? ddFileAppsHtml(ddFileApps(pol)) : '')
     + '<div id="dd-files-warn" style="font-size:12px;margin-top:0.4rem;"></div></div>';
   if (!on) return;
   let root = null;
   try { root = await ddApi('/devices/root-ca'); } catch (e) { root = null; }
   const warn = document.getElementById('dd-files-warn');
-  if (warn) warn.innerHTML = ddFilesWarning(on, root);
+  if (warn) warn.innerHTML = ddFilesWarning(on, root, ddFileApps(pol));
+}
+function ddFileAppsHtml(apps) {
+  return '<div style="margin-top:0.5rem;font-size:13px;"><div style="font-weight:600;margin-bottom:0.2rem;">Apps</div>'
+    + DD_FILE_APPS.map(([k, label]) => {
+        const ready = DD_FILE_APPS_READY.includes(k);
+        const tick = apps.includes(k) ? ' checked' : '';
+        const off = ready ? '' : ' disabled';
+        const note = ready ? '' : ' <span class="muted">(not available yet)</span>';
+        return `<label style="display:block;"><input type="checkbox" data-config-write${tick}${off} onchange="ddSetFileApp('${k}', this.checked)"> ${xfEsc(label)}${note}</label>`;
+      }).join('')
+    + '<div class="muted" style="font-size:12px;margin-top:0.2rem;">Agents 0.8.7 and earlier screen ChatGPT and Claude uploads whatever is ticked here.</div></div>';
+}
+function ddSetFileApp(app, on) {
+  const pol = ddPolicyJson();
+  if (!pol) return xfMsg('dd-msg', 'Fix the policy JSON first.', 'error');
+  const cur = ddFileApps(pol);
+  const next = DD_FILE_APPS.map(a => a[0]).filter(k => k === app ? on : cur.includes(k));
+  if (!next.length) {
+    xfMsg('dd-msg', 'Keep at least one app, or turn off file and image screening.', 'error');
+    return ddRenderFiles();
+  }
+  if (next.join(',') === DD_FILE_APPS_DEFAULT.join(',')) delete pol.file_screening_apps;
+  else pol.file_screening_apps = next;
+  document.getElementById('dd-policy').value = JSON.stringify(pol, null, 2);
+  xfMsg('dd-msg', 'Changed which apps\' uploads are screened. Save the policy to apply it.');
+  ddRenderFiles();
 }
 function ddSetFiles(on) {
   const pol = ddPolicyJson();

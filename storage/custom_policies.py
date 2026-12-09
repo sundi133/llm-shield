@@ -12,6 +12,7 @@ Stored within the existing tenant guardrail configuration structure.
 Up to 25 enabled natural-language policies per stage (input/output), SHIELD_MAX_POLICIES_PER_STAGE.
 """
 
+import copy
 import logging
 import os
 import uuid
@@ -100,17 +101,20 @@ def _check_cap(policies: List[Dict], sigma: bool, stage: str, exclude_id: Option
             raise ValueError(f"Maximum {cap} enabled policies per {stage} stage exceeded")
 
 
-def _persist_policy_stage(tenant_id: str, tenant_config: Dict, stage: str) -> None:
+def _persist_policy_stage(tenant_id: str, tenant_config: Dict, stage: str,
+                          actor: str = "") -> None:
     """Persist only the guardrail stage touched by a custom policy change."""
     if stage == "input":
         set_tenant_policies(
             tenant_id,
             input_guardrails=tenant_config.get("input_guardrails", {}),
+            actor=actor,
         )
     elif stage == "output":
         set_tenant_policies(
             tenant_id,
             output_guardrails=tenant_config.get("output_guardrails", {}),
+            actor=actor,
         )
     else:
         raise ValueError("stage must be 'input' or 'output'")
@@ -162,7 +166,9 @@ def save_custom_policy(
             raise ValueError(f"Invalid action. Must be one of: {valid_actions}")
 
         # Get tenant config
-        tenant_config = get_tenant(tenant_id)
+        # A copy: the cached config must not change before the save does,
+        # and version history compares the stored config with the new one.
+        tenant_config = copy.deepcopy(get_tenant(tenant_id))
         if not tenant_config:
             raise ValueError(f"Tenant {tenant_id} not found")
 
@@ -215,7 +221,7 @@ def save_custom_policy(
         existing_policies.sort(key=lambda p: p.get("priority", 100))
 
         # Save back to tenant config
-        _persist_policy_stage(tenant_id, tenant_config, stage)
+        _persist_policy_stage(tenant_id, tenant_config, stage, created_by)
 
         logger.info(f"Created custom {stage} policy {policy_id} for tenant {tenant_id}")
         return policy
@@ -300,7 +306,9 @@ def update_custom_policy(
     """Update an existing custom policy."""
     try:
         # Get tenant config
-        tenant_config = get_tenant(tenant_id)
+        # A copy: the cached config must not change before the save does,
+        # and version history compares the stored config with the new one.
+        tenant_config = copy.deepcopy(get_tenant(tenant_id))
         if not tenant_config:
             return None
 
@@ -376,7 +384,7 @@ def update_custom_policy(
             return None
 
         # Save updated config
-        _persist_policy_stage(tenant_id, tenant_config, target_stage)
+        _persist_policy_stage(tenant_id, tenant_config, target_stage, updated_by)
 
         logger.info(f"Updated custom {target_stage} policy {policy_id} for tenant {tenant_id}")
         return get_custom_policy(tenant_id, policy_id, target_stage)
@@ -386,11 +394,13 @@ def update_custom_policy(
         raise
 
 
-def delete_custom_policy(tenant_id: str, policy_id: str) -> bool:
+def delete_custom_policy(tenant_id: str, policy_id: str, deleted_by: str = "") -> bool:
     """Delete a custom policy."""
     try:
         # Get tenant config
-        tenant_config = get_tenant(tenant_id)
+        # A copy: the cached config must not change before the save does,
+        # and version history compares the stored config with the new one.
+        tenant_config = copy.deepcopy(get_tenant(tenant_id))
         if not tenant_config:
             return False
 
@@ -421,7 +431,7 @@ def delete_custom_policy(tenant_id: str, policy_id: str) -> bool:
             return False
 
         # Save updated config
-        _persist_policy_stage(tenant_id, tenant_config, target_stage)
+        _persist_policy_stage(tenant_id, tenant_config, target_stage, deleted_by)
 
         logger.info(f"Deleted custom {target_stage} policy {policy_id} for tenant {tenant_id}")
         return True
@@ -431,15 +441,15 @@ def delete_custom_policy(tenant_id: str, policy_id: str) -> bool:
         return False
 
 
-def enable_custom_policy(tenant_id: str, policy_id: str) -> bool:
+def enable_custom_policy(tenant_id: str, policy_id: str, updated_by: str = "system") -> bool:
     """Enable a custom policy."""
-    result = update_custom_policy(tenant_id, policy_id, {"enabled": True})
+    result = update_custom_policy(tenant_id, policy_id, {"enabled": True}, updated_by)
     return result is not None
 
 
-def disable_custom_policy(tenant_id: str, policy_id: str) -> bool:
+def disable_custom_policy(tenant_id: str, policy_id: str, updated_by: str = "system") -> bool:
     """Disable a custom policy."""
-    result = update_custom_policy(tenant_id, policy_id, {"enabled": False})
+    result = update_custom_policy(tenant_id, policy_id, {"enabled": False}, updated_by)
     return result is not None
 
 

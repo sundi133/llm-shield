@@ -33,12 +33,23 @@ msiexec /i votalai-guardrails-setup.msi /qn TENANTKEY=<your key> MODE=enforce
 | Group Policy | Use [`install-votalai-guardrails.ps1`](https://storage.googleapis.com/votal-public/extension/mdm/install-votalai-guardrails.ps1) as a computer startup script (set `$TenantKey` at the top). GPO software installation cannot pass the tenant key to an MSI without a transform. |
 
 - Optional: `MODE=monitor` (warn only), `USERID=<who>`, `DEVICEID=<laptop>`
-  (default: the computer name), `SHIELDURL=<your Shield, if not Votal's>`.
+  (default: the computer name), `SHIELDURL=<your Shield, if not Votal's>`,
+  `FAILOPEN=1` (send unscreened when Shield cannot be reached; default `0`
+  blocks), `TIMEOUTMS=<ms>` (default `45000`), `FIREFOX=0` (leave Firefox
+  alone; default `1`), `FIREFOXURL=<your own signed .xpi>`.
+- Firefox (installer 1.2.0 and later): the same command also force-installs
+  the extension in Firefox, unless a Firefox folder has its own
+  `distribution\policies.json` (then add the Votal entries there, or pass
+  `FIREFOX=force`). Firefox stays fail closed even with `FAILOPEN=1`.
+- `FAILOPEN` and `TIMEOUTMS` are always written, so users cannot change them
+  in the extension's Settings page. To also stop Guest and private windows,
+  see "Stop users working around it" in
+  [the SecOps guide](/browser-extension-secops-install/).
 - Upgrades need no properties: an earlier install's values are kept.
 - Remove: `msiexec /x votalai-guardrails-setup.msi /qn`. It removes only what
   it added; other forced extensions stay.
 - Keep it in place: [`detect.ps1`](https://storage.googleapis.com/votal-public/extension/mdm/detect.ps1) exits 0 when Chrome and
-  Edge both have it. In Intune, use it as a remediation's detection script; in
+  Edge both have it, and Firefox too when the installer set Firefox up. In Intune, use it as a remediation's detection script; in
   Kaseya, as a monitor.
 
 ### Mac (Intune, Jamf Pro, Kandji)
@@ -62,6 +73,12 @@ sed -i '' 's/REPLACE_WITH_TENANT_KEY/<your key>/' votalai-guardrails-intune.mobi
 - Keep it in place: [`detect-macos.sh`](https://storage.googleapis.com/votal-public/extension/mdm/detect-macos.sh) exits 0 when
   Chrome and Edge both have it (a Jamf extension attribute, a Kandji audit
   script, an Intune custom attribute).
+- **Firefox:** upload the matching
+  [`votalai-guardrails-firefox-intune.mobileconfig`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails-firefox-intune.mobileconfig),
+  `-jamf`, `-kandji` (or `votalai-guardrails-firefox.mobileconfig`) as well,
+  after the same edit. Skip it if you already set Firefox's
+  `ExtensionSettings` in a profile of your own; add the Votal entry there
+  instead. Check with `detect-macos.sh firefox`.
 - **Kaseya on Macs** cannot push a configuration profile silently. Use your
   MDM for this one file; otherwise the user must approve the profile in System
   Settings and can remove it.
@@ -132,6 +149,7 @@ values left in a file before uploading it.
 |---|---|
 | Windows, any tool (recommended) | [`votalai-guardrails-setup.msi`](https://storage.googleapis.com/votal-public/extension/votalai-guardrails-setup.msi), settings on the `msiexec` command line |
 | Intune, Jamf Pro, Kandji (Mac) | `votalai-guardrails-intune.mobileconfig`, `-jamf`, `-kandji`: only the tenant key to replace |
+| Firefox on Mac | `votalai-guardrails-firefox-intune.mobileconfig`, `-jamf`, `-kandji`, or `votalai-guardrails-firefox.mobileconfig` |
 | Any other Mac MDM | [`votalai-guardrails.mobileconfig`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails.mobileconfig) |
 | Keeping it in place | [`detect.ps1`](https://storage.googleapis.com/votal-public/extension/mdm/detect.ps1) (Windows), [`detect-macos.sh`](https://storage.googleapis.com/votal-public/extension/mdm/detect-macos.sh) (Mac) |
 | Intune (Windows), Group Policy | [`install-votalai-guardrails.ps1`](https://storage.googleapis.com/votal-public/extension/mdm/install-votalai-guardrails.ps1) or [`votalai-guardrails.reg`](https://storage.googleapis.com/votal-public/extension/mdm/votalai-guardrails.reg) |
@@ -191,7 +209,10 @@ extension's:
 ## 4. Customer IT: configuration policy (managed storage)
 
 Every setting, including the tenant key, is pushed by MDM. Nothing is typed on
-the laptop, and a value set by policy overrides anything entered locally.
+the laptop, and a value set by policy overrides anything entered locally. The
+extension's Settings page (1.6.12 and later) shows each policy-set value greyed
+out, so the user cannot change it there. Push `failOpen` and `timeoutMs` too
+(the ready-made files and the MSI do), or a user can change them.
 
 | Setting | Required | What it is |
 |---|---|---|
@@ -216,7 +237,9 @@ under the extension's ID in the `3rdparty` policy namespace:
           "tenantKey":  "acme-tenant-key",
           "mode":       "enforce",
           "userId":     "jane.doe@acme.com",
-          "deviceId":   "${machine_name}"
+          "deviceId":   "${machine_name}",
+          "failOpen":   false,
+          "timeoutMs":  45000
         }
       }
     }
@@ -226,9 +249,10 @@ under the extension's ID in the `3rdparty` policy namespace:
 
 Per platform:
 
-- **Windows (GPO / Intune)**: string values under
+- **Windows (GPO / Intune)**: values under
   `HKLM\Software\Policies\Google\Chrome\3rdparty\extensions\gcbcablddjeicimnfipalnckffoiihnb\policy`,
-  one per setting (`tenantKey`, `mode`, `userId`, `deviceId`). In Intune, push
+  one per setting: `REG_SZ` for text (`tenantKey`, `mode`, `userId`,
+  `deviceId`), `REG_DWORD` for `failOpen` (0 or 1) and `timeoutMs`. In Intune, push
   them with a PowerShell script or a custom OMA-URI registry policy.
 - **macOS (Jamf / Kandji / Intune)**: a configuration profile whose preference
   domain is `com.google.Chrome.extensions.gcbcablddjeicimnfipalnckffoiihnb`, with the settings as keys.
