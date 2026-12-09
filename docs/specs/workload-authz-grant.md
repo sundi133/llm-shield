@@ -8,7 +8,10 @@ description: Let an agent from a trusted agent platform (Claude Managed Agents, 
 
 # Spec: Accept Workload Authorization Grants (WAG) from agent platforms
 
-> Status: **DRAFT 2026-12-08, awaiting approval.**
+> Status: **APPROVED 2026-12-08** with the recommended answer to every §11 decision.
+> Task 1 built 2026-12-09 on `spec/workload-authz-grant`: `core/oauth/wag.py`,
+> `storage/wip_store.py`, `api/routes_oauth.py`, `core/oauth/authz_server.py`,
+> `scripts/wag_dev_platform.py`. See "As built" at the end.
 > Standard: IETF `draft-carleton-workload-authz-grant-02` (individual draft, informational, 2 Nov 2026)
 > and the MCP `ext-auth` experimental "workload identity federation" extension.
 > Related: `docs/specs/mcp-verified-callers-and-user-credentials.md` (principals, A2/A3),
@@ -543,7 +546,14 @@ export SHIELD_OAUTH_ISSUER_URL=http://localhost:8001 SHIELD_PUBLIC_GATEWAY_URL=h
 python admin_app.py
 ```
 
-Register the platform (portal Settings > Agent platforms, or):
+Register the platform. Until task 3 ships the API, write it straight into the
+store with the same Redis env as Shield:
+
+```bash
+SHIELD_WAG_ALLOW_PRIVATE_JWKS=on python scripts/wag_dev_platform.py register --tenant $TENANT
+```
+
+After task 3, use the portal (Settings > Agent platforms) or:
 
 ```bash
 curl -s -X POST http://localhost:8001/v1/tenant/me/agent-platforms -H "X-API-Key: $TENANT_KEY" -H 'content-type: application/json' -d '{"name":"dev platform","issuer":"http://localhost:8790","keys":{"mode":"jwks_uri","jwks_uri":"http://localhost:8790/.well-known/jwks.json"},"default_roles":["mcp-reader"],"allowed_scopes":["mcp"]}'
@@ -622,3 +632,40 @@ ship behind the flag; task 2 is what makes each agent its own identity.
    accept-on-first-assertion) with `pending` available per platform, vs.
    `pending` by default.
 4. **One-time `jti` enforced by default** (recommended) with an off switch.
+
+## As built
+
+### Task 1 (2026-12-09)
+
+Built as specified, with these differences:
+
+- **The one-time `jti` marker is written last**, after every other check
+  (resource, scope) passes, not at step 8 of §4.1. A request refused for a
+  wrong `resource` therefore does not burn the assertion, and the agent can
+  retry with the right URL. Test: `test_a_refused_request_does_not_burn_the_assertion`.
+- **Platform keys are cached in `core/oauth/wag.py`**, keyed by URL, instead
+  of changing `core/oauth/jwks_cache.py`. The fetch there has no private-address
+  guard or size cap, and is shared with the OIDC login path; leaving it untouched
+  keeps that path's behaviour exactly as it was. The WAG fetch is https-only,
+  refuses private addresses (after DNS) unless `SHIELD_WAG_ALLOW_PRIVATE_JWKS=on`,
+  follows no redirects, and caps documents at 256 KiB.
+- **Registration conflict rule** (in `storage/wip_store.create_wip`, so task 3's
+  API inherits it): two registrations of one issuer, in any tenants, are allowed
+  only when both carry a tenant claim and the claims differ. This is the §3.1
+  rule stated once.
+- **Also refused**: a `crit` header and an `x5c` header (both carry key material
+  or semantics we do not support), and a `nbf` in the future.
+- **Registering a platform** before task 3 is done in code, or locally with
+  `scripts/wag_dev_platform.py register --tenant <t>`.
+- **Agent identity in task 1**: the token's `sub` is `wag:{wip_id}:{sub}`, and it
+  has no `ptype`, so the gateway resolves the caller as `oauth_legacy` with the
+  tenant from the token and `agent_key` = `oauth:wag:{wip_id}:{sub}`. Task 2
+  makes each agent a `workload_agent` principal.
+
+Tests: `tests/test_wag_grant.py` (§8.1 G1 to G25 apart from the agent rows),
+`tests/test_wag_matching.py` (§8.2 M1 to M10), `tests/test_wip_store.py`
+(registration input checks from §8.5, ahead of the API), `tests/test_wag_metadata.py`.
+Local check (§9.1) run against the dev platform with a real HTTP key fetch: token
+issued with `aud` = gateway URL, replay refused, bad signature / `typ JWT` /
+`ttl 7200` refused with `invalid_grant`, another tenant's gateway refused with
+`invalid_target`. Not yet run against a real agent platform (§9.2).
