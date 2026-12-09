@@ -77,7 +77,89 @@ def log_admin_action(
         pass
 
     logger.info(f"Admin action: {action} by {actor} on tenant={tenant_id}")
+    if tenant_id and action in POLICY_CHANGE_ACTIONS:
+        _emit_policy_changed(tenant_id, entry)
     return entry
+
+
+# Audited actions that change what Shield enforces for a tenant. Each one sends
+# the `policy_changed` event (webhooks subscribed to it, and SIEM endpoints).
+# Before this, `policy_changed` could be subscribed to but nothing sent it.
+POLICY_CHANGE_ACTIONS = frozenset({
+    # guardrail configuration and enforcement mode
+    "tenant_self_update_policies", "tenant_self_set_policy_mode", "set_policy_mode",
+    "update_tenant",
+    # custom policies
+    "create_custom_policy", "update_custom_policy", "delete_custom_policy",
+    "enable_custom_policy", "disable_custom_policy", "import_custom_policies_sigma",
+    # policy objects
+    "create_policy", "update_policy", "delete_policy_soft", "delete_policy_hard",
+    "rollback_policy", "import_policies", "bulk_create_policies", "apply_policy_template",
+    # team policy scopes
+    "policy_scopes_rule_create", "policy_scopes_rule_delete", "policy_scopes_settings",
+    # device DLP, runtime, flow and embodied policies
+    "tenant_set_dlp_policy", "tenant_set_runtime_profile", "tenant_delete_runtime_profile",
+    "tenant_set_flow_policy", "tenant_delete_flow_policy",
+    "tenant_set_embodied_profile", "tenant_delete_embodied_profile",
+    # tool policies
+    "tenant_bulk_tool_policy",
+    # a restore from policy version history (ADM-07)
+    "policy_restored",
+})
+
+#: Set to "off" to stop sending `policy_changed` (the audit entry is still written).
+POLICY_CHANGED_ENV = "SHIELD_POLICY_CHANGED_EVENTS"
+
+_pending_tasks: set = set()
+
+
+def _policy_changed_wanted(tenant_id: str) -> bool:
+    """Only build and send the event when someone will receive it: a webhook
+    subscribed to `policy_changed`, or a SIEM endpoint."""
+    import os
+    if os.environ.get(POLICY_CHANGED_ENV, "on").strip().lower() == "off":
+        return False
+    try:
+        from storage.webhook_store import get_webhooks_for_event
+        if get_webhooks_for_event(tenant_id, "policy_changed"):
+            return True
+        from storage.siem_store import get_siem_configs
+        return any(c.get("enabled", True) for c in get_siem_configs(tenant_id))
+    except Exception as e:
+        logger.debug(f"policy_changed lookup failed: {e}")
+        return False
+
+
+def _emit_policy_changed(tenant_id: str, entry: dict) -> None:
+    """Send `policy_changed` without blocking the admin request. Never raises."""
+    try:
+        if not _policy_changed_wanted(tenant_id):
+            return
+        from core.webhook_dispatcher import dispatch_event
+        payload = {
+            "action": entry["action"],
+            "actor": entry["actor"],
+            "timestamp": entry["timestamp"],
+            "source_ip": entry.get("source_ip", ""),
+            # metadata only: before/after can hold whole configurations
+            "metadata": entry.get("metadata") or {},
+        }
+        coro = dispatch_event(tenant_id, "policy_changed", payload)
+        import asyncio
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not None:
+            task = loop.create_task(coro)
+            _pending_tasks.add(task)
+            task.add_done_callback(_pending_tasks.discard)
+        else:
+            import threading
+            threading.Thread(target=asyncio.run, args=(coro,), daemon=True,
+                             name="policy-changed-event").start()
+    except Exception as e:
+        logger.warning(f"policy_changed event not sent: {e}")
 
 
 def query_admin_audit(

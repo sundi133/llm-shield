@@ -92,6 +92,7 @@ def change_scopes(
     expected_version: Optional[int] = None,
     only_rules: Optional[set] = None,
     check_unmatched: bool = False,
+    actor: str = "",
 ) -> dict:
     """Apply ``mutate`` to a copy of the tenant's scopes, validate, save.
 
@@ -111,7 +112,7 @@ def change_scopes(
                              check_unmatched=check_unmatched)
     if errors:
         raise InvalidScopes(errors)
-    update_tenant(tenant_id, {FIELD: scopes})
+    update_tenant(tenant_id, {FIELD: scopes}, actor=actor)
     return copy.deepcopy(scopes)
 
 
