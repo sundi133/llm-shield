@@ -7338,6 +7338,54 @@ if __name__ == "__main__":
         </div>
       </div>
 
+      <!-- Trusted agent platforms for the Workload Authorization Grant
+           (docs/specs/workload-authz-grant.md, task 4). Hidden while the
+           server has SHIELD_WAG_ENABLED off (the API answers 404). -->
+      <div class="section-panel" id="wag-platforms" style="margin-top:1rem;display:none;">
+        <div class="section-panel-head">
+          <div>
+            <div class="section-panel-title">Agent platforms</div>
+            <div class="section-panel-desc">Trust an agent platform (Claude Managed Agents, Claude Tag, Defakto, Okta) and each of its agents gets a short-lived token for one server from its own signed grant. No shared key. Every agent appears above as its own entry you can suspend.</div>
+          </div>
+          <button class="small" onclick="loadAgentPlatforms()">Refresh</button>
+        </div>
+        <div class="section-panel-body">
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:flex-end;margin-bottom:0.9rem;">
+            <div><label style="font-size:var(--t-xs);color:var(--text-dim);display:block;">Platform</label>
+              <select id="wag-new-preset" style="font-size:12px;" onchange="wagPresetChanged()">
+                <option value="claude">Claude (Anthropic)</option>
+                <option value="defakto">Defakto</option>
+                <option value="okta">Okta</option>
+                <option value="other">Other</option>
+              </select></div>
+            <div><label style="font-size:var(--t-xs);color:var(--text-dim);display:block;">Name</label>
+              <input id="wag-new-name" value="Claude (Anthropic)" maxlength="120" style="font-size:12px;"></div>
+            <div style="flex:1;min-width:240px;"><label style="font-size:var(--t-xs);color:var(--text-dim);display:block;">Issuer (from the platform's docs or console)</label>
+              <input id="wag-new-issuer" placeholder="https://..." maxlength="512" style="font-size:12px;width:100%;"></div>
+            <div><label style="font-size:var(--t-xs);color:var(--text-dim);display:block;">Signing keys</label>
+              <select id="wag-new-keymode" style="font-size:12px;" onchange="wagKeyModeChanged()">
+                <option value="discovery">Find from the issuer</option>
+                <option value="jwks_uri">JWKS URL</option>
+                <option value="jwks">Paste a JWK Set</option>
+              </select></div>
+            <div id="wag-new-jwksuri-wrap" style="display:none;min-width:240px;"><label style="font-size:var(--t-xs);color:var(--text-dim);display:block;">JWKS URL</label>
+              <input id="wag-new-jwksuri" placeholder="https://.../jwks.json" style="font-size:12px;width:100%;"></div>
+          </div>
+          <div id="wag-new-jwks-wrap" style="display:none;margin-bottom:0.6rem;">
+            <label style="font-size:var(--t-xs);color:var(--text-dim);display:block;">JWK Set (public keys only)</label>
+            <textarea id="wag-new-jwks" rows="4" style="font-size:12px;width:100%;font-family:var(--font-mono);" placeholder='{"keys": [...]}'></textarea>
+          </div>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:flex-end;margin-bottom:0.9rem;">
+            <div><label style="font-size:var(--t-xs);color:var(--text-dim);display:block;">Roles every agent gets (comma separated)</label>
+              <input id="wag-new-roles" placeholder="e.g. mcp-reader" style="font-size:12px;"></div>
+            <label style="display:flex;gap:0.35rem;align-items:center;font-size:12px;"><input type="checkbox" id="wag-new-pending"> New agents wait for approval</label>
+            <button class="small primary" onclick="wagCreatePlatform()">Trust this platform</button>
+          </div>
+          <div id="wag-platform-list"></div>
+          <div id="wag-platform-detail"></div>
+        </div>
+      </div>
+
       <!-- ── Controls, below the fleet ────────────────────────────────────────
            Adding and kill-switching are deliberate, occasional actions. They sit
            under the fleet so the page opens on state rather than on a form. -->
@@ -18775,6 +18823,7 @@ async function loadMcpPeople() {
       apiCall('/v1/tenant/me/identity/policy'), apiCall('/v1/tenant/me/principals')]);
     document.getElementById('mcp-people-policy').innerHTML = mcpPolicyFormHtml(policy);
     list.innerHTML = mcpPeopleHtml(people.principals);
+    loadAgentPlatforms();
   } catch (e) {
     list.innerHTML = `<div style="font-size:12px;color:var(--danger);">${_esc(e.message)}</div>`;
   }
@@ -18822,6 +18871,194 @@ async function mcpSetPersonStatus(encPid, action) {
     showToast(action === 'suspend' ? `Suspended; ${out.connections_revoked} connection(s) revoked` : 'Reactivated', 'success');
     loadMcpGateway();
   } catch (e) { showToast('Failed: ' + e.message, 'error'); }
+}
+
+// ── Agent platforms (Workload Authorization Grant, docs/specs/workload-authz-grant.md) ──
+
+const WAG_PRESETS = {
+  claude:  { name: 'Claude (Anthropic)', keys: 'discovery' },
+  defakto: { name: 'Defakto', keys: 'discovery' },
+  okta:    { name: 'Okta', keys: 'discovery' },
+  other:   { name: '', keys: 'jwks_uri' },
+};
+
+function wagPresetChanged() {
+  const p = WAG_PRESETS[document.getElementById('wag-new-preset').value] || WAG_PRESETS.other;
+  document.getElementById('wag-new-name').value = p.name;
+  document.getElementById('wag-new-keymode').value = p.keys;
+  wagKeyModeChanged();
+}
+
+function wagKeyModeChanged() {
+  const mode = document.getElementById('wag-new-keymode').value;
+  document.getElementById('wag-new-jwksuri-wrap').style.display = mode === 'jwks_uri' ? '' : 'none';
+  document.getElementById('wag-new-jwks-wrap').style.display = mode === 'jwks' ? '' : 'none';
+}
+
+function wagKeysFromForm() {
+  const mode = document.getElementById('wag-new-keymode').value;
+  if (mode === 'jwks_uri') return { mode, jwks_uri: document.getElementById('wag-new-jwksuri').value.trim() };
+  if (mode === 'jwks') {
+    let jwks;
+    try { jwks = JSON.parse(document.getElementById('wag-new-jwks').value); }
+    catch (e) { throw new Error('The JWK Set is not valid JSON'); }
+    return { mode, jwks };
+  }
+  return { mode };
+}
+
+async function loadAgentPlatforms() {
+  const panel = document.getElementById('wag-platforms');
+  const list = document.getElementById('wag-platform-list');
+  if (!panel || !list) return;
+  let data;
+  try {
+    data = await apiCall('/v1/tenant/me/agent-platforms');
+  } catch (e) {
+    // 404 while SHIELD_WAG_ENABLED is off on the server: keep the panel hidden.
+    panel.style.display = 'none';
+    return;
+  }
+  panel.style.display = '';
+  list.innerHTML = wagPlatformsHtml(data.platforms || []);
+}
+
+function wagKeySummary(k) {
+  k = k || {};
+  if (k.mode === 'jwks_uri') return _esc(k.jwks_uri || '');
+  if (k.mode === 'jwks') return _esc(String(((k.jwks || {}).keys || []).length)) + ' pasted key(s)';
+  return 'found from the issuer';
+}
+
+function wagPlatformsHtml(rows) {
+  if (!rows.length) return '<div style="font-size:12px;color:var(--text-dim);">No agent platforms trusted yet.</div>';
+  const body = rows.map(w => {
+    const id = encodeURIComponent(w.id || '');
+    const on = w.status === 'active';
+    const status = on ? '<span class="mcp-pill mcp-pill-on">active</span>'
+                      : '<span class="mcp-pill mcp-pill-off">' + _esc(w.status || '') + '</span>';
+    return '<tr><td style="word-break:break-all;">' + _esc(w.name || '') +
+        '<div style="font-size:var(--t-xs);color:var(--text-dim);" class="mono">' + _esc(w.issuer || '') + '</div>' +
+        '<div style="font-size:var(--t-xs);color:var(--text-dim);">Keys: ' + wagKeySummary(w.keys) + '</div></td>' +
+      '<td>' + _esc(String(w.agent_count || 0)) + (w.new_agents === 'pending' ? '<div style="font-size:var(--t-xs);color:var(--text-dim);">approval needed</div>' : '') + '</td>' +
+      '<td>' + _esc((w.default_roles || []).join(', ')) + '</td>' +
+      '<td>' + status + '</td>' +
+      '<td style="display:flex;flex-wrap:wrap;gap:0.3rem;"><button class="small" onclick="wagShowPlatform(\'' + id + '\')">Details</button> ' +
+        (on ? '<button class="small" onclick="wagSetPlatform(\'' + id + '\', \'disable\')">Disable</button> '
+            : '<button class="small" onclick="wagSetPlatform(\'' + id + '\', \'enable\')">Enable</button> ') +
+        '<button class="small" style="color:var(--danger);border-color:var(--danger);" onclick="wagDeletePlatform(\'' + id + '\')">Remove</button></td></tr>';
+  }).join('');
+  return '<table class="gov-table"><thead><tr><th>Platform</th><th>Agents</th><th>Roles</th><th>Status</th><th></th></tr></thead><tbody>' + body + '</tbody></table>';
+}
+
+async function wagCreatePlatform() {
+  const name = document.getElementById('wag-new-name').value.trim();
+  const issuer = document.getElementById('wag-new-issuer').value.trim();
+  if (!name) { showToast('Name the platform', 'error'); return; }
+  if (!issuer) { showToast("Paste the platform's issuer URL", 'error'); return; }
+  let keys;
+  try { keys = wagKeysFromForm(); } catch (e) { showToast(e.message, 'error'); return; }
+  try {
+    const w = await apiCall('/v1/tenant/me/agent-platforms', { method: 'POST', body: JSON.stringify({
+      name, issuer, keys,
+      default_roles: mcpRolesFromText(document.getElementById('wag-new-roles').value),
+      new_agents: document.getElementById('wag-new-pending').checked ? 'pending' : 'active' }) });
+    document.getElementById('wag-new-issuer').value = '';
+    document.getElementById('wag-new-roles').value = '';
+    showToast(`Trusting ${w.name}. Test an assertion from it below.`, 'success');
+    await loadAgentPlatforms();
+    wagShowPlatform(encodeURIComponent(w.id));
+  } catch (e) { showToast('Failed: ' + e.message, 'error'); }
+}
+
+async function wagShowPlatform(encId) {
+  try {
+    const d = await apiCall(`/v1/tenant/me/agent-platforms/${encId}`);
+    document.getElementById('wag-platform-detail').innerHTML = wagPlatformDetailHtml(d);
+  } catch (e) { showToast('Failed: ' + e.message, 'error'); }
+}
+
+function wagPlatformDetailHtml(d) {
+  const id = encodeURIComponent((d && d.id) || '');
+  const agents = (d && d.agents) || [];
+  const agentRows = agents.map(a => '<li>' + _esc(a.nickname || a.name || a.id) +
+    ' <span class="mono" style="color:var(--text-dim);">' + _esc(a.wag_sub || '') + '</span> ' +
+    '<span style="color:var(--text-dim);">' + _esc(a.status || '') + (a.last_seen_at ? ', last seen ' + _esc(new Date(a.last_seen_at * 1000).toLocaleString()) : '') + '</span></li>').join('');
+  const val = (v) => _esc(Array.isArray(v) ? v.join(', ') : (v == null ? '' : String(v)));
+  return '<div style="border-top:1px solid var(--border);margin-top:0.8rem;padding-top:0.8rem;font-size:12px;">' +
+    '<div style="font-weight:600;margin-bottom:0.4rem;">' + _esc(d.name || '') + '</div>' +
+    '<div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:flex-end;margin-bottom:0.7rem;">' +
+      '<div><label style="font-size:var(--t-xs);color:var(--text-dim);display:block;">Roles every agent gets</label><input id="wag-ed-roles" style="font-size:12px;" value="' + val(d.default_roles) + '"></div>' +
+      '<div><label style="font-size:var(--t-xs);color:var(--text-dim);display:block;">Allowed scopes</label><input id="wag-ed-scopes" style="font-size:12px;" value="' + val(d.allowed_scopes) + '"></div>' +
+      '<div><label style="font-size:var(--t-xs);color:var(--text-dim);display:block;">Max agents</label><input id="wag-ed-max" type="number" min="1" style="font-size:12px;width:7em;" value="' + val(d.max_agents) + '"></div>' +
+      '<label style="display:flex;gap:0.35rem;align-items:center;"><input type="checkbox" id="wag-ed-pending"' + (d.new_agents === 'pending' ? ' checked' : '') + '> New agents wait for approval</label>' +
+      '<button class="small" onclick="wagSavePlatform(\'' + id + '\')">Save</button></div>' +
+    '<div>Agents (' + _esc(String(d.agent_count || 0)) + ', most recent first):</div>' +
+    '<ul style="margin:0.3rem 0 0.7rem 1rem;">' + (agentRows || '<li style="color:var(--text-dim);">none yet; an agent appears on its first grant</li>') + '</ul>' +
+    '<div>Test an assertion (checks it against this platform; uses nothing up, issues no token):</div>' +
+    '<textarea id="wag-test-assertion" rows="3" style="font-size:12px;width:100%;font-family:var(--font-mono);margin-top:0.3rem;" placeholder="paste a WAG (eyJ...)"></textarea>' +
+    '<div style="display:flex;gap:0.5rem;align-items:center;margin-top:0.3rem;">' +
+      '<input id="wag-test-resource" placeholder="server URL (optional)" style="font-size:12px;flex:1;">' +
+      '<button class="small" onclick="wagTestAssertion(\'' + id + '\')">Test</button></div>' +
+    '<div id="wag-test-result" style="margin-top:0.5rem;"></div></div>';
+}
+
+async function wagSavePlatform(encId) {
+  const max = parseInt(document.getElementById('wag-ed-max').value, 10);
+  const body = {
+    default_roles: mcpRolesFromText(document.getElementById('wag-ed-roles').value),
+    allowed_scopes: mcpRolesFromText(document.getElementById('wag-ed-scopes').value),
+    new_agents: document.getElementById('wag-ed-pending').checked ? 'pending' : 'active',
+  };
+  if (!isNaN(max)) body.max_agents = max;
+  try {
+    await apiCall(`/v1/tenant/me/agent-platforms/${encId}`, { method: 'PATCH', body: JSON.stringify(body) });
+    showToast('Saved. Agents get the new roles on their next token.', 'success');
+    loadAgentPlatforms();
+    wagShowPlatform(encId);
+  } catch (e) { showToast('Failed: ' + e.message, 'error'); }
+}
+
+async function wagSetPlatform(encId, action) {
+  let body = {};
+  if (action === 'disable') {
+    if (!confirm('Disable this platform?\n\nIts agents get no new tokens. Tokens already issued keep working for up to 10 minutes.')) return;
+    body.suspend_agents = confirm('Also suspend every agent of this platform now?\n\nSuspended agents are refused within 15 seconds and stay suspended when you enable the platform again.');
+  }
+  try {
+    const out = await apiCall(`/v1/tenant/me/agent-platforms/${encId}/${action}`, { method: 'POST', body: JSON.stringify(body) });
+    showToast(action === 'disable' ? `Disabled; ${out.agents_suspended || 0} agent(s) suspended` : 'Enabled', 'success');
+    loadMcpPeople();
+  } catch (e) { showToast('Failed: ' + e.message, 'error'); }
+}
+
+async function wagDeletePlatform(encId) {
+  if (!confirm('Stop trusting this platform?\n\nEvery agent it created is removed and refused within 15 seconds. They stay in the audit trail. This cannot be undone.')) return;
+  try {
+    const out = await apiCall(`/v1/tenant/me/agent-platforms/${encId}`, { method: 'DELETE' });
+    document.getElementById('wag-platform-detail').innerHTML = '';
+    showToast(`Removed; ${out.agents_deprovisioned || 0} agent(s) removed`, 'success');
+    loadMcpPeople();
+  } catch (e) { showToast('Failed: ' + e.message, 'error'); }
+}
+
+async function wagTestAssertion(encId) {
+  const assertion = document.getElementById('wag-test-assertion').value.trim();
+  const out = document.getElementById('wag-test-result');
+  if (!assertion) { out.innerHTML = '<div style="font-size:12px;color:var(--danger);">Paste an assertion first</div>'; return; }
+  try {
+    const r = await apiCall(`/v1/tenant/me/agent-platforms/${encId}/test`, { method: 'POST', body: JSON.stringify({
+      assertion, resource: document.getElementById('wag-test-resource').value.trim() }) });
+    out.innerHTML = wagTestResultHtml(r);
+  } catch (e) { out.innerHTML = '<div style="font-size:12px;color:var(--danger);">' + _esc(e.message) + '</div>'; }
+}
+
+function wagTestResultHtml(r) {
+  const rows = ((r && r.checks) || []).map(c =>
+    '<li style="color:' + (c.ok ? 'var(--c-green)' : 'var(--danger)') + ';">' + (c.ok ? 'pass' : 'fail') + ': ' +
+    _esc(c.check || '') + (c.detail ? ' <span style="color:var(--text-dim);">' + _esc(c.detail) + '</span>' : '') + '</li>').join('');
+  return '<div style="font-weight:600;">' + (r && r.ok ? 'This assertion would get a token.' : 'This assertion would be refused.') + '</div>' +
+    '<ul style="margin:0.3rem 0 0 1rem;">' + rows + '</ul>';
 }
 
 async function mcpRemoveServiceAccount(encPid) {
@@ -19202,13 +19439,18 @@ function mcpPeopleHtml(list) {
     const status = active ? '<span class="mcp-pill mcp-pill-on">active</span>'
                           : '<span class="mcp-pill mcp-pill-off">' + _esc(p.status || '') + '</span>';
     const removed = p.status === 'deprovisioned';
+    const agent = p.type === 'workload_agent';
+    const pending = agent && p.pending_approval && !active;
     const actions = removed ? '' :
       (sa ? '<button class="small" onclick="mcpShowPerson(\'' + pid + '\')">Keys &amp; clients</button> ' : '') +
       (active ? '<button class="small" onclick="mcpSetPersonStatus(\'' + pid + '\', \'suspend\')">Suspend</button> '
-              : '<button class="small" onclick="mcpSetPersonStatus(\'' + pid + '\', \'reactivate\')">Reactivate</button> ') +
+              : '<button class="small' + (pending ? ' primary' : '') + '" onclick="mcpSetPersonStatus(\'' + pid + '\', \'reactivate\')">' + (pending ? 'Approve' : 'Reactivate') + '</button> ') +
       (sa ? '<button class="small" style="color:var(--danger);border-color:var(--danger);" onclick="mcpRemoveServiceAccount(\'' + pid + '\')">Remove</button>' : '');
-    return '<tr><td>' + _esc(p.email || p.name || p.id) + '</td>' +
-      '<td>' + (sa ? 'service account' : 'person') + '</td>' +
+    const who = agent ? _esc(p.nickname || p.wag_sub || p.name || p.id) +
+        (p.nickname ? '<div style="font-size:var(--t-xs);color:var(--text-dim);" title="agent id at its platform">' + _esc(p.wag_sub || '') + '</div>' : '')
+      : _esc(p.email || p.name || p.id);
+    return '<tr><td>' + who + '</td>' +
+      '<td>' + (sa ? 'service account' : (agent ? (pending ? 'agent (awaiting approval)' : 'agent') : 'person')) + '</td>' +
       '<td>' + status + '</td>' +
       '<td>' + _esc((p.roles || []).join(', ')) + '</td>' +
       '<td style="white-space:nowrap;">' + actions + '</td></tr>';

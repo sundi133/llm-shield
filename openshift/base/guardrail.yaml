@@ -7,6 +7,10 @@
 #   and optionally LLM_BACKEND_API_KEY (bearer for a model that needs one).
 # ConfigMap shield-model-endpoint (made by the overlay): LLM_BACKEND_URL,
 #   optionally LLM_MODEL_NAME.
+# Optional, the same on shield-admin and shield-guardrail (README "Agent platforms"):
+#   SHIELD_WAG_ENABLED=on with SHIELD_OAUTH_ISSUER_URL set accepts Workload
+#   Authorization Grants from agent platforms; SHIELD_WAG_ALLOW_PRIVATE_JWKS=on
+#   only for a platform whose keys are on a private address.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
