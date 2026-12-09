@@ -3961,7 +3961,7 @@
 
       <div class="card" id="ar-card" style="margin-bottom:1rem;">
         <div class="card-header"><div><div class="card-title">AI replies on public AI sites</div>
-          <div class="card-desc">Check what ChatGPT, Claude, Gemini, Copilot and other AI sites send back to your users, with the browser extension. Matches are masked in the page, the whole reply is hidden, or the reply is only flagged in Telemetry. The checks use the settings you already set for those guardrails above. Off until you turn it on.</div></div></div>
+          <div class="card-desc">Check what ChatGPT and Claude send back to your users: in the browser with the extension (1.7.0 or later), and in the ChatGPT and Claude desktop apps with the device agent (0.9.2 or later; flagged in Telemetry and a desktop notification, never changed). Matches are masked in the page, the whole reply is hidden, or the reply is only flagged in Telemetry. The checks use the settings you already set for those guardrails above. Off until you turn it on.</div></div></div>
         <div id="ar-server-off" class="hidden" style="color:var(--warn);font-size:13px;margin-bottom:0.5rem;">AI reply inspection is switched off on this Shield server (SHIELD_AI_REPLY_INSPECTION=off). Saved settings take effect when it is switched back on.</div>
         <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;">
           <label><input type="checkbox" id="ar-enabled"> Check AI replies</label>
@@ -3975,7 +3975,7 @@
         <div id="ar-checks" style="display:flex;gap:0.4rem 1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.75rem;"></div>
         <div style="display:flex;gap:1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.75rem;">
           <label title="Runs your output custom policies on every reply with your Shield model, which costs model time per reply"><input type="checkbox" id="ar-custom"> Also run my output custom policies (uses your Shield model for every reply)</label>
-          <label><input type="checkbox" id="ar-hold"> Blur replies until Shield has checked them</label>
+          <label title="Saved now; the extension applies it in a later release"><input type="checkbox" id="ar-hold"> Blur replies until Shield has checked them (coming soon)</label>
         </div>
         <div style="margin-top:0.75rem;display:flex;gap:0.5rem;align-items:center;">
           <button data-config-write class="primary small" onclick="arSave()">Save</button>
