@@ -127,6 +127,32 @@ navigations through `ai_mode_check.html` first (spec:
   (Chrome or Edge policy, the Windows MSI, MDM profiles) accept this without
   asking. A copy the user installed by hand is turned off by Chrome until
   the user accepts the new permissions from the extensions menu.
+- **Downloads from AI sites** (1.9.0, NDML RFP AG-26): with **Downloads
+  from AI sites** turned on in the portal, a file downloaded from ChatGPT,
+  Claude, Gemini, Copilot, Perplexity, Grok or DeepSeek (by its referrer, a
+  `blob:` address the site made, the ChatGPT or Claude file servers, or the
+  active tab when the download says nothing) is paused at once and sorted
+  as a program, script, archive or document. The tenant's choice for that
+  type applies: allow, log, warn (a banner on the site, or a small window,
+  asks Keep or Discard) or block (cancelled and removed). Scripts up to
+  1 MB are read and checked by Shield for risky commands (downloading and
+  running code, turning off protections, persistence, credential access);
+  a risky script is warned at least, with what it does. Reading and
+  checking get 1.5 s; after that the extension's fail-open setting decides
+  (open: the type's choice stands; closed: the user is asked). With the
+  device agent (0.9.4 or later) and the EDR hand-off on, the agent hashes
+  the finished file, has Microsoft Defender scan it on Windows and writes
+  the Telemetry row; without the agent the extension writes it (no hash).
+  The row has the file's name, never where it was saved. Downloads from
+  other sites are not looked at.
+
+  **Release note (new permissions):** 1.9.0 adds the `downloads`
+  permission and the ChatGPT and Claude file servers
+  (`*.oaiusercontent.com`, `*.claudeusercontent.com`) to the extension's
+  site access. Browsers that force-install the extension (Chrome or Edge
+  policy, the Windows MSI, MDM profiles) accept this without asking. A copy
+  the user installed by hand is turned off by Chrome until the user accepts
+  the new permissions from the extensions menu.
 - **Conversation memory** (1.7.1): each prompt carries the chat it belongs
   to, read from the page URL (ChatGPT `/c/<id>`, Claude and Grok
   `/chat/<id>`, Gemini `/app/<id>`), as `context.conversation_key`. A new
@@ -260,6 +286,9 @@ inject the device identifier. Cross-platform: same code on Chrome/Edge for
 | `copy_hook.js` | runs in the AI page itself (world MAIN): wraps `navigator.clipboard` so the sites' Copy buttons are checked |
 | `conversation_key.js` | which chat a prompt belongs to, from the page URL (conversation memory) |
 | `reply_watch.js` | AI replies: finds finished replies on ChatGPT and Claude, sends them through the background, masks or hides what Shield names |
+| `download_kind.js` | download types (program, script, archive, document), the same table as the server's `core/ai_download.py` |
+| `download_watch.js` | downloads from AI sites: where they came from, pause, block, Keep or Discard, script check, hand-off to the device agent |
+| `download_prompt.js/html` | on AI sites: reads a `blob:` file for the check and shows the Keep or Discard banner; the window used when no AI page is open |
 | `verdict_text.js` | turns a verdict into the policy name and reason the banner shows |
 | `exception_client.js` | exception requests: ask, poll, and attach an approval's grant to the resend |
 | `options.html/js` | config (URL, keys, mode) |
