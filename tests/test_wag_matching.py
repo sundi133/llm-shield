@@ -229,3 +229,45 @@ def test_resolves_private_on_literal_addresses():
     assert wag._resolves_private("169.254.169.254")
     assert wag._resolves_private("10.1.2.3")
     assert not wag._resolves_private("8.8.8.8")
+
+
+# ── what is read before the signature is checked ─────────────────────────
+
+
+def test_only_issuer_and_string_claims_are_read_before_the_signature():
+    p = Platform()
+    header, sel = wag._parse(p.wag(tenant="org_a", roles=["admin"], scope="mcp"))
+    assert header["typ"] == wag.WAG_TYP
+    assert sel.iss == ISSUER and sel.claim("tenant") == "org_a"
+    names = dict(sel.strings)
+    assert "roles" not in names and "exp" not in names and "iat" not in names
+    assert not hasattr(sel, "get")             # not a claims dict
+
+
+@pytest.mark.parametrize("token", [
+    "", "abc", "a.b", "a.b.c.d",
+    "e30.e30.",                                # empty signature
+    "bm90LWpzb24.e30.c2ln",                    # header is not JSON
+    "W10.e30.c2ln",                            # header is a list
+])
+def test_malformed_assertions_are_refused_before_any_lookup(fetch, token):
+    with pytest.raises(wag.WAGError) as e:
+        wag._parse(token)
+    assert e.value.error == "invalid_grant" and "not a valid JWT" in e.value.description
+
+
+def test_a_forged_tenant_claim_does_not_survive_the_signature(fetch):
+    """The tenant claim picks the registration before the signature is
+    checked; a payload swapped after signing fails the signature."""
+    import base64
+    import json as _json
+    p = Platform()
+    fetch.docs[JWKS_URI] = p.jwks()
+    register("acme", p, tenant_claim={"name": "tenant", "value": "org_a"})
+    register("globex", p, tenant_claim={"name": "tenant", "value": "org_b"})
+    head, body, sig = p.wag(tenant="org_a").split(".")
+    claims = _json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    claims["tenant"] = "org_b"
+    forged_body = base64.urlsafe_b64encode(_json.dumps(claims).encode()).rstrip(b"=").decode()
+    e = _refused(f"{head}.{forged_body}.{sig}", resource("globex"))
+    assert "signature" in e.description

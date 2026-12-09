@@ -236,12 +236,12 @@ async def _verify_signature(assertion: str, wip: dict, header: dict) -> dict:
 # ── matching ─────────────────────────────────────────────────────────────
 
 
-def match_platform(claims: dict) -> dict:
+def match_platform(sel: "_Selector") -> dict:
     """The one active registration this assertion belongs to (draft §6.2)."""
     from storage.wip_store import STATUS_ACTIVE, candidates_for_issuer
 
-    iss = claims.get("iss")
-    if not isinstance(iss, str) or not iss:
+    iss = sel.iss
+    if not iss:
         raise _grant_error("the assertion has no issuer")
     try:
         candidates = candidates_for_issuer(iss)
@@ -254,7 +254,7 @@ def match_platform(claims: dict) -> dict:
         if wip.get("status") != STATUS_ACTIVE:
             continue
         tc = wip.get("tenant_claim")
-        if tc and claims.get(tc["name"]) != tc["value"]:
+        if tc and sel.claim(tc["name"]) != tc["value"]:
             continue
         matches.append(wip)
     if not matches:
@@ -326,20 +326,41 @@ def _granted_scope(claims: dict, wip: dict) -> str:
     return " ".join(granted)
 
 
-def _unverified(assertion: str) -> tuple[dict, dict]:
-    """Header and claims BEFORE the signature is checked. Used only to choose
-    the registration (by iss, and the tenant claim) whose keys then verify the
-    signature in _verify_signature, with alg pinned to ALGORITHMS. Nothing
-    else may read these claims: validate() takes iss (rechecked), sub, aud,
-    exp, jti and scope from the verified decode."""
+@dataclass(frozen=True)
+class _Selector:
+    """What an assertion says about who signed it, read BEFORE the signature
+    is checked, only to choose the registration whose keys then check it
+    (draft §6.2; RFC 7523 picks the issuer's keys the same way). It holds the
+    issuer and the string claims a tenant claim can name, nothing else: every
+    claim the grant relies on (sub, aud, exp, iat, jti, scope, roles) comes
+    from the decode in _verify_signature, which pins alg to ALGORITHMS."""
+    iss: str
+    strings: tuple = ()
+
+    def claim(self, name: str) -> Optional[str]:
+        return dict(self.strings).get(name)
+
+
+def _b64url_json(segment: str):
+    import base64
+    return json.loads(base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4)))
+
+
+def _parse(assertion: str) -> tuple[dict, _Selector]:
+    """The JOSE header and the selector of a compact JWS, without trusting
+    either: the header is checked by _check_header, the selector only picks
+    keys."""
     try:
-        header = pyjwt.get_unverified_header(assertion)
-        claims = pyjwt.decode(assertion, options={"verify_signature": False})
-    except Exception:       # noqa: BLE001
+        head, payload, sig = assertion.split(".")
+        header, body = _b64url_json(head), _b64url_json(payload)
+    except Exception:       # noqa: BLE001  not three base64url JSON segments
         raise _grant_error("the assertion is not a valid JWT")
-    if not isinstance(header, dict) or not isinstance(claims, dict):
+    if not isinstance(header, dict) or not isinstance(body, dict) or not sig:
         raise _grant_error("the assertion is not a valid JWT")
-    return header, claims
+    iss = body.get("iss")
+    strings = tuple(sorted((k, v) for k, v in body.items()
+                           if isinstance(k, str) and isinstance(v, str) and k != "iss"))
+    return header, _Selector(iss if isinstance(iss, str) else "", strings)
 
 
 def _check_header(header: dict) -> None:
@@ -370,11 +391,12 @@ async def validate(assertion: str, resource: str, *, now: Optional[int] = None,
         raise WAGError("invalid_request", "assertion is too large")
     now = int(time.time()) if now is None else now
 
-    header, unverified = _unverified(assertion)
+    header, sel = _parse(assertion)
     _check_header(header)
-    wip = match_platform(unverified)
+    wip = match_platform(sel)
     claims = await _verify_signature(assertion, wip, header)
-    if claims.get("iss") != wip["issuer"]:
+    tc = wip.get("tenant_claim")
+    if claims.get("iss") != wip["issuer"] or (tc and claims.get(tc["name"]) != tc["value"]):
         raise _grant_error("the assertion's issuer changed under its signature")
     _check_claims(claims, wip, now)
     _check_resource(resource, wip)
@@ -427,7 +449,7 @@ async def check_assertion(wip: dict, assertion: str, resource: str = "") -> dict
         add("format", False, "assertion is missing or larger than 16 KiB")
         return done()
     try:
-        header, claims = _unverified(assertion)
+        header, sel = _parse(assertion)
         add("format", True, "a JWT")
         _check_header(header)
         add("header", True, f"typ {header.get('typ')}, alg {header.get('alg')}")
@@ -435,11 +457,11 @@ async def check_assertion(wip: dict, assertion: str, resource: str = "") -> dict
         add("header" if checks and checks[-1]["check"] == "format" else "format",
             False, e.description)
         return done()
-    if not add("issuer", claims.get("iss") == wip["issuer"],
-               f"assertion iss {str(claims.get('iss'))[:200]!r}, registration {wip['issuer']!r}"):
+    if not add("issuer", sel.iss == wip["issuer"],
+               f"assertion iss {sel.iss[:200]!r}, registration {wip['issuer']!r}"):
         return done()
     tc = wip.get("tenant_claim")
-    if tc and not add("tenant claim", claims.get(tc["name"]) == tc["value"],
+    if tc and not add("tenant claim", sel.claim(tc["name"]) == tc["value"],
                       f"{tc['name']} must be {tc['value']!r}"):
         return done()
     try:
