@@ -7344,7 +7344,7 @@ if __name__ == "__main__":
           </div>
           <div id="wag-new-jwks-wrap" style="display:none;margin-bottom:0.6rem;">
             <label style="font-size:var(--t-xs);color:var(--text-dim);display:block;">JWK Set (public keys only)</label>
-            <textarea id="wag-new-jwks" rows="4" style="font-size:12px;width:100%;font-family:var(--mono,monospace);" placeholder='{"keys": [...]}'></textarea>
+            <textarea id="wag-new-jwks" rows="4" style="font-size:12px;width:100%;font-family:var(--font-mono);" placeholder='{"keys": [...]}'></textarea>
           </div>
           <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:flex-end;margin-bottom:0.9rem;">
             <div><label style="font-size:var(--t-xs);color:var(--text-dim);display:block;">Roles every agent gets (comma separated)</label>
@@ -18848,7 +18848,7 @@ function wagPlatformDetailHtml(d) {
     '<div>Agents (' + _esc(String(d.agent_count || 0)) + ', most recent first):</div>' +
     '<ul style="margin:0.3rem 0 0.7rem 1rem;">' + (agentRows || '<li style="color:var(--text-dim);">none yet; an agent appears on its first grant</li>') + '</ul>' +
     '<div>Test an assertion (checks it against this platform; uses nothing up, issues no token):</div>' +
-    '<textarea id="wag-test-assertion" rows="3" style="font-size:12px;width:100%;font-family:var(--mono,monospace);margin-top:0.3rem;" placeholder="paste a WAG (eyJ...)"></textarea>' +
+    '<textarea id="wag-test-assertion" rows="3" style="font-size:12px;width:100%;font-family:var(--font-mono);margin-top:0.3rem;" placeholder="paste a WAG (eyJ...)"></textarea>' +
     '<div style="display:flex;gap:0.5rem;align-items:center;margin-top:0.3rem;">' +
       '<input id="wag-test-resource" placeholder="server URL (optional)" style="font-size:12px;flex:1;">' +
       '<button class="small" onclick="wagTestAssertion(\'' + id + '\')">Test</button></div>' +
