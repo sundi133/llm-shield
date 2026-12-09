@@ -83,10 +83,13 @@ async def dispatch_event(
         tenant_id: Tenant identifier
         event_type: Event type (guardrail_blocked, tool_disabled, policy_changed, budget_exceeded)
         payload: Event payload dict
+
+    Webhooks subscribed to the event and the tenant's SIEM endpoints are
+    independent: either may be configured without the other.
     """
+    # No early return when there are no webhooks: a tenant may forward events
+    # to a SIEM only, and the SIEM fan-out below must still run for it.
     webhooks = get_webhooks_for_event(tenant_id, event_type)
-    if not webhooks:
-        return
 
     # Build the event envelope
     event = {
@@ -99,7 +102,7 @@ async def dispatch_event(
 
     # Dispatch to all matching webhooks concurrently
     tasks = []
-    for wh in webhooks:
+    for wh in webhooks or []:
         url = wh.get("url", "")
         secret = wh.get("secret", "")
 
