@@ -426,7 +426,10 @@ class Engine:
     # ── deciding ───────────────────────────────────────────────────────
 
     def check(self, text: str, destination: str, app: str = "", source: str = "proxy",
-              last_user: Optional[str] = None) -> Decision:
+              last_user: Optional[str] = None, conversation_key: str = "") -> Decision:
+        """`conversation_key`: which chat the turn belongs to, when the request
+        says (docs/specs/conversation-memory.md). Sent to Shield so a tenant with
+        conversation memory on can check it with the chat's earlier turns."""
         t0 = time.perf_counter()
         text = text or ""
         host = _host(destination)
@@ -491,6 +494,7 @@ class Engine:
 
         # 2. Shield's guardrails, on the rule-redacted user turn
         if self.uses_shield():
+            d._conversation_key = (conversation_key or "")[:200]
             return self._shield_check(d, t0, text, last_user, source, red_hits)
         d.model_state = "no_model"
         return self._finish(d, t0)
@@ -545,7 +549,9 @@ class Engine:
         try:
             ans = self.shield.judge(turn, destination=d.destination, capture=self._shield_capture(),
                                     timeout_s=p.get("model_timeout_ms", 5000) / 1000.0,
-                                    **({"grant": grant} if grant else {}))
+                                    **({"grant": grant} if grant else {}),
+                                    **({"conversation_key": d._conversation_key}
+                                       if getattr(d, "_conversation_key", "") else {}))
         except ModelUnavailable as e:
             return self._shield_unavailable(d, t0, e, turn)
         self._apply_shield(d, ans, truncated)

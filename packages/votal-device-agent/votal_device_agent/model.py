@@ -110,17 +110,24 @@ class ShieldModel:
             self._file_cache.clear()
 
     def judge(self, text: str, *, destination: str, capture: str, timeout_s: float,
-              use_cache: bool = True, grant: Optional[str] = None) -> dict:
+              use_cache: bool = True, grant: Optional[str] = None,
+              conversation_key: str = "") -> dict:
         """`grant`: an approved exception's one-time grant, sent as
         X-Shield-Exception-Grant. Its answer is neither read from nor written to
-        the cache: a once-only release must not pass the prompt again."""
+        the cache: a once-only release must not pass the prompt again.
+
+        `conversation_key`: the chat this turn belongs to, sent as
+        context.conversation_key (docs/specs/conversation-memory.md) and part of
+        the cache key, so the same text in another chat is asked again."""
         import hashlib
         if grant:
             use_cache = False
         key = self.key()
         if not key:
             raise self._fail("shield_not_enrolled")
-        ckey = hashlib.sha256(f"{destination}|{' '.join(text.split()).lower()}".encode()).hexdigest()
+        conv = (conversation_key or "")[:200]
+        ckey = hashlib.sha256((f"{destination}|{' '.join(text.split()).lower()}"
+                               + (f"|{conv}" if conv else "")).encode()).hexdigest()
         now = self.clock()
         with self._lock:
             if use_cache:
@@ -142,7 +149,10 @@ class ShieldModel:
             headers["X-Device-Id"] = dev
         if grant:
             headers["X-Shield-Exception-Grant"] = grant
-        body = json.dumps({"message": text[:SHIELD_MAX_CHARS], "session_id": dev}).encode()
+        payload = {"message": text[:SHIELD_MAX_CHARS], "session_id": dev}
+        if conv:
+            payload["context"] = {"conversation_key": conv}
+        body = json.dumps(payload).encode()
         t0 = time.perf_counter()
         try:
             status, raw = self.http("POST", self.url, headers, body, timeout_s)

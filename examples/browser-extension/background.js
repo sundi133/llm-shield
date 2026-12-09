@@ -171,7 +171,20 @@ async function resolveIdentity() {
 }
 
 // Returns { block, warn, reason, error?, mode, identity }
-async function screen(text, origin) {
+// The chat a prompt belongs to, as Shield's conversation memory reads it
+// (docs/specs/conversation-memory.md). undefined when the page sent none, so
+// the request is exactly as before 1.7.1.
+function conversationContext(conv) {
+  if (!conv || typeof conv !== "object") return undefined;
+  const key = String(conv.conversation_key || "").slice(0, 200);
+  if (!key) return undefined;
+  const out = { conversation_key: key };
+  const prev = String(conv.previous_key || "").slice(0, 200);
+  if (prev && prev !== key) out.previous_key = prev;
+  return out;
+}
+
+async function screen(text, origin, conv) {
   const cfg = await getConfig();
   const identity = await resolveIdentity();
   // A managed laptop with the Votal device agent decides locally, on the
@@ -205,6 +218,7 @@ async function screen(text, origin) {
     message: text,
     user_id: identity.userId || undefined,
     device_id: identity.deviceId || undefined,
+    context: conversationContext(conv),
   });
 
   try {
@@ -391,7 +405,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg && msg.type === "shield-screen") {
-    screen(String(msg.text || ""), msg.origin).then(sendResponse);
+    screen(String(msg.text || ""), msg.origin, msg.conv).then(sendResponse);
     return true; // async
   }
   if (msg && msg.type === "shield-screen-file") {
