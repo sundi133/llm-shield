@@ -96,6 +96,16 @@ navigations through `ai_mode_check.html` first (spec:
   slow or down the reply is shown unchanged. A tenant that has not turned
   this on answers "off", and the extension stops asking for 10 minutes.
   Other AI sites and "blur until checked" come in a later release.
+- **Copy and paste** (1.8.0, when the tenant turns on **Copy and paste** in
+  the portal): text copied out of an AI reply (selection, cut, or the site's
+  own Copy button, seen by `copy_hook.js` in the page) goes to Shield
+  `/guardrails/output` as `ai_copy`, checked for risky scripts and the
+  tenant's sensitive-data checks. Block: the clipboard keeps what it had and
+  a banner says why (the copy waits at most 1.5 s, then `failOpen` decides).
+  Warn: the copy goes ahead with a banner. Log: silent. Text pasted into an
+  AI composer (40 characters or more) is checked at paste time and a banner
+  says if it would be blocked when sent; the paste is never delayed and the
+  send-time check still applies. Nothing else on the clipboard is read.
 - **Conversation memory** (1.7.1): each prompt carries the chat it belongs
   to, read from the page URL (ChatGPT `/c/<id>`, Claude and Grok
   `/chat/<id>`, Gemini `/app/<id>`), as `context.conversation_key`. A new
@@ -221,8 +231,10 @@ inject the device identifier. Cross-platform: same code on Chrome/Edge for
 | File | Role |
 |---|---|
 | `manifest.json` | MV3 manifest, permissions, content-script + background wiring |
-| `background.js` | calls Shield `/guardrails/input` (prompts) and `/guardrails/output` (AI replies) with headers; verdict logic |
+| `background.js` | calls Shield `/guardrails/input` (prompts), `/guardrails/output` (AI replies, copies) and `/v1/shield/extension-settings`, with headers; verdict logic |
 | `content.js` | intercepts send on the AI sites; banner UI; exception request form; approved-replay |
+| `copy_watch.js` | copy out of AI replies and paste into AI composers: asks Shield, applies block, warn or log |
+| `copy_hook.js` | runs in the AI page itself (world MAIN): wraps `navigator.clipboard` so the sites' Copy buttons are checked |
 | `conversation_key.js` | which chat a prompt belongs to, from the page URL (conversation memory) |
 | `reply_watch.js` | AI replies: finds finished replies on ChatGPT and Claude, sends them through the background, masks or hides what Shield names |
 | `verdict_text.js` | turns a verdict into the policy name and reason the banner shows |

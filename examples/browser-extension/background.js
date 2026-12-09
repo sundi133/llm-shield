@@ -344,6 +344,62 @@ async function screenFile(meta) {
   }
 }
 
+// ── Extension settings (docs/specs/clipboard-copy-controls.md, task 3) ───────
+// GET /v1/shield/extension-settings: copy controls and AI reply settings, the
+// same for every user of a tenant. Cached for the server's ttl_s (10 minutes),
+// or 60 s after an error, per shieldUrl|tenantKey.
+const extSettingsCache = new Map();     // key -> { until, settings }
+
+async function extensionSettings() {
+  const cfg = await getConfig();
+  const out = { settings: null, failOpen: failsOpen(cfg) };
+  if (!cfg.shieldUrl) return out;
+  const key = (cfg.shieldUrl || "") + "|" + (cfg.tenantKey || "");
+  const hit = extSettingsCache.get(key);
+  if (hit && hit.until > Date.now()) return { ...out, settings: hit.settings };
+  const identity = await resolveIdentity();
+  let settings = null, ttl = 60;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const r = await fetch(cfg.shieldUrl.replace(/\/+$/, "") + "/v1/shield/extension-settings",
+                          { headers: shieldHeaders(cfg, identity, ""), signal: ctrl.signal });
+    clearTimeout(timer);
+    if (r.ok) {
+      settings = await r.json();
+      ttl = Math.max(60, Math.min(3600, Number(settings.ttl_s) || 600));
+    }
+  } catch (_) {}
+  extSettingsCache.set(key, { until: Date.now() + ttl * 1000, settings });
+  return { ...out, settings };
+}
+
+// Text copied out of an AI reply: Shield answers copy_action. The page
+// (copy_watch.js) applies it and its own 1.5 s wait.
+async function screenCopy(msg) {
+  const cfg = await getConfig();
+  if (!cfg.shieldUrl) return { inspection: "off" };
+  const identity = await resolveIdentity();
+  const origin = String(msg.origin || "");
+  const headers = { "Content-Type": "application/json", ...shieldHeaders(cfg, identity, origin) };
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const r = await fetch(cfg.shieldUrl.replace(/\/+$/, "") + "/guardrails/output", {
+      method: "POST", headers, signal: ctrl.signal,
+      body: JSON.stringify({ output: String(msg.text || ""),
+                             context: { source: "ai_copy", destination: origin, truncated: msg.truncated === true } }),
+    });
+    clearTimeout(timer);
+    if (!r.ok) return { error: "HTTP " + r.status };
+    const d = await r.json();
+    return { inspection: d.inspection, copy_action: d.copy_action, copy_kind: d.copy_kind,
+             reason: d.reason || "" };
+  } catch (e) {
+    return { error: String(e && e.name === "AbortError" ? "timeout" : e) };
+  }
+}
+
 // ── AI reply inspection (docs/specs/ai-reply-inspection.md, task 3) ───────────
 // The page (reply_watch.js) sends each finished reply; Shield answers with the
 // tenant's reply action and match offsets, never the matched values. A tenant
@@ -400,6 +456,14 @@ async function screenReply(msg) {
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg && msg.type === "shield-ext-settings") {
+    extensionSettings().then(sendResponse, () => sendResponse({ settings: null, failOpen: false }));
+    return true;
+  }
+  if (msg && msg.type === "shield-screen-copy") {
+    screenCopy(msg).then(sendResponse, () => sendResponse({ error: "copy check failed" }));
+    return true;
+  }
   if (msg && msg.type === "shield-screen-reply") {
     screenReply(msg).then(sendResponse, () => sendResponse({ error: "reply check failed" }));
     return true;
