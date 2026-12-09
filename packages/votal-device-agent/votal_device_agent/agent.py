@@ -265,6 +265,37 @@ class Agent:
     def claude_code_hook(self, body: dict, user: str = "") -> dict:
         return self.coding_agent_hook("claude_code", body, user)
 
+    # ── copies out of AI desktop apps (docs/specs/clipboard-copy-controls.md, task 5) ──
+
+    def clipboard_seen(self, platform_name: str = "") -> None:
+        """The user-session clipboard helper is running (its heartbeat)."""
+        self._clipboard_helper = {"last_seen": time.time(), "platform": str(platform_name)[:20]}
+
+    def clipboard_state(self) -> dict:
+        h = getattr(self, "_clipboard_helper", None)
+        if not h:
+            return {"state": "missing", "last_seen": None}
+        stale = time.time() - h["last_seen"] > 180
+        return {"state": "missing" if stale else "running", "last_seen": h["last_seen"],
+                "platform": h.get("platform", "")}
+
+    def check_copy(self, text: str, app: str, destination: str) -> dict:
+        """Text the helper read from an AI app's copy: Shield's answer, or
+        {"error": state} (the helper then leaves the clipboard alone)."""
+        from votal_device_agent.clipboard import APPS
+        hosts = {h for _, h in APPS.values()}
+        if destination not in hosts:
+            return {"error": "not an AI desktop app this agent checks"}
+        self.clipboard_seen(getattr(self, "_clipboard_helper", {}).get("platform", ""))
+        try:
+            ans = self.shield.judge_copy(text, destination=destination,
+                                         timeout_s=self.engine.policy.get("model_timeout_ms", 5000) / 1000.0)
+        except model_mod.ModelUnavailable as e:
+            self.engine._count("copy_" + e.state)
+            return {"error": e.state}
+        self.engine._count("copy_" + ans["copy_action"])
+        return ans
+
     def coding_agent_hook(self, coding_agent: str, body: dict, user: str = "") -> dict:
         """Ask Shield about one Claude Code or Codex hook call (a tool call or
         a prompt), with this device's key. No answer, or an answer that is not
@@ -772,4 +803,5 @@ class Agent:
                             "uncovered_hosts": self.uncovered_hosts(),
                             "self_check": self.capture.current,
                             "last_intercept_at": self.last_intercept_at()},
-                "audit": self.audit.verify().detail}
+                "audit": self.audit.verify().detail,
+                "clipboard_helper": self.clipboard_state()}

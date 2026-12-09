@@ -31,10 +31,11 @@ python3 -m PyInstaller --noconfirm --clean --onedir --name votal-device-agent \
   "$HERE/../entry.py"
 
 BASE="$WORK/root/Library/Application Support/Votal/DeviceAgent"
-mkdir -p "$BASE" "$WORK/root/Library/LaunchDaemons"
+mkdir -p "$BASE" "$WORK/root/Library/LaunchDaemons" "$WORK/root/Library/LaunchAgents"
 cp -R "$WORK/dist/votal-device-agent" "$BASE/bin"
 cp "$HERE/votal-native-host" "$BASE/bin/votal-native-host"
 cp "$HERE/ai.votal.device-agent.plist" "$WORK/root/Library/LaunchDaemons/"
+cp "$HERE/ai.votal.clipboard-helper.plist" "$WORK/root/Library/LaunchAgents/"
 
 if [ -n "${MAC_APP_IDENTITY:-}" ]; then
   find "$BASE/bin" -type f \( -perm -u+x -o -name "*.dylib" -o -name "*.so" \) -print0 |

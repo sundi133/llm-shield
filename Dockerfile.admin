@@ -35,6 +35,7 @@ COPY core/__init__.py core/
 COPY core/auth.py core/
 COPY core/ai_reply.py core/
 COPY core/conversation_memory.py core/
+COPY core/copy_controls.py core/
 COPY core/middleware.py core/
 COPY core/rbac.py core/
 COPY core/feature_flags.py core/
@@ -180,6 +181,7 @@ COPY api/routes_embodied.py api/
 COPY api/routes_device_dlp.py api/
 COPY api/routes_ai_reply_settings.py api/
 COPY api/routes_conversation_memory_settings.py api/
+COPY api/routes_copy_controls.py api/
 COPY api/routes_policy_history.py api/
 COPY api/routes_exception_review.py api/
 COPY api/routes_hooks_portal.py api/

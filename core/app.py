@@ -51,6 +51,7 @@ from api.routes_embodied_check import router as embodied_check_router
 from api.routes_device_dlp import router as device_dlp_router, edge_router as device_dlp_bundle_router
 from api.routes_ai_reply_settings import router as ai_reply_settings_router
 from api.routes_conversation_memory_settings import router as conversation_memory_settings_router
+from api.routes_copy_controls import router as copy_controls_router, edge_router as extension_settings_router
 from api.routes_policy_history import router as policy_history_router
 from api.routes_exceptions import router as exceptions_router
 from api.routes_exception_review import tenant_router as exceptions_tenant_router
@@ -165,6 +166,8 @@ def create_app() -> FastAPI:
     app.include_router(device_dlp_router)
     app.include_router(ai_reply_settings_router)
     app.include_router(conversation_memory_settings_router)
+    app.include_router(copy_controls_router)
+    app.include_router(extension_settings_router)   # data plane only
     app.include_router(policy_history_router)
     app.include_router(exceptions_router)          # ask and poll: data plane only
     app.include_router(exceptions_tenant_router)   # /v1/tenant/me/exceptions

@@ -54,6 +54,7 @@
       <ComponentGroupRef Id="AgentFiles" />
       <ComponentRef Id="AgentService" />
       <ComponentRef Id="NativeHost" />
+      <ComponentRef Id="ClipboardHelper" />
       <ComponentRef Id="PolicySettings" />
     </Feature>
 
@@ -73,6 +74,15 @@
                       Arguments="service" />
       <ServiceControl Id="AgentSvcCtl" Name="VotalDeviceAgent" Start="install" Stop="both"
                       Remove="uninstall" Wait="yes" />
+    </Component>
+
+    <!-- The clipboard helper runs in each signed-in user's session, started at
+         logon (docs/specs/clipboard-copy-controls.md, task 5). conhost
+         headless keeps the console program from showing a window. -->
+    <Component Id="ClipboardHelper" Directory="INSTALLFOLDER">
+      <RegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+                     Name="VotalClipboardHelper" Type="string" KeyPath="yes"
+                     Value="&quot;[System64Folder]conhost.exe&quot; --headless &quot;[INSTALLFOLDER]votal-device-agent.exe&quot; clipboard-helper" />
     </Component>
 
     <Component Id="NativeHost" Directory="INSTALLFOLDER">

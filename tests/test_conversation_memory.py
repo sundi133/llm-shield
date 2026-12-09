@@ -343,7 +343,7 @@ HTML = (pathlib.Path(__file__).resolve().parents[1] / "static" / "tenant.html").
 
 
 def test_portal_card_loads_with_the_guardrails_page_and_saves_every_field():
-    assert 'id="cm-card"' in HTML and "arLoad(); cmLoad(); }" in HTML
+    assert 'id="cm-card"' in HTML and "arLoad(); cmLoad(); ccLoad(); }" in HTML
     m = re.search(r"^async function cmSave\(\)[\s\S]*?^}", HTML, re.M)
     assert m
     for field in ("enabled", "max_turns", "ttl_s", "joined_checks", "custom_policies"):

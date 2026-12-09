@@ -3913,6 +3913,32 @@
       </div>
 
       <!-- AI replies on public AI sites (docs/specs/ai-reply-inspection.md, task 2) -->
+      <div class="card" id="cc-card" style="margin-bottom:1rem;">
+        <div class="card-header"><div><div class="card-title">Copy and paste</div>
+          <div class="card-desc">With the browser extension (1.8.0 or later) and, for the ChatGPT and Claude desktop apps, the device agent (0.8.9 or later): check text users copy out of AI replies (risky scripts and the sensitive-data checks you picked for AI replies), notice when AI text is pasted into your work apps, and check text pasted into AI sites as soon as it is pasted. Off until you turn it on.</div></div></div>
+        <div id="cc-server-off" class="hidden" style="color:var(--warn);font-size:13px;margin-bottom:0.5rem;">Copy and paste controls are switched off on this Shield server (SHIELD_COPY_CONTROLS=off). Saved settings take effect when it is switched back on.</div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;">
+          <label><input type="checkbox" id="cc-enabled"> Turn on copy and paste controls</label>
+        </div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;margin-top:0.75rem;">
+          <label>Copying a risky script from an AI reply <select id="cc-risky" style="margin-left:0.35rem;"><option value="log">Log only</option><option value="warn">Warn the user</option><option value="block">Block</option></select></label>
+          <label>Copying sensitive data from an AI reply <select id="cc-sensitive" style="margin-left:0.35rem;"><option value="log">Log only</option><option value="warn">Warn the user</option><option value="block">Block</option></select></label>
+        </div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;margin-top:0.75rem;">
+          <label>Pasting AI text into these apps <select id="cc-paste" style="margin-left:0.35rem;"><option value="log">Log only</option><option value="warn">Warn the user</option><option value="block">Block</option></select></label>
+          <label>if it was copied in the last <input type="number" id="cc-window" min="5" max="1440" style="width:5rem;"> minutes</label>
+        </div>
+        <div id="cc-apps" style="display:flex;gap:0.4rem 1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.5rem;"></div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.75rem;">
+          <label><input type="checkbox" id="cc-paste-ai"> Check text pasted into AI sites when it is pasted (the check at send still applies)</label>
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:0.6rem;">Privacy: only text copied out of AI sites is sent to Shield, and Telemetry records what kind it was, not the text. To spot a paste of AI text, the browser keeps a fingerprint (a hash) of recent copies in memory; nothing else on the clipboard is read. Adding work apps gives the extension access to those sites: force-installed browsers accept this silently, others ask the user once.</div>
+        <div style="margin-top:0.75rem;display:flex;gap:0.5rem;align-items:center;">
+          <button data-config-write class="primary small" onclick="ccSave()">Save</button>
+          <span id="cc-msg" style="font-size:13px;"></span>
+        </div>
+      </div>
+
       <div class="card" id="cm-card" style="margin-bottom:1rem;">
         <div class="card-header"><div><div class="card-title">Conversation memory</div>
           <div class="card-desc">Catch a value or phrase split across several messages in one chat. Each prompt is also checked together with the earlier prompts of the same chat, using the checks below with the settings you already set for them above. Works with the device agent (0.8.8 or later) and the browser extension (1.7.1 or later). Off until you turn it on.</div></div></div>
@@ -19606,7 +19632,7 @@ document.addEventListener('click', (e) => {
     if (tab === 'telemetry') loadTelemetry(true);
     if (tab === 'traces') trLoad();
     if (tab === 'analytics') anLoad();
-    if (tab === 'policies') { loadPolicies(); arLoad(); cmLoad(); }
+    if (tab === 'policies') { loadPolicies(); arLoad(); cmLoad(); ccLoad(); }
     if (tab === 'apis') { renderAllApiTabs(); loadApiKeys(); }
     if (tab === 'playground') initPlayground();
     if (tab === 'kill-switch') loadKillSwitchTools();
@@ -23328,6 +23354,53 @@ async function arSave() {
     arMsg(body.enabled ? 'Saved. Extensions pick this up within 10 minutes.' : 'Saved. AI replies are not checked.', 'ok');
   } catch (e) {
     arMsg((e.errors && e.errors.length ? e.errors.join('; ') : e.message), 'error');
+  }
+}
+// ── Copy and paste (docs/specs/clipboard-copy-controls.md, task 2) ──
+function ccMsg(text, kind) {
+  const el = document.getElementById('cc-msg');
+  el.style.color = kind === 'error' ? 'var(--danger)' : kind === 'ok' ? 'var(--success)' : 'var(--text-muted)';
+  el.textContent = text;
+}
+function ccRender(data) {
+  const s = data.settings || {};
+  const cfa = s.copy_from_ai || {}, pia = s.paste_into_apps || {}, pai = s.paste_into_ai || {};
+  document.getElementById('cc-enabled').checked = !!s.enabled;
+  document.getElementById('cc-risky').value = cfa.risky_scripts || 'warn';
+  document.getElementById('cc-sensitive').value = cfa.sensitive || 'warn';
+  document.getElementById('cc-paste').value = pia.action || 'log';
+  document.getElementById('cc-window').value = pia.window_min || 60;
+  document.getElementById('cc-paste-ai').checked = pai.check_at_paste !== false;
+  const on = new Set(pia.apps || []);
+  document.getElementById('cc-apps').innerHTML = (data.apps || []).map(a =>
+    `<label title="${arEsc((a.hosts || []).join(', '))}"><input type="checkbox" class="cc-app" value="${arEsc(a.name)}" ${on.has(a.name) ? 'checked' : ''}> ${arEsc(a.label)}</label>`).join('');
+  document.getElementById('cc-server-off').classList.toggle('hidden', !data.server_off);
+}
+async function ccLoad() {
+  if (!document.getElementById('cc-card')) return;
+  try {
+    ccRender(await ddApi('/copy-controls'));
+    ccMsg('', '');
+  } catch (e) {
+    ccMsg('Could not load: ' + e.message, 'error');
+  }
+}
+async function ccSave() {
+  const windowMin = parseInt(document.getElementById('cc-window').value, 10);
+  if (!Number.isFinite(windowMin)) { ccMsg('Enter a number of minutes.', 'error'); return; }
+  const body = {
+    enabled: document.getElementById('cc-enabled').checked,
+    copy_from_ai: { risky_scripts: document.getElementById('cc-risky').value,
+                    sensitive: document.getElementById('cc-sensitive').value },
+    paste_into_apps: { action: document.getElementById('cc-paste').value, window_min: windowMin,
+                       apps: [...document.querySelectorAll('#cc-apps .cc-app:checked')].map(x => x.value) },
+    paste_into_ai: { check_at_paste: document.getElementById('cc-paste-ai').checked },
+  };
+  try {
+    ccRender(await ddApi('/copy-controls', { method: 'PUT', body: JSON.stringify(body) }));
+    ccMsg(body.enabled ? 'Saved. Extensions pick this up within 10 minutes.' : 'Saved. Copy and paste are not checked.', 'ok');
+  } catch (e) {
+    ccMsg((e.errors && e.errors.length ? e.errors.join('; ') : e.message), 'error');
   }
 }
 // ── Conversation memory (docs/specs/conversation-memory.md, task 4) ──

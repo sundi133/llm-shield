@@ -9,6 +9,7 @@ from core.identity_resolution import resolve_identity
 from fastapi import APIRouter, HTTPException, Request
 
 from core import ai_reply as _ai_reply
+from core import copy_controls as _copy
 from core.models import GuardrailResult, PipelineResult
 from core.pipeline import run_pipeline
 from core.policy_scopes import request_scope
@@ -452,6 +453,13 @@ async def classify_output(request: Request, body: dict):
     - X-API-Key: Tenant API key for policy lookup
     """
     output = body.get("output")
+    # Copy out of an AI site, and paste of AI text into a corporate app
+    # (docs/specs/clipboard-copy-controls.md). A paste row carries no text, so
+    # this comes before the "output is required" check. Only callers that say
+    # so take this branch.
+    _ctx = body.get("context")
+    if isinstance(_ctx, dict) and _ctx.get("source") in _copy.SOURCES:
+        return await _classify_copy(request, str(output or ""), _ctx)
     if not output:
         raise HTTPException(status_code=400, detail="'output' field is required")
 
@@ -649,6 +657,42 @@ async def _classify_ai_reply(request: Request, output: str, context: dict) -> di
     try:
         await audit_logger.log(_ai_reply.telemetry_row(
             body, ctx, tenant_id=tenant_id,
+            agent_id=request.headers.get("X-Agent-ID") or "",
+            device_id=request.headers.get("x-device-id", ""),
+            run_id=resolve_run_id(request, context)))
+    except Exception:
+        pass        # Telemetry never changes the answer
+    return body
+
+
+async def _classify_copy(request: Request, output: str, context: dict) -> dict:
+    """ai_copy: check text copied out of an AI reply. app_paste: record a paste
+    of AI text into a corporate app (the client already decided). Both are
+    off unless the tenant turned copy controls on; neither stores the text."""
+    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
+    settings = _copy.tenant_settings(tenant_config)
+    if settings is None:
+        return _copy.off_response()
+    source = context["source"]
+    ctx = {"source": source,
+           "destination": str(context.get("destination") or request.headers.get("x-shield-destination") or ""),
+           "session_id": context.get("session_id") or "",
+           "truncated": context.get("truncated") is True,
+           "origin_site": context.get("origin_site"), "copy_kind": context.get("copy_kind"),
+           "chars": context.get("chars"), "paste_action": context.get("paste_action")}
+    if source == _copy.SOURCE_COPY:
+        if not output.strip():
+            raise HTTPException(status_code=400, detail="'output' field is required")
+        body = await _copy.inspect_copy(output, tenant_config, settings, ctx)
+    else:
+        body = {"safe": True, "action": "pass", "inspection": "on", "logged": True,
+                "guardrail_results": []}
+    tenant_id = getattr(request.state, "tenant_id", None) if hasattr(request, "state") else None
+    from storage.tenant_store import resolve_request_tenant_id
+    tenant_id = tenant_id or resolve_request_tenant_id(request) or ""
+    try:
+        await audit_logger.log(_copy.telemetry_row(
+            source, body, ctx, tenant_id=tenant_id,
             agent_id=request.headers.get("X-Agent-ID") or "",
             device_id=request.headers.get("x-device-id", ""),
             run_id=resolve_run_id(request, context)))

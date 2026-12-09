@@ -96,6 +96,32 @@ navigations through `ai_mode_check.html` first (spec:
   slow or down the reply is shown unchanged. A tenant that has not turned
   this on answers "off", and the extension stops asking for 10 minutes.
   Other AI sites and "blur until checked" come in a later release.
+- **Copy and paste** (1.8.0, when the tenant turns on **Copy and paste** in
+  the portal): text copied out of an AI reply (selection, cut, or the site's
+  own Copy button, seen by `copy_hook.js` in the page) goes to Shield
+  `/guardrails/output` as `ai_copy`, checked for risky scripts and the
+  tenant's sensitive-data checks. Block: the clipboard keeps what it had and
+  a banner says why (the copy waits at most 1.5 s, then `failOpen` decides).
+  Warn: the copy goes ahead with a banner. Log: silent. Text pasted into an
+  AI composer (40 characters or more) is checked at paste time and a banner
+  says if it would be blocked when sent; the paste is never delayed and the
+  send-time check still applies. Nothing else on the clipboard is read.
+- **Pasting AI text into work apps** (1.8.1): on Outlook on the web, Teams,
+  Gmail, SharePoint and OneDrive, Slack, and Jira and Confluence, a paste
+  whose text was copied out of an AI site in the last hour (the tenant sets
+  the window) is logged, warned about or refused, as the tenant chose for
+  each app it listed. The decision is made in the browser at once, from
+  fingerprints (hashes) of recent copies kept in memory only; the text is
+  never stored and nothing waits on the network. A paste of a whole reply,
+  of one long paragraph of it, or of its first 2,000 characters matches;
+  reworded text does not. Copies in another browser or profile are not
+  known. Telemetry gets a row with the app, the AI site and the length.
+
+  **Release note (new permissions):** 1.8.1 adds the work-app sites above to
+  the extension's site access. Browsers that force-install the extension
+  (Chrome or Edge policy, the Windows MSI, MDM profiles) accept this without
+  asking. A copy the user installed by hand is turned off by Chrome until
+  the user accepts the new permissions from the extensions menu.
 - **Conversation memory** (1.7.1): each prompt carries the chat it belongs
   to, read from the page URL (ChatGPT `/c/<id>`, Claude and Grok
   `/chat/<id>`, Gemini `/app/<id>`), as `context.conversation_key`. A new
@@ -224,8 +250,12 @@ inject the device identifier. Cross-platform: same code on Chrome/Edge for
 | File | Role |
 |---|---|
 | `manifest.json` | MV3 manifest, permissions, content-script + background wiring |
-| `background.js` | calls Shield `/guardrails/input` (prompts) and `/guardrails/output` (AI replies) with headers; verdict logic |
+| `background.js` | calls Shield `/guardrails/input` (prompts), `/guardrails/output` (AI replies, copies) and `/v1/shield/extension-settings`, with headers; verdict logic |
 | `content.js` | intercepts send on the AI sites; banner UI; exception request form; approved-replay |
+| `provenance.js` | fingerprints of text copied out of AI sites, and matching a paste against them |
+| `paste_watch.js` | work apps: notices a paste of recent AI text and logs, warns or refuses it |
+| `copy_watch.js` | copy out of AI replies and paste into AI composers: asks Shield, applies block, warn or log |
+| `copy_hook.js` | runs in the AI page itself (world MAIN): wraps `navigator.clipboard` so the sites' Copy buttons are checked |
 | `conversation_key.js` | which chat a prompt belongs to, from the page URL (conversation memory) |
 | `reply_watch.js` | AI replies: finds finished replies on ChatGPT and Claude, sends them through the background, masks or hides what Shield names |
 | `verdict_text.js` | turns a verdict into the policy name and reason the banner shows |
