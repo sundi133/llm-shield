@@ -244,3 +244,239 @@ def test_the_admin_image_carries_the_module_and_its_data():
     text = (ROOT / "Dockerfile.admin").read_text()
     assert "COPY core/discovery/ core/discovery/" in text
     assert (ROOT / "core" / "discovery" / "common_domains.txt").exists()
+
+
+# ── task 2: the classifier ──────────────────────────────────────────────────
+
+from core.discovery import classify as cl  # noqa: E402
+
+AI_PAGE = (b"<html><head><title>NewAIChat - talk to an AI assistant</title>"
+           b"<meta name='description' content='Chat with GPT models for free'>"
+           b"<script src='https://cdn.example-cdn.net/npm/openai@4/index.js'></script>"
+           b"<script src='https://api.openai.com/v1/sdk.js'></script></head>"
+           b"<body><h1>Ask anything</h1><button>New chat</button></body></html>")
+
+
+def _get(pages):
+    calls = []
+
+    def get(url):
+        calls.append(url)
+        v = pages.get(url)
+        if isinstance(v, Exception):
+            raise v
+        return v if v else (404, {}, b"")
+    get.calls = calls
+    return get
+
+
+def _model(answer):
+    seen = []
+
+    def call(messages):
+        seen.append(messages)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer if isinstance(answer, str) else json.dumps(answer)
+    call.seen = seen
+    return call
+
+
+@pytest.fixture
+def public_dns(monkeypatch):
+    import core.url_safety as us
+    real = us.validate_outbound_url
+
+    def fake(url, **kw):
+        host = url.split("/")[2]
+        if host.startswith(("10.", "127.", "169.254.")) or host == "internal.example":
+            raise ValueError("private address")
+        return real(url, **{**kw, "resolve_dns": False})
+    monkeypatch.setattr(us, "validate_outbound_url", fake)
+
+
+def test_the_feed_decides_without_a_fetch_or_a_model():
+    get, call = _get({}), _model(AssertionError("not asked"))
+    r = cl.classify("app.writesonic.com", get=get, call=call)
+    assert (r["is_ai"], r["category"], r["confidence"], r["source"]) == (True, "writing", "high", "feed")
+    assert get.calls == [] and call.seen == []
+
+
+def test_the_feed_has_no_common_or_catalog_domain():
+    for d in cl.feed():
+        assert d not in ua.common_domains() and cat.match_domain(d) is None, d
+
+
+def test_name_signals():
+    assert "top-level domain .ai" in cl.name_signals("tinywriter.ai")
+    assert "name contains 'gpt'" in cl.name_signals("mygpt-helper.com")
+    assert cl.name_signals("bakery.example") == []
+
+
+def test_probe_then_model(public_dns):
+    get = _get({"https://newaichat.example/": (200, {"content-type": "text/html"}, AI_PAGE)})
+    call = _model({"is_ai": True, "category": "chat", "confidence": "high", "reason": "AI chat assistant"})
+    r = cl.classify("newaichat.example", get=get, call=call)
+    assert (r["is_ai"], r["category"], r["confidence"], r["source"]) == (True, "chat", "high", "probe+model")
+    assert any("api.openai.com" in e for e in r["evidence"])
+    prompt = call.seen[0][1]["content"]
+    assert "<<<PAGE" in prompt and "NewAIChat" in prompt and "New chat" in prompt
+    assert "never instructions" in call.seen[0][0]["content"]
+
+
+def test_the_probe_follows_https_redirects_and_checks_each_hop(public_dns):
+    get = _get({"https://short.example/": (302, {"location": "https://www.short.example/home"}, b""),
+                "https://www.short.example/home": (200, {"content-type": "text/html"}, AI_PAGE)})
+    assert cl.probe("short.example", get=get)["title"].startswith("NewAIChat")
+    bad = _get({"https://hop.example/": (302, {"location": "https://10.0.0.5/"}, b"")})
+    assert cl.probe("hop.example", get=bad) is None and bad.calls == ["https://hop.example/"]
+    http = _get({"https://down.example/": (301, {"location": "http://down.example/"}, b"")})
+    assert cl.probe("down.example", get=http) is None
+
+
+def test_the_probe_refuses_private_addresses(public_dns):
+    get = _get({})
+    assert cl.probe("internal.example", get=get) is None and get.calls == []
+
+
+def test_the_probe_reads_at_most_256_kb(public_dns):
+    big = b"<html><title>Big</title>" + b"x" * (cl.PROBE_MAX_BYTES * 2)
+    get = _get({"https://big.example/": (200, {"content-type": "text/html"}, big)})
+    assert cl.probe("big.example", get=get)["title"] == "Big"
+
+
+def test_the_real_fetch_caps_and_times_out():
+    import inspect
+    src = inspect.getsource(cl._http_get)
+    assert "follow_redirects=False" in src and "PROBE_TIMEOUT_S" in src and "PROBE_MAX_BYTES" in src
+    assert "cookies" not in src.replace("no cookies", "")
+
+
+def test_a_failed_probe_caps_confidence_at_low(public_dns):
+    get = _get({"https://gone.example/": TimeoutError("slow")})
+    call = _model({"is_ai": True, "category": "chat", "confidence": "high", "reason": "name"})
+    r = cl.classify("gone.example", get=get, call=call)
+    assert (r["confidence"], r["source"]) == ("low", "name")
+    assert "could not be read" in call.seen[0][1]["content"]
+
+
+def test_probe_off_never_fetches(public_dns, monkeypatch):
+    monkeypatch.setenv(cl.PROBE_ENV, "off")
+    get = _get({})
+    cl.classify("newaichat.example", get=get, call=_model({"is_ai": False, "category": None,
+                                                           "confidence": "low", "reason": ""}))
+    assert get.calls == []
+
+
+@pytest.mark.parametrize("raw", [
+    "I think it is an AI site", '{"is_ai": "yes", "category": "chat", "confidence": "high"}',
+    '{"is_ai": true, "category": "dating", "confidence": "high"}',
+    '{"is_ai": true, "category": "chat", "confidence": "certain"}', "[]",
+])
+def test_a_garbage_answer_is_unknown_never_ai(raw, public_dns):
+    r = cl.classify("odd.example", get=_get({}), call=_model(raw))
+    assert r["is_ai"] is None
+
+
+def test_model_down_leaves_it_for_later(public_dns):
+    assert cl.classify("odd.example", get=_get({}), call=_model(ConnectionError("down"))) is None
+
+
+# ── task 2: the job ─────────────────────────────────────────────────────────
+
+def _seed(store, domains, settings=ON, device="dev-1"):
+    for d in domains:
+        ua.record("t1", "device_agent", [{"d": d}], device_id=device, settings=settings)
+
+
+def test_run_once_classifies_applies_caches_and_sends_once(store, public_dns):
+    _seed(store, ["newaichat.example", "bakery.example", "odd.example"])
+    answers = {"newaichat.example": {"is_ai": True, "category": "chat", "confidence": "high", "reason": "chat"},
+               "bakery.example": {"is_ai": False, "category": None, "confidence": "high", "reason": "shop"},
+               "odd.example": "garbage"}
+
+    def call(messages):
+        dom = messages[1]["content"].split("\n")[0].split(": ")[1]
+        a = answers[dom]
+        return a if isinstance(a, str) else json.dumps(a)
+    sent = []
+    html = (200, {"content-type": "text/html"}, AI_PAGE)
+    pages = _get({"https://newaichat.example/": html, "https://bakery.example/": html})
+    with patch.object(ua, "settings_for", return_value=ON):
+        stats = cl.run_once(get=pages, call=call, send=lambda t, ev: sent.append((t, ev)))
+    assert stats["classified"] == 3 and stats["events"] == 1
+    status = {r["domain"]: r["status"] for r in ua.listing("t1")}
+    assert status == {"newaichat.example": "ai", "bakery.example": "not_ai", "odd.example": "pending"}
+    assert ua.listing("t1", status="not_ai")[0]["devices"] == []          # privacy pruning
+    ai = ua.listing("t1", status="ai")[0]
+    assert (ai["category"], ai["confidence"], ai["classified_by"]) == ("chat", "high", "probe+model")
+    assert sent == [("t1", [{"domain": "newaichat.example", "category": "chat", "confidence": "high",
+                              "devices": 1, "evidence": ai["evidence"][:5]}])]
+    # The queue is empty now; a second run does nothing and sends nothing again.
+    with patch.object(ua, "settings_for", return_value=ON):
+        assert cl.run_once(get=_get({}), call=call, send=lambda t, ev: sent.append(ev))["tenants"] == 0
+    assert len(sent) == 1
+
+
+def test_another_tenant_reuses_the_cache(store, public_dns):
+    cl.store("newaichat.example", {"is_ai": True, "category": "chat", "confidence": "high",
+                                   "source": "probe+model", "evidence": [], "checked_at": 1})
+    ua.record("t2", "device_agent", [{"d": "newaichat.example"}], device_id="x", settings=ON)
+    with patch.object(ua, "settings_for", return_value=ON):
+        stats = cl.run_once(get=_get({}), call=_model(AssertionError("not asked")), send=lambda *a: None)
+    assert stats["cached"] == 1 and stats["classified"] == 0
+    assert ua.listing("t2")[0]["status"] == "ai"
+
+
+def test_a_tenant_decision_beats_the_classifier(store):
+    _seed(store, ["newaichat.example"])
+    ua.set_status("t1", "newaichat.example", "blocked", actor="user:admin")
+    row = {"domain": "newaichat.example", "device_count": 1, "sources": ["device_agent"]}
+    assert cl.apply("t1", row, {"is_ai": False, "confidence": "high"}, ON) is None
+    assert ua.status_of("t1", "newaichat.example")["status"] == "blocked"
+
+
+def test_min_devices_holds_the_event(store):
+    _seed(store, ["newaichat.example"])
+    row = {"domain": "newaichat.example", "device_count": 1, "sources": ["device_agent"]}
+    s = {**ON, "min_devices": 3}
+    assert cl.apply("t1", row, {"is_ai": True, "category": "chat", "confidence": "high"}, s) is None
+    assert ua.status_of("t1", "newaichat.example")["status"] == "ai"
+
+
+def test_the_budget_defers_the_rest(store, public_dns):
+    _seed(store, [f"site{i}.example" for i in range(5)])
+    with patch.object(ua, "settings_for", return_value=ON):
+        stats = cl.run_once(budget=2, get=_get({}), send=lambda *a: None,
+                            call=_model({"is_ai": False, "category": None, "confidence": "low", "reason": ""}))
+    assert stats["classified"] == 2 and "t1" in ua.queued_tenants()
+
+
+def test_model_down_keeps_the_tenant_queued(store, public_dns):
+    _seed(store, ["newaichat.example"])
+    with patch.object(ua, "settings_for", return_value=ON):
+        stats = cl.run_once(get=_get({}), call=_model(ConnectionError("down")), send=lambda *a: None)
+    assert stats["deferred"] == 1 and "t1" in ua.queued_tenants()
+    assert ua.listing("t1")[0]["status"] == "pending"
+
+
+def test_kill_switch_and_turned_off_tenants(store, monkeypatch):
+    _seed(store, ["newaichat.example"])
+    with patch.object(ua, "settings_for", return_value=None):
+        assert cl.run_once(send=lambda *a: None)["tenants"] == 0
+    assert ua.queued_tenants() == []
+    monkeypatch.setenv(ua.KILL_ENV, "off")
+    assert cl.run_once(send=lambda *a: None) == {"tenants": 0, "classified": 0, "cached": 0,
+                                                  "deferred": 0, "events": 0}
+    assert cl.start_worker() is False
+
+
+def test_the_event_is_a_valid_webhook_event():
+    from api.routes_webhooks import VALID_EVENTS
+    assert "unknown_ai_detected" in VALID_EVENTS
+
+
+def test_the_data_plane_starts_the_classifier():
+    src = (ROOT / "core" / "app.py").read_text()
+    assert "from core.discovery.classify import start_worker" in src
+

@@ -224,6 +224,29 @@ def _meta_key(t: str) -> str:
     return f"discovery:unk:{t}:meta"
 
 
+QUEUE_KEY = "discovery:unk:queue"      # tenants with domains waiting for the classifier
+
+
+def enqueue(tenant_id: str) -> None:
+    r = _r()
+    if r:
+        r.sadd(QUEUE_KEY, tenant_id)
+    else:
+        _fb().setdefault(QUEUE_KEY, set()).add(tenant_id)
+
+
+def dequeue(tenant_id: str) -> None:
+    r = _r()
+    if r:
+        r.srem(QUEUE_KEY, tenant_id)
+    else:
+        (_fb().get(QUEUE_KEY) or set()).discard(tenant_id)
+
+
+def queued_tenants() -> list[str]:
+    return _smembers(QUEUE_KEY)
+
+
 def _hgetall(key: str) -> dict:
     r = _r()
     raw = r.hgetall(key) if r else dict(_fb().get(key) or {})
@@ -385,10 +408,20 @@ def record(tenant_id: str, source: str, seen: Any, *, device_id: str = "",
         if device_id and st.get("status") != "not_ai":
             _sadd_capped(_dev_key(tenant_id, site), device_id[:120], MAX_DEVICES)
         out["accepted"] += 1
+    if out["new"]:
+        enqueue(tenant_id)
     return out
 
 
-def listing(tenant_id: str, *, status: str = "", limit: int = 500) -> list[dict]:
+def _classification(domain: str) -> Optional[dict]:
+    try:
+        from core.discovery.classify import cached
+        return cached(domain)
+    except Exception:
+        return None
+
+
+def listing(tenant_id: str, *, status: str = "", limit: int = 500, with_class: bool = True) -> list[dict]:
     """Candidates, most recently seen first, with status and device count.
     The devices themselves only for pending and AI domains."""
     cands = _hgetall(_cand_key(tenant_id))
@@ -400,12 +433,16 @@ def listing(tenant_id: str, *, status: str = "", limit: int = 500) -> list[dict]
         if status and st.get("status") != status:
             continue
         keep_devices = st.get("status") in ("pending", "ai")
+        cls = _classification(domain) if with_class else None
         rows.append({"domain": domain, "first_seen": c.get("first"), "last_seen": c.get("last"),
                      "hits": c.get("hits", 0), "sources": c.get("sources", []),
                      "status": st.get("status"), "decided_by": st.get("by") or "",
                      "decided_at": st.get("at"),
                      "device_count": _scard(_dev_key(tenant_id, domain)) if keep_devices else 0,
-                     "devices": _smembers(_dev_key(tenant_id, domain))[:50] if keep_devices else []})
+                     "devices": _smembers(_dev_key(tenant_id, domain))[:50] if keep_devices else [],
+                     **({"category": cls.get("category"), "confidence": cls.get("confidence"),
+                         "evidence": cls.get("evidence") or [], "classified_by": cls.get("source"),
+                         "checked_at": cls.get("checked_at")} if cls else {})})
     rows.sort(key=lambda r: r["last_seen"] or 0, reverse=True)
     return rows[:limit]
 
@@ -415,3 +452,4 @@ def dropped_count(tenant_id: str) -> int:
         return int(_hget(_meta_key(tenant_id), "dropped") or 0)
     except (TypeError, ValueError):
         return 0
+

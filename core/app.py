@@ -302,6 +302,13 @@ def create_app() -> FastAPI:
             start_worker()
         except Exception:
             pass
+        # Unknown AI discovery's classifier (docs/specs/unknown-ai-sites.md):
+        # a daemon thread, once per process, nothing unless a tenant turned it on.
+        try:
+            from core.discovery.classify import start_worker as _start_unknown_ai
+            _start_unknown_ai()
+        except Exception:
+            pass
         try:
             from core.agent_tokens import warn_if_depth_limit_is_unenforceable
             warn_if_depth_limit_is_unenforceable()
