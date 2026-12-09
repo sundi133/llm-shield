@@ -291,3 +291,16 @@ def test_portal_card_loads_with_the_policies_page_and_saves_every_field():
     assert "const DL_KINDS = ['executables', 'scripts', 'archives', 'documents'];" in html
     for k in dl.DEFAULTS:
         assert f'id="dl-{k}"' in html
+
+
+# ── the extension's table is the server's (task 2) ──────────────────────────
+
+def test_the_extension_sorts_downloads_with_the_same_table():
+    import re
+    js = (ROOT / "examples" / "browser-extension" / "download_kind.js").read_text()
+    block = js[js.index("const KIND_EXTS = {"):js.index("};", js.index("const KIND_EXTS = {"))]
+    ext = {k: tuple(re.findall(r'"([a-z0-9]+)"', body))
+           for k, body in re.findall(r"(\w+): \[([^\]]*)\]", block)}
+    assert ext == dl.KIND_EXTS
+    mblock = js[js.index("const MIME_KIND = {"):js.index("};", js.index("const MIME_KIND = {"))]
+    assert dict(re.findall(r'"([^"]+)": "(\w+)"', mblock)) == dl.MIME_KIND

@@ -26,6 +26,9 @@ if (typeof importScripts === "function") {
   importScripts("ai_mode.js");
   // Fingerprints of text copied out of AI sites, for pastes into work apps (provenance.js).
   importScripts("provenance.js");
+  // Downloads from AI sites: their types, and what to do with them (download_watch.js).
+  importScripts("download_kind.js");
+  importScripts("download_watch.js");
 }
 
 const DEFAULTS = {
@@ -525,7 +528,144 @@ async function screenReply(msg) {
   });
 }
 
+// ── Downloads from AI sites (docs/specs/ai-download-controls.md, task 2) ─────
+// download_watch.js decides; these are the browser and network calls it uses.
+const DL_PROMPT_WAIT_MS = 10 * 60 * 1000;
+const dlChoices = new Map();          // download id -> resolve(choice), for the prompt window
+
+async function dlShieldPost(context, output, timeoutMs) {
+  const cfg = await getConfig();
+  if (!cfg.shieldUrl) return { inspection: "off" };
+  const identity = await resolveIdentity();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(cfg.shieldUrl.replace(/\/+$/, "") + "/guardrails/output", {
+      method: "POST", signal: ctrl.signal,
+      headers: { "Content-Type": "application/json", ...shieldHeaders(cfg, identity, context.destination) },
+      body: JSON.stringify({ output, context }),
+    });
+    if (!r.ok) return { error: "HTTP " + r.status };
+    return await r.json();
+  } catch (e) {
+    return { error: String(e && e.name === "AbortError" ? "timeout" : e) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Tabs of an AI site, the active one first. Host permissions let the
+// extension see these tabs' addresses; no "tabs" permission is needed.
+async function dlSiteTabs(site) {
+  try {
+    const tabs = await chrome.tabs.query({ url: `https://${site}/*` });
+    return tabs.sort((a, b) => (b.active === true) - (a.active === true));
+  } catch (_) {
+    return [];
+  }
+}
+
+async function dlTabSend(site, msg) {
+  for (const tab of await dlSiteTabs(site)) {
+    try {
+      const r = await chrome.tabs.sendMessage(tab.id, msg);
+      if (r && r.ok) return r;
+    } catch (_) {}
+  }
+  return null;
+}
+
+// Up to 1 MB of a text file. Never sends the browser's cookies.
+async function dlReadText(resp) {
+  const max = DownloadWatch.MAX_SCRIPT_CHARS;
+  if (!resp.body || !resp.body.getReader) return (await resp.text()).slice(0, max);
+  const reader = resp.body.getReader(), dec = new TextDecoder();
+  let out = "";
+  while (out.length < max) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    out += dec.decode(value, { stream: true });
+  }
+  try { reader.cancel(); } catch (_) {}
+  return out.slice(0, max);
+}
+
+async function dlReadScript(item, site) {
+  const url = String(item.finalUrl || item.url || "");
+  if (url.startsWith("blob:")) {
+    // Only the AI site's own pages can read its blob: addresses.
+    const r = await dlTabSend(site, { type: "votal-download-read", url, max: DownloadWatch.MAX_SCRIPT_CHARS });
+    return r ? String(r.text || "") : null;
+  }
+  if (!/^(https?|data):/.test(url)) return null;
+  const resp = await fetch(url, { credentials: "omit", cache: "no-store" });
+  return resp.ok ? dlReadText(resp) : null;
+}
+
+async function dlPromptWindow(params) {
+  const q = new URLSearchParams(params).toString();
+  try {
+    await chrome.windows.create({ url: chrome.runtime.getURL("download_prompt.html?" + q),
+                                  type: "popup", width: 460, height: 260, focused: true });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function dlAsk(a) {
+  const shown = await dlTabSend(a.site, { type: "votal-download-ask", ...a,
+                                          site_label: DownloadWatch.siteLabel(a.site) });
+  if (shown && (shown.choice === "keep" || shown.choice === "discard")) return shown.choice;
+  // No page of that site answered: a small window asks instead.
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { dlChoices.delete(a.id); resolve("discard"); }, DL_PROMPT_WAIT_MS);
+    dlChoices.set(a.id, (choice) => { clearTimeout(timer); dlChoices.delete(a.id); resolve(choice); });
+    dlPromptWindow({ mode: "ask", id: a.id, name: a.name, reason: a.reason }).then((ok) => {
+      if (!ok && dlChoices.has(a.id)) dlChoices.get(a.id)("discard");
+    });
+  });
+}
+
+async function dlNotify(n) {
+  const shown = await dlTabSend(n.site, { type: "votal-download-notice", ...n,
+                                          site_label: DownloadWatch.siteLabel(n.site) });
+  if (!shown) await dlPromptWindow({ mode: "notice", name: n.name, reason: n.reason });
+}
+
+const dlWatch = (typeof chrome !== "undefined" && chrome.downloads && typeof DownloadWatch !== "undefined")
+  ? DownloadWatch.create({
+      downloads: chrome.downloads,
+      settings: extensionSettings,
+      activeTabUrl: async () => {
+        const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        return tab ? tab.url || "" : "";
+      },
+      readScript: dlReadScript,
+      checkScript: (s) => dlShieldPost({ source: "ai_download", destination: s.site, file_name: s.name,
+                                         mime: s.mime, kind: s.kind }, s.text, DownloadWatch.WAIT_MS),
+      ask: dlAsk,
+      notify: dlNotify,
+      // The agent hashes the file, has Defender scan it and writes the row.
+      handoff: async (context, path) => {
+        const r = await agentCall("/v1/local/downloads/inspect", { ...context, path });
+        return !!(r && r.accepted);
+      },
+      record: (context) => dlShieldPost(context, "", 10000),
+    })
+  : null;
+if (dlWatch) {
+  chrome.downloads.onCreated.addListener((item) => { dlWatch.onCreated(item).catch(() => {}); });
+  chrome.downloads.onChanged.addListener((delta) => { dlWatch.onChanged(delta).catch(() => {}); });
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg && msg.type === "shield-download-choice") {
+    const resolve = dlChoices.get(Number(msg.id));
+    if (resolve) resolve(msg.choice === "keep" ? "keep" : "discard");
+    sendResponse({ ok: !!resolve });
+    return false;
+  }
   if (msg && msg.type === "shield-ext-settings") {
     extensionSettings().then(sendResponse, () => sendResponse({ settings: null, failOpen: false }));
     return true;
