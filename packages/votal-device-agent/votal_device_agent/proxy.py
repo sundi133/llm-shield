@@ -338,7 +338,8 @@ class DeviceProxyAddon:
                 app=(req.headers.get("user-agent") or "")[:100], justify_base=self.justify_base)
             if out.kind == "block":
                 flow.response = http.Response.make(out.status, out.body, out.headers)
-                self._notify(out.decision)
+            if out.kind == "block" or getattr(out.decision, "warned", False):
+                self._notify(out.decision)               # a block, or a warn (AG-40)
             return
         if req.method.upper() not in ("POST", "PUT", "PATCH"):
             return
@@ -354,7 +355,8 @@ class DeviceProxyAddon:
             if up is not None:
                 if up.kind == "block":
                     flow.response = http.Response.make(up.status, up.body, up.headers)
-                    self._notify(up.decision)
+                if up.kind == "block" or getattr(up.decision, "warned", False):
+                    self._notify(up.decision)            # a block, or a warn (AG-40)
                 return
         out = await asyncio.to_thread(
             screen_http, self.engine, method=req.method, host=host, path=req.path,
@@ -362,8 +364,9 @@ class DeviceProxyAddon:
             app=(req.headers.get("user-agent") or "")[:100], justify_base=self.justify_base)
         if out.kind == "block":
             flow.response = http.Response.make(out.status, out.body, out.headers)
-            self._notify(out.decision)
-        elif out.kind == "rewrite":
+        if out.kind == "block" or getattr(out.decision, "warned", False):
+            self._notify(out.decision)                   # a block, or a warn (AG-40)
+        if out.kind == "rewrite":
             try:
                 req.content = out.new_body          # re-encoded as the request declares
             except Exception:

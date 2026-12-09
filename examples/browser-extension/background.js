@@ -242,8 +242,11 @@ async function screen(text, origin, conv) {
       status: exc.rec && outcome !== "released" ? exc.rec.status : "",   // earlier request for this prompt
       decision: (exc.rec && exc.rec.decision) || null,
     };
-    if (cfg.mode === "monitor") return { block: false, warn: flagged, reason, blocked_by, exception, mode: "monitor", identity };
-    return { block: flagged, warn: false, reason, blocked_by, exception, mode: "enforce", identity };
+    // A guardrail set to warn (AG-40): Shield answers safe, action "warn".
+    // The prompt is sent and the banner says why.
+    const warned = !flagged && data.action === "warn";
+    if (cfg.mode === "monitor") return { block: false, warn: flagged || warned, warned, reason, blocked_by, exception, mode: "monitor", identity };
+    return { block: flagged, warn: warned, warned, reason, blocked_by, exception, mode: "enforce", identity };
   } catch (e) {
     // A timeout is not an approval. In enforce mode the prompt is held unless
     // the operator has explicitly opted into failing open.
@@ -338,8 +341,9 @@ async function screenFile(meta) {
       status: exc.rec && outcome !== "released" ? exc.rec.status : "",   // earlier request for this file
       decision: (exc.rec && exc.rec.decision) || null,
     };
-    if (cfg.mode === "monitor") return { block: false, warn: flagged, reason, blocked_by, note, kind, exception, mode: "monitor", identity };
-    return { block: flagged, warn: false, reason, blocked_by, note, kind, exception, mode: "enforce", identity };
+    const warned = !flagged && data.action === "warn";   // AG-40
+    if (cfg.mode === "monitor") return { block: false, warn: flagged || warned, warned, reason, blocked_by, note, kind, exception, mode: "monitor", identity };
+    return { block: flagged, warn: warned, warned, reason, blocked_by, note, kind, exception, mode: "enforce", identity };
   } catch (e) {
     const timedOut = e && (e.name === "AbortError" || String(e).includes("aborted"));
     return unavailableVerdict(cfg, timedOut ? "Shield did not respond in time" : String(e), identity);

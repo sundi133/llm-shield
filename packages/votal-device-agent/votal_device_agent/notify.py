@@ -70,7 +70,15 @@ def wants(setting: Optional[str], d) -> bool:
     nothing (its action is "allow")."""
     if setting not in SETTINGS:
         setting = DEFAULT_SETTING
-    if setting == "off" or getattr(d, "action", None) != "block":
+    if setting == "off":
+        return False
+    # A guardrail set to warn (AG-40): the prompt or upload was sent and the
+    # person is told, under every setting but off. Not when the extension's
+    # banner already showed it (_warn_shown), and not in monitor mode.
+    if getattr(d, "action", None) == "allow" and getattr(d, "warned", False):
+        return (getattr(d, "source", "") in ("proxy", "proxy-file")
+                and getattr(d, "enforced", False) and not getattr(d, "_warn_shown", False))
+    if getattr(d, "action", None) != "block":
         return False
     source = getattr(d, "source", "")
     if source == "proxy-file":
@@ -91,8 +99,10 @@ def text(d, coalesced: int = 0) -> tuple:
     names the short address of the list of blocks instead of its long link,
     which a notification cannot open and would cut."""
     kind = "upload" if d.source == "proxy-file" else "message"
-    title = f"Votal: {kind} to {service_name(d.destination)} blocked"
-    notice = _clean(d.notice) or "Blocked by your company's AI data policy."
+    warned = getattr(d, "action", None) == "allow" and getattr(d, "warned", False)
+    title = f"Votal: {kind} to {service_name(d.destination)} {'flagged' if warned else 'blocked'}"
+    notice = _clean(d.notice) or ("Flagged by your company's AI data policy." if warned
+                                  else "Blocked by your company's AI data policy.")
     ask = ""
     m = _ASK.search(notice)
     if m:

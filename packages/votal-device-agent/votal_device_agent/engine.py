@@ -115,6 +115,7 @@ class Decision:
     excerpt: Optional[str] = None         # masked; recorded only with capture_excerpt
     justify_token: Optional[str] = None   # one-time, for the reason page (action justify)
     exception_token: Optional[str] = None  # a Shield block the person may ask about
+    warned: bool = False                  # a guardrail set to warn flagged it; it was sent (AG-40)
 
     def public(self) -> dict:
         """For the loopback API: never the prompt, only the redacted text to send.
@@ -265,6 +266,7 @@ class Engine:
         # the second blocks the same message. Value: (expires, the path that
         # spent the grant); only the other path may use it.
         self._released: dict[tuple, tuple] = {}
+        self._warned_ext: dict[tuple, float] = {}   # warned on the extension path, until
         self._grant_seq = 0
         self._executor = after_send_executor
         self.counters: dict[str, int] = {}
@@ -398,6 +400,18 @@ class Engine:
                 return False
             del self._released[key]
             return True
+
+    def _warn_seen(self, d: Decision, key: tuple, path: str) -> None:
+        """A warned prompt the extension already showed a banner for: when the
+        same prompt then passes the proxy, no desktop notification as well."""
+        now = self.clock()
+        with self._lock:
+            for k in [k for k, exp in self._warned_ext.items() if exp <= now]:
+                self._warned_ext.pop(k, None)
+            if path == "extension":
+                self._warned_ext[key] = now + RELEASED_TTL_S
+            elif self._warned_ext.pop(key, None) is not None:
+                d._warn_shown = True
 
     def _take_grant(self, *keys: tuple) -> Optional[str]:
         self._expire()
@@ -555,6 +569,8 @@ class Engine:
         except ModelUnavailable as e:
             return self._shield_unavailable(d, t0, e, turn)
         self._apply_shield(d, ans, truncated)
+        if d.warned:
+            self._warn_seen(d, released_key, _path_of(source))
         if grant and ans["action"] != "block":
             with self._lock:
                 self._released[released_key] = (self.clock() + RELEASED_TTL_S, _path_of(source))
@@ -722,9 +738,14 @@ class Engine:
             d.rule_ids = d.rule_ids + [n for n in ans.get("guardrails", []) if n and n not in d.rule_ids]
             d.reason = f"Shield blocked it ({names})" + (f": {ans['reason']}" if ans.get("reason") else "")
             d._shield_reason = ans.get("reason") or names
-        elif ans["action"] == "warn" and d.verdict == "allow":
-            d.verdict = "monitor"
+        elif ans["action"] == "warn" and RANK.get(d.verdict, 0) == 0:
+            # A guardrail set to warn: the prompt is sent, and the person is
+            # told (the extension's banner, else a desktop notification).
+            if d.verdict == "allow":
+                d.verdict = "monitor"
             d.reason = f"Shield warned ({names})"
+            d.warned = True
+            d._warn_reason = ans.get("reason") or names
 
     def _shield_after_send(self, d: Decision, turn: str) -> None:
         """Shield was slower than the wait: the prompt went (or fail_mode blocked
@@ -846,6 +867,11 @@ class Engine:
                     f"anyway, give a reason in the Votal menu, then send it again within a minute.")
         if d.action == "redact":
             return "Sensitive values were replaced before sending: " + ", ".join(d.rule_ids) + "."
+        if d.warned:
+            why = shield_notice_reason(getattr(d, "_warn_reason", None) or "a guardrail").rstrip()
+            if why and why[-1] not in ".!?":
+                why += "."
+            return f"Flagged by your company's AI data policy: {why} It was sent; take care with what you share."
         return ""
 
     def _excerpt(self, text: str) -> Optional[str]:
