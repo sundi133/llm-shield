@@ -11,7 +11,9 @@ description: Let an agent from a trusted agent platform (Claude Managed Agents, 
 > Status: **APPROVED 2026-12-08** with the recommended answer to every §11 decision.
 > Task 1 built 2026-12-09 on `spec/workload-authz-grant`: `core/oauth/wag.py`,
 > `storage/wip_store.py`, `api/routes_oauth.py`, `core/oauth/authz_server.py`,
-> `scripts/wag_dev_platform.py`. See "As built" at the end.
+> `scripts/wag_dev_platform.py`. Task 2 built 2026-12-09 on the same branch:
+> `storage/principal_store.py`, `core/oauth/wag.py`, `core/mcp/principal.py`,
+> `api/routes_principals.py`, one label in `static/tenant.html`. See "As built" at the end.
 > Standard: IETF `draft-carleton-workload-authz-grant-02` (individual draft, informational, 2 Nov 2026)
 > and the MCP `ext-auth` experimental "workload identity federation" extension.
 > Related: `docs/specs/mcp-verified-callers-and-user-credentials.md` (principals, A2/A3),
@@ -669,3 +671,42 @@ Local check (§9.1) run against the dev platform with a real HTTP key fetch: tok
 issued with `aud` = gateway URL, replay refused, bad signature / `typ JWT` /
 `ttl 7200` refused with `invalid_grant`, another tenant's gateway refused with
 `invalid_target`. Not yet run against a real agent platform (§9.2).
+
+### Task 2 (2026-12-09)
+
+Built as specified, with these notes:
+
+- **Agent principal.** `storage.principal_store.upsert_workload_agent` creates
+  the `workload_agent` (`wag_` id) on the first grant for (registration, `sub`),
+  using `SET NX` on the index so concurrent first grants make one agent. Roles
+  are recomputed on every grant from `default_roles` plus allowed `role_claim`
+  values; status is never changed by a grant. A `pending` platform creates the
+  agent suspended with `pending_approval: true`; reactivating it in People
+  approves it and clears the flag on the next grant.
+- **Token.** `sub` is now the agent's principal id, with `ptype=workload_agent`,
+  `roles`, `idp` (the platform issuer), `wip`, `wag_sub`, `nickname`. The task 1
+  form (`wag:{wip_id}:{sub}`, no `ptype`) is gone; it never shipped.
+- **Gateway.** `core/mcp/principal.py` maps principal type to method through
+  `OAUTH_METHOD_BY_TYPE`; a workload agent is `oauth_workload_agent`, verified,
+  acting as its own roles (an `X-User-Role` outside them is refused and
+  recorded). `Caller.audit_fields()` adds `wip_id`, `wag_sub`, `agent_nickname`
+  for workload agents only, so every other audit row is unchanged.
+- **Removing a platform.** `core.oauth.wag.remove_platform` deprovisions every
+  agent of the registration (through `core.principal_lifecycle.change_status`,
+  so connections are revoked as for anyone else) and then deletes it. Task 3's
+  DELETE route calls it.
+- **People.** `_view` returns `wip_id`, `wag_sub`, `nickname`,
+  `pending_approval`, `last_seen_at` when present; the People table labels
+  agents "agent" / "agent (awaiting approval)" instead of "person". The rest of
+  the portal work stays in task 4.
+- **E5** (a WAG token on `/guardrails/*`) is covered by construction: the guard
+  path authenticates with `X-API-Key` in `AuthMiddleware`, and the token's
+  audience is one gateway URL, which `_oauth_claims` refuses without it
+  (`test_g2_token_is_accepted_by_the_gateway_on_that_url_only`).
+- **Audit of a refused agent.** A suspended agent's token is refused with the
+  tenant cleared, so, as for a suspended service account today, the gateway
+  writes no tenant audit row for that refusal. Unchanged by this work.
+
+Tests: `tests/test_wag_agents.py` (§8.3 A1 to A12, the type-to-method guard from
+§8.6, store-down fail-closed), `tests/test_wag_gateway.py` (§8.4 E1 to E4, E6, on
+the real `MCPGatewayRouter` with a "verified callers only" route).

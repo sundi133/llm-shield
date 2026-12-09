@@ -399,29 +399,93 @@ async def validate(assertion: str, resource: str, *, now: Optional[int] = None,
     }
 
 
+def agent_roles(wip: dict, claims: dict) -> list[str]:
+    """The registration's default roles, plus any role the platform asserts in
+    its role claim that the registration allows. Never more than that."""
+    roles = list(wip.get("default_roles") or [])
+    claim = wip.get("role_claim") or ""
+    if claim:
+        asserted = claims.get(claim)
+        if isinstance(asserted, str):
+            asserted = asserted.split()
+        allowed = set(wip.get("allowed_roles") or [])
+        for r in asserted if isinstance(asserted, list) else []:
+            if isinstance(r, str) and r in allowed and r not in roles:
+                roles.append(r)
+    return roles
+
+
+def _agent_principal(v: dict) -> dict:
+    """Find or create the workload_agent principal for this grant (§3.2) and
+    refuse an agent that is suspended, awaiting approval, or over the cap."""
+    from storage.principal_store import (AgentLimitReached, STATUS_ACTIVE,
+                                         upsert_workload_agent)
+    wip = v["wip"]
+    try:
+        doc, created = upsert_workload_agent(
+            wip["tenant_id"], wip_id=wip["id"], issuer=wip["issuer"], sub=v["sub"],
+            nickname=v["nickname"], roles=agent_roles(wip, v["claims"]),
+            pending=wip.get("new_agents") == "pending",
+            max_agents=int(wip.get("max_agents") or 0))
+    except AgentLimitReached:
+        raise _grant_error("agent limit reached for this platform: ask a Shield admin "
+                           "to raise it or remove unused agents")
+    except Exception as exc:       # noqa: BLE001  store down: fail closed
+        logger.warning("wag: agent store unavailable: %s", exc)
+        raise WAGError("temporarily_unavailable",
+                       "Shield cannot check this agent right now; try again", 503)
+    if created:
+        logger.info("wag: new agent %s for platform %s/%s (%s)", doc["id"],
+                    wip["tenant_id"], wip["id"], doc["status"])
+    if doc.get("status") != STATUS_ACTIVE:
+        if doc.get("pending_approval"):
+            raise _grant_error("agent is awaiting approval: ask a Shield admin to approve "
+                               "it under People")
+        raise _grant_error("agent is suspended or removed: ask a Shield admin")
+    return doc
+
+
 async def exchange(assertion: str, resource: str) -> dict:
-    """Validate a WAG and mint the access token (task 1: the agent is named by
-    the token, not yet a principal; task 2 adds the workload_agent principal)."""
-    from core.oauth.authz_server import issue_access_token
+    """Validate a WAG, find or create the agent's principal, and mint an access
+    token that names it. At the gateway the token resolves to a verified
+    workload_agent caller with the agent's roles."""
+    from core.oauth.authz_server import _principal_claims, issue_access_token
 
     v = await validate(assertion, resource)
     wip = v["wip"]
+    agent = _agent_principal(v)
     now = int(time.time())
     ttl = max(1, min(MAX_TOKEN_TTL, v["exp"] - now))
-    agent = f"wag:{wip['id']}:{v['sub']}"
+    principal = {"id": agent["id"], "type": agent["type"], "email": "",
+                 "roles": agent.get("roles") or [], "issuer": wip["issuer"]}
     token = issue_access_token(
         client_id=f"wag:{wip['id']}",
         scope=v["scope"],
         tenant_id=wip["tenant_id"],
-        user_sub=agent,
+        user_sub=agent["id"],
         ttl_seconds=ttl,
         audience=v["resource"],
-        extra_claims={"wip": wip["id"], "wag_sub": v["sub"], "nickname": v["nickname"]},
+        extra_claims={**_principal_claims(principal), "wip": wip["id"],
+                      "wag_sub": v["sub"], "nickname": v["nickname"]},
     )
     logger.info("wag grant ok tenant=%s wip=%s agent=%s",
-                wip["tenant_id"], wip["id"], hashlib.sha256(v["sub"].encode()).hexdigest()[:12])
+                wip["tenant_id"], wip["id"], agent["id"])
     return {"access_token": token, "token_type": "Bearer", "expires_in": ttl,
             "scope": v["scope"]}
+
+
+async def remove_platform(tenant_id: str, wip_id: str) -> dict:
+    """Delete a registration and deprovision every agent it created (kept for
+    the audit trail). The admin API (task 3) calls this."""
+    from core.principal_lifecycle import change_status
+    from storage.principal_store import STATUS_DEPROVISIONED, list_workload_agents
+    from storage.wip_store import delete_wip
+    n = 0
+    for doc in list_workload_agents(tenant_id, wip_id):
+        if doc.get("status") != STATUS_DEPROVISIONED:
+            await change_status(tenant_id, doc["id"], STATUS_DEPROVISIONED)
+            n += 1
+    return {"deleted": delete_wip(tenant_id, wip_id), "agents_deprovisioned": n}
 
 
 def clear_cache_for_tests() -> None:

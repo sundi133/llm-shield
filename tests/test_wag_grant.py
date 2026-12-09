@@ -29,6 +29,8 @@ def fetch(monkeypatch):
     monkeypatch.delenv("SHIELD_WAG_JTI_REPLAY", raising=False)
     monkeypatch.delenv("SHIELD_WAG_ALLOW_PRIVATE_JWKS", raising=False)
     monkeypatch.setattr(wip_store, "_get_redis", lambda: None)
+    import storage.principal_store as ps
+    monkeypatch.setattr(ps, "_get_redis", lambda: None)
     wip_store.clear_for_tests()
     wag.clear_cache_for_tests()
     f = FakeFetch()
@@ -91,11 +93,11 @@ def test_g2_valid_wag_gets_a_token_bound_to_the_resource(client, platform):
     wip_id = wip_store.list_wips("acme")[0]["id"]
     assert c["aud"] == resource()
     assert c["tenant_id"] == "acme"
-    assert c["sub"] == f"wag:{wip_id}:agent-001"
+    assert c["sub"].startswith("wag_")          # the agent's principal (task 2)
+    assert c["ptype"] == "workload_agent"
     assert c["client_id"] == f"wag:{wip_id}"
     assert c["wip"] == wip_id and c["wag_sub"] == "agent-001"
     assert c["nickname"] == "nightly triage"
-    assert "ptype" not in c      # task 2 makes the agent a principal
 
 
 def test_g2_token_is_accepted_by_the_gateway_on_that_url_only(client, platform):

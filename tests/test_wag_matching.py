@@ -24,6 +24,8 @@ def fetch(monkeypatch):
     monkeypatch.setenv("SHIELD_PUBLIC_GATEWAY_URL", GATEWAY)
     monkeypatch.delenv("SHIELD_WAG_ALLOW_PRIVATE_JWKS", raising=False)
     monkeypatch.setattr(wip_store, "_get_redis", lambda: None)
+    import storage.principal_store as ps
+    monkeypatch.setattr(ps, "_get_redis", lambda: None)
     wip_store.clear_for_tests()
     wag.clear_cache_for_tests()
     f = FakeFetch()

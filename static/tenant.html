@@ -19060,7 +19060,7 @@ function mcpPeopleHtml(list) {
               : '<button class="small" onclick="mcpSetPersonStatus(\'' + pid + '\', \'reactivate\')">Reactivate</button> ') +
       (sa ? '<button class="small" style="color:var(--danger);border-color:var(--danger);" onclick="mcpRemoveServiceAccount(\'' + pid + '\')">Remove</button>' : '');
     return '<tr><td>' + _esc(p.email || p.name || p.id) + '</td>' +
-      '<td>' + (sa ? 'service account' : 'person') + '</td>' +
+      '<td>' + (sa ? 'service account' : (p.type === 'workload_agent' ? (p.pending_approval ? 'agent (awaiting approval)' : 'agent') : 'person')) + '</td>' +
       '<td>' + status + '</td>' +
       '<td>' + _esc((p.roles || []).join(', ')) + '</td>' +
       '<td style="white-space:nowrap;">' + actions + '</td></tr>';
