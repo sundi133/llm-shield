@@ -49,7 +49,7 @@ DEFAULT_ACTION = "mask"
 GUARDRAIL_ACTION = {"pass": "pass", "flag": "warn", "mask": "redact", "hide": "block"}
 
 CHECKS = ("pii_leakage", "sensitive_identifiers", "source_code_protection",
-          "regex_pattern", "keyword_blocklist")
+          "regex_pattern", "keyword_blocklist", "risky_script")
 DEFAULT_CHECKS = list(CHECKS)
 CUSTOM_POLICY = "custom_policy_output"
 
@@ -92,6 +92,7 @@ CHECK_LABELS = {
     "source_code_protection": "Your code markers and repositories",
     "regex_pattern": "Your regex patterns",
     "keyword_blocklist": "Your blocked keywords",
+    "risky_script": "Risky scripts (download and run, turning off defences, credential dumping)",
 }
 
 
@@ -237,6 +238,10 @@ def _spans(name: str, result, text: str, check_settings: dict) -> tuple[bool, li
         ci = check_settings.get("case_insensitive", True) is not False
         for kw in d.get("matched_keywords") or []:
             out += [{"type": "keyword", "start": s, "end": e} for s, e in _find_all(text, str(kw), ci)]
+    elif name == "risky_script":
+        out = [{"type": "risky_script:" + f["category"], "start": f["start"], "end": f["end"]}
+               for f in d.get("findings") or []
+               if isinstance(f.get("start"), int) and isinstance(f.get("end"), int)]
     elif name == "source_code_protection":
         for marker in d.get("markers") or []:
             out += [{"type": "code_marker", "start": s, "end": e}
