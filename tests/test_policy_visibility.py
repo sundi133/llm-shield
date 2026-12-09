@@ -96,7 +96,7 @@ def test_tenant_self_save_logs_states(monkeypatch):
     # cached object and set_tenant_policies edits that same object in place.
     monkeypatch.setattr(rts, "get_tenant", lambda tid: stored)
 
-    def _set(tid, input_guardrails=None, output_guardrails=None):
+    def _set(tid, input_guardrails=None, output_guardrails=None, **kw):
         if input_guardrails is not None:
             stored["input_guardrails"] = input_guardrails
         if output_guardrails is not None:
@@ -131,7 +131,7 @@ def test_admin_update_logs_states(monkeypatch):
     monkeypatch.setattr(rt, "_scope", lambda *a, **k: None)
     monkeypatch.setattr(rt, "get_tenant", lambda tid: stored)
 
-    def _update(tid, updates):          # merges into the cached object, like tenant_store
+    def _update(tid, updates, **kw):    # merges into the cached object, like tenant_store
         for section in ("input_guardrails", "output_guardrails"):
             if section in updates:
                 stored[section].update(updates.pop(section))
