@@ -327,6 +327,11 @@ def _granted_scope(claims: dict, wip: dict) -> str:
 
 
 def _unverified(assertion: str) -> tuple[dict, dict]:
+    """Header and claims BEFORE the signature is checked. Used only to choose
+    the registration (by iss, and the tenant claim) whose keys then verify the
+    signature in _verify_signature, with alg pinned to ALGORITHMS. Nothing
+    else may read these claims: validate() takes iss (rechecked), sub, aud,
+    exp, jti and scope from the verified decode."""
     try:
         header = pyjwt.get_unverified_header(assertion)
         claims = pyjwt.decode(assertion, options={"verify_signature": False})
