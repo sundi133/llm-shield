@@ -1,8 +1,10 @@
 const modeSel = document.getElementById("mode");
 const result = document.getElementById("result");
 
-chrome.storage.local.get(["mode"]).then((c) => {
+chrome.storage.local.get(["mode"]).then(async (c) => {
   modeSel.value = (c.mode === "enforce") ? "enforce" : "monitor";
+  // A mode set by policy wins (background.js): show it, locked.
+  lockIfManaged(document, await readManaged(), "mode");
 });
 
 modeSel.addEventListener("change", () =>
