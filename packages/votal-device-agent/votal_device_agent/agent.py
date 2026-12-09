@@ -507,7 +507,7 @@ class Agent:
         # when the CA covers them (covered_ai_hosts).
         return render(self.covered_ai_hosts() + tuple(getattr(self.engine, "blocked_hosts", ())), self.proxy_port,
                       fail_open=self.engine.policy.get("fail_mode") != "block",
-                      observe=self.observe_tally() is not None)
+                      observe=Agent.observe_tally(self) is not None)
 
     # ── observe mode (docs/specs/unknown-ai-sites.md, task 4) ──────────
 
@@ -515,9 +515,11 @@ class Agent:
         """The host counter when the trusted bundle turns observe mode on,
         else None (and the proxy counts nothing)."""
         from votal_device_agent import observe
-        s = observe.settings(self.engine.policy)
-        if s is None or self.engine.trust.status not in ("verified", "grace"):
-            self.engine.observe_tally = None
+        s = observe.settings(getattr(self.engine, "policy", None))
+        trust = getattr(self.engine, "trust", None)
+        if s is None or getattr(trust, "status", "") not in ("verified", "grace"):
+            if getattr(self.engine, "observe_tally", None) is not None:
+                self.engine.observe_tally = None
             return None
         tally = getattr(self.engine, "observe_tally", None)
         if tally is None:

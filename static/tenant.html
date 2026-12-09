@@ -13011,7 +13011,7 @@ async function aiInvAct(entryId, action) {
 const UA_SOURCES = ['device_agent', 'extension', 'log_imports'];
 function uaMsg(text, ok) {
   const el = document.getElementById('ua-msg');
-  if (el) { el.textContent = text; el.style.color = ok ? 'var(--success, #2e7d32)' : 'var(--danger, #c62828)'; }
+  if (el) { el.textContent = text; el.style.color = ok ? 'var(--c-green)' : 'var(--c-red)'; }
 }
 function uaRenderSettings(v) {
   const s = v.settings;
@@ -13041,7 +13041,7 @@ async function uaLoad() {
       const btns = ['added', 'blocked'].includes(x.status) ? `<span style="color:var(--text-dim)">${x.status === 'added' ? 'In the catalog' : 'Blocked'}</span>`
         : `<button class="small" onclick="uaDecide('${d}','add')">Add to catalog</button> <button class="small" onclick="uaDecide('${d}','block')">Block</button>` +
           (x.status !== 'not_ai' ? ` <button class="small" onclick="uaDecide('${d}','not_ai')">Not AI</button>` : '');
-      return `<tr><td><strong>${d}</strong><div style="font-size:11px;color:var(--text-dim)">${pfpEsc((x.sources || []).join(', ').replace('_', ' '))}</div></td><td>${cat}</td><td style="font-size:12px;">${ev}</td><td>${laptops}</td><td>${x.hits}</td><td style="font-size:12px;">${pfpEsc(last)}</td><td style="white-space:nowrap;">${btns}</td></tr>`;
+      return `<tr><td><strong>${d}</strong><div style="font-size:var(--t-xs);color:var(--text-dim)">${pfpEsc((x.sources || []).join(', ').replace('_', ' '))}</div></td><td>${cat}</td><td style="font-size:12px;">${ev}</td><td>${laptops}</td><td>${x.hits}</td><td style="font-size:12px;">${pfpEsc(last)}</td><td style="white-space:nowrap;">${btns}</td></tr>`;
     }).join('');
   } catch (e) {
     tbody.innerHTML = `<tr><td colspan="7"><div class="toast error" style="position:static;">${pfpEsc(e.message)}</div></td></tr>`;
