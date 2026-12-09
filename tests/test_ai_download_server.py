@@ -304,3 +304,24 @@ def test_the_extension_sorts_downloads_with_the_same_table():
     assert ext == dl.KIND_EXTS
     mblock = js[js.index("const MIME_KIND = {"):js.index("};", js.index("const MIME_KIND = {"))]
     assert dict(re.findall(r'"([^"]+)": "(\w+)"', mblock)) == dl.MIME_KIND
+
+
+# ── the customer guide matches the code (task 4) ────────────────────────────
+
+def test_the_customer_guide_matches_the_code():
+    import json
+    import re
+    doc = (ROOT / "docs" / "ai-download-controls.md").read_text()
+    html = (ROOT / "static" / "tenant.html").read_text()
+    assert "—" not in doc and "–" not in doc                  # no em or en dashes
+    for kind, label in (("executable", "Programs and installers"), ("script", "Scripts"),
+                        ("archive", "Archives")):
+        row = next(line for line in doc.splitlines() if line.startswith(f"| {label} |"))
+        assert row.split("|")[2].strip().split(", ") == list(dl.KIND_EXTS[kind]), kind
+    body = re.search(r"-d '(\{[^']*\})'", doc).group(1)
+    settings, errors = dl.validate_settings(json.loads(body))
+    assert not errors and settings == {**dl.normalize_settings(None), "enabled": True}
+    for label in ("Downloads from AI sites", "Turn on download controls", "Read scripts",
+                  "Hash each file and ask Microsoft Defender to scan it"):
+        assert label in doc and label in html, label
+    assert "ai_download_flagged" in doc and "SHIELD_DOWNLOAD_CONTROLS=off" in doc
