@@ -753,6 +753,12 @@ Return sanitized output to LLM      ← LLM never sees raw PII
 4. Tools can require minimum trust level (e.g., `payment_execute` needs `high`)
 5. String-key agents still work — they get **medium** trust (full backward compat)
 
+Agents that run on an agent platform (Claude Managed Agents, Claude Tag,
+Defakto, Okta) need no certificate or key of their own at the MCP gateway: the
+platform signs a Workload Authorization Grant per agent and Shield exchanges it
+for a 10-minute token for one server, each agent its own principal. Setup:
+`docs/agent-platforms-runbook.md`
+
 ### Register a certificate
 ```bash
 curl -X POST http://localhost:8080/v1/shield/agent/identity/register \
