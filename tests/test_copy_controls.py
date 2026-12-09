@@ -247,3 +247,96 @@ def test_other_output_callers_still_need_output(app):
     r = _client(app).post("/guardrails/output", json={"output": "", "context": {}})
     assert r.status_code == 400
 
+
+# ── settings API, extension settings and portal (task 2) ────────────────────
+
+import pathlib  # noqa: E402
+import re  # noqa: E402
+
+SETTINGS = "/v1/tenant/me/copy-controls"
+EXT = "/v1/shield/extension-settings"
+
+
+def test_settings_start_off_and_list_the_apps(app):
+    r = _client(app).get(SETTINGS).json()
+    assert r["settings"]["enabled"] is False
+    assert [a["name"] for a in r["apps"]] == list(cc.APPS) and r["server_off"] is False
+
+
+def test_save_then_the_copy_check_uses_it(app):
+    c = _client(app)
+    with patch("api.routes_copy_controls.log_admin_action") as audit:
+        r = c.put(SETTINGS, json={"enabled": True, "copy_from_ai": {"risky_scripts": "block"}})
+    assert r.status_code == 200, r.text
+    assert audit.call_args.kwargs["action"] == "tenant_set_copy_controls"
+    assert _copy(c, CRADLE)["copy_action"] == "block"
+
+
+def test_a_partial_save_keeps_the_rest_of_a_section(app):
+    c = _client(app)
+    c.put(SETTINGS, json={"enabled": True, "copy_from_ai": {"risky_scripts": "block", "sensitive": "log"}})
+    s = c.put(SETTINGS, json={"copy_from_ai": {"sensitive": "warn"}}).json()["settings"]
+    assert s["enabled"] is True and s["copy_from_ai"] == {"risky_scripts": "block", "sensitive": "warn"}
+
+
+@pytest.mark.parametrize("bad", [{"copy_from_ai": {"risky_scripts": "nuke"}},
+                                 {"paste_into_apps": {"apps": ["myspace"]}},
+                                 {"paste_into_apps": {"window_min": 1}},
+                                 {"paste_into_ai": {"check_at_paste": "yes"}},
+                                 {"enabled": 1}, {"surprise": True}])
+def test_bad_values_are_refused_not_corrected(app, bad):
+    r = _client(app).put(SETTINGS, json=bad)
+    assert r.status_code == 422 and r.json()["detail"]["errors"]
+
+
+def test_a_viewer_cannot_change_it(app, monkeypatch):
+    c = _client(app)
+    viewer = {"sub": "v1", "email": "viewer", "is_admin": False, "issuer": "votal-password"}
+    monkeypatch.setattr("core.auth.portal_principal", lambda request: viewer)
+    assert c.put(SETTINGS, json={"enabled": True}).status_code == 403
+
+
+def test_extension_settings_off_on_and_under_the_kill_switch(app, monkeypatch):
+    off = _client(app).get(EXT)
+    assert off.status_code == 200, off.text
+    assert off.json()["copy_controls"]["enabled"] is False and off.json()["ttl_s"] == 600
+    c = _client(app, {"enabled": True, "paste_into_apps": {"apps": ["outlook", "slack"]}},
+                **{ai_reply.CONFIG_KEY: {"enabled": True, "action": "hide"}})
+    on = c.get(EXT).json()
+    assert on["copy_controls"]["enabled"] is True
+    assert on["copy_controls"]["app_hosts"] == {"outlook": cc.APPS["outlook"], "slack": cc.APPS["slack"]}
+    assert on["ai_reply_inspection"] == {"enabled": True, "action": "hide", "hold_while_streaming": False}
+    monkeypatch.setenv(cc.KILL_ENV, "off")
+    monkeypatch.setenv(ai_reply.KILL_ENV, "off")
+    killed = c.get(EXT).json()
+    assert killed["copy_controls"]["enabled"] is False and killed["ai_reply_inspection"]["enabled"] is False
+
+
+def test_extension_settings_need_a_tenant_key(app):
+    from starlette.testclient import TestClient
+    assert TestClient(app).get(EXT).status_code == 401
+
+
+def test_the_admin_plane_has_the_card_api_but_not_the_extension_settings():
+    import admin_app
+    from starlette.testclient import TestClient
+    from storage.tenant_store import create_tenant
+    t, key = "cc" + uuid.uuid4().hex[:10], "sk-cc-" + uuid.uuid4().hex
+    create_tenant(t, {"name": t}, api_keys=[key])
+    c = TestClient(admin_app.app, headers={"X-API-Key": key})
+    assert c.get(SETTINGS).status_code == 200
+    assert c.get(EXT).status_code in (404, 405)
+
+
+HTML = (pathlib.Path(__file__).resolve().parents[1] / "static" / "tenant.html").read_text()
+
+
+def test_portal_card_loads_with_the_guardrails_page_and_saves_every_field():
+    assert 'id="cc-card"' in HTML and "cmLoad(); ccLoad(); }" in HTML
+    m = re.search(r"^async function ccSave\(\)[\s\S]*?^}", HTML, re.M)
+    assert m
+    for field in ("enabled", "copy_from_ai", "risky_scripts", "sensitive", "paste_into_apps",
+                  "window_min", "apps", "paste_into_ai", "check_at_paste"):
+        assert f"{field}:" in m.group(0), field
+    assert "'/copy-controls', { method: 'PUT'" in m.group(0)
+    assert 'onclick="ccSave()"' in HTML
