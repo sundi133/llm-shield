@@ -122,9 +122,12 @@ read.
 What you see: an installed AI app shows **GitHub** under **Where**, with
 **all repositories** or **selected repositories**, and its permissions, such
 as `contents:write`. Code, CI and secrets permissions show as what it
-reaches; write permissions are marked **can write**. Apps that are not AI
-apps in the catalog are not listed. To add one of your own, give a custom
-catalog entry `idp_app_ids: ["github:<app slug>"]`.
+reaches; write permissions are marked **can write**. The catalog knows these
+GitHub Apps by name: Claude, ChatGPT Codex Connector, Copilot coding agent,
+Cursor, Devin, Jules, Gemini Code Assist, Amazon Q Developer, Replit,
+CodeRabbit and Greptile. Other apps are not listed unless their website is an
+AI app in the catalog. To add one of your own, give a custom catalog entry
+`idp_app_ids: ["github:<app slug>"]`.
 
 Not covered: OAuth apps your organisation approved (GitHub has no API that
 lists them) and people's personal access tokens. See

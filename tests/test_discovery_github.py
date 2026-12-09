@@ -200,6 +200,36 @@ def test_unmatched_and_suspended_installations_are_dropped(gh):
     assert not any("/apps/old-ai" in u for _, u in gh.calls)
 
 
+def test_builtin_catalog_knows_ai_github_apps_by_slug(vault, rsa_pem, store):
+    """No custom catalog. Anthropic's `claude` app links to anthropic.com, which
+    is no catalog domain: only its slug can match it (seen on a real org)."""
+    pem, pub = rsa_pem
+    gh_source(pem)
+    fake = FakeGitHub(pub)
+    fake.installations = [
+        {"id": 1, "app_slug": "claude", "app_id": 1, "repository_selection": "all", "suspended_at": None,
+         "permissions": {"contents": "write", "workflows": "write", "metadata": "read"}},
+        {"id": 2, "app_slug": "railway-app", "app_id": 2, "repository_selection": "all",
+         "suspended_at": None, "permissions": {"contents": "write"}}]
+    fake.apps = {"claude": {"name": "Claude", "owner": {"login": "anthropics"},
+                            "external_url": "https://anthropic.com/claude-code"},
+                 "railway-app": {"name": "Railway App", "owner": {"login": "railwayapp"},
+                                 "external_url": "https://railway.app"}}
+    r = gpoll(fake)
+    assert r["counts"]["apps"] == 2 and r["counts"]["matched"] == 1
+    [g] = inv.grants(T, "catalog:claude-code")
+    assert g["publisher"] == "anthropics" and g["repositories"] == "all" and g["writes"] is True
+    assert set(g["resource_hints"]) == {"code", "ci"}
+
+
+def test_builtin_github_slugs_are_valid_and_unique():
+    ids = [x for e in cat.BUILTIN for x in e["idp_app_ids"] if x.startswith("github:")]
+    assert {"github:claude", "github:chatgpt-codex-connector", "github:copilot-swe-agent",
+            "github:cursor", "github:devin-ai-integration"} <= set(ids)
+    assert len(ids) == len(set(ids))
+    assert cat.validate_custom([{"id": "x", "name": "X", "kind": "app", "idp_app_ids": ids[:20]}])
+
+
 def test_github_com_is_never_used_to_match():
     assert idp._github_hosts({"external_url": "https://github.com/someone/deps"}) == []
     assert idp._github_hosts({"external_url": "https://someone.github.io/x"}) == []
