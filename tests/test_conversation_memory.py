@@ -350,3 +350,16 @@ def test_portal_card_loads_with_the_guardrails_page_and_saves_every_field():
         assert f"{field}:" in m.group(0)
     assert "'/conversation-memory', { method: 'PUT'" in m.group(0)
     assert 'onclick="cmSave()"' in HTML and "Privacy:" in HTML
+
+
+def test_a_code_marker_split_at_a_space_is_caught(app):
+    """source_code_protection reads the request's destination: the joined
+    check must run with it, or every joined code check would pass."""
+    code = {"source_code_protection": {"enabled": True, "action": "block",
+                                       "settings": {"markers": ["Copyright Example Corp"]}}}
+    c = _client(app, **ON, input_guardrails=code)
+    assert _say(c, "here is the header: Copyright Example")["action"] == "pass"
+    out = _say(c, "Corp. All rights reserved. def main(): pass")
+    assert out["action"] == "block"
+    assert any(g["guardrail"] == "source_code_protection" and not g["passed"]
+               for g in out["guardrail_results"])
