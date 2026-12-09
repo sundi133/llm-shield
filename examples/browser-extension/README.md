@@ -82,6 +82,20 @@ navigations through `ai_mode_check.html` first (spec:
   Guardrails extension" and asks the user to reload the page; with
   `failOpen: true` or in **monitor** mode it is sent with a "Not screened"
   note. Before 1.6.10 such a tab sent everything unscreened, with no banner.
+- **AI replies** (1.7.0, ChatGPT and Claude): when the tenant turns on
+  **AI replies on public AI sites** in the portal (Input & Output Guardrails),
+  each finished reply is sent to Shield `/guardrails/output` with
+  `context.source = "ai_reply"`. Shield answers with the tenant's action and
+  the character ranges that matched, never the matched values:
+  **mask** covers those characters in the page, **hide** blurs the whole reply
+  with a note, **flag** changes nothing on the page and is recorded in
+  Telemetry. A match the page cannot place hides the reply instead of
+  masking part of it. Replies under 40 characters are not sent; replies over
+  32,000 characters send their first 24,000 and last 8,000. Each reply is
+  checked once per text (a regenerated reply is checked again). If Shield is
+  slow or down the reply is shown unchanged. A tenant that has not turned
+  this on answers "off", and the extension stops asking for 10 minutes.
+  Other AI sites and "blur until checked" come in 1.7.1.
 
 ## Install (Load unpacked)
 1. Chrome → `chrome://extensions` → toggle **Developer mode** (top right).
@@ -203,8 +217,9 @@ inject the device identifier. Cross-platform: same code on Chrome/Edge for
 | File | Role |
 |---|---|
 | `manifest.json` | MV3 manifest, permissions, content-script + background wiring |
-| `background.js` | calls Shield `/guardrails/input` with headers; verdict logic |
+| `background.js` | calls Shield `/guardrails/input` (prompts) and `/guardrails/output` (AI replies) with headers; verdict logic |
 | `content.js` | intercepts send on the AI sites; banner UI; exception request form; approved-replay |
+| `reply_watch.js` | AI replies: finds finished replies on ChatGPT and Claude, sends them through the background, masks or hides what Shield names |
 | `verdict_text.js` | turns a verdict into the policy name and reason the banner shows |
 | `exception_client.js` | exception requests: ask, poll, and attach an approval's grant to the resend |
 | `options.html/js` | config (URL, keys, mode) |

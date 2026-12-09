@@ -3912,6 +3912,31 @@
         </div>
       </div>
 
+      <!-- AI replies on public AI sites (docs/specs/ai-reply-inspection.md, task 2) -->
+      <div class="card" id="ar-card" style="margin-bottom:1rem;">
+        <div class="card-header"><div><div class="card-title">AI replies on public AI sites</div>
+          <div class="card-desc">Check what ChatGPT, Claude, Gemini, Copilot and other AI sites send back to your users, with the browser extension. Matches are masked in the page, the whole reply is hidden, or the reply is only flagged in Telemetry. The checks use the settings you already set for those guardrails above. Off until you turn it on.</div></div></div>
+        <div id="ar-server-off" class="hidden" style="color:var(--warn);font-size:13px;margin-bottom:0.5rem;">AI reply inspection is switched off on this Shield server (SHIELD_AI_REPLY_INSPECTION=off). Saved settings take effect when it is switched back on.</div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;">
+          <label><input type="checkbox" id="ar-enabled"> Check AI replies</label>
+          <label>When something is found
+            <select id="ar-action" style="margin-left:0.35rem;">
+              <option value="mask">Mask the match (recommended)</option>
+              <option value="hide">Hide the whole reply</option>
+              <option value="flag">Flag only (reply shown unchanged)</option>
+            </select></label>
+        </div>
+        <div id="ar-checks" style="display:flex;gap:0.4rem 1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.75rem;"></div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.75rem;">
+          <label title="Runs your output custom policies on every reply with your Shield model, which costs model time per reply"><input type="checkbox" id="ar-custom"> Also run my output custom policies (uses your Shield model for every reply)</label>
+          <label><input type="checkbox" id="ar-hold"> Blur replies until Shield has checked them</label>
+        </div>
+        <div style="margin-top:0.75rem;display:flex;gap:0.5rem;align-items:center;">
+          <button data-config-write class="primary small" onclick="arSave()">Save</button>
+          <span id="ar-msg" style="font-size:13px;"></span>
+        </div>
+      </div>
+
       <!-- Team policies (policy scopes). docs/specs/policy-scopes.md, task 5.
            Global is the page as it always was; picking a team swaps the cards
            below for that team's view, where global rules are locked. -->
@@ -19561,7 +19586,7 @@ document.addEventListener('click', (e) => {
     if (tab === 'telemetry') loadTelemetry(true);
     if (tab === 'traces') trLoad();
     if (tab === 'analytics') anLoad();
-    if (tab === 'policies') loadPolicies();
+    if (tab === 'policies') { loadPolicies(); arLoad(); }
     if (tab === 'apis') { renderAllApiTabs(); loadApiKeys(); }
     if (tab === 'playground') initPlayground();
     if (tab === 'kill-switch') loadKillSwitchTools();
@@ -23234,6 +23259,57 @@ function ccDownload(i) {
 }
 // ── Device DLP (laptop agent) ─────────────────────────────
 // Spec: docs/specs/device-dlp-agent.md. Reuses xfEsc/xfErrors/xfMsg.
+// ── AI replies on public AI sites (docs/specs/ai-reply-inspection.md, task 2) ──
+let AR = null;
+function arEsc(v) {
+  return String(v === null || v === undefined ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+function arMsg(text, kind) {
+  const el = document.getElementById('ar-msg');
+  el.style.color = kind === 'error' ? 'var(--danger)' : kind === 'ok' ? 'var(--success)' : 'var(--text-muted)';
+  el.textContent = text;
+}
+function arRender(data) {
+  AR = data;
+  const s = data.settings || {};
+  document.getElementById('ar-enabled').checked = !!s.enabled;
+  document.getElementById('ar-action').value = s.action || 'mask';
+  document.getElementById('ar-custom').checked = !!s.custom_policies;
+  document.getElementById('ar-hold').checked = !!s.hold_while_streaming;
+  const on = new Set(s.checks || []);
+  document.getElementById('ar-checks').innerHTML = (data.checks || []).map(c =>
+    `<label><input type="checkbox" class="ar-check" value="${arEsc(c.name)}" ${on.has(c.name) ? 'checked' : ''}> ${arEsc(c.label)}</label>`).join('');
+  document.getElementById('ar-server-off').classList.toggle('hidden', !data.server_off);
+}
+async function arLoad() {
+  if (!document.getElementById('ar-card')) return;
+  try {
+    arRender(await ddApi('/ai-reply-inspection'));
+    arMsg('', '');
+  } catch (e) {
+    arMsg('Could not load: ' + e.message, 'error');
+  }
+}
+async function arSave() {
+  const body = {
+    enabled: document.getElementById('ar-enabled').checked,
+    action: document.getElementById('ar-action').value,
+    checks: [...document.querySelectorAll('#ar-checks .ar-check:checked')].map(x => x.value),
+    custom_policies: document.getElementById('ar-custom').checked,
+    hold_while_streaming: document.getElementById('ar-hold').checked,
+  };
+  if (body.enabled && !body.checks.length && !body.custom_policies) {
+    arMsg('Pick at least one check, or nothing will be found.', 'error');
+    return;
+  }
+  try {
+    arRender(await ddApi('/ai-reply-inspection', { method: 'PUT', body: JSON.stringify(body) }));
+    arMsg(body.enabled ? 'Saved. Extensions pick this up within 10 minutes.' : 'Saved. AI replies are not checked.', 'ok');
+  } catch (e) {
+    arMsg((e.errors && e.errors.length ? e.errors.join('; ') : e.message), 'error');
+  }
+}
 async function ddApi(path, options = {}) {
   options.headers = { ...(options.headers || {}), 'X-API-Key': API_KEY, 'Content-Type': 'application/json' };
   const r = await fetch(`${BASE_URL}/v1/tenant/me${path}`, options);
