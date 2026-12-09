@@ -111,7 +111,9 @@ def _roles(values) -> list[str]:
 
 def _view(doc: dict) -> dict:
     keep = ("id", "type", "email", "name", "issuer", "groups", "roles", "status",
-            "source", "created_at", "status_changed_at")
+            "source", "created_at", "status_changed_at",
+            # workload agents (docs/specs/workload-authz-grant.md)
+            "wip_id", "wag_sub", "nickname", "pending_approval", "last_seen_at")
     return {k: doc.get(k) for k in keep if k in doc}
 
 
