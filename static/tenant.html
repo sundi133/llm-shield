@@ -3938,6 +3938,31 @@
         </div>
       </div>
 
+      <!-- Downloads from AI sites (docs/specs/ai-download-controls.md, task 1) -->
+      <div class="card" id="dl-card" style="margin-bottom:1rem;">
+        <div class="card-header"><div><div class="card-title">Downloads from AI sites</div>
+          <div class="card-desc">With the browser extension (1.9.0 or later): files downloaded from ChatGPT, Claude, Gemini, Copilot and other AI sites are sorted by type and logged, paused with Keep or Discard, or cancelled. Scripts are read and checked for risky commands. With the device agent (0.9.4 or later) the finished file is hashed and, on Windows, scanned by Microsoft Defender. Off until you turn it on.</div></div></div>
+        <div id="dl-server-off" class="hidden" style="color:var(--warn);font-size:13px;margin-bottom:0.5rem;">Download controls are switched off on this Shield server (SHIELD_DOWNLOAD_CONTROLS=off). Saved settings take effect when it is switched back on.</div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;">
+          <label><input type="checkbox" id="dl-enabled"> Turn on download controls</label>
+        </div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;margin-top:0.75rem;">
+          <label title="exe, msi, dmg, pkg, dll, jar, apk and similar">Programs and installers <select id="dl-executables" style="margin-left:0.35rem;"><option value="off">Allow</option><option value="log">Log only</option><option value="warn">Warn the user</option><option value="block">Block</option></select></label>
+          <label title="ps1, bat, cmd, vbs, js, sh, py, hta, reg, lnk, iso and similar">Scripts <select id="dl-scripts" style="margin-left:0.35rem;"><option value="off">Allow</option><option value="log">Log only</option><option value="warn">Warn the user</option><option value="block">Block</option></select></label>
+          <label title="zip, 7z, rar, tar, gz, cab">Archives <select id="dl-archives" style="margin-left:0.35rem;"><option value="off">Allow</option><option value="log">Log only</option><option value="warn">Warn the user</option><option value="block">Block</option></select></label>
+          <label title="pdf, Word, Excel, PowerPoint, csv, txt, md, json, html">Documents <select id="dl-documents" style="margin-left:0.35rem;"><option value="off">Allow</option><option value="log">Log only</option><option value="warn">Warn the user</option><option value="block">Block</option></select></label>
+        </div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.75rem;">
+          <label><input type="checkbox" id="dl-check-scripts"> Read scripts (up to 1 MB) and warn when they download and run code, turn off protections, persist or read credentials</label>
+          <label><input type="checkbox" id="dl-edr"> Hash each file and ask Microsoft Defender to scan it (device agent; Windows scans, macOS hash only)</label>
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:0.6rem;">Shield sorts, checks scripts and hands files to your endpoint security; deciding whether a program is malware stays with your EDR. Telemetry and the ai_download_flagged webhook carry the file name, type, size, hash and verdicts, never the file or where it was saved. Downloads from other sites are not looked at. The extension needs the downloads permission: force-installed browsers accept it silently, others ask the user once.</div>
+        <div style="margin-top:0.75rem;display:flex;gap:0.5rem;align-items:center;">
+          <button data-config-write class="primary small" onclick="dlSave()">Save</button>
+          <span id="dl-msg" style="font-size:13px;"></span>
+        </div>
+      </div>
+
       <div class="card" id="cm-card" style="margin-bottom:1rem;">
         <div class="card-header"><div><div class="card-title">Conversation memory</div>
           <div class="card-desc">Catch a value or phrase split across several messages in one chat. Each prompt is also checked together with the earlier prompts of the same chat, using the checks below with the settings you already set for them above. Works with the device agent (0.8.8 or later) and the browser extension (1.7.1 or later). Off until you turn it on.</div></div></div>
@@ -6500,6 +6525,7 @@ if __name__ == "__main__":
           <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A laptop's agent was stopped, restarted without a reboot, lost the proxy setting, or went silent; and when it is healthy again."><input type="checkbox" class="wh-event" value="device_agent_alert"> device_agent_alert</label>
           <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="An AI site that is not in the catalog was seen on your laptops or in an imported log, and Shield classified it as AI. Once per site."><input type="checkbox" class="wh-event" value="unknown_ai_detected"> unknown_ai_detected</label>
           <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A prompt or file the browser extension sent to an AI site and Shield blocked. Once per user, site and guardrail every 5 minutes. No prompt or file content."><input type="checkbox" class="wh-event" value="browser_blocked"> browser_blocked</label>
+          <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A file downloaded from an AI site that was warned or blocked, a risky script, or flagged by Microsoft Defender. File name, type, hash and verdicts; never the file."><input type="checkbox" class="wh-event" value="ai_download_flagged"> ai_download_flagged</label>
         </div>
       </div>
       <div class="card">
@@ -19526,7 +19552,7 @@ document.addEventListener('click', (e) => {
     if (tab === 'telemetry') loadTelemetry(true);
     if (tab === 'traces') trLoad();
     if (tab === 'analytics') anLoad();
-    if (tab === 'policies') { loadPolicies(); arLoad(); cmLoad(); cpcLoad(); }
+    if (tab === 'policies') { loadPolicies(); arLoad(); cmLoad(); cpcLoad(); dlLoad(); }
     if (tab === 'apis') { renderAllApiTabs(); loadApiKeys(); }
     if (tab === 'playground') initPlayground();
     if (tab === 'kill-switch') loadKillSwitchTools();
@@ -23295,6 +23321,42 @@ async function cpcSave() {
     cpcMsg(body.enabled ? 'Saved. Extensions pick this up within 10 minutes.' : 'Saved. Copy and paste are not checked.', 'ok');
   } catch (e) {
     cpcMsg((e.errors && e.errors.length ? e.errors.join('; ') : e.message), 'error');
+  }
+}
+// ── Downloads from AI sites (docs/specs/ai-download-controls.md, task 1) ──
+const DL_KINDS = ['executables', 'scripts', 'archives', 'documents'];
+function dlMsg(text, kind) {
+  const el = document.getElementById('dl-msg');
+  el.style.color = kind === 'error' ? 'var(--danger)' : kind === 'ok' ? 'var(--success)' : 'var(--text-muted)';
+  el.textContent = text;
+}
+function dlRender(data) {
+  const s = data.settings || {};
+  document.getElementById('dl-enabled').checked = !!s.enabled;
+  DL_KINDS.forEach(k => { document.getElementById('dl-' + k).value = s[k] || 'off'; });
+  document.getElementById('dl-check-scripts').checked = s.check_script_content !== false;
+  document.getElementById('dl-edr').checked = s.edr_handoff !== false;
+  document.getElementById('dl-server-off').classList.toggle('hidden', !data.server_off);
+}
+async function dlLoad() {
+  if (!document.getElementById('dl-card')) return;
+  try {
+    dlRender(await ddApi('/download-controls'));
+    dlMsg('', '');
+  } catch (e) {
+    dlMsg('Could not load: ' + e.message, 'error');
+  }
+}
+async function dlSave() {
+  const body = { enabled: document.getElementById('dl-enabled').checked,
+                 check_script_content: document.getElementById('dl-check-scripts').checked,
+                 edr_handoff: document.getElementById('dl-edr').checked };
+  DL_KINDS.forEach(k => { body[k] = document.getElementById('dl-' + k).value; });
+  try {
+    dlRender(await ddApi('/download-controls', { method: 'PUT', body: JSON.stringify(body) }));
+    dlMsg(body.enabled ? 'Saved. Extensions pick this up within 10 minutes.' : 'Saved. Downloads are not looked at.', 'ok');
+  } catch (e) {
+    dlMsg((e.errors && e.errors.length ? e.errors.join('; ') : e.message), 'error');
   }
 }
 // ── Conversation memory (docs/specs/conversation-memory.md, task 4) ──

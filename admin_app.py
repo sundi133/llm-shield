@@ -79,6 +79,7 @@ from api.routes_device_dlp import router as device_dlp_router
 from api.routes_ai_reply_settings import router as ai_reply_settings_router
 from api.routes_conversation_memory_settings import router as conversation_memory_settings_router
 from api.routes_copy_controls import router as copy_controls_router
+from api.routes_copy_controls import download_router as download_controls_router
 from api.routes_exception_review import tenant_router as exceptions_tenant_router
 from api.routes_hooks_portal import router as hooks_portal_router
 from api.routes_devices import tenant_router as devices_router
@@ -1127,6 +1128,7 @@ def create_admin_app() -> FastAPI:
     app.include_router(ai_reply_settings_router)      # /v1/tenant/me/ai-reply-inspection
     app.include_router(conversation_memory_settings_router)  # /v1/tenant/me/conversation-memory
     app.include_router(copy_controls_router)          # /v1/tenant/me/copy-controls
+    app.include_router(download_controls_router)      # /v1/tenant/me/download-controls
     app.include_router(exceptions_tenant_router)      # /v1/tenant/me/exceptions
     app.include_router(hooks_portal_router)           # /v1/tenant/me/hooks/claude-code
     app.include_router(devices_router)                # /v1/tenant/me/devices/*

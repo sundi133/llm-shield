@@ -53,6 +53,9 @@ VALID_EVENTS = [
     # A prompt or file the browser extension sent and Shield blocked
     # (core/browser_alerts.py, NDML RFP AG-47).
     "browser_blocked",
+    # A file downloaded from an AI site that was warned, blocked, a risky
+    # script, or flagged by Defender (core/ai_download.py, NDML RFP AG-26).
+    "ai_download_flagged",
     "tool_disabled",
     "tool_enabled",
     "policy_changed",

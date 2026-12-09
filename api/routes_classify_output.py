@@ -9,6 +9,7 @@ from core.identity_resolution import resolve_identity
 from fastapi import APIRouter, HTTPException, Request
 
 from core import ai_reply as _ai_reply
+from core import ai_download as _download
 from core import copy_controls as _copy
 from core.models import GuardrailResult, PipelineResult
 from core.pipeline import run_pipeline
@@ -460,6 +461,10 @@ async def classify_output(request: Request, body: dict):
     _ctx = body.get("context")
     if isinstance(_ctx, dict) and _ctx.get("source") in _copy.SOURCES:
         return await _classify_copy(request, str(output or ""), _ctx)
+    # A file downloaded from an AI site (docs/specs/ai-download-controls.md):
+    # a script's text to check, or the record of what happened (no text).
+    if isinstance(_ctx, dict) and _ctx.get("source") == _download.SOURCE:
+        return await _classify_download(request, str(output or ""), _ctx)
     if not output:
         raise HTTPException(status_code=400, detail="'output' field is required")
 
@@ -699,6 +704,40 @@ async def _classify_copy(request: Request, output: str, context: dict) -> dict:
     except Exception:
         pass        # Telemetry never changes the answer
     return body
+
+
+async def _classify_download(request: Request, output: str, context: dict) -> dict:
+    """ai_download with text: check a script from an AI site, no row. Without
+    text: write the download's one Telemetry row and, when it was flagged,
+    raise ai_download_flagged in the background. Off unless the tenant turned
+    download controls on; never stores the script or a local path."""
+    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
+    settings = _download.tenant_settings(tenant_config)
+    if settings is None:
+        return _download.off_response()
+    ctx = {**{k: context.get(k) for k in ("file_name", "mime", "kind", "size", "sha256",
+                                          "download_action", "script_verdict", "user_choice",
+                                          "removed_after_completion", "edr", "reported_by")},
+           "source": _download.SOURCE,
+           "destination": str(context.get("destination") or request.headers.get("x-shield-destination") or ""),
+           "session_id": context.get("session_id") or ""}
+    if output.strip():
+        return await _download.inspect_download(output, tenant_config, settings, ctx)
+    rec = _download.download_record(ctx)
+    tenant_id = getattr(request.state, "tenant_id", None) if hasattr(request, "state") else None
+    from storage.tenant_store import resolve_request_tenant_id
+    tenant_id = tenant_id or resolve_request_tenant_id(request) or ""
+    device_id = request.headers.get("x-device-id", "")
+    agent_id = request.headers.get("X-Agent-ID") or ""
+    try:
+        await audit_logger.log(_download.telemetry_row(
+            rec, ctx, tenant_id=tenant_id, agent_id=agent_id, device_id=device_id,
+            run_id=resolve_run_id(request, context)))
+    except Exception:
+        pass        # Telemetry never changes the answer
+    _download.schedule_event(tenant_id, rec, user=agent_id, device_id=device_id)
+    return {"safe": True, "action": "pass", "inspection": "on", "logged": True,
+            "download": rec, "flagged": _download.flagged(rec), "guardrail_results": []}
 
 
 def _build_response(pipeline_result: PipelineResult, start: datetime) -> dict:
