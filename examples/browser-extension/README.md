@@ -106,6 +106,11 @@ navigations through `ai_mode_check.html` first (spec:
   AI composer (40 characters or more) is checked at paste time and a banner
   says if it would be blocked when sent; the paste is never delayed and the
   send-time check still applies. Nothing else on the clipboard is read.
+- **Guardrails set to warn** (1.8.2, AG-40): when Shield answers
+  `action: "warn"` (a guardrail whose action is warn failed, nothing
+  blocks), the prompt or attachment is sent and an amber banner says it was
+  flagged and why. Before 1.8.2 a warn was silent outside monitor mode. With
+  the device agent 0.9.1 the agent's warned decisions show the same banner.
 - **Pasting AI text into work apps** (1.8.1): on Outlook on the web, Teams,
   Gmail, SharePoint and OneDrive, Slack, and Jira and Confluence, a paste
   whose text was copied out of an AI site in the last hour (the tenant sets
