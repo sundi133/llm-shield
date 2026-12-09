@@ -71,11 +71,17 @@ from api.routes_identity_config import router as identity_config_router
 from api.routes_agent_policy_draft import router as agent_policy_draft_router
 from api.routes_discovery import router as discovery_router
 from api.routes_discovery_sources import router as discovery_sources_router
+from api.routes_unknown_ai import router as unknown_ai_router
 from api.routes_llm_gateway_admin import router as llm_gateway_admin_router
 from api.routes_flow_control import router as flow_control_router
 from api.routes_runtime_policy import router as runtime_profiles_router, edge_router as runtime_bundle_router
 from api.routes_embodied import router as embodied_profiles_router, edge_router as embodied_bundle_router
 from api.routes_device_dlp import router as device_dlp_router
+from api.routes_ai_reply_settings import router as ai_reply_settings_router
+from api.routes_conversation_memory_settings import router as conversation_memory_settings_router
+from api.routes_copy_controls import router as copy_controls_router
+from api.routes_copy_controls import download_router as download_controls_router
+from api.routes_policy_history import router as policy_history_router
 from api.routes_exception_review import tenant_router as exceptions_tenant_router
 from api.routes_hooks_portal import router as hooks_portal_router
 from api.routes_devices import tenant_router as devices_router
@@ -1121,6 +1127,11 @@ def create_admin_app() -> FastAPI:
     app.include_router(embodied_profiles_router)      # /v1/tenant/me/embodied-profiles/*
     app.include_router(embodied_bundle_router)        # /v1/edge/embodied-bundle
     app.include_router(device_dlp_router)             # /v1/tenant/me/dlp-policy
+    app.include_router(ai_reply_settings_router)      # /v1/tenant/me/ai-reply-inspection
+    app.include_router(conversation_memory_settings_router)  # /v1/tenant/me/conversation-memory
+    app.include_router(copy_controls_router)          # /v1/tenant/me/copy-controls
+    app.include_router(download_controls_router)      # /v1/tenant/me/download-controls
+    app.include_router(policy_history_router)         # /v1/tenant/me/policy-history (ADM-07)
     app.include_router(exceptions_tenant_router)      # /v1/tenant/me/exceptions
     app.include_router(hooks_portal_router)           # /v1/tenant/me/hooks/claude-code
     app.include_router(devices_router)                # /v1/tenant/me/devices/*
@@ -1128,6 +1139,8 @@ def create_admin_app() -> FastAPI:
     app.include_router(tool_catalog_router)           # /v1/tenant/me/tool-catalog (portal only)
     app.include_router(identity_config_router)   # /v1/tenant/me/identity/role-binding
     app.include_router(agent_policy_draft_router)  # /v1/tenant/me/agents/{id}/policy/* (suggested policy)
+    # Before discovery_router: its /inventory/{entry_id:path} must not shadow these.
+    app.include_router(unknown_ai_router)  # /v1/tenant/me/discovery/unknown-ai* (spec 4)
     app.include_router(discovery_router)  # /v1/tenant/me/discovery/* (AI inventory)
     app.include_router(discovery_sources_router)  # /v1/tenant/me/discovery/sources|grants (Okta, Entra)
     app.include_router(llm_gateway_admin_router)  # /v1/tenant/me/gateway/* (model routing)

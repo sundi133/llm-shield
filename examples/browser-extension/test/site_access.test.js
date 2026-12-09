@@ -16,6 +16,7 @@ const all = () => new Set([...sa.accessTargets(manifest, SHIELD).sites, SHIELD +
 test("the targets are the content-script sites and the Shield origin, not loopback", () => {
   const { sites, shield } = sa.accessTargets(manifest, SHIELD + ":8443/v1");
   assert.deepStrictEqual(sites, manifest.content_scripts[0].matches.filter((m) => !/127\.0\.0\.1|localhost/.test(m)));
+  assert.ok(!sites.some((m) => /outlook|slack|sharepoint|atlassian/.test(m)), "work apps are not AI sites");
   assert.ok(sites.length >= 5);
   assert.strictEqual(shield, SHIELD + "/*"); // the port is dropped
   assert.strictEqual(sa.accessTargets(manifest, "not a url").shield, null);

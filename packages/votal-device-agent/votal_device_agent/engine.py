@@ -115,6 +115,7 @@ class Decision:
     excerpt: Optional[str] = None         # masked; recorded only with capture_excerpt
     justify_token: Optional[str] = None   # one-time, for the reason page (action justify)
     exception_token: Optional[str] = None  # a Shield block the person may ask about
+    warned: bool = False                  # a guardrail set to warn flagged it; it was sent (AG-40)
 
     def public(self) -> dict:
         """For the loopback API: never the prompt, only the redacted text to send.
@@ -132,6 +133,12 @@ class Decision:
         return out
 
 
+#: Microsoft 365 Copilot (NDML RFP AG-01): routed only with the policy's
+#: m365_copilot switch, and on it only the Copilot chat paths are read; mail
+#: and calendar calls to the same host pass untouched. Mirrors
+#: core/dlp/device_policy.py.
+M365_COPILOT_HOST = "substrate.office.com"
+M365_COPILOT_PATH = "/m365copilot/"
 #: Screened only with the policy's google_ai_mode switch, and only its AI Mode
 #: requests (docs/specs/device-agent-google-ai-mode.md).
 GOOGLE_AI_MODE_HOST = "www.google.com"
@@ -265,6 +272,7 @@ class Engine:
         # the second blocks the same message. Value: (expires, the path that
         # spent the grant); only the other path may use it.
         self._released: dict[tuple, tuple] = {}
+        self._warned_ext: dict[tuple, float] = {}   # warned on the extension path, until
         self._grant_seq = 0
         self._executor = after_send_executor
         self.counters: dict[str, int] = {}
@@ -289,6 +297,9 @@ class Engine:
             self.google_ai_mode = p.get("google_ai_mode") is True
             if self.google_ai_mode and GOOGLE_AI_MODE_HOST not in hosts:
                 hosts.append(GOOGLE_AI_MODE_HOST)
+            self.m365_copilot = p.get("m365_copilot") is True
+            if self.m365_copilot and M365_COPILOT_HOST not in hosts:
+                hosts.append(M365_COPILOT_HOST)
             self.file_screening = (p.get("file_screening") is True and trust.status != "fallback"
                                    and os.environ.get(FILE_SCREENING_ENV, "").strip().lower()
                                    not in ("off", "0", "false", "no"))
@@ -320,6 +331,15 @@ class Engine:
             if site == name or site.endswith("." + name):
                 return self.is_ai_host(site) and self.is_ai_host(upload_host)
         return False
+
+    def ignores_path(self, host: str, path: str) -> bool:
+        """A request on an intercepted host that is not read at all: on
+        substrate.office.com (m365_copilot) everything but the Copilot chat.
+        Without the switch the host is not intercepted, so nothing to say."""
+        h = _host(host)
+        if h != M365_COPILOT_HOST and not h.endswith("." + M365_COPILOT_HOST):
+            return False
+        return M365_COPILOT_PATH not in (path or "").lower()
 
     def reads_urls(self, host: str) -> bool:
         """Whether this host's prompts are in the URL (Google AI Mode) rather
@@ -399,6 +419,63 @@ class Engine:
             del self._released[key]
             return True
 
+    # ── AI replies in desktop apps (docs/specs/ai-reply-inspection.md, task 5) ──
+
+    def check_reply(self, text: str, destination: str, app: str = "", session_id: str = "",
+                    truncated: bool = False, parse_failed: int = 0) -> Optional[Decision]:
+        """A reply the person already saw: Shield's answer, recorded and
+        counted. Returns a warned Decision (source proxy-reply) when Shield
+        flagged it, for the desktop notification; else None. Monitor only:
+        nothing is held or changed. Runs off the proxy's event loop."""
+        from votal_device_agent import reply_tee
+        if parse_failed:
+            self._count("reply_parse_failed")
+        text = text or ""
+        if reply_tee.settings(self.policy) is None or not self.uses_shield():
+            return None
+        if len(text.strip()) < reply_tee.MIN_CHARS:
+            self._count("reply_too_short")
+            return None
+        host = _host(destination)
+        try:
+            ans = self.shield.judge_reply(text, destination=host, session_id=session_id,
+                                          truncated=truncated,
+                                          timeout_s=max(5.0, self.policy.get("model_timeout_ms", 5000) / 1000.0))
+        except ModelUnavailable as e:
+            self._count("reply_" + e.state)
+            return None
+        if ans.get("inspection") == "off":
+            self._count("reply_inspection_off")
+            return None
+        self._count("reply_" + ans["reply_action"])
+        if ans["reply_action"] == "pass":
+            return None
+        mode = self.policy.get("mode", "monitor")
+        d = Decision(action="allow", verdict="monitor", enforced=mode == "enforce", destination=host,
+                     app=app[:100], source="proxy-reply",
+                     prompt_sha256=hashlib.sha256(text.encode()).hexdigest(), prompt_len=len(text),
+                     mode=mode, trust=self.trust.status, bundle_version=self.trust.bundle_version,
+                     model_state="shield_ok", model_verdict=ans["reply_action"], warned=True,
+                     reason=f"reply flagged ({ans['reply_action']})")
+        why = shield_notice_reason(ans.get("reason") or "sensitive content").rstrip()
+        if why and why[-1] not in ".!?":
+            why += "."
+        d.notice = f"The reply was flagged by your company's AI data policy: {why} Take care before copying or sharing it."
+        self._shield_log(d, f"reply {ans['reply_action']} in {ans.get('ms')} ms")
+        return d
+
+    def _warn_seen(self, d: Decision, key: tuple, path: str) -> None:
+        """A warned prompt the extension already showed a banner for: when the
+        same prompt then passes the proxy, no desktop notification as well."""
+        now = self.clock()
+        with self._lock:
+            for k in [k for k, exp in self._warned_ext.items() if exp <= now]:
+                self._warned_ext.pop(k, None)
+            if path == "extension":
+                self._warned_ext[key] = now + RELEASED_TTL_S
+            elif self._warned_ext.pop(key, None) is not None:
+                d._warn_shown = True
+
     def _take_grant(self, *keys: tuple) -> Optional[str]:
         self._expire()
         with self._lock:
@@ -426,7 +503,10 @@ class Engine:
     # ── deciding ───────────────────────────────────────────────────────
 
     def check(self, text: str, destination: str, app: str = "", source: str = "proxy",
-              last_user: Optional[str] = None) -> Decision:
+              last_user: Optional[str] = None, conversation_key: str = "") -> Decision:
+        """`conversation_key`: which chat the turn belongs to, when the request
+        says (docs/specs/conversation-memory.md). Sent to Shield so a tenant with
+        conversation memory on can check it with the chat's earlier turns."""
         t0 = time.perf_counter()
         text = text or ""
         host = _host(destination)
@@ -491,6 +571,7 @@ class Engine:
 
         # 2. Shield's guardrails, on the rule-redacted user turn
         if self.uses_shield():
+            d._conversation_key = (conversation_key or "")[:200]
             return self._shield_check(d, t0, text, last_user, source, red_hits)
         d.model_state = "no_model"
         return self._finish(d, t0)
@@ -545,10 +626,14 @@ class Engine:
         try:
             ans = self.shield.judge(turn, destination=d.destination, capture=self._shield_capture(),
                                     timeout_s=p.get("model_timeout_ms", 5000) / 1000.0,
-                                    **({"grant": grant} if grant else {}))
+                                    **({"grant": grant} if grant else {}),
+                                    **({"conversation_key": d._conversation_key}
+                                       if getattr(d, "_conversation_key", "") else {}))
         except ModelUnavailable as e:
             return self._shield_unavailable(d, t0, e, turn)
         self._apply_shield(d, ans, truncated)
+        if d.warned:
+            self._warn_seen(d, released_key, _path_of(source))
         if grant and ans["action"] != "block":
             with self._lock:
                 self._released[released_key] = (self.clock() + RELEASED_TTL_S, _path_of(source))
@@ -716,9 +801,14 @@ class Engine:
             d.rule_ids = d.rule_ids + [n for n in ans.get("guardrails", []) if n and n not in d.rule_ids]
             d.reason = f"Shield blocked it ({names})" + (f": {ans['reason']}" if ans.get("reason") else "")
             d._shield_reason = ans.get("reason") or names
-        elif ans["action"] == "warn" and d.verdict == "allow":
-            d.verdict = "monitor"
+        elif ans["action"] == "warn" and RANK.get(d.verdict, 0) == 0:
+            # A guardrail set to warn: the prompt is sent, and the person is
+            # told (the extension's banner, else a desktop notification).
+            if d.verdict == "allow":
+                d.verdict = "monitor"
             d.reason = f"Shield warned ({names})"
+            d.warned = True
+            d._warn_reason = ans.get("reason") or names
 
     def _shield_after_send(self, d: Decision, turn: str) -> None:
         """Shield was slower than the wait: the prompt went (or fail_mode blocked
@@ -840,6 +930,11 @@ class Engine:
                     f"anyway, give a reason in the Votal menu, then send it again within a minute.")
         if d.action == "redact":
             return "Sensitive values were replaced before sending: " + ", ".join(d.rule_ids) + "."
+        if d.warned:
+            why = shield_notice_reason(getattr(d, "_warn_reason", None) or "a guardrail").rstrip()
+            if why and why[-1] not in ".!?":
+                why += "."
+            return f"Flagged by your company's AI data policy: {why} It was sent; take care with what you share."
         return ""
 
     def _excerpt(self, text: str) -> Optional[str]:

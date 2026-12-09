@@ -34,8 +34,8 @@ from icap.detectors import SCHEMA as DETECTORS_SCHEMA  # noqa: E402
 # Extraction exactly as the ICAP adapter does it: decode first (claude.ai
 # compresses its request bodies), then pull the prompt out of the provider's shape.
 from icap.decompress import decode  # noqa: E402
-from icap.extract import Extracted, extract  # noqa: E402
+from icap.extract import Extracted, conversation_key, extract  # noqa: E402
 
 __all__ = ["Bundle", "BundleError", "DETECTORS_SCHEMA", "Extracted", "OfflineAuditChain",
-           "VerifyResult", "compile_bundle", "decode", "evaluate", "extract", "observe", "redact",
+           "VerifyResult", "compile_bundle", "conversation_key", "decode", "evaluate", "extract", "observe", "redact",
            "verify_bundle"]

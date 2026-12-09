@@ -355,5 +355,5 @@ def test_the_portal_tab_escapes_everything():
     for raw in ("${e.name}", "${e.vendor", "${e.id}", "${x.subject}", "${e.message}", "${mcp}",
                 "${(e.sources"):
         assert raw not in block, f"unescaped {raw} in the AI Inventory tab"
-    assert 'data-tab="ai-inventory"' in html and "if (tab === 'ai-inventory') aiInvLoad();" in html
+    assert 'data-tab="ai-inventory"' in html and "if (tab === 'ai-inventory') { aiInvLoad(); uaLoad(); }" in html
     assert re.search(r'data-entry="\$\{pfpEsc\(e\.id\)\}"', block)

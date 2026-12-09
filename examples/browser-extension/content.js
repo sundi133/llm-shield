@@ -192,10 +192,15 @@
     return disconnectedVerdict(shieldMode, shieldFailOpen);
   }
 
+  // Which chat this prompt belongs to (conversation_key.js, 1.7.1).
+  const convTracker = typeof conversationTracker === "function" ? conversationTracker() : null;
+
   function screen(text) {
+    let conv = null;
+    try { conv = convTracker ? convTracker.next(location.pathname) : null; } catch (_) {}
     return new Promise((resolve) => {
       try {
-        chrome.runtime.sendMessage({ type: "shield-screen", text, origin: CFG.name }, (r) =>
+        chrome.runtime.sendMessage({ type: "shield-screen", text, origin: CFG.name, conv }, (r) =>
           resolve(r || disconnected())
         );
       } catch (_) {
@@ -474,7 +479,8 @@
         if (!granted) banner("block", v.reason || "Not sent: a reason is needed");
         return { allow: granted };
       }
-      if (v.warn) banner("warn", { title: "Flagged.", detail: sentence(v.reason || v.verdict || "Policy") + " Allowed because your policy is in monitor mode." });
+      if (v.warned) banner("warn", { title: "Sent, but flagged.", detail: sentence(v.reason || "Flagged by your company's AI data policy") });
+      else if (v.warn) banner("warn", { title: "Flagged.", detail: sentence(v.reason || v.verdict || "Policy") + " Allowed because your policy is in monitor mode." });
       return { allow: true };
     }
     if (v.error) {
@@ -491,7 +497,8 @@
       banner("ok", { title: "Sent with an approved exception.", detail: "It covered this prompt once." });
       return { allow: true };
     }
-    if (v.warn) banner("warn", { title: "Flagged by Shield.", detail: sentence(v.reason || "Flagged") + " Allowed because Shield is in monitor mode." });
+    if (v.warned) banner("warn", { title: "Sent, but flagged by your company's AI policy.", detail: sentence(v.reason || "Flagged") + " Take care with what you share." });
+    else if (v.warn) banner("warn", { title: "Flagged by Shield.", detail: sentence(v.reason || "Flagged") + " Allowed because Shield is in monitor mode." });
     return { allow: true };
   }
 
@@ -620,6 +627,8 @@
         banner("warn", { title: "Image not checked.", detail: "'" + f.name + "': " + sentence(v.note) + " It was sent without an image check." });
       } else if (v.note && !v.warn) {
         banner("warn", "Attachment '" + f.name + "': " + v.note + " (filename screened)");
+      } else if (v.warned) {
+        banner("warn", { title: "Uploaded, but flagged by your company's AI policy.", detail: "Attachment '" + f.name + "': " + sentence(v.reason || "flagged") + " Take care with what you share." });
       } else if (v.warn) {
         banner("warn", { title: "Flagged by Shield.", detail: "Attachment '" + f.name + "': " + sentence(v.reason || "flagged") + " Allowed because Shield is in monitor mode." });
       }
