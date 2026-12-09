@@ -569,6 +569,11 @@ async def classify(request: Request, body: dict):
             **({"device_prompt": _device["meta"]} if _device is not None else {}),
         },
     })
+    # A block the extension asked about: a browser_blocked alert, in the
+    # background (core/browser_alerts.py, NDML RFP AG-47).
+    from core import browser_alerts as _ba
+    _ba.schedule(request, tenant_id, blocked=blocked, kind="prompt", user=agent_key,
+                 device_id=device_id, guardrails=triggered)
 
     # A sent turn (not blocked) joins the chat's memory, after the response.
     if _mem is not None and result.get("action") != "block":
@@ -1094,6 +1099,9 @@ async def screen_file(
             "policy_scope": _policy_scope,
         },
     })
+    from core import browser_alerts as _ba          # AG-47, in the background
+    _ba.schedule(request, tenant_id, blocked=blocked, kind="file", user=agent_key,
+                 device_id=dev, guardrails=triggered, file_name=filename)
 
     image_file_info = result.pop("file", None) or {}  # kind / image / ocr / note from the image checks
     result["file"] = {

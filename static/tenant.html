@@ -6499,6 +6499,7 @@ if __name__ == "__main__":
           <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A laptop's device agent blocked a prompt. At most one alert per laptop and category per 5 minutes; never the prompt."><input type="checkbox" class="wh-event" value="device_dlp_blocked"> device_dlp_blocked</label>
           <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A laptop's agent was stopped, restarted without a reboot, lost the proxy setting, or went silent; and when it is healthy again."><input type="checkbox" class="wh-event" value="device_agent_alert"> device_agent_alert</label>
           <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="An AI site that is not in the catalog was seen on your laptops or in an imported log, and Shield classified it as AI. Once per site."><input type="checkbox" class="wh-event" value="unknown_ai_detected"> unknown_ai_detected</label>
+          <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A prompt or file the browser extension sent to an AI site and Shield blocked. Once per user, site and guardrail every 5 minutes. No prompt or file content."><input type="checkbox" class="wh-event" value="browser_blocked"> browser_blocked</label>
         </div>
       </div>
       <div class="card">
