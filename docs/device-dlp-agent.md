@@ -320,7 +320,9 @@ the app shows its own upload error. In monitor mode the file is sent and the
 verdict recorded.
 
 - **Which guardrails apply.** Text files, PDFs and Word, Excel and PowerPoint
-  files are checked by your text policies (regex patterns such as a PAN or Aadhaar number, custom
+  files (both current and the older Office 97-2003 .doc, .xls and .ppt; for
+  the older formats the visible text is read, without formatting, and a
+  password-protected file is reported as not screenable) are checked by your text policies (regex patterns such as a PAN or Aadhaar number, custom
   policies). Images need **Read Text in Images** (reads the text in an image
   so the same policies apply) and **Identity Document Images** (recognises a
   photo of an ID card) turned on in your guardrails. Without them an image of
