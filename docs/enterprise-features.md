@@ -196,7 +196,7 @@ curl -X POST http://localhost:8080/v1/shield/webhooks/acme \
 | `guardrail_blocked` | Any guardrail blocks a tool or agent check |
 | `tool_disabled` | A tool is disabled via kill switch |
 | `tool_enabled` | A tool is re-enabled |
-| `policy_changed` | A data protection policy is created/updated/deleted |
+| `policy_changed` | A policy is created, updated, deleted or restored (guardrails, custom policies, policy mode, team scopes, device DLP, runtime profiles, data protection policies) |
 | `budget_exceeded` | An agent exceeds token/cost budget |
 | `check_unavailable` | A tool policy check could not run (model error, timeout or no verdict). Payload: `side` (`tool_call` / `tool_result`), `tool`, `decision` (`let_through` / `blocked`), `error` (exception class), `count`, `window_seconds`. At most one per tenant per side every 5 minutes per worker |
 
@@ -251,6 +251,58 @@ curl -X POST http://localhost:8080/v1/shield/policies/acme/hipaa-policy/rollback
 ```
 
 Rollback creates a new version entry (for audit trail), then restores the snapshot.
+
+### Guardrail, device DLP and runtime profile history
+
+Every save of a tenant's guardrail policies (input and output guardrails,
+custom policies, policy mode and team policy scopes), its device DLP policy and
+its runtime profiles records a numbered version: who saved it, when, why, and
+the document itself. The first save after this shipped also records the policy
+as it was before, so that first change can be undone too.
+
+In the portal: **History** on the Input & Output Guardrails page, **History** on
+Endpoint DLP > Policy, and **Policy history** under Activity. Pick a version to
+see each field that differs from the live policy, side by side. An administrator
+can restore it with a reason; viewers can look but not restore.
+
+```bash
+# Which policies have history
+curl -H "X-API-Key: $KEY" $SHIELD/v1/tenant/me/policy-history
+
+# Versions of the guardrail policies, newest first (no documents)
+curl -H "X-API-Key: $KEY" $SHIELD/v1/tenant/me/policy-history/guardrails/tenant
+
+# One version (fields named like secret, token, password or api_key show as ***)
+curl -H "X-API-Key: $KEY" $SHIELD/v1/tenant/me/policy-history/guardrails/tenant/11
+
+# What differs between v11 and the live policy
+curl -H "X-API-Key: $KEY" "$SHIELD/v1/tenant/me/policy-history/guardrails/tenant/diff?from=11&to=current"
+
+# Restore v11 (admin only; a reason is required)
+curl -X POST -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  $SHIELD/v1/tenant/me/policy-history/guardrails/tenant/11/restore \
+  -d '{"reason": "PII was turned off by mistake", "expected_current_sha": "<current_sha256 from the version list>"}'
+```
+
+Kinds are `guardrails` and `device_policy` (name `tenant`) and `runtime_profile`
+(name = the profile name). A restore saves through the normal path, so it is
+validated (device policies are re-signed into the laptop bundle), becomes a new
+version marked "restored from v11", is written to the audit log as
+`policy_restored`, and sends the `policy_changed` webhook and SIEM event.
+Nothing is deleted: the version you restored over stays in the list. If someone
+saved the policy after you loaded the version list, the restore is refused
+(409) so you compare again first.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `SHIELD_POLICY_HISTORY` | `on` | `off` stops recording new versions. Recorded versions stay readable. |
+| `SHIELD_POLICY_HISTORY_MAX` | `50` | Versions kept per policy (10 to 500). Older ones are dropped. |
+
+Saving the same policy twice records one version. A version larger than 512 KB
+keeps its details (who, when, hash) but not the document, so it cannot be
+restored. History is never on the guard path: checks do not read it, and a
+failure to record a version never fails the save. Hard-deleting a tenant
+deletes its history.
 
 ---
 

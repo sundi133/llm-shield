@@ -147,6 +147,11 @@ def _fn(name: str) -> str:
     return HTML[m.start():m.end() + (nxt.start() if nxt else len(HTML))]
 
 
+def _dd_file_consts() -> str:
+    """The portal's DD_FILE_* constants, as the page defines them."""
+    return "\n".join(_re.findall(r"^const DD_FILE_\w+ = .*;$", HTML, _re.M))
+
+
 def _portal(scenario: str, root: dict | None) -> dict:
     node = _shutil.which("node")
     if not node:
@@ -159,9 +164,10 @@ def _portal(scenario: str, root: dict | None) -> dict:
         const xfEsc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
         const ROOT = {_json.dumps(root)};
         const ddApi = async path => {{ if (!ROOT) throw new Error('down'); return ROOT; }};
-        const DD_FILE_HOSTS = ['oaiusercontent.com'];
+        {_dd_file_consts()}
     """
-    fns = "\n".join(_fn(n) for n in ("ddPolicyJson", "ddFilesWarning", "ddRenderFiles",
+    fns = "\n".join(_fn(n) for n in ("ddPolicyJson", "ddFileApps", "ddFilesWarning",
+                                      "ddRenderFiles", "ddFileAppsHtml", "ddSetFileApp",
                                       "ddSetFiles"))
     r = _subprocess.run([node, "-e", prelude + fns + f"\n(async () => {{ {scenario} }})();"],
                         capture_output=True, text=True, timeout=30)
