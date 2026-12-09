@@ -198,13 +198,11 @@ BUILTIN: list[dict] = [
     _e("crush", "Crush", "Charm", "agent", binaries=["crush"]),
     _e("qwen-code", "Qwen Code", "Alibaba", "agent", binaries=["qwen"], packages=["npm:@qwen-code/qwen-code"]),
     _e("devin", "Devin", "Cognition", "agent", domains=["devin.ai", "app.devin.ai", "api.devin.ai"], idp_app_ids=["github:devin-ai-integration"]),
-    # AI code review and coding agents that reach repositories as GitHub Apps
-    _e("jules", "Jules", "Google", "agent", domains=["jules.google", "jules.google.com"],
-       idp_app_ids=["github:google-labs-jules"]),
-    _e("coderabbit", "CodeRabbit", "CodeRabbit", "app", domains=["coderabbit.ai", "*.coderabbit.ai"],
-       idp_app_ids=["github:coderabbitai"]),
-    _e("greptile", "Greptile", "Greptile", "app", domains=["greptile.com", "*.greptile.com"],
-       idp_app_ids=["github:greptile-apps"]),
+    # AI code review and coding agents seen only as GitHub Apps (matched by slug, no domains:
+    # their sites stay in the unknown-AI feed and out of shield-mcp's signals)
+    _e("jules", "Jules", "Google", "agent", idp_app_ids=["github:google-labs-jules"]),
+    _e("coderabbit", "CodeRabbit", "CodeRabbit", "app", idp_app_ids=["github:coderabbitai"]),
+    _e("greptile", "Greptile", "Greptile", "app", idp_app_ids=["github:greptile-apps"]),
     _e("replit", "Replit Agent", "Replit", "app", domains=["replit.com"], idp_app_ids=["github:replit"]),
     _e("v0", "v0", "Vercel", "app", domains=["v0.dev", "v0.app"]),
     _e("bolt", "Bolt", "StackBlitz", "app", domains=["bolt.new"]),
