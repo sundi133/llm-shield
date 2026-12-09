@@ -332,14 +332,26 @@ HTML = (pathlib.Path(__file__).resolve().parents[1] / "static" / "tenant.html").
 
 
 def test_portal_card_loads_with_the_guardrails_page_and_saves_every_field():
-    assert 'id="cc-card"' in HTML and "cmLoad(); ccLoad(); }" in HTML
-    m = re.search(r"^async function ccSave\(\)[\s\S]*?^}", HTML, re.M)
+    assert 'id="cpc-card"' in HTML and "cmLoad(); cpcLoad(); }" in HTML
+    m = re.search(r"^async function cpcSave\(\)[\s\S]*?^}", HTML, re.M)
     assert m
     for field in ("enabled", "copy_from_ai", "risky_scripts", "sensitive", "paste_into_apps",
                   "window_min", "apps", "paste_into_ai", "check_at_paste"):
         assert f"{field}:" in m.group(0), field
     assert "'/copy-controls', { method: 'PUT'" in m.group(0)
-    assert 'onclick="ccSave()"' in HTML
+    assert 'onclick="cpcSave()"' in HTML
+
+
+def test_the_card_does_not_take_over_the_claude_code_hooks_card():
+    """Both used the cc prefix: the copy card's ccLoad() replaced the hooks
+    card's, which then never loaded on Runtime Profiles."""
+    assert HTML.count("async function ccLoad()") == 1
+    assert "await ddApi('/hooks/claude-code')" in HTML[HTML.index("async function ccLoad()"):][:300]
+    for el in ("cc-card", "cc-msg"):
+        assert HTML.count(f'id="{el}"') == 1, el
+    names = re.findall(r"^(?:async )?function ([A-Za-z0-9_$]+)\s*\(", HTML, re.M)
+    dups = {n for n in names if names.count(n) > 1} - {"escapeHtml"}       # escapeHtml: older, identical
+    assert not dups, f"portal functions defined twice (the later one wins): {sorted(dups)}"
 
 
 # ── the extension's work apps match the server's (task 4) ───────────────────

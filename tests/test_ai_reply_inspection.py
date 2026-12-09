@@ -290,7 +290,7 @@ def _fn(name: str) -> str:
 
 
 def test_portal_card_loads_with_the_guardrails_page_and_saves_every_field():
-    assert 'id="ar-card"' in HTML and "loadPolicies(); arLoad(); cmLoad(); ccLoad(); }" in HTML
+    assert 'id="ar-card"' in HTML and "loadPolicies(); arLoad(); cmLoad(); cpcLoad(); }" in HTML
     save = _fn("arSave")
     for field in ("enabled", "action", "checks", "custom_policies", "hold_while_streaming"):
         assert f"{field}:" in save
