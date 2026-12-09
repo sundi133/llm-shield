@@ -50,6 +50,9 @@ VALID_EVENTS = [
     "agent_fleet.indicators",
     "agent_fleet.ended",
     "guardrail_blocked",
+    # A prompt or file the browser extension sent and Shield blocked
+    # (core/browser_alerts.py, NDML RFP AG-47).
+    "browser_blocked",
     "tool_disabled",
     "tool_enabled",
     "policy_changed",

@@ -133,6 +133,12 @@ class Decision:
         return out
 
 
+#: Microsoft 365 Copilot (NDML RFP AG-01): routed only with the policy's
+#: m365_copilot switch, and on it only the Copilot chat paths are read; mail
+#: and calendar calls to the same host pass untouched. Mirrors
+#: core/dlp/device_policy.py.
+M365_COPILOT_HOST = "substrate.office.com"
+M365_COPILOT_PATH = "/m365copilot/"
 #: Screened only with the policy's google_ai_mode switch, and only its AI Mode
 #: requests (docs/specs/device-agent-google-ai-mode.md).
 GOOGLE_AI_MODE_HOST = "www.google.com"
@@ -291,6 +297,9 @@ class Engine:
             self.google_ai_mode = p.get("google_ai_mode") is True
             if self.google_ai_mode and GOOGLE_AI_MODE_HOST not in hosts:
                 hosts.append(GOOGLE_AI_MODE_HOST)
+            self.m365_copilot = p.get("m365_copilot") is True
+            if self.m365_copilot and M365_COPILOT_HOST not in hosts:
+                hosts.append(M365_COPILOT_HOST)
             self.file_screening = (p.get("file_screening") is True and trust.status != "fallback"
                                    and os.environ.get(FILE_SCREENING_ENV, "").strip().lower()
                                    not in ("off", "0", "false", "no"))
@@ -322,6 +331,15 @@ class Engine:
             if site == name or site.endswith("." + name):
                 return self.is_ai_host(site) and self.is_ai_host(upload_host)
         return False
+
+    def ignores_path(self, host: str, path: str) -> bool:
+        """A request on an intercepted host that is not read at all: on
+        substrate.office.com (m365_copilot) everything but the Copilot chat.
+        Without the switch the host is not intercepted, so nothing to say."""
+        h = _host(host)
+        if h != M365_COPILOT_HOST and not h.endswith("." + M365_COPILOT_HOST):
+            return False
+        return M365_COPILOT_PATH not in (path or "").lower()
 
     def reads_urls(self, host: str) -> bool:
         """Whether this host's prompts are in the URL (Google AI Mode) rather

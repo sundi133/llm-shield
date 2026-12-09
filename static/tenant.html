@@ -6335,6 +6335,7 @@ if __name__ == "__main__":
         <div id="dd-model" style="margin-bottom:0.75rem;"></div>
         <div id="dd-detectors" style="margin-bottom:0.75rem;"></div>
         <div id="dd-google" style="margin-bottom:0.75rem;"></div>
+        <div id="dd-m365" style="margin-bottom:0.75rem;"></div>
         <div id="dd-files" style="margin-bottom:0.75rem;"></div>
         <div id="dd-notify" style="margin-bottom:0.75rem;"></div>
         <textarea id="dd-policy" spellcheck="false" style="width:100%;min-height:320px;"></textarea>
@@ -6530,6 +6531,7 @@ if __name__ == "__main__":
           <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A laptop's device agent blocked a prompt. At most one alert per laptop and category per 5 minutes; never the prompt."><input type="checkbox" class="wh-event" value="device_dlp_blocked"> device_dlp_blocked</label>
           <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A laptop's agent was stopped, restarted without a reboot, lost the proxy setting, or went silent; and when it is healthy again."><input type="checkbox" class="wh-event" value="device_agent_alert"> device_agent_alert</label>
           <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="An AI site that is not in the catalog was seen on your laptops or in an imported log, and Shield classified it as AI. Once per site."><input type="checkbox" class="wh-event" value="unknown_ai_detected"> unknown_ai_detected</label>
+          <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A prompt or file the browser extension sent to an AI site and Shield blocked. Once per user, site and guardrail every 5 minutes. No prompt or file content."><input type="checkbox" class="wh-event" value="browser_blocked"> browser_blocked</label>
         </div>
       </div>
       <div class="card">
@@ -23732,6 +23734,7 @@ async function ddPolicy() {
     ddRenderModel();
     ddRenderDetectors();
     ddRenderGoogle();
+    ddRenderM365();
     ddRenderFiles();
     ddRenderNotify();
     xfMsg('dd-msg', p.stored ? `Saved policy ${xfEsc(p.hash.slice(0, 12))}, updated by ${xfEsc(p.updated_by || '?')}.`
@@ -24007,6 +24010,39 @@ async function ddRenderGoogle() {
   const warn = document.getElementById('dd-google-warn');
   if (warn) warn.innerHTML = ddGoogleWarning(on, root);
 }
+// Microsoft 365 Copilot (NDML RFP AG-01): the optional m365_copilot switch,
+// as google_ai_mode. Off writes nothing, so an untouched policy keeps its hash.
+const DD_M365_HOST = 'substrate.office.com';
+async function ddRenderM365() {
+  const pol = ddPolicyJson();
+  const box = document.getElementById('dd-m365');
+  if (!box) return;
+  if (!pol) { box.innerHTML = ''; return; }
+  const on = pol.m365_copilot === true;
+  box.innerHTML = '<div style="border:1px solid var(--border);border-radius:8px;padding:0.75rem;">'
+    + '<div style="font-weight:600;margin-bottom:0.25rem;">Microsoft 365 Copilot</div>'
+    + `<label style="font-size:13px;"><input type="checkbox" data-config-write ${on ? 'checked' : ''} onchange="ddSetM365(this.checked)"> Screen prompts typed into Microsoft 365 Copilot chat (${DD_M365_HOST}, Copilot chat only)</label>`
+    + '<div class="muted" style="font-size:12px;margin-top:0.4rem;">Agent 0.9.3 or later. Microsoft 365 Copilot sends chat over the same host as Outlook mail and calendar, so laptops send all of ' + DD_M365_HOST + ' through the agent, which decrypts it on the laptop and reads only the Copilot chat; mail and calendar are not read or sent anywhere. If Outlook or Teams refuse the laptop certificate, set ' + DD_M365_HOST + ' to allow_and_log in pinned_host_action.</div>'
+    + '<div id="dd-m365-warn" style="font-size:12px;margin-top:0.4rem;"></div></div>';
+  if (!on) return;
+  let root = null;
+  try { root = await ddApi('/devices/root-ca'); } catch (e) { root = null; }
+  const warn = document.getElementById('dd-m365-warn');
+  if (!warn) return;
+  if (root && (root.missing_hosts || []).includes(DD_M365_HOST)) {
+    warn.innerHTML = `<div style="color:var(--danger);">The root certificate for Macs does not cover ${DD_M365_HOST} yet. Reissue it (Enrollment, or download a new kit) and upload the new profile to your MDM; until then Microsoft 365 keeps working on Macs but Copilot is not inspected there.</div>`;
+  } else if (root === null) {
+    warn.innerHTML = '<div class="muted">Could not check the root certificate for Macs; see Enrollment.</div>';
+  }
+}
+function ddSetM365(on) {
+  const pol = ddPolicyJson();
+  if (!pol) return xfMsg('dd-msg', 'Fix the policy JSON first.', 'error');
+  if (on) pol.m365_copilot = true; else delete pol.m365_copilot;
+  document.getElementById('dd-policy').value = JSON.stringify(pol, null, 2);
+  xfMsg('dd-msg', (on ? 'Turned on Microsoft 365 Copilot.' : 'Turned off Microsoft 365 Copilot.') + ' Save the policy to apply it.');
+  ddRenderM365();
+}
 function ddSetGoogle(on) {
   const pol = ddPolicyJson();
   if (!pol) return xfMsg('dd-msg', 'Fix the policy JSON first.', 'error');
@@ -24136,6 +24172,7 @@ async function ddSave() {
     ddRenderModel();
     ddRenderDetectors();
     ddRenderGoogle();
+    ddRenderM365();
     ddRenderFiles();
     ddRenderNotify();
     xfMsg('dd-msg', `Saved (${xfEsc(r.hash.slice(0, 12))}). Laptops pick it up on their next bundle poll.`, 'ok');
