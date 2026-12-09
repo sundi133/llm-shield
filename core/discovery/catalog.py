@@ -24,12 +24,12 @@ CUSTOM_MAX = 500
 
 
 def _e(id, name, vendor, kind, *, domains=(), app_ids=(), ide_extensions=(), binaries=(),
-       listen_ports=(), packages=(), replaces=(), process_names=()):
+       listen_ports=(), packages=(), replaces=(), process_names=(), idp_app_ids=()):
     return {"id": id, "name": name, "vendor": vendor, "kind": kind, "domains": list(domains),
             "app_ids": list(app_ids), "ide_extensions": list(ide_extensions),
             "binaries": list(binaries), "listen_ports": list(listen_ports),
             "packages": list(packages), "replaces": list(replaces),
-            "process_names": list(process_names)}
+            "process_names": list(process_names), "idp_app_ids": list(idp_app_ids)}
 
 
 BUILTIN: list[dict] = [
@@ -438,6 +438,11 @@ def registrable_domain(host: str) -> str:
     return ".".join(parts[-2:])
 
 
+#: An identity-provider app as a catalog signal: `entra:<application (client) id>`
+#: or `okta:<OIN app name or app id>` (docs/specs/discovery-idp-source.md).
+IDP_APP_ID = re.compile(r"^(entra|okta):[a-z0-9][a-z0-9._-]{0,99}$")
+
+
 def validate_custom(raw: Any) -> list[dict]:
     """A tenant's own entries. Raises ValueError with every problem."""
     if not isinstance(raw, list) or len(raw) > CUSTOM_MAX:
@@ -470,7 +475,11 @@ def validate_custom(raw: Any) -> list[dict]:
                                     if isinstance(p, int) and 0 < p < 65536][:10],
                       packages=[str(x).lower()[:200] for x in (e.get("packages") or [])][:50],
                       process_names=[str(x)[:64] for x in (e.get("process_names") or [])
-                                     if str(x).strip()][:20]))
+                                     if str(x).strip()][:20],
+                      idp_app_ids=[str(x).strip().lower()[:120] for x in (e.get("idp_app_ids") or [])][:20]))
+        for x in out[-1]["idp_app_ids"]:
+            if not IDP_APP_ID.match(x):
+                errors.append(f"{where}.idp_app_ids: '{x}' is not entra:<appId> or okta:<app name or id>")
     if errors:
         raise ValueError("; ".join(errors))
     return out

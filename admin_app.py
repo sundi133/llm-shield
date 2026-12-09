@@ -70,6 +70,7 @@ from api.routes_agentic_control_plane import router as agentic_control_plane_rou
 from api.routes_identity_config import router as identity_config_router
 from api.routes_agent_policy_draft import router as agent_policy_draft_router
 from api.routes_discovery import router as discovery_router
+from api.routes_discovery_sources import router as discovery_sources_router
 from api.routes_unknown_ai import router as unknown_ai_router
 from api.routes_llm_gateway_admin import router as llm_gateway_admin_router
 from api.routes_flow_control import router as flow_control_router
@@ -1147,6 +1148,7 @@ def create_admin_app() -> FastAPI:
     # Before discovery_router: its /inventory/{entry_id:path} must not shadow these.
     app.include_router(unknown_ai_router)  # /v1/tenant/me/discovery/unknown-ai* (spec 4)
     app.include_router(discovery_router)  # /v1/tenant/me/discovery/* (AI inventory)
+    app.include_router(discovery_sources_router)  # /v1/tenant/me/discovery/sources|grants (Okta, Entra)
     app.include_router(llm_gateway_admin_router)  # /v1/tenant/me/gateway/* (model routing)
     app.include_router(guardrail_metrics_router)       # /v1/tenant/me/guardrails/metrics
     app.include_router(siem_router)                    # /v1/tenant/me/siem
@@ -2151,6 +2153,13 @@ def create_admin_app() -> FastAPI:
         try:
             from core.dlp import device_watch
             device_watch.start()
+        except Exception:
+            pass
+        # AI inventory from identity providers (docs/specs/discovery-idp-
+        # source.md): polls connected Okta and Entra sources when due.
+        try:
+            from core.discovery import idp_poller
+            idp_poller.start()
         except Exception:
             pass
 

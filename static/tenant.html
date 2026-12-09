@@ -7096,6 +7096,35 @@ if __name__ == "__main__":
         </div>
       </div>
       <div id="ai-inv-summary" class="stats-grid"></div>
+      <!-- Identity providers (docs/specs/discovery-idp-source.md): read-only Okta and Entra sources
+           for AI apps granted access, set up for single sign-on, or registered as agents. -->
+      <div class="card" id="ai-inv-idp" style="margin-bottom:0.75rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:600;">Identity providers</div>
+            <div class="muted" style="font-size:var(--t-xs);">AI apps your Okta or Microsoft Entra ID knows about: access granted to company data, single sign-on, and agent identities. Read-only; nothing is changed in your directory.</div>
+          </div>
+          <button class="small secondary" id="ai-idp-connect-btn" onclick="aiIdpForm(true)">Connect</button>
+        </div>
+        <div id="ai-idp-rows" style="margin-top:0.5rem;font-size:13px;"></div>
+        <div id="ai-idp-form" class="hidden" style="margin-top:0.75rem;display:grid;gap:0.5rem;max-width:560px;">
+          <select id="ai-idp-kind" onchange="aiIdpFormKind()">
+            <option value="entra">Microsoft Entra ID</option><option value="okta">Okta</option>
+          </select>
+          <div id="ai-idp-help" class="muted" style="font-size:var(--t-xs);"></div>
+          <input id="ai-idp-id" placeholder="Name for this source, such as entra-main" maxlength="40">
+          <input id="ai-idp-tenant" placeholder="Directory (tenant) ID or domain, such as contoso.onmicrosoft.com">
+          <input id="ai-idp-org" class="hidden" placeholder="Okta org URL, such as https://acme.okta.com">
+          <input id="ai-idp-client" placeholder="Application (client) ID">
+          <input id="ai-idp-kid" class="hidden" placeholder="Key ID (kid), optional">
+          <textarea id="ai-idp-secret" rows="3" placeholder="Client secret" autocomplete="off" spellcheck="false"></textarea>
+          <label style="font-size:13px;"><input type="checkbox" id="ai-idp-signins" checked> Read sign-ins to see who uses each app</label>
+          <div style="display:flex;gap:0.4rem;">
+            <button class="small" onclick="aiIdpConnect()">Test and connect</button>
+            <button class="small secondary" onclick="aiIdpForm(false)">Cancel</button>
+          </div>
+        </div>
+      </div>
       <div class="filter-bar">
         <input id="ai-inv-q" type="search" placeholder="Search name or vendor" style="max-width:240px;" oninput="aiInvDebounce()">
         <select id="ai-inv-kind" onchange="aiInvLoad()">
@@ -13085,9 +13114,124 @@ function aiInvGoverned(g) {
 }
 function aiInvWhen(t) { return t ? new Date(t * 1000).toLocaleDateString() : ''; }
 function aiInvHints(e) {
-  // What an MCP server reaches (resource hints, discovery graph).
-  const h = (((e.signals || {}).mcp || {}).resource_hints) || [];
-  return h.map(x => ` <span class="badge" style="font-weight:500;">${pfpEsc(x)}</span>`).join('');
+  // What an MCP server reaches (resource hints, discovery graph), and what an
+  // identity provider granted an app (docs/specs/discovery-idp-source.md).
+  const sig = e.signals || {};
+  const h = ((sig.mcp || {}).resource_hints) || [];
+  const g = ((sig.idp || {}).resource_hints) || [];
+  return h.map(x => ` <span class="badge" style="font-weight:500;">${pfpEsc(x)}</span>`).join('') +
+    g.filter(x => !h.includes(x)).map(x => ` <span class="badge badge-warn" style="font-weight:500;" title="Granted in your identity provider">${pfpEsc(x)}</span>`).join('');
+}
+
+// ── Identity providers (docs/specs/discovery-idp-source.md) ──────────
+// Okta and Entra sources: list, connect (the server tests the credential
+// first), pause, poll now, remove. The credential goes to the server once and
+// is never shown again. Every value shown is escaped with pfpEsc.
+const AI_IDP_HELP = {
+  entra: 'Register an app in Entra ID with a client secret and these Microsoft Graph application permissions, admin-consented: Application.Read.All, DelegatedPermissionGrant.Read.All, User.Read.All, and AuditLog.Read.All for sign-ins (needs Entra ID P1 or P2).',
+  okta: 'Create an API Services app in Okta with public key / private key client authentication (DPoP off), grant it okta.apps.read, okta.users.read and okta.logs.read (okta.appGrants.read optional), and paste its private key (PEM or JWK).',
+};
+function aiIdpForm(show) {
+  document.getElementById('ai-idp-form').classList.toggle('hidden', !show);
+  if (show) aiIdpFormKind();
+  else document.getElementById('ai-idp-secret').value = '';
+}
+function aiIdpFormKind() {
+  const okta = document.getElementById('ai-idp-kind').value === 'okta';
+  document.getElementById('ai-idp-help').textContent = AI_IDP_HELP[okta ? 'okta' : 'entra'];
+  document.getElementById('ai-idp-tenant').classList.toggle('hidden', okta);
+  document.getElementById('ai-idp-org').classList.toggle('hidden', !okta);
+  document.getElementById('ai-idp-kid').classList.toggle('hidden', !okta);
+  document.getElementById('ai-idp-client').placeholder = okta ? 'Client ID of the API Services app' : 'Application (client) ID';
+  document.getElementById('ai-idp-secret').placeholder = okta ? 'Private key (PEM or JWK)' : 'Client secret';
+  document.getElementById('ai-idp-secret').rows = okta ? 6 : 2;
+}
+function aiIdpStatus(s) {
+  if (!s.enabled) return '<span class="badge">paused</span>';
+  if (s.last_error) return `<span class="badge badge-danger" title="${pfpEsc(s.last_error)}">error</span> <span class="muted">${pfpEsc(s.last_error)}</span>`;
+  if (s.last_ok_at) return `<span class="badge badge-success">ok</span> <span class="muted">${pfpEsc(new Date(s.last_ok_at * 1000).toLocaleString())}</span>`;
+  return '<span class="badge">waiting for the first poll</span>';
+}
+async function aiIdpLoad() {
+  const box = document.getElementById('ai-idp-rows');
+  if (!box) return;
+  let d;
+  try { d = await apiCall('/v1/tenant/me/discovery/sources'); }
+  catch (e) { box.innerHTML = `<span class="muted">${pfpEsc(e.message)}</span>`; return; }
+  const btn = document.getElementById('ai-idp-connect-btn');
+  if (btn) btn.disabled = !d.enabled || !d.vault_ready || d.sources.length >= d.max;
+  const notes = [!d.enabled ? 'Identity-provider discovery is turned off on this server.' : '',
+                 d.enabled && !d.vault_ready ? 'Connecting needs the secret vault on this server (SECRET_VAULT_ENABLED and SECRET_VAULT_KEK).' : '']
+                .filter(Boolean).map(n => `<div class="muted">${pfpEsc(n)}</div>`).join('');
+  const rows = d.sources.map(s => {
+    const c = s.last_counts || {};
+    const counts = s.last_ok_at ? `${pfpEsc(c.matched || 0)} AI apps of ${pfpEsc(c.apps || 0)}, ${pfpEsc(c.agents || 0)} agents, ${pfpEsc(c.users || 0)} users` : '';
+    const noteHtml = [...(s.notes || []), s.warning || ''].filter(Boolean).map(n => `<div class="muted" style="font-size:var(--t-xs);">${pfpEsc(n)}</div>`).join('');
+    return `<div style="display:flex;gap:0.5rem;align-items:flex-start;justify-content:space-between;padding:0.4rem 0;border-top:1px solid var(--border);flex-wrap:wrap;">
+      <div><strong>${pfpEsc(s.source_id)}</strong> <span class="muted">${pfpEsc(s.idp === 'okta' ? 'Okta ' + (s.org_url || '') : 'Entra ' + (s.entra_tenant || ''))}</span>
+        <div>${aiIdpStatus(s)}${counts ? ' · ' + counts : ''}</div>${noteHtml}</div>
+      <div style="display:flex;gap:0.3rem;">
+        <button class="small secondary" data-src="${pfpEsc(s.source_id)}" onclick="aiIdpPoll(this.dataset.src)">Poll now</button>
+        <button class="small secondary" data-src="${pfpEsc(s.source_id)}" data-on="${s.enabled ? '0' : '1'}" onclick="aiIdpToggle(this.dataset.src, this.dataset.on === '1')">${s.enabled ? 'Pause' : 'Resume'}</button>
+        <button class="small danger" data-src="${pfpEsc(s.source_id)}" onclick="aiIdpRemove(this.dataset.src)">Remove</button>
+      </div></div>`;
+  }).join('');
+  box.innerHTML = notes + (rows || '<div class="muted">No identity provider connected.</div>');
+}
+async function aiIdpConnect() {
+  const v = id => (document.getElementById(id).value || '').trim();
+  const idp = v('ai-idp-kind');
+  const body = { idp, source_id: v('ai-idp-id'), client_id: v('ai-idp-client'),
+                 signins: document.getElementById('ai-idp-signins').checked };
+  if (idp === 'okta') Object.assign(body, { org_url: v('ai-idp-org'), key_id: v('ai-idp-kid'), private_key: v('ai-idp-secret') });
+  else Object.assign(body, { entra_tenant: v('ai-idp-tenant'), secret: v('ai-idp-secret') });
+  try {
+    const s = await apiCall('/v1/tenant/me/discovery/sources', { method: 'POST', body: JSON.stringify(body) });
+    aiIdpForm(false);
+    showToast('Connected ' + s.source_id + '. The first poll runs within a minute.', 'success');  // textContent
+    await apiCall(`/v1/tenant/me/discovery/sources/${encodeURIComponent(s.source_id)}/poll`, { method: 'POST' }).catch(() => {});
+    aiIdpLoad();
+  } catch (e) { showToast(e.message, 'error'); }
+}
+async function aiIdpPoll(id) {
+  try {
+    await apiCall(`/v1/tenant/me/discovery/sources/${encodeURIComponent(id)}/poll`, { method: 'POST' });
+    showToast('Polling. Refresh in a minute to see the results.', 'info');
+  } catch (e) { showToast(e.message, 'error'); }
+}
+async function aiIdpToggle(id, on) {
+  try {
+    await apiCall(`/v1/tenant/me/discovery/sources/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ enabled: on }) });
+    aiIdpLoad();
+  } catch (e) { showToast(e.message, 'error'); }
+}
+async function aiIdpRemove(id) {
+  if (!confirm(`Disconnect ${id}? Its credential is deleted. What it found stays in the inventory and ages out in 90 days.`)) return;
+  try {
+    await apiCall(`/v1/tenant/me/discovery/sources/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    aiIdpLoad();
+  } catch (e) { showToast(e.message, 'error'); }
+}
+const AI_IDP_CONSENT = { admin: 'admin, for everyone', user: 'users', none: 'no consent' };
+async function aiIdpGrants(entryId) {
+  // "Access granted in your identity provider" for one entry's Details.
+  let d;
+  try { d = await apiCall(`/v1/tenant/me/discovery/grants?entry_id=${encodeURIComponent(entryId)}`); }
+  catch (e) { return ''; }
+  if (!d.grants.length) return '';
+  const rows = d.grants.map(g => {
+    const users = [g.users_consented ? g.users_consented + ' consented' : '', g.users_assigned ? g.users_assigned + ' assigned' : '',
+                   g.users_signed_in_30d ? `${g.users_signed_in_30d} signed in (30 days)` : ''].filter(Boolean).join(', ');
+    return `<tr><td>${pfpEsc(g.app_name)}${g.verified_publisher ? ' <span class="badge badge-success" title="Verified publisher">verified</span>' : ''}<div class="muted">${pfpEsc(g.publisher)}</div></td>
+      <td>${pfpEsc(g.idp === 'okta' ? 'Okta' : 'Entra')}${g.sso ? ' · SSO' : ''}${g.agent ? ' · agent' : ''}</td>
+      <td>${pfpEsc(AI_IDP_CONSENT[g.consent] || g.consent)}${g.writes ? ' <span class="badge badge-danger">can write</span>' : ''}</td>
+      <td style="max-width:280px;"><code>${pfpEsc((g.scopes || []).join(' '))}</code></td>
+      <td>${pfpEsc((g.resource_hints || []).join(', '))}</td>
+      <td>${pfpEsc(users)}</td>
+      <td>${pfpEsc(aiInvWhen(g.last_sign_in))}</td></tr>`;
+  }).join('');
+  return `<div style="margin-top:0.5rem;"><strong>Access granted in your identity provider</strong>${d.total > d.grants.length ? ` (${pfpEsc(d.grants.length)} of ${pfpEsc(d.total)})` : ''}
+    <table class="gov-table" style="width:100%;font-size:12px;margin-top:0.25rem;"><thead><tr><th>App</th><th>Where</th><th>Consent</th><th>Scopes</th><th>Reaches</th><th>Users</th><th>Last sign-in</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 function aiInvRunning(e) {
   // A catalog tool the device agent saw running in the last day (discovery.running).
@@ -13148,6 +13292,7 @@ async function aiInvLoad(more) {
     running: (document.getElementById('ai-inv-running') || {}).value || '',
     device: ((document.getElementById('ai-inv-device') || {}).value || '').trim(), cursor: AI_INV_CURSOR, limit: 50 });
   const tbody = document.getElementById('ai-inv-rows');
+  if (!more) aiIdpLoad();
   try {
     const [d] = await Promise.all([apiCall(`/v1/tenant/me/discovery/inventory?${qs}`), aiInvDevices()]);
     const s = d.summary;
@@ -13171,7 +13316,7 @@ async function aiInvLoad(more) {
         <td><button class="small secondary" data-entry="${pfpEsc(e.id)}" onclick="aiInvDetail(this.dataset.entry, this)">Details</button></td>
       </tr>`).join('');
     if (more) tbody.insertAdjacentHTML('beforeend', rows);
-    else tbody.innerHTML = rows || `<tr><td colspan="8" class="empty-state">Nothing here yet. Shield fills this from its own traffic, the device agent (turn on discovery in the device policy), the proxy shipper, DNS or firewall log imports, and <code>shield-mcp discover</code> in CI.</td></tr>`;
+    else tbody.innerHTML = rows || `<tr><td colspan="8" class="empty-state">Nothing here yet. Shield fills this from its own traffic, the device agent (turn on discovery in the device policy), the proxy shipper, DNS or firewall log imports, <code>shield-mcp discover</code> in CI, and your identity provider (connect it above).</td></tr>`;
     AI_INV_CURSOR = d.next_cursor || 0;
     document.getElementById('ai-inv-more').innerHTML = d.next_cursor
       ? `<button class="secondary small" onclick="aiInvLoad(true)">Show more (${pfpEsc(d.total - d.next_cursor)} left)</button>` : '';
@@ -13211,6 +13356,8 @@ async function aiInvDetail(entryId, btn) {
     // Which user ran it on which laptop (docs/specs/discovery-user-on-device.md).
     const who = (e.pair_list || []).slice(0, 25).map(p => `<code>${pfpEsc(p.user)}</code> on <a href="#" data-device="${pfpEsc(p.device)}" onclick="aiInvByDevice(this.dataset.device); return false;" title="Everything seen or running on this laptop">${pfpEsc(p.device)}</a> ${pfpEsc(aiInvWhen(p.last_running))}`).join(', ');
     const actions = (typeof aiInvActions === 'function') ? aiInvActions(e) : '';
+    const granted = (sig.idp && sig.idp.grants) ? await aiIdpGrants(entryId) : '';
+    if (tr.nextElementSibling && tr.nextElementSibling.classList.contains('ai-inv-detail')) return;
     tr.insertAdjacentHTML('afterend', `<tr class="ai-inv-detail"><td colspan="8" style="background:var(--bg-3);font-size:12px;">
       <div>First seen ${pfpEsc(aiInvWhen(e.first_seen))}. ${e.governed_by && e.governed_by.length ? 'Governed by ' + pfpEsc(e.governed_by.join(', ')) + '.' : 'No Shield evidence for its traffic yet.'}</div>
       ${sig.domains ? `<div>Domains: ${pfpEsc(sig.domains.join(', '))}</div>` : ''}
@@ -13219,6 +13366,7 @@ async function aiInvDetail(entryId, btn) {
       <div>Seen on ${pfpEsc(e.subject_total)} subject(s)${subs ? ': ' + subs : ''}</div>
       ${e.running_total ? `<div>Ran on ${pfpEsc(e.running_total)} device(s) or user(s): ${ran}</div>` : ''}
       ${e.pair_total ? `<div>Who ran it (${pfpEsc(e.pair_total)}): ${who}</div>` : ''}
+      ${granted}
       ${actions}
     </td></tr>`);
   } catch (err) { showToast(err.message, 'error'); }
