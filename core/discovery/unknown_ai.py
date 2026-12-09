@@ -453,3 +453,64 @@ def dropped_count(tenant_id: str) -> int:
     except (TypeError, ValueError):
         return 0
 
+
+# ── decisions (task 3) ──────────────────────────────────────────────────────
+
+DECISIONS = ("add", "block", "not_ai")
+
+
+class DecisionError(ValueError):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+def catalog_id_for(domain: str) -> str:
+    return ("unk-" + re.sub(r"[^a-z0-9._-]+", "-", domain.lower()))[:64]
+
+
+def _to_catalog(tenant_id: str, domain: str, category: str) -> str:
+    """The tenant's own catalog entry for this site (kept if already there),
+    and its AI Inventory entry. Returns the inventory entry id."""
+    from core.discovery import inventory
+    from storage.tenant_store import kv_set
+    cid = catalog_id_for(domain)
+    custom = [e for e in cat._custom(tenant_id) if isinstance(e, dict)]
+    if not any(e.get("id") == cid for e in custom):
+        shared = site_of(domain) != cat.registrable_domain(domain)
+        domains = [domain] if shared else [domain, f"*.{domain}"]
+        try:
+            entries = cat.validate_custom(custom + [{"id": cid, "name": domain, "kind": "ai_service",
+                                                     "vendor": category or "", "domains": domains}])
+        except ValueError as e:
+            raise DecisionError(f"the catalog cannot take this site: {e}", 409)
+        kv_set(f"discovery_catalog:{tenant_id}", entries)
+    inventory.record(tenant_id, "custom", [{"kind": "catalog", "catalog_id": cid}])
+    return f"catalog:{cid}"
+
+
+def decide(tenant_id: str, domain: str, decision: str, *, actor: str = "") -> dict:
+    """An admin's decision on a candidate:
+      add     a tenant catalog entry, and its hosts inspected by laptops
+              (the device policy's ai_hosts, at the next bundle sync)
+      block   a tenant catalog entry, and its hosts in discovery.blocked_hosts
+      not_ai  marked not AI: its devices are forgotten
+    Returns {domain, decision, status, entry_id?, hosts?, added?, removed?}."""
+    if decision not in DECISIONS:
+        raise DecisionError(f"decision: one of {', '.join(DECISIONS)}", 422)
+    domain = cat.normalize_host(domain)
+    if not _hget(_cand_key(tenant_id), domain):
+        raise DecisionError(f"no unknown AI site '{domain}'", 404)
+    if decision == "not_ai":
+        st = set_status(tenant_id, domain, "not_ai", actor=actor)
+        return {"domain": domain, "decision": decision, "status": st["status"]}
+    from core.discovery import actions
+    cls = _classification(domain) or {}
+    entry_id = _to_catalog(tenant_id, domain, cls.get("category") or "")
+    try:
+        out = actions.apply(tenant_id, entry_id, "inspect" if decision == "add" else "block", actor=actor)
+    except actions.ActionError as e:
+        raise DecisionError(str(e), e.status)
+    st = set_status(tenant_id, domain, "added" if decision == "add" else "blocked", actor=actor)
+    return {"domain": domain, "decision": decision, "status": st["status"], "entry_id": entry_id,
+            "hosts": out.get("hosts", []), "added": out.get("added", []), "removed": out.get("removed", [])}

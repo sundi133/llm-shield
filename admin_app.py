@@ -70,6 +70,7 @@ from api.routes_agentic_control_plane import router as agentic_control_plane_rou
 from api.routes_identity_config import router as identity_config_router
 from api.routes_agent_policy_draft import router as agent_policy_draft_router
 from api.routes_discovery import router as discovery_router
+from api.routes_unknown_ai import router as unknown_ai_router
 from api.routes_llm_gateway_admin import router as llm_gateway_admin_router
 from api.routes_flow_control import router as flow_control_router
 from api.routes_runtime_policy import router as runtime_profiles_router, edge_router as runtime_bundle_router
@@ -1133,6 +1134,8 @@ def create_admin_app() -> FastAPI:
     app.include_router(tool_catalog_router)           # /v1/tenant/me/tool-catalog (portal only)
     app.include_router(identity_config_router)   # /v1/tenant/me/identity/role-binding
     app.include_router(agent_policy_draft_router)  # /v1/tenant/me/agents/{id}/policy/* (suggested policy)
+    # Before discovery_router: its /inventory/{entry_id:path} must not shadow these.
+    app.include_router(unknown_ai_router)  # /v1/tenant/me/discovery/unknown-ai* (spec 4)
     app.include_router(discovery_router)  # /v1/tenant/me/discovery/* (AI inventory)
     app.include_router(llm_gateway_admin_router)  # /v1/tenant/me/gateway/* (model routing)
     app.include_router(guardrail_metrics_router)       # /v1/tenant/me/guardrails/metrics

@@ -162,6 +162,7 @@ COPY api/routes_mcp_connect.py api/
 COPY api/routes_principals.py api/
 COPY api/routes_agent_policy_draft.py api/
 COPY api/routes_discovery.py api/
+COPY api/routes_unknown_ai.py api/
 COPY api/routes_llm_gateway_admin.py api/
 COPY core/principal_lifecycle.py core/
 COPY core/mcp/__init__.py core/mcp/

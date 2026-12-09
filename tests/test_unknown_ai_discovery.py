@@ -480,3 +480,112 @@ def test_the_data_plane_starts_the_classifier():
     src = (ROOT / "core" / "app.py").read_text()
     assert "from core.discovery.classify import start_worker" in src
 
+
+# ── task 3: decisions and the portal routes ─────────────────────────────────
+
+def test_add_puts_the_site_in_the_catalog_and_the_device_policy(store):
+    from core.dlp import device_store
+    from core.discovery import inventory as inv
+    _seed(store, ["newaichat.example"])
+    out = ua.decide("t1", "newaichat.example", "add", actor="user:admin")
+    assert out["status"] == "added" and out["entry_id"] == "catalog:unk-newaichat.example"
+    assert cat.match_domain("app.newaichat.example", cat.entries("t1"))["id"] == "unk-newaichat.example"
+    assert "newaichat.example" in device_store.get_policy("t1")["ai_hosts"]
+    assert inv.get("t1", "catalog:unk-newaichat.example")["inspected"] is True
+    assert ua.candidate("app.newaichat.example", cat.entries("t1")) is None      # no longer unknown
+    assert ua.decide("t1", "newaichat.example", "add")["status"] == "added"      # idempotent
+
+
+def test_block_sets_blocked_hosts(store):
+    from core.dlp import device_store
+    _seed(store, ["acme-chat.vercel.app"])
+    out = ua.decide("t1", "acme-chat.vercel.app", "block", actor="user:admin")
+    assert out["status"] == "blocked" and out["hosts"] == ["acme-chat.vercel.app"]
+    pol = device_store.get_policy("t1")
+    assert pol["discovery"]["blocked_hosts"] == ["acme-chat.vercel.app"]
+    # Shared hosting: the catalog entry is that one site, not every vercel.app site.
+    assert cat.match_domain("other.vercel.app", cat.entries("t1")) is None
+
+
+def test_not_ai_and_unknown_domains(store):
+    _seed(store, ["plainsite.example"])
+    assert ua.decide("t1", "plainsite.example", "not_ai")["status"] == "not_ai"
+    assert ua.listing("t1")[0]["devices"] == []
+    with pytest.raises(ua.DecisionError) as e:
+        ua.decide("t1", "never-seen.example", "add")
+    assert e.value.status == 404
+    with pytest.raises(ua.DecisionError) as e:
+        ua.decide("t1", "plainsite.example", "approve")
+    assert e.value.status == 422
+
+
+@pytest.fixture
+def portal(store, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import api.routes_unknown_ai as ru
+    import core.auth as auth
+    import storage.admin_audit as aa
+    calls, audits = [], []
+    monkeypatch.setattr(ru, "get_tenant_from_request", lambda r: "t1")
+    monkeypatch.setattr(ru, "audit_actor", lambda r, t="": "user:admin")
+    monkeypatch.setattr(ru, "require_config_write", lambda r, t, what: calls.append(("config", what)))
+    monkeypatch.setattr(auth, "require_registry_write", lambda r, t, what: calls.append(("registry", what)))
+    monkeypatch.setattr(ru, "log_admin_action", lambda **k: audits.append(k))
+    tenants = {"t1": {"tenant_id": "t1"}}
+    import storage.tenant_store as ts
+    monkeypatch.setattr(ts, "get_tenant", lambda t, include_deleted=False: tenants.get(t))
+
+    def update(t, upd):
+        tenants[t] = {**tenants[t], **upd}
+        return tenants[t]
+    monkeypatch.setattr(ts, "update_tenant", update)
+    app = FastAPI()
+    app.include_router(ru.router)
+    return TestClient(app), calls, audits, tenants
+
+
+def test_settings_round_trip_partial_and_validated(portal):
+    c, calls, audits, tenants = portal
+    v = c.get("/v1/tenant/me/discovery/unknown-ai/settings").json()
+    assert v["settings"]["enabled"] is False and v["server_off"] is False
+    r = c.put("/v1/tenant/me/discovery/unknown-ai/settings", json={"enabled": True, "sources": {"extension": True}})
+    assert r.status_code == 200
+    s = r.json()["settings"]
+    assert s["enabled"] is True and s["sources"] == {"device_agent": True, "extension": True, "log_imports": True}
+    assert tenants["t1"]["discovery"]["unknown_ai"]["enabled"] is True
+    assert ua.tenant_settings(tenants["t1"])["enabled"] is True
+    assert calls == [("config", "change unknown AI discovery")]
+    assert audits[-1]["action"] == "tenant_set_unknown_ai_discovery"
+    r = c.put("/v1/tenant/me/discovery/unknown-ai/settings", json={"min_devices": 0})
+    assert r.status_code == 422 and "min_devices" in json.dumps(r.json())
+
+
+def test_list_and_decide_over_http(portal, store):
+    c, calls, audits, _ = portal
+    _seed(store, ["newaichat.example", "plainsite.example"])
+    rows = c.get("/v1/tenant/me/discovery/unknown-ai?status=pending").json()["rows"]
+    assert {r["domain"] for r in rows} == {"newaichat.example", "plainsite.example"}
+    assert c.get("/v1/tenant/me/discovery/unknown-ai?status=maybe").status_code == 422
+    r = c.post("/v1/tenant/me/discovery/unknown-ai/plainsite.example/decision", json={"decision": "not_ai"})
+    assert r.status_code == 200 and [k for k, _ in calls] == ["config"]
+    calls.clear()
+    r = c.post("/v1/tenant/me/discovery/unknown-ai/newaichat.example/decision", json={"decision": "block"})
+    assert r.status_code == 200 and [k for k, _ in calls] == ["config", "registry"]
+    assert audits[-1]["action"] == "unknown_ai_decision" and audits[-1]["metadata"]["decision"] == "block"
+    assert c.post("/v1/tenant/me/discovery/unknown-ai/nope.example/decision",
+                  json={"decision": "add"}).status_code == 404
+
+
+def test_the_admin_plane_mounts_it_before_the_inventory_routes():
+    src = (ROOT / "admin_app.py").read_text()
+    assert src.index("app.include_router(unknown_ai_router)") < src.index("app.include_router(discovery_router)")
+    assert "COPY api/routes_unknown_ai.py api/" in (ROOT / "Dockerfile.admin").read_text()
+
+
+def test_the_portal_card():
+    html = (ROOT / "static" / "tenant.html").read_text()
+    assert 'id="ua-card"' in html and "Find AI sites that are not in the catalog" in html
+    assert "if (tab === 'ai-inventory') { aiInvLoad(); uaLoad(); }" in html
+    assert "never full addresses or page content" in html
+    assert 'value="unknown_ai_detected"' in html
