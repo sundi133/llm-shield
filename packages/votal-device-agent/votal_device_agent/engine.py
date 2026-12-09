@@ -401,6 +401,51 @@ class Engine:
             del self._released[key]
             return True
 
+    # ── AI replies in desktop apps (docs/specs/ai-reply-inspection.md, task 5) ──
+
+    def check_reply(self, text: str, destination: str, app: str = "", session_id: str = "",
+                    truncated: bool = False, parse_failed: int = 0) -> Optional[Decision]:
+        """A reply the person already saw: Shield's answer, recorded and
+        counted. Returns a warned Decision (source proxy-reply) when Shield
+        flagged it, for the desktop notification; else None. Monitor only:
+        nothing is held or changed. Runs off the proxy's event loop."""
+        from votal_device_agent import reply_tee
+        if parse_failed:
+            self._count("reply_parse_failed")
+        text = text or ""
+        if reply_tee.settings(self.policy) is None or not self.uses_shield():
+            return None
+        if len(text.strip()) < reply_tee.MIN_CHARS:
+            self._count("reply_too_short")
+            return None
+        host = _host(destination)
+        try:
+            ans = self.shield.judge_reply(text, destination=host, session_id=session_id,
+                                          truncated=truncated,
+                                          timeout_s=max(5.0, self.policy.get("model_timeout_ms", 5000) / 1000.0))
+        except ModelUnavailable as e:
+            self._count("reply_" + e.state)
+            return None
+        if ans.get("inspection") == "off":
+            self._count("reply_inspection_off")
+            return None
+        self._count("reply_" + ans["reply_action"])
+        if ans["reply_action"] == "pass":
+            return None
+        mode = self.policy.get("mode", "monitor")
+        d = Decision(action="allow", verdict="monitor", enforced=mode == "enforce", destination=host,
+                     app=app[:100], source="proxy-reply",
+                     prompt_sha256=hashlib.sha256(text.encode()).hexdigest(), prompt_len=len(text),
+                     mode=mode, trust=self.trust.status, bundle_version=self.trust.bundle_version,
+                     model_state="shield_ok", model_verdict=ans["reply_action"], warned=True,
+                     reason=f"reply flagged ({ans['reply_action']})")
+        why = shield_notice_reason(ans.get("reason") or "sensitive content").rstrip()
+        if why and why[-1] not in ".!?":
+            why += "."
+        d.notice = f"The reply was flagged by your company's AI data policy: {why} Take care before copying or sharing it."
+        self._shield_log(d, f"reply {ans['reply_action']} in {ans.get('ms')} ms")
+        return d
+
     def _warn_seen(self, d: Decision, key: tuple, path: str) -> None:
         """A warned prompt the extension already showed a banner for: when the
         same prompt then passes the proxy, no desktop notification as well."""

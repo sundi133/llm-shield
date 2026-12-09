@@ -150,6 +150,16 @@ def bundle_policy(tenant_id: str, fleet: str) -> dict:
     if unk and unk["sources"]["device_agent"]:
         out["unknown_ai"] = {"enabled": True, "exclude_domains": unk["exclude_domains"],
                              "common_domains": sorted(unknown_ai.common_domains())}
+    # AI replies in desktop apps (docs/specs/ai-reply-inspection.md, task 5):
+    # the agent reads replies only when the tenant turned inspection on.
+    try:
+        from core import ai_reply
+        from storage.tenant_store import get_tenant
+        rep = ai_reply.tenant_settings(get_tenant(tenant_id))
+    except Exception:
+        rep = None
+    if rep:
+        out["ai_reply"] = {"enabled": True, "max_chars": rep["max_chars"]}
     return out
 
 

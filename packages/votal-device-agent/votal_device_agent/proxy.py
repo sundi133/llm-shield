@@ -25,6 +25,7 @@ without it.
 from __future__ import annotations
 
 import asyncio
+import json
 import socket
 import threading
 import time
@@ -134,6 +135,20 @@ def _issuer(data) -> str:
         return ", ".join(parts) or "unknown"
     except Exception:
         return "unknown"
+
+
+def _conversation_id(req) -> str:
+    """ChatGPT's conversation id from the request body, when it names one
+    (a new chat does not): only to put the reply next to its prompt in
+    Telemetry."""
+    try:
+        raw = req.raw_content or b""
+        if len(raw) > 2 * 1024 * 1024:
+            return ""
+        cid = json.loads(raw).get("conversation_id")
+        return cid[:200] if isinstance(cid, str) else ""
+    except Exception:
+        return ""
 
 
 class DeviceProxyAddon:
@@ -374,6 +389,51 @@ class DeviceProxyAddon:
                 flow.response = http.Response.make(
                     403, b'{"error":{"message":"Blocked by your company\'s AI data policy."}}',
                     {"Content-Type": "application/json"})
+
+    def responseheaders(self, flow: http.HTTPFlow) -> None:
+        """Streamed AI replies are passed on as they arrive (mitmproxy buffers
+        a whole response unless told to stream: before 0.9.2 a ChatGPT or
+        Claude reply appeared all at once at the end). With AI reply
+        inspection on, a desktop app's reply is also copied aside as it
+        passes, byte for byte unchanged, and checked when it ends
+        (docs/specs/ai-reply-inspection.md, task 5). Never blocks anything."""
+        try:
+            self._responseheaders(flow)
+        except Exception:
+            pass
+
+    def _responseheaders(self, flow: http.HTTPFlow) -> None:
+        from votal_device_agent import reply_tee
+        req, resp = flow.request, flow.response
+        if resp is None or not reply_tee.streaming_on():
+            return
+        host = req.pretty_host
+        if not self.engine.is_ai_host(host):
+            return
+        kind = reply_tee.endpoint(req.method, host, req.path)
+        if not (reply_tee.is_event_stream(resp.headers.get("content-type", "")) or kind):
+            return
+        s = reply_tee.settings(getattr(self.engine, "policy", None))
+        app = (req.headers.get("user-agent") or "")[:100]
+        if s is None or kind is None or resp.status_code != 200 or not reply_tee.is_desktop_app(app):
+            flow.response.stream = True
+            return
+        session = reply_tee.claude_conversation(req.path) if kind == "claude" else _conversation_id(req)
+        loop = asyncio.get_running_loop()
+
+        def on_end(reply):
+            loop.run_in_executor(None, self._check_reply, reply, host, app, session)
+
+        flow.response.stream = reply_tee.Tee(kind, on_end, int(s.get("max_chars") or reply_tee.DEFAULT_MAX_CHARS))
+
+    def _check_reply(self, reply, host: str, app: str, session: str) -> None:
+        try:
+            d = self.engine.check_reply(reply.text, host, app=app, session_id=session,
+                                        truncated=reply.truncated, parse_failed=reply.failed)
+        except Exception:
+            return
+        if d is not None:
+            self._notify(d)
 
     async def response(self, flow: http.HTTPFlow) -> None:
         """Only to learn ChatGPT's file names: the answer to POST
