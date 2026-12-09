@@ -76,7 +76,7 @@ def wants(setting: Optional[str], d) -> bool:
     # person is told, under every setting but off. Not when the extension's
     # banner already showed it (_warn_shown), and not in monitor mode.
     if getattr(d, "action", None) == "allow" and getattr(d, "warned", False):
-        return (getattr(d, "source", "") in ("proxy", "proxy-file")
+        return (getattr(d, "source", "") in ("proxy", "proxy-file", "proxy-reply")
                 and getattr(d, "enforced", False) and not getattr(d, "_warn_shown", False))
     if getattr(d, "action", None) != "block":
         return False
@@ -101,6 +101,8 @@ def text(d, coalesced: int = 0) -> tuple:
     kind = "upload" if d.source == "proxy-file" else "message"
     warned = getattr(d, "action", None) == "allow" and getattr(d, "warned", False)
     title = f"Votal: {kind} to {service_name(d.destination)} {'flagged' if warned else 'blocked'}"
+    if d.source == "proxy-reply":
+        title = f"Votal: reply from {service_name(d.destination)} flagged"
     notice = _clean(d.notice) or ("Flagged by your company's AI data policy." if warned
                                   else "Blocked by your company's AI data policy.")
     ask = ""

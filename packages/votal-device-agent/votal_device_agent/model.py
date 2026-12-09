@@ -49,6 +49,10 @@ OUTPUT_PATH = "/guardrails/output"
 COPY_MAX_CHARS = 32000
 COPY_PER_MINUTE = 30
 COPY_OFF_S = 600.0
+#: AI replies in desktop apps (docs/specs/ai-reply-inspection.md, task 5):
+#: /guardrails/output with source ai_reply, after the reply has been shown.
+REPLY_PER_MINUTE = 30
+REPLY_OFF_S = 600.0
 
 
 def _shield_http(method: str, url: str, headers: dict, body: Optional[bytes],
@@ -95,6 +99,8 @@ class ShieldModel:
         self.output_url = shield_url.rstrip("/") + OUTPUT_PATH
         self._copy_calls: deque = deque()
         self._copy_off_until = 0.0
+        self._reply_calls: deque = deque()
+        self._reply_off_until = 0.0
         self.state = "unknown"
         self.samples: deque = deque(maxlen=50)
         self._calls: deque = deque()
@@ -199,6 +205,62 @@ class ShieldModel:
                 self._cache[ckey] = (self.clock() + SHIELD_CACHE_S, ans)
         self.state = "ok"
         return ans
+
+    # ── AI replies in desktop apps (docs/specs/ai-reply-inspection.md, task 5) ──
+
+    def judge_reply(self, text: str, *, destination: str, session_id: str = "",
+                    truncated: bool = False, timeout_s: float = 10.0) -> dict:
+        """Shield's answer on a reply the person has already seen:
+        {"inspection": on|off, "reply_action": pass|flag|mask|hide, "reason",
+        "ms"}, or raises ModelUnavailable. Never cached, and never changes the
+        prompt model's state. A tenant without reply inspection answers "off":
+        not asked again for 10 minutes."""
+        key = self.key()
+        if not key:
+            raise ModelUnavailable("shield_not_enrolled")
+        now = self.clock()
+        with self._lock:
+            if now < self._reply_off_until:
+                return {"inspection": "off", "reply_action": "pass", "reason": "", "ms": 0.0,
+                        "cached": True}
+            while self._reply_calls and now - self._reply_calls[0] >= 60.0:
+                self._reply_calls.popleft()
+            if len(self._reply_calls) >= REPLY_PER_MINUTE:
+                raise ModelUnavailable("shield_skipped_rate", f"over {REPLY_PER_MINUTE} replies a minute")
+            self._reply_calls.append(now)
+        headers = {"Content-Type": "application/json", "X-API-Key": key,
+                   "X-Shield-Source": "device-agent", "X-Shield-Destination": destination}
+        dev = self.device_id()
+        if dev:
+            headers["X-Device-Id"] = dev
+        body = json.dumps({"output": text or "", "context": {
+            "source": "ai_reply", "destination": destination, "session_id": (session_id or "")[:200],
+            "truncated": bool(truncated)}}).encode()
+        t0 = time.perf_counter()
+        try:
+            status, raw = self.http("POST", self.output_url, headers, body, timeout_s)
+        except TimeoutError as e:
+            raise ModelUnavailable("shield_timeout", str(e)[:200])
+        except OSError as e:
+            raise ModelUnavailable("shield_unreachable", str(e)[:200])
+        if status in (401, 403):
+            raise ModelUnavailable("shield_refused", f"HTTP {status}")
+        if status != 200:
+            raise ModelUnavailable("shield_unreachable", f"HTTP {status}")
+        try:
+            j = json.loads(raw)
+            inspection = str(j.get("inspection") or "on")
+            action = str(j.get("reply_action") or "pass")
+        except (ValueError, TypeError, AttributeError) as e:
+            raise ModelUnavailable("shield_unreachable", f"unreadable answer: {e}")
+        if inspection == "off":
+            with self._lock:
+                self._reply_off_until = self.clock() + REPLY_OFF_S
+        if action not in ("pass", "flag", "mask", "hide"):
+            action = "pass"
+        return {"inspection": inspection, "reply_action": action,
+                "reason": str(j.get("reason") or "")[:300],
+                "ms": round((time.perf_counter() - t0) * 1000.0, 1)}
 
     # ── copies out of AI desktop apps (docs/specs/clipboard-copy-controls.md) ──
 
