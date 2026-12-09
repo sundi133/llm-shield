@@ -124,7 +124,7 @@ def _put_settings(request: Request, tenant_id: str, actor: str, body: SettingsBo
         else:
             s["unmatched"] = body.unmatched
     saved = _errors_to_http(change_scopes, tenant_id, mutate, body.expected_version,
-                            only_rules=set(), check_unmatched=True)
+                            only_rules=set(), check_unmatched=True, actor=actor)
     _audit(request, "policy_scopes_settings", actor, tenant_id, {
         "enabled": body.enabled,
         "selectors": [s.get("header") for s in body.selectors if isinstance(s, dict)],
@@ -150,7 +150,7 @@ def _put_rule(request: Request, tenant_id: str, actor: str, rule_id: str, body: 
         rules.append(rule)
         created.append(True)
     saved = _errors_to_http(change_scopes, tenant_id, mutate, body.expected_version,
-                            only_rules={rule_id})
+                            only_rules={rule_id}, actor=actor)
     _audit(request, "policy_scopes_rule_create" if created else "policy_scopes_rule_update",
            actor, tenant_id, {"rule": rule_id, "match": body.match,
                               "input_guardrails": list((body.input_guardrails or {}).keys()),
@@ -167,7 +167,7 @@ def _delete_rule(request: Request, tenant_id: str, actor: str, rule_id: str) -> 
             raise LookupError(rule_id)
         s["rules"] = kept
     try:
-        saved = _errors_to_http(change_scopes, tenant_id, mutate)
+        saved = _errors_to_http(change_scopes, tenant_id, mutate, actor=actor)
     except LookupError:
         raise HTTPException(status_code=404, detail=f"No rule '{rule_id}'")
     _audit(request, "policy_scopes_rule_delete", actor, tenant_id,
@@ -186,7 +186,7 @@ def _put_binding(request: Request, tenant_id: str, actor: str, key_prefix: str,
 
     def mutate(s: dict) -> None:
         s.setdefault("key_bindings", {})[key_prefix] = body.allowed
-    saved = _errors_to_http(change_scopes, tenant_id, mutate, body.expected_version)
+    saved = _errors_to_http(change_scopes, tenant_id, mutate, body.expected_version, actor=actor)
     _audit(request, "policy_scopes_key_binding", actor, tenant_id,
            {"key_prefix": key_prefix, "allowed": body.allowed, "version": saved["version"]})
     return {"status": "updated", "key_prefix": key_prefix, "allowed": body.allowed,
@@ -200,7 +200,7 @@ def _delete_binding(request: Request, tenant_id: str, actor: str, key_prefix: st
             raise LookupError(key_prefix)
         del bindings[key_prefix]
     try:
-        saved = _errors_to_http(change_scopes, tenant_id, mutate)
+        saved = _errors_to_http(change_scopes, tenant_id, mutate, actor=actor)
     except LookupError:
         raise HTTPException(status_code=404, detail=f"No binding for '{key_prefix}'")
     _audit(request, "policy_scopes_key_binding_delete", actor, tenant_id,
