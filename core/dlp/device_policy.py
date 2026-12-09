@@ -141,6 +141,33 @@ M365_COPILOT_HOST = "substrate.office.com"
 #: predate it (docs/specs/device-agent-file-screening.md, task 2). Claude
 #: uploads to claude.ai itself, an AI host already.
 FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
+#: Whose uploads the agent screens when file_screening is on
+#: (docs/specs/device-agent-more-app-uploads.md), in portal order.
+#: `file_screening_apps` absent means DEFAULT_FILE_SCREENING_APPS, today's
+#: behaviour, and is stored only when it differs, so saved policies keep
+#: their hash.
+FILE_SCREENING_APPS = ("chatgpt", "claude", "perplexity", "copilot", "gemini", "grok",
+                       "deepseek", "generic")
+DEFAULT_FILE_SCREENING_APPS = ("chatgpt", "claude")
+#: Apps a tenant can turn on today: the agent has a measured matcher for
+#: them. The others join as their agent task ships (spec section 9).
+READY_FILE_SCREENING_APPS = ("chatgpt", "claude")
+#: Each app's own storage hosts, routed and covered by the laptop's CA only
+#: while that app is on. Exact app-owned hosts only, never a shared cloud
+#: parent (CLOUD_PARENT_HOSTS); filled in from measurements, never guessed.
+FILE_UPLOAD_HOSTS_BY_APP = {
+    "chatgpt": FILE_UPLOAD_HOSTS,
+    "claude": (),          # uploads to claude.ai, an AI host already
+    "perplexity": (), "copilot": (), "gemini": (), "grok": (), "deepseek": (),
+    "generic": (),         # any AI host; adds none
+}
+#: Shared cloud storage parents: intercepting one would take in every
+#: customer of that provider. Never an upload host.
+CLOUD_PARENT_HOSTS = ("amazonaws.com", "s3.amazonaws.com", "googleapis.com",
+                      "storage.googleapis.com", "googleusercontent.com", "windows.net",
+                      "blob.core.windows.net", "core.windows.net", "azureedge.net",
+                      "cloudfront.net", "r2.cloudflarestorage.com", "akamaihd.net",
+                      "digitaloceanspaces.com", "backblazeb2.com")
 #: A service that moved: a policy listing the old host covers the new one too,
 #: so saved policies whose ai_hosts predate the move keep screening it. Consumer
 #: Copilot moved to copilot.com (copilot.microsoft.com 301s there, 2026-12).
@@ -374,7 +401,8 @@ def validate_policy(raw: Any) -> dict:
     # so tenants that never use it keep their policy hash and bundles.
     _unknown(raw, {*DEFAULT_POLICY, "agent_hooks", "agent_os_events", "discovery",
                    "builtin_detectors", "capture", "alerts", "google_ai_mode",
-                   "file_screening", "block_notifications", "m365_copilot"}, "", errors)
+                   "file_screening", "file_screening_apps", "block_notifications",
+                   "m365_copilot"}, "", errors)
     p = {**default_policy(), **copy.deepcopy(raw)}
     if "agent_hooks" in p:
         from core.dlp import agent_hooks
@@ -437,6 +465,14 @@ def validate_policy(raw: Any) -> dict:
         errors.append("file_screening: true or false")
     elif p.get("file_screening") is False:
         del p["file_screening"]
+    # file_screening_apps: optional, stored only when it differs from
+    # today's ChatGPT and Claude (docs/specs/device-agent-more-app-uploads.md).
+    if "file_screening_apps" in p:
+        apps = _file_screening_apps(p["file_screening_apps"], errors)
+        if apps is None or list(apps) == list(DEFAULT_FILE_SCREENING_APPS):
+            del p["file_screening_apps"]
+        else:
+            p["file_screening_apps"] = list(apps)
     # block_notifications: optional, stored only when not the default
     # (docs/specs/device-agent-block-notifications.md).
     if "block_notifications" in p:
@@ -567,12 +603,42 @@ def validate_policy(raw: Any) -> dict:
     return p
 
 
+def _file_screening_apps(raw: Any, errors: list[str]) -> Optional[tuple]:
+    """The apps in portal order, or None after recording an error."""
+    if not isinstance(raw, list) or not raw or not all(isinstance(a, str) for a in raw):
+        errors.append("file_screening_apps: a non-empty list of app names "
+                      "(turn off file_screening to screen none)")
+        return None
+    bad = [a for a in raw if a not in FILE_SCREENING_APPS]
+    if bad:
+        errors.append("file_screening_apps: unknown " + ", ".join(sorted(set(bad))[:5])
+                      + "; one of " + ", ".join(FILE_SCREENING_APPS))
+        return None
+    early = [a for a in raw if a not in READY_FILE_SCREENING_APPS]
+    if early:
+        errors.append("file_screening_apps: " + ", ".join(sorted(set(early)))
+                      + " not available yet (no agent support); available: "
+                      + ", ".join(READY_FILE_SCREENING_APPS))
+        return None
+    return tuple(a for a in FILE_SCREENING_APPS if a in raw)
+
+
+def file_screening_apps(policy: dict) -> tuple:
+    """The apps whose uploads are screened: none when file_screening is off."""
+    if policy.get("file_screening") is not True:
+        return ()
+    apps = policy.get("file_screening_apps")
+    if not isinstance(apps, list):
+        return DEFAULT_FILE_SCREENING_APPS
+    return tuple(a for a in FILE_SCREENING_APPS if a in apps)
+
+
 def effective_ai_hosts(policy: dict) -> list[str]:
     """The hosts laptops send to their proxy, and the tenant root and each
     laptop's CA must cover: `ai_hosts`, plus www.google.com when
     google_ai_mode is on (docs/specs/device-agent-google-ai-mode.md), and the
-    upload hosts when file_screening is on (docs/specs/device-agent-file-
-    screening.md), and the new host of a service that moved (HOST_ALIASES). A host already covered by a listed parent is not repeated."""
+    upload hosts of the apps whose uploads are screened (docs/specs/device-
+    agent-file-screening.md, device-agent-more-app-uploads.md), and the new host of a service that moved (HOST_ALIASES). A host already covered by a listed parent is not repeated."""
     hosts = set(policy.get("ai_hosts") or [])
     for old, new in HOST_ALIASES.items():
         if old in hosts:
@@ -581,8 +647,8 @@ def effective_ai_hosts(policy: dict) -> list[str]:
         hosts.add(GOOGLE_AI_MODE_HOST)
     if policy.get("m365_copilot") is True:
         hosts.add(M365_COPILOT_HOST)
-    if policy.get("file_screening") is True:
-        for h in FILE_UPLOAD_HOSTS:
+    for app in file_screening_apps(policy):
+        for h in FILE_UPLOAD_HOSTS_BY_APP.get(app, ()):
             if not any(h == x or h.endswith("." + x) for x in hosts):
                 hosts.add(h)
     return sorted(hosts)
