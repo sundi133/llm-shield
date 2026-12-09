@@ -265,6 +265,51 @@ class Agent:
     def claude_code_hook(self, body: dict, user: str = "") -> dict:
         return self.coding_agent_hook("claude_code", body, user)
 
+    # ── copies out of AI desktop apps (docs/specs/clipboard-copy-controls.md, task 5) ──
+
+    def clipboard_seen(self, platform_name: str = "") -> None:
+        """The user-session clipboard helper is running (its heartbeat)."""
+        self._clipboard_helper = {"last_seen": time.time(), "platform": str(platform_name)[:20]}
+
+    def clipboard_state(self) -> dict:
+        h = getattr(self, "_clipboard_helper", None)
+        if not h:
+            return {"state": "missing", "last_seen": None}
+        stale = time.time() - h["last_seen"] > 180
+        return {"state": "missing" if stale else "running", "last_seen": h["last_seen"],
+                "platform": h.get("platform", "")}
+
+    def check_copy(self, text: str, app: str, destination: str) -> dict:
+        """Text the helper read from an AI app's copy: Shield's answer, or
+        {"error": state} (the helper then leaves the clipboard alone)."""
+        from votal_device_agent.clipboard import APPS
+        hosts = {h for _, h in APPS.values()}
+        if destination not in hosts:
+            return {"error": "not an AI desktop app this agent checks"}
+        self.clipboard_seen(getattr(self, "_clipboard_helper", {}).get("platform", ""))
+        try:
+            ans = self.shield.judge_copy(text, destination=destination,
+                                         timeout_s=self.engine.policy.get("model_timeout_ms", 5000) / 1000.0)
+        except model_mod.ModelUnavailable as e:
+            self.engine._count("copy_" + e.state)
+            return {"error": e.state}
+        self.engine._count("copy_" + ans["copy_action"])
+        return ans
+
+    def inspect_download(self, body: dict) -> tuple[int, dict]:
+        """A finished download from an AI site, handed over by the extension
+        (docs/specs/ai-download-controls.md, task 3): the path is checked at
+        once; hash, Defender scan and the Telemetry row follow in the
+        background (downloads.py)."""
+        insp = getattr(self, "_downloads", None)
+        if insp is None:
+            from votal_device_agent import downloads
+            from votal_device_agent import platform as plat
+            insp = downloads.DownloadInspector(
+                lambda ctx: self.shield.post_download(ctx), plat.system(), count=self.engine._count)
+            self._downloads = insp
+        return insp.accept(body)
+
     def coding_agent_hook(self, coding_agent: str, body: dict, user: str = "") -> dict:
         """Ask Shield about one Claude Code or Codex hook call (a tool call or
         a prompt), with this device's key. No answer, or an answer that is not
@@ -475,7 +520,28 @@ class Agent:
         # Blocked hosts go to the proxy too, which refuses them. AI hosts only
         # when the CA covers them (covered_ai_hosts).
         return render(self.covered_ai_hosts() + tuple(getattr(self.engine, "blocked_hosts", ())), self.proxy_port,
-                      fail_open=self.engine.policy.get("fail_mode") != "block")
+                      fail_open=self.engine.policy.get("fail_mode") != "block",
+                      observe=Agent.observe_tally(self) is not None)
+
+    # ── observe mode (docs/specs/unknown-ai-sites.md, task 4) ──────────
+
+    def observe_tally(self):
+        """The host counter when the trusted bundle turns observe mode on,
+        else None (and the proxy counts nothing)."""
+        from votal_device_agent import observe
+        s = observe.settings(getattr(self.engine, "policy", None))
+        trust = getattr(self.engine, "trust", None)
+        if s is None or getattr(trust, "status", "") not in ("verified", "grace"):
+            if getattr(self.engine, "observe_tally", None) is not None:
+                self.engine.observe_tally = None
+            return None
+        tally = getattr(self.engine, "observe_tally", None)
+        if tally is None:
+            tally = self.engine.observe_tally = observe.Tally(s.get("common_domains") or (),
+                                                            s.get("exclude_domains") or ())
+        else:
+            tally.update(s.get("common_domains") or (), s.get("exclude_domains") or ())
+        return tally
 
     def sync_once(self) -> dict:
         """Pull the bundle, push the audit log, send a heartbeat. Offline is fine."""
@@ -506,6 +572,9 @@ class Agent:
             payload = {**payload, "capture": capture_check.legacy(payload["capture"])}
             out["heartbeat"] = sync.heartbeat(self.cfg, self.creds, payload, self.store,
                                               http=self.http)
+        if out["heartbeat"] != 204 and payload.get("domains_seen") \
+                and getattr(self.engine, "observe_tally", None) is not None:
+            self.engine.observe_tally.put_back(payload["domains_seen"])
         if out["heartbeat"] == 204 and "ai_inventory" in payload:
             # Only now is the inventory known to have reached Shield.
             self._disc_sent = (self._disc_pending, time.time())
@@ -685,6 +754,11 @@ class Agent:
         posture = self.device_posture()
         if posture is not None:
             out["posture"] = posture
+        tally = self.observe_tally()
+        if tally is not None and tally.due():
+            seen = tally.take()
+            if seen:
+                out["domains_seen"] = seen
         return out
 
     # ── AI inventory (docs/specs/ai-discovery.md, task 2) ──────────────
@@ -772,4 +846,5 @@ class Agent:
                             "uncovered_hosts": self.uncovered_hosts(),
                             "self_check": self.capture.current,
                             "last_intercept_at": self.last_intercept_at()},
-                "audit": self.audit.verify().detail}
+                "audit": self.audit.verify().detail,
+                "clipboard_helper": self.clipboard_state()}

@@ -136,6 +136,9 @@ async def on_device_events(tenant_id: str, device_id: str, events: list[dict]) -
 #   stopped                   it said it was stopping, the machine kept running,
 #                             and it was down longer than the grace period
 #   capture_disabled          the system proxy no longer points at the agent
+#   uninstalled               the uninstaller said so (agent 0.9.3, NDML RFP
+#                             AG-31): sent at once, since no heartbeat follows.
+#                             Upgrades do not run the uninstaller.
 #   silent                    opt-in: no heartbeat for alerts.silent_after_s
 #   returned                  the device is healthy again after stopped,
 #                             capture_disabled or silent
@@ -187,6 +190,11 @@ def classify_heartbeat(device_id: str, record: dict, prev: Optional[dict], seen:
         if tamper or reason == "returned":
             out.append(health_payload(device_id, record, reason, since, prev.get("at", now), detail))
 
+    if _was_stop(seen) and (seen.get("last_stop") or {}).get("reason") == "uninstall":
+        # Removed from the machine: no later heartbeat will tell, so now.
+        seen["health"] = {"reason": "uninstalled", "since": now}
+        alert("uninstalled", now, "the agent was uninstalled from this device")
+        return out
     if _was_stop(seen):                       # this heartbeat says it is stopping: decide on return
         seen["health"] = health
         return out

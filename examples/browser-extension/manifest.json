@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
   "name": "VotalAI Guardrails",
-  "version": "1.6.11",
+  "version": "1.9.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtZ0F8CcfwGcDlLQWhq1CDNupoOYnGNhSYtbh70gKRzvsDCUGeJry3dHQNuQABHuvNDWWaxBdzE68PQwqxKntjG+sWrnccqu2zmllYROaouy85KHEYS8uz1e5svEX1MOQN8oPxW7+ztEN3Vjh6MKLPjosxMS1mXzF41h0sdmVq7B73mLV1U2uXNdIxKfP5/UH1Z40uoz2JrFRmE8/60dRmn3NhPMjpSb6oKM7Mibd3/w7z4cGSoHvlpxyBVGNDRovRB4QoBxHS0PGHedbEP3xghI0znPbbGN77ARUaDTzof+WnyRwLQW/1/EGizgX6D/9r3wVvzGWi9t8D0IwFqYv5wIDAQAB",
   "description": "Screens prompts and file attachments to Claude, ChatGPT, Gemini, Google AI Mode, Copilot, Perplexity, Grok and DeepSeek through your organization's Votal Shield guardrails, or the Votal device agent on managed laptops.",
   "permissions": [
     "storage",
     "nativeMessaging",
-    "declarativeNetRequestWithHostAccess"
+    "declarativeNetRequestWithHostAccess",
+    "downloads"
   ],
   "storage": {
     "managed_schema": "managed_schema.json"
@@ -24,6 +25,18 @@
     "https://perplexity.ai/*",
     "https://grok.com/*",
     "https://chat.deepseek.com/*",
+    "https://*.oaiusercontent.com/*",
+    "https://*.claudeusercontent.com/*",
+    "https://outlook.office.com/*",
+    "https://outlook.cloud.microsoft/*",
+    "https://outlook.live.com/*",
+    "https://teams.microsoft.com/*",
+    "https://teams.cloud.microsoft/*",
+    "https://mail.google.com/*",
+    "https://*.sharepoint.com/*",
+    "https://onedrive.live.com/*",
+    "https://app.slack.com/*",
+    "https://*.atlassian.net/*",
     "https://api.guardrails.votal.ai/*",
     "http://127.0.0.1/*"
   ],
@@ -49,8 +62,52 @@
         "fail_policy.js",
         "file_kind.js",
         "ai_mode.js",
-        "content.js"
+        "conversation_key.js",
+        "content.js",
+        "reply_watch.js",
+        "copy_watch.js",
+        "download_prompt.js"
       ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://claude.ai/*",
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://gemini.google.com/*",
+        "https://www.google.com/search*",
+        "https://copilot.microsoft.com/*",
+        "https://copilot.com/*",
+        "https://www.perplexity.ai/*",
+        "https://perplexity.ai/*",
+        "https://grok.com/*",
+        "https://chat.deepseek.com/*"
+      ],
+      "js": [
+        "copy_hook.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://outlook.office.com/*",
+        "https://outlook.cloud.microsoft/*",
+        "https://outlook.live.com/*",
+        "https://teams.microsoft.com/*",
+        "https://teams.cloud.microsoft/*",
+        "https://mail.google.com/*",
+        "https://*.sharepoint.com/*",
+        "https://onedrive.live.com/*",
+        "https://app.slack.com/*",
+        "https://*.atlassian.net/*"
+      ],
+      "js": [
+        "provenance.js",
+        "paste_watch.js"
+      ],
+      "all_frames": true,
       "run_at": "document_idle"
     }
   ],

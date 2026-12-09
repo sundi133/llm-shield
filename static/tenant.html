@@ -3899,6 +3899,7 @@
         <div style="display:flex;gap:0.5rem;margin-top:0.5rem;">
           <button class="small" onclick="loadPolicies()">Refresh</button>
           <button class="small" onclick="copyFullPoliciesJSON()">Copy Full Config</button>
+          <button class="small" onclick="phOpen('guardrails','tenant')" title="Earlier versions of these policies: compare and restore">History</button>
           <button data-config-write class="primary small" onclick="savePolicies()">Save Changes</button>
         </div>
       </div>
@@ -3908,6 +3909,102 @@
         <div style="display: flex; gap: 0.5rem;">
           <button class="small" onclick="discardPolicyChanges()">Discard</button>
           <button data-config-write class="primary small" onclick="savePolicies()">Save Changes</button>
+        </div>
+      </div>
+
+      <!-- AI replies on public AI sites (docs/specs/ai-reply-inspection.md, task 2) -->
+      <div class="card" id="cpc-card" style="margin-bottom:1rem;">
+        <div class="card-header"><div><div class="card-title">Copy and paste</div>
+          <div class="card-desc">With the browser extension (1.8.0 or later) and, for the ChatGPT and Claude desktop apps, the device agent (0.8.9 or later): check text users copy out of AI replies (risky scripts and the sensitive-data checks you picked for AI replies), notice when AI text is pasted into your work apps, and check text pasted into AI sites as soon as it is pasted. Off until you turn it on.</div></div></div>
+        <div id="cpc-server-off" class="hidden" style="color:var(--warn);font-size:13px;margin-bottom:0.5rem;">Copy and paste controls are switched off on this Shield server (SHIELD_COPY_CONTROLS=off). Saved settings take effect when it is switched back on.</div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;">
+          <label><input type="checkbox" id="cpc-enabled"> Turn on copy and paste controls</label>
+        </div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;margin-top:0.75rem;">
+          <label>Copying a risky script from an AI reply <select id="cpc-risky" style="margin-left:0.35rem;"><option value="log">Log only</option><option value="warn">Warn the user</option><option value="block">Block</option></select></label>
+          <label>Copying sensitive data from an AI reply <select id="cpc-sensitive" style="margin-left:0.35rem;"><option value="log">Log only</option><option value="warn">Warn the user</option><option value="block">Block</option></select></label>
+        </div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;margin-top:0.75rem;">
+          <label>Pasting AI text into these apps <select id="cpc-paste" style="margin-left:0.35rem;"><option value="log">Log only</option><option value="warn">Warn the user</option><option value="block">Block</option></select></label>
+          <label>if it was copied in the last <input type="number" id="cpc-window" min="5" max="1440" style="width:5rem;"> minutes</label>
+        </div>
+        <div id="cpc-apps" style="display:flex;gap:0.4rem 1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.5rem;"></div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.75rem;">
+          <label><input type="checkbox" id="cpc-paste-ai"> Check text pasted into AI sites when it is pasted (the check at send still applies)</label>
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:0.6rem;">Privacy: only text copied out of AI sites is sent to Shield, and Telemetry records what kind it was, not the text. To spot a paste of AI text, the browser keeps a fingerprint (a hash) of recent copies in memory; nothing else on the clipboard is read. Adding work apps gives the extension access to those sites: force-installed browsers accept this silently, others ask the user once.</div>
+        <div style="margin-top:0.75rem;display:flex;gap:0.5rem;align-items:center;">
+          <button data-config-write class="primary small" onclick="cpcSave()">Save</button>
+          <span id="cpc-msg" style="font-size:13px;"></span>
+        </div>
+      </div>
+
+      <!-- Downloads from AI sites (docs/specs/ai-download-controls.md, task 1) -->
+      <div class="card" id="dl-card" style="margin-bottom:1rem;">
+        <div class="card-header"><div><div class="card-title">Downloads from AI sites</div>
+          <div class="card-desc">With the browser extension (1.9.0 or later): files downloaded from ChatGPT, Claude, Gemini, Copilot and other AI sites are sorted by type and logged, paused with Keep or Discard, or cancelled. Scripts are read and checked for risky commands. With the device agent (0.9.4 or later) the finished file is hashed and, on Windows, scanned by Microsoft Defender. Off until you turn it on.</div></div></div>
+        <div id="dl-server-off" class="hidden" style="color:var(--warn);font-size:13px;margin-bottom:0.5rem;">Download controls are switched off on this Shield server (SHIELD_DOWNLOAD_CONTROLS=off). Saved settings take effect when it is switched back on.</div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;">
+          <label><input type="checkbox" id="dl-enabled"> Turn on download controls</label>
+        </div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;margin-top:0.75rem;">
+          <label title="exe, msi, dmg, pkg, dll, jar, apk and similar">Programs and installers <select id="dl-executables" style="margin-left:0.35rem;"><option value="off">Allow</option><option value="log">Log only</option><option value="warn">Warn the user</option><option value="block">Block</option></select></label>
+          <label title="ps1, bat, cmd, vbs, js, sh, py, hta, reg, lnk, iso and similar">Scripts <select id="dl-scripts" style="margin-left:0.35rem;"><option value="off">Allow</option><option value="log">Log only</option><option value="warn">Warn the user</option><option value="block">Block</option></select></label>
+          <label title="zip, 7z, rar, tar, gz, cab">Archives <select id="dl-archives" style="margin-left:0.35rem;"><option value="off">Allow</option><option value="log">Log only</option><option value="warn">Warn the user</option><option value="block">Block</option></select></label>
+          <label title="pdf, Word, Excel, PowerPoint, csv, txt, md, json, html">Documents <select id="dl-documents" style="margin-left:0.35rem;"><option value="off">Allow</option><option value="log">Log only</option><option value="warn">Warn the user</option><option value="block">Block</option></select></label>
+        </div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.75rem;">
+          <label><input type="checkbox" id="dl-check-scripts"> Read scripts (up to 1 MB) and warn when they download and run code, turn off protections, persist or read credentials</label>
+          <label><input type="checkbox" id="dl-edr"> Hash each file and ask Microsoft Defender to scan it (device agent; Windows scans, macOS hash only)</label>
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:0.6rem;">Shield sorts, checks scripts and hands files to your endpoint security; deciding whether a program is malware stays with your EDR. Telemetry and the ai_download_flagged webhook carry the file name, type, size, hash and verdicts, never the file or where it was saved. Downloads from other sites are not looked at. The extension needs the downloads permission: force-installed browsers accept it silently, others ask the user once.</div>
+        <div style="margin-top:0.75rem;display:flex;gap:0.5rem;align-items:center;">
+          <button data-config-write class="primary small" onclick="dlSave()">Save</button>
+          <span id="dl-msg" style="font-size:13px;"></span>
+        </div>
+      </div>
+
+      <div class="card" id="cm-card" style="margin-bottom:1rem;">
+        <div class="card-header"><div><div class="card-title">Conversation memory</div>
+          <div class="card-desc">Catch a value or phrase split across several messages in one chat. Each prompt is also checked together with the earlier prompts of the same chat, using the checks below with the settings you already set for them above. Works with the device agent (0.8.8 or later) and the browser extension (1.7.1 or later). Off until you turn it on.</div></div></div>
+        <div id="cm-server-off" class="hidden" style="color:var(--warn);font-size:13px;margin-bottom:0.5rem;">Conversation memory is switched off on this Shield server (SHIELD_CONVERSATION_MEMORY=off). Saved settings take effect when it is switched back on.</div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;">
+          <label><input type="checkbox" id="cm-enabled"> Check prompts with earlier prompts in the same chat</label>
+          <label>Remember the last <input type="number" id="cm-turns" min="2" max="20" style="width:4rem;"> prompts</label>
+          <label>for <input type="number" id="cm-minutes" min="1" max="1440" style="width:5rem;"> minutes after the last one</label>
+        </div>
+        <div id="cm-checks" style="display:flex;gap:0.4rem 1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.75rem;"></div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.75rem;">
+          <label title="Custom policies see the earlier prompts too, so each check sends more text to your Shield model"><input type="checkbox" id="cm-custom"> Also give my custom policies the earlier prompts (longer model prompts, more model time)</label>
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:0.6rem;">Privacy: the text of recent prompts is kept on the Shield server for the minutes above, so they can be checked with the next prompt. It is never shown in the portal, never written to Telemetry, and is deleted on its own. If you keep only hashes of prompts in Telemetry, note that this keeps the text for that short time.</div>
+        <div style="margin-top:0.75rem;display:flex;gap:0.5rem;align-items:center;">
+          <button data-config-write class="primary small" onclick="cmSave()">Save</button>
+          <span id="cm-msg" style="font-size:13px;"></span>
+        </div>
+      </div>
+
+      <div class="card" id="ar-card" style="margin-bottom:1rem;">
+        <div class="card-header"><div><div class="card-title">AI replies on public AI sites</div>
+          <div class="card-desc">Check what ChatGPT and Claude send back to your users: in the browser with the extension (1.7.0 or later), and in the ChatGPT and Claude desktop apps with the device agent (0.9.2 or later; flagged in Telemetry and a desktop notification, never changed). Matches are masked in the page, the whole reply is hidden, or the reply is only flagged in Telemetry. The checks use the settings you already set for those guardrails above. Off until you turn it on.</div></div></div>
+        <div id="ar-server-off" class="hidden" style="color:var(--warn);font-size:13px;margin-bottom:0.5rem;">AI reply inspection is switched off on this Shield server (SHIELD_AI_REPLY_INSPECTION=off). Saved settings take effect when it is switched back on.</div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;font-size:13px;">
+          <label><input type="checkbox" id="ar-enabled"> Check AI replies</label>
+          <label>When something is found
+            <select id="ar-action" style="margin-left:0.35rem;">
+              <option value="mask">Mask the match (recommended)</option>
+              <option value="hide">Hide the whole reply</option>
+              <option value="flag">Flag only (reply shown unchanged)</option>
+            </select></label>
+        </div>
+        <div id="ar-checks" style="display:flex;gap:0.4rem 1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.75rem;"></div>
+        <div style="display:flex;gap:1.25rem;flex-wrap:wrap;font-size:13px;margin-top:0.75rem;">
+          <label title="Runs your output custom policies on every reply with your Shield model, which costs model time per reply"><input type="checkbox" id="ar-custom"> Also run my output custom policies (uses your Shield model for every reply)</label>
+          <label title="Saved now; the extension applies it in a later release"><input type="checkbox" id="ar-hold"> Blur replies until Shield has checked them (coming soon)</label>
+        </div>
+        <div style="margin-top:0.75rem;display:flex;gap:0.5rem;align-items:center;">
+          <button data-config-write class="primary small" onclick="arSave()">Save</button>
+          <span id="ar-msg" style="font-size:13px;"></span>
         </div>
       </div>
 
@@ -4332,6 +4429,36 @@
       </div>
       <div class="card">
         <pre id="activity-log" class="mono">Loading…</pre>
+      </div>
+      <!-- Policy version history (docs/specs/policy-version-history.md, ADM-07) -->
+      <div class="card" style="margin-top:1rem;">
+        <div class="card-header"><div><div class="card-title">Policy history</div>
+          <div class="card-desc">Every saved version of your guardrail policies, device DLP policy and runtime profiles. Open one to compare it with what is live now, or restore it.</div></div></div>
+        <div id="ph-docs" style="font-size:13px;">Loading…</div>
+      </div>
+    </div>
+
+    <div id="ph-modal" class="modal hidden">
+      <div class="modal-overlay" onclick="phClose()"></div>
+      <div class="modal-content" style="max-width:1100px;width:95vw;max-height:88vh;display:flex;flex-direction:column;">
+        <div class="modal-header" style="display:flex;justify-content:space-between;align-items:center;">
+          <h3 id="ph-title">Policy history</h3>
+          <button type="button" class="cp-close" onclick="phClose()" aria-label="Close">×</button>
+        </div>
+        <div class="modal-body" style="display:grid;grid-template-columns:330px 1fr;gap:1rem;overflow:hidden;min-height:0;flex:1;">
+          <div id="ph-versions" style="overflow:auto;font-size:13px;border-right:1px solid var(--border);padding-right:0.75rem;">Loading…</div>
+          <div style="overflow:auto;min-height:0;">
+            <div id="ph-diff" style="font-size:13px;color:var(--text-muted);">Pick a version to compare it with what is live now.</div>
+            <div id="ph-restore" class="hidden" style="margin-top:1rem;border-top:1px solid var(--border);padding-top:0.75rem;">
+              <label for="ph-reason" style="font-size:13px;display:block;margin-bottom:0.35rem;">Why are you restoring this version? (recorded in the audit log)</label>
+              <textarea id="ph-reason" rows="2" maxlength="500" style="width:100%;padding:0.5rem;background:var(--bg-3);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-family:inherit;font-size:13px;"></textarea>
+              <div style="display:flex;gap:0.5rem;align-items:center;margin-top:0.5rem;">
+                <button id="ph-restore-btn" class="primary small" onclick="phRestore()">Restore this version</button>
+                <span id="ph-restore-note" style="font-size:12px;color:var(--text-muted);"></span>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -6228,10 +6355,12 @@ if __name__ == "__main__":
       <div id="dd-sub-policy" class="dd-subtab-pane" style="display:none;">
       <div class="card">
         <div class="card-header"><div><div class="card-title">DLP policy</div>
-          <div class="card-desc">What every laptop enforces, signed into its bundle. <code>mode</code> is monitor or enforce, per fleet in <code>fleet_modes</code>. Rules come from your Data Policies; what the rules do not settle is checked by your Shield guardrails.</div></div></div>
+          <div class="card-desc">What every laptop enforces, signed into its bundle. <code>mode</code> is monitor or enforce, per fleet in <code>fleet_modes</code>. Rules come from your Data Policies; what the rules do not settle is checked by your Shield guardrails.</div></div>
+          <button class="small" onclick="phOpen('device_policy','tenant')" title="Earlier versions of the DLP policy: compare and restore">History</button></div>
         <div id="dd-model" style="margin-bottom:0.75rem;"></div>
         <div id="dd-detectors" style="margin-bottom:0.75rem;"></div>
         <div id="dd-google" style="margin-bottom:0.75rem;"></div>
+        <div id="dd-m365" style="margin-bottom:0.75rem;"></div>
         <div id="dd-files" style="margin-bottom:0.75rem;"></div>
         <div id="dd-notify" style="margin-bottom:0.75rem;"></div>
         <textarea id="dd-policy" spellcheck="false" style="width:100%;min-height:320px;"></textarea>
@@ -6426,6 +6555,9 @@ if __name__ == "__main__":
           <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A tool policy check could not run (model error or timeout). At most one alert per 5 minutes, with a count."><input type="checkbox" class="wh-event" value="check_unavailable"> check_unavailable</label>
           <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A laptop's device agent blocked a prompt. At most one alert per laptop and category per 5 minutes; never the prompt."><input type="checkbox" class="wh-event" value="device_dlp_blocked"> device_dlp_blocked</label>
           <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A laptop's agent was stopped, restarted without a reboot, lost the proxy setting, or went silent; and when it is healthy again."><input type="checkbox" class="wh-event" value="device_agent_alert"> device_agent_alert</label>
+          <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="An AI site that is not in the catalog was seen on your laptops or in an imported log, and Shield classified it as AI. Once per site."><input type="checkbox" class="wh-event" value="unknown_ai_detected"> unknown_ai_detected</label>
+          <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A prompt or file the browser extension sent to an AI site and Shield blocked. Once per user, site and guardrail every 5 minutes. No prompt or file content."><input type="checkbox" class="wh-event" value="browser_blocked"> browser_blocked</label>
+          <label style="font-size:12px;margin-right:0.75rem;color:var(--text-dim);" title="A file downloaded from an AI site that was warned or blocked, a risky script, or flagged by Microsoft Defender. File name, type, hash and verdicts; never the file."><input type="checkbox" class="wh-event" value="ai_download_flagged"> ai_download_flagged</label>
         </div>
       </div>
       <div class="card">
@@ -7022,6 +7154,36 @@ if __name__ == "__main__":
         <tbody id="ai-inv-rows"><tr><td colspan="8" class="empty-state">Loading…</td></tr></tbody>
       </table></div>
       <div id="ai-inv-more" style="margin-top:0.75rem;"></div>
+
+      <!-- Unknown AI sites (docs/specs/unknown-ai-sites.md, task 3) -->
+      <div class="card" id="ua-card" style="margin-top:1.25rem;">
+        <h3 style="margin:0 0 0.25rem;">Unknown AI sites</h3>
+        <div style="font-size:13px;color:var(--text-dim);margin-bottom:0.75rem;">AI sites that are not in the catalog, found on your laptops and in imported DNS or proxy logs, and sorted into AI or not AI by Shield. Add one to the catalog to have laptops inspect it, block it, or mark it not AI. Off until you turn it on.</div>
+        <div id="ua-server-off" class="toast error" style="position:static;display:none;margin-bottom:0.75rem;">Unknown AI discovery is switched off on this Shield server (SHIELD_UNKNOWN_AI_DISCOVERY=off). Saved settings take effect when it is switched back on.</div>
+        <label style="display:block;margin-bottom:0.5rem;"><input type="checkbox" id="ua-enabled"> Find AI sites that are not in the catalog</label>
+        <div style="display:flex;flex-wrap:wrap;gap:1rem;font-size:13px;margin-bottom:0.5rem;">
+          <span>From:</span>
+          <label><input type="checkbox" id="ua-src-device_agent"> Device agent</label>
+          <label><input type="checkbox" id="ua-src-extension"> Browser extension</label>
+          <label><input type="checkbox" id="ua-src-log_imports"> Imported DNS and proxy logs</label>
+        </div>
+        <div style="font-size:13px;margin-bottom:0.5rem;">Alert (unknown_ai_detected webhook) when a site classified as AI was seen on at least <input type="number" id="ua-min-devices" min="1" max="50" style="width:4rem;"> laptops <label style="margin-left:0.75rem;"><input type="checkbox" id="ua-webhook"> Send the alert</label></div>
+        <div style="font-size:13px;margin-bottom:0.5rem;">Never report these domains (one per line, subdomains included):<br><textarea id="ua-exclude" rows="3" style="width:100%;max-width:480px;font-family:monospace;font-size:12px;"></textarea></div>
+        <div style="font-size:12px;color:var(--text-dim);margin-bottom:0.75rem;">Privacy: when this is on, laptops send Shield the names of the sites they visit that are not common sites (search, Microsoft, Google, banks, news and similar are dropped on the laptop), with a count, never full addresses or page content. For a site classified not AI, which laptops visited it is deleted. Some organisations must tell staff about this (for example works councils or DPDP notices). Shield reads the front page of a new site to classify it, unless your Shield server turns that off.</div>
+        <button class="small" onclick="uaSave()">Save</button> <span id="ua-msg" style="font-size:12px;margin-left:0.5rem;"></span>
+        <div class="filter-bar" style="margin-top:1rem;">
+          <select id="ua-status" onchange="uaLoad()">
+            <option value="ai">Classified AI</option><option value="pending">Not classified yet</option>
+            <option value="added">Added to the catalog</option><option value="blocked">Blocked</option>
+            <option value="not_ai">Not AI</option><option value="">All</option>
+          </select>
+          <span id="ua-dropped" style="font-size:12px;color:var(--text-dim);"></span>
+        </div>
+        <div style="overflow-x:auto;"><table class="gov-table" style="width:100%;font-size:13px;">
+          <thead><tr><th>Site</th><th>Category</th><th>Evidence</th><th>Laptops</th><th>Visits</th><th>Last seen</th><th></th></tr></thead>
+          <tbody id="ua-rows"><tr><td colspan="7" class="empty-state">Loading…</td></tr></tbody>
+        </table></div>
+      </div>
     </div>
 
     <div id="tab-aibom" class="tab-pane hidden">
@@ -11061,6 +11223,176 @@ async function loadUsage() {
 }
 
 // ── Activity ──────────────────────────────
+// ── Policy version history (docs/specs/policy-version-history.md, ADM-07) ──
+const PH = { kind: null, name: null, versions: [], currentSha: null, selected: null };
+const PH_LABELS = { guardrails: 'Input & output guardrails', device_policy: 'Device DLP policy',
+                    runtime_profile: 'Runtime profile' };
+function phEsc(v) {
+  return String(v === null || v === undefined ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+// apiCall shows an object `detail` as "[object Object]"; history errors carry one.
+async function phCall(path, options = {}) {
+  options.headers = { ...(options.headers || {}), 'X-API-Key': API_KEY, 'Content-Type': 'application/json' };
+  const r = await fetch(`${BASE_URL}${path}`, options);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const d = data.detail;
+    const msg = typeof d === 'string' ? d : (d && d.message) || data.error || `HTTP ${r.status}`;
+    throw new Error(msg);
+  }
+  return data;
+}
+function phWhen(at) { return at ? new Date(at * 1000).toLocaleString() : ''; }
+function phVal(v) {
+  if (v === null || v === undefined) return '<span style="color:var(--text-muted);">(none)</span>';
+  const t = typeof v === 'object' ? JSON.stringify(v, null, 1) : String(v);
+  return `<code style="white-space:pre-wrap;word-break:break-word;">${phEsc(t.length > 600 ? t.slice(0, 600) + '…' : t)}</code>`;
+}
+function phPath(kind, name) {
+  return `/v1/tenant/me/policy-history/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`;
+}
+function phCanRestore(kind) {
+  try { return kind === 'guardrails' ? canWriteConfig() : canWriteRegistry(); } catch (e) { return true; }
+}
+
+async function phLoadDocs() {
+  const box = document.getElementById('ph-docs');
+  if (!box) return;
+  try {
+    const data = await phCall('/v1/tenant/me/policy-history');
+    const docs = data.documents || [];
+    const off = data.recording === false
+      ? '<div style="color:var(--warn);margin-bottom:0.5rem;">Recording is off on this server (SHIELD_POLICY_HISTORY=off). Earlier versions are still shown.</div>' : '';
+    if (!docs.length) {
+      box.innerHTML = off + 'No versions yet. The next policy save records the policy as it was and as it is now.';
+      return;
+    }
+    box.innerHTML = off + `<table style="width:100%;border-collapse:collapse;">
+      <tr style="text-align:left;color:var(--text-muted);"><th>Policy</th><th>Latest</th><th>Saved</th><th>By</th><th></th></tr>
+      ${docs.map(d => `<tr style="border-top:1px solid var(--border);">
+        <td style="padding:0.4rem 0;">${phEsc(PH_LABELS[d.kind] || d.kind)}${d.kind === 'runtime_profile' ? ': ' + phEsc(d.name) : ''}</td>
+        <td>v${phEsc(d.latest.v)}</td><td>${phEsc(phWhen(d.latest.at))}</td><td>${phEsc(d.latest.actor || '')}</td>
+        <td style="text-align:right;"><button class="small" onclick="phOpen('${phEsc(d.kind)}','${phEsc(d.name)}')">Open</button></td></tr>`).join('')}
+    </table>`;
+  } catch (e) {
+    box.textContent = 'Could not load policy history: ' + e.message;
+  }
+}
+
+async function phOpen(kind, name) {
+  Object.assign(PH, { kind, name, versions: [], currentSha: null, selected: null });
+  document.getElementById('ph-title').textContent =
+    'History: ' + (PH_LABELS[kind] || kind) + (kind === 'runtime_profile' ? ' ' + name : '');
+  document.getElementById('ph-diff').innerHTML = 'Pick a version to compare it with what is live now.';
+  document.getElementById('ph-restore').classList.add('hidden');
+  document.getElementById('ph-modal').classList.remove('hidden');
+  await phLoadVersions();
+}
+function phClose() { document.getElementById('ph-modal').classList.add('hidden'); }
+
+async function phLoadVersions() {
+  const box = document.getElementById('ph-versions');
+  box.textContent = 'Loading…';
+  try {
+    const data = await phCall(phPath(PH.kind, PH.name));
+    PH.versions = data.versions || [];
+    PH.currentSha = data.current_sha256 || null;
+    if (!PH.versions.length) {
+      box.innerHTML = 'No versions yet. The next save records the policy as it was and as it is now.';
+      return;
+    }
+    box.innerHTML = PH.versions.map((v, i) => {
+      const live = PH.currentSha && v.sha256 === PH.currentSha;
+      const why = v.reason === 'restore' && v.restored_from ? `restored from v${v.restored_from}`
+                : v.reason === 'baseline' ? 'as it was before history started' : (v.reason || 'save');
+      return `<div class="ph-ver" data-v="${phEsc(v.v)}" onclick="phSelect(${Number(v.v)})"
+        style="padding:0.5rem;border-radius:var(--radius-sm);cursor:pointer;margin-bottom:0.25rem;border:1px solid transparent;">
+        <div><strong>v${phEsc(v.v)}</strong> ${live ? '<span class="badge" style="margin-left:0.3rem;">live</span>' : ''}
+          ${v.restorable === false ? '<span class="badge" style="margin-left:0.3rem;" title="Too large to keep">metadata only</span>' : ''}</div>
+        <div style="color:var(--text-muted);font-size:12px;">${phEsc(phWhen(v.at))} · ${phEsc(v.actor || 'unknown')}</div>
+        <div style="color:var(--text-muted);font-size:12px;">${phEsc(why)}</div></div>`;
+    }).join('');
+  } catch (e) {
+    box.textContent = 'Could not load versions: ' + e.message;
+  }
+}
+
+async function phSelect(v) {
+  PH.selected = v;
+  document.querySelectorAll('#ph-versions .ph-ver').forEach(el => {
+    const on = Number(el.dataset.v) === v;
+    el.style.borderColor = on ? 'var(--accent)' : 'transparent';
+    el.style.background = on ? 'var(--bg-3)' : '';
+  });
+  const meta = PH.versions.find(x => x.v === v) || {};
+  const diffBox = document.getElementById('ph-diff');
+  const restore = document.getElementById('ph-restore');
+  restore.classList.add('hidden');
+  if (meta.restorable === false) {
+    diffBox.innerHTML = `v${v} was too large to keep, so it cannot be compared or restored.`;
+    return;
+  }
+  diffBox.textContent = 'Comparing…';
+  try {
+    const d = await phCall(`${phPath(PH.kind, PH.name)}/diff?from=${v}&to=current`);
+    const changes = d.changes || [];
+    diffBox.innerHTML = !changes.length
+      ? `<div>v${v} is the same as what is live now.</div>`
+      : `<div style="margin-bottom:0.5rem;">${changes.length} field${changes.length === 1 ? '' : 's'} differ between v${v} and what is live now.</div>
+        <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
+          <tr style="text-align:left;color:var(--text-muted);"><th style="width:34%;">Field</th><th style="width:33%;">In v${v}</th><th style="width:33%;">Live now</th></tr>
+          ${changes.map(c => `<tr style="border-top:1px solid var(--border);vertical-align:top;">
+            <td style="padding:0.35rem 0.4rem 0.35rem 0;word-break:break-word;"><code>${phEsc(c.path)}</code></td>
+            <td style="padding:0.35rem 0.4rem;">${c.added ? '<span style="color:var(--text-muted);">(not set)</span>' : phVal(c.from)}</td>
+            <td style="padding:0.35rem 0.4rem;">${c.removed ? '<span style="color:var(--text-muted);">(not set)</span>' : phVal(c.to)}</td></tr>`).join('')}
+        </table>`;
+    if (changes.length) {
+      restore.classList.remove('hidden');
+      document.getElementById('ph-reason').value = '';
+      const btn = document.getElementById('ph-restore-btn');
+      const note = document.getElementById('ph-restore-note');
+      const allowed = phCanRestore(PH.kind);
+      btn.disabled = !allowed;
+      btn.style.opacity = allowed ? '' : '0.5';
+      note.textContent = allowed ? 'Saves v' + v + ' as a new version. Nothing is deleted.'
+                                 : 'Only workspace administrators can restore.';
+    }
+  } catch (e) {
+    diffBox.textContent = 'Could not compare: ' + e.message;
+  }
+}
+
+async function phRestore() {
+  const v = PH.selected;
+  const reason = document.getElementById('ph-reason').value.trim();
+  if (reason.length < 3) { showToast('Say why you are restoring (at least 3 characters)', 'error'); return; }
+  if (!confirm(`Restore v${v}? It becomes the live policy now and is saved as a new version.`)) return;
+  const btn = document.getElementById('ph-restore-btn');
+  btn.disabled = true;
+  try {
+    const r = await phCall(`${phPath(PH.kind, PH.name)}/${v}/restore`, {
+      method: 'POST', body: JSON.stringify({ reason, expected_current_sha: PH.currentSha })
+    });
+    showToast(`Restored v${v}` + (r.new_version ? ` as v${r.new_version}` : ''), 'success');
+    await phLoadVersions();
+    document.getElementById('ph-diff').innerHTML = 'Pick a version to compare it with what is live now.';
+    document.getElementById('ph-restore').classList.add('hidden');
+    phLoadDocs();
+    try {
+      if (PH.kind === 'guardrails' && typeof loadPolicies === 'function') loadPolicies();
+      if (PH.kind === 'device_policy' && typeof ddLoad === 'function') ddLoad();
+      if (PH.kind === 'runtime_profile' && typeof rpLoad === 'function') rpLoad();
+    } catch (e) { /* the page refreshes on its next open */ }
+  } catch (e) {
+    const msg = /changed since/.test(e.message) ? 'Someone saved this policy since you opened history. Pick the version again to see the latest difference.' : e.message;
+    showToast('Restore failed: ' + msg, 'error');
+    if (/changed since/.test(e.message)) await phLoadVersions();
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function loadActivity() {
   try {
     const data = await apiCall('/v1/tenant/me/audit?limit=50');
@@ -13068,6 +13400,69 @@ async function aiInvAct(entryId, action) {
 // A draft least-privilege policy for one agent: questions first, then each line
 // with its evidence and risk, a replay of recent calls, and Apply. Every value
 // shown is escaped; nothing is applied until the reviewer presses Apply.
+// ── Unknown AI sites (docs/specs/unknown-ai-sites.md, task 3) ──
+const UA_SOURCES = ['device_agent', 'extension', 'log_imports'];
+function uaMsg(text, ok) {
+  const el = document.getElementById('ua-msg');
+  if (el) { el.textContent = text; el.style.color = ok ? 'var(--c-green)' : 'var(--c-red)'; }
+}
+function uaRenderSettings(v) {
+  const s = v.settings;
+  document.getElementById('ua-enabled').checked = !!s.enabled;
+  UA_SOURCES.forEach(k => { document.getElementById('ua-src-' + k).checked = !!s.sources[k]; });
+  document.getElementById('ua-min-devices').value = s.min_devices;
+  document.getElementById('ua-webhook').checked = !!s.auto_category_webhook;
+  document.getElementById('ua-exclude').value = (s.exclude_domains || []).join('\n');
+  document.getElementById('ua-server-off').style.display = v.server_off ? 'block' : 'none';
+}
+async function uaLoad() {
+  if (!document.getElementById('ua-card')) return;
+  try { uaRenderSettings(await apiCall('/v1/tenant/me/discovery/unknown-ai/settings')); }
+  catch (e) { uaMsg(e.message, false); }
+  const tbody = document.getElementById('ua-rows');
+  const status = document.getElementById('ua-status').value;
+  try {
+    const r = await apiCall('/v1/tenant/me/discovery/unknown-ai' + (status ? '?status=' + encodeURIComponent(status) : ''));
+    document.getElementById('ua-dropped').textContent = r.dropped ? `${r.dropped} sites not kept (the list is full)` : '';
+    if (!r.rows.length) { tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No sites here yet.</td></tr>'; return; }
+    tbody.innerHTML = r.rows.map(x => {
+      const cat = x.category ? `${pfpEsc(x.category.replace('_', ' '))}${x.confidence ? ` <span style="color:var(--text-dim)">(${pfpEsc(x.confidence)})</span>` : ''}` : '<span style="color:var(--text-dim)">-</span>';
+      const ev = (x.evidence || []).slice(0, 3).map(pfpEsc).join('<br>') || '<span style="color:var(--text-dim)">-</span>';
+      const laptops = x.device_count ? `<span title="${pfpEsc((x.devices || []).join(', '))}">${x.device_count}</span>` : '<span style="color:var(--text-dim)">-</span>';
+      const last = x.last_seen ? new Date(x.last_seen * 1000).toLocaleString() : '';
+      const d = pfpEsc(x.domain);
+      const btns = ['added', 'blocked'].includes(x.status) ? `<span style="color:var(--text-dim)">${x.status === 'added' ? 'In the catalog' : 'Blocked'}</span>`
+        : `<button class="small" onclick="uaDecide('${d}','add')">Add to catalog</button> <button class="small" onclick="uaDecide('${d}','block')">Block</button>` +
+          (x.status !== 'not_ai' ? ` <button class="small" onclick="uaDecide('${d}','not_ai')">Not AI</button>` : '');
+      return `<tr><td><strong>${d}</strong><div style="font-size:var(--t-xs);color:var(--text-dim)">${pfpEsc((x.sources || []).join(', ').replace('_', ' '))}</div></td><td>${cat}</td><td style="font-size:12px;">${ev}</td><td>${laptops}</td><td>${x.hits}</td><td style="font-size:12px;">${pfpEsc(last)}</td><td style="white-space:nowrap;">${btns}</td></tr>`;
+    }).join('');
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="7"><div class="toast error" style="position:static;">${pfpEsc(e.message)}</div></td></tr>`;
+  }
+}
+async function uaSave() {
+  const sources = {};
+  UA_SOURCES.forEach(k => { sources[k] = document.getElementById('ua-src-' + k).checked; });
+  const body = { enabled: document.getElementById('ua-enabled').checked, sources,
+    min_devices: parseInt(document.getElementById('ua-min-devices').value, 10) || 1,
+    auto_category_webhook: document.getElementById('ua-webhook').checked,
+    exclude_domains: document.getElementById('ua-exclude').value.split(/\s+/).map(x => x.trim()).filter(Boolean) };
+  try {
+    uaRenderSettings(await apiCall('/v1/tenant/me/discovery/unknown-ai/settings', { method: 'PUT', body: JSON.stringify(body) }));
+    uaMsg('Saved', true);
+  } catch (e) { uaMsg(e.message, false); }
+}
+async function uaDecide(domain, decision) {
+  const what = { add: `Add ${domain} to the catalog? Laptops start inspecting it at their next sync.`,
+                 block: `Block ${domain} on laptops and the proxy?`, not_ai: `Mark ${domain} as not AI? Which laptops visited it is deleted.` }[decision];
+  if (!confirm(what)) return;
+  try {
+    await apiCall(`/v1/tenant/me/discovery/unknown-ai/${encodeURIComponent(domain)}/decision`,
+                  { method: 'POST', body: JSON.stringify({ decision }) });
+    showToast(decision === 'add' ? 'Added to the catalog' : decision === 'block' ? 'Blocked' : 'Marked not AI', 'success');
+  } catch (e) { showToast(e.message, 'error'); }
+  uaLoad();
+}
 function pfpEsc(v) {
   if (v == null) return '';
   return String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -19511,18 +19906,18 @@ document.addEventListener('click', (e) => {
     if (tab === 'guardrail-metrics') { loadGuardrailDashboard(); loadGuardrailMetrics(); }
     if (tab === 'board-report') { loadBoardReport(); loadShadowReport(); }
     if (tab === 'aibom') loadAibom();
-    if (tab === 'ai-inventory') aiInvLoad();
+    if (tab === 'ai-inventory') { aiInvLoad(); uaLoad(); }
     if (tab === 'model-routing') mrLoad();
     if (tab === 'mcp-gateway') loadMcpGateway();
     if (tab === 'agents') loadAgentData();
     if (tab === 'governance') loadGovernance();
     if (tab === 'tool-policies') switchTPSubtab('data-policies');
     if (tab === 'usage') loadUsage();
-    if (tab === 'activity') loadActivity();
+    if (tab === 'activity') { loadActivity(); phLoadDocs(); }
     if (tab === 'telemetry') loadTelemetry(true);
     if (tab === 'traces') trLoad();
     if (tab === 'analytics') anLoad();
-    if (tab === 'policies') loadPolicies();
+    if (tab === 'policies') { loadPolicies(); arLoad(); cmLoad(); cpcLoad(); dlLoad(); }
     if (tab === 'apis') { renderAllApiTabs(); loadApiKeys(); }
     if (tab === 'playground') initPlayground();
     if (tab === 'kill-switch') loadKillSwitchTools();
@@ -23195,6 +23590,186 @@ function ccDownload(i) {
 }
 // ── Device DLP (laptop agent) ─────────────────────────────
 // Spec: docs/specs/device-dlp-agent.md. Reuses xfEsc/xfErrors/xfMsg.
+// ── AI replies on public AI sites (docs/specs/ai-reply-inspection.md, task 2) ──
+let AR = null;
+function arEsc(v) {
+  return String(v === null || v === undefined ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+function arMsg(text, kind) {
+  const el = document.getElementById('ar-msg');
+  el.style.color = kind === 'error' ? 'var(--danger)' : kind === 'ok' ? 'var(--success)' : 'var(--text-muted)';
+  el.textContent = text;
+}
+function arRender(data) {
+  AR = data;
+  const s = data.settings || {};
+  document.getElementById('ar-enabled').checked = !!s.enabled;
+  document.getElementById('ar-action').value = s.action || 'mask';
+  document.getElementById('ar-custom').checked = !!s.custom_policies;
+  document.getElementById('ar-hold').checked = !!s.hold_while_streaming;
+  const on = new Set(s.checks || []);
+  document.getElementById('ar-checks').innerHTML = (data.checks || []).map(c =>
+    `<label><input type="checkbox" class="ar-check" value="${arEsc(c.name)}" ${on.has(c.name) ? 'checked' : ''}> ${arEsc(c.label)}</label>`).join('');
+  document.getElementById('ar-server-off').classList.toggle('hidden', !data.server_off);
+}
+async function arLoad() {
+  if (!document.getElementById('ar-card')) return;
+  try {
+    arRender(await ddApi('/ai-reply-inspection'));
+    arMsg('', '');
+  } catch (e) {
+    arMsg('Could not load: ' + e.message, 'error');
+  }
+}
+async function arSave() {
+  const body = {
+    enabled: document.getElementById('ar-enabled').checked,
+    action: document.getElementById('ar-action').value,
+    checks: [...document.querySelectorAll('#ar-checks .ar-check:checked')].map(x => x.value),
+    custom_policies: document.getElementById('ar-custom').checked,
+    hold_while_streaming: document.getElementById('ar-hold').checked,
+  };
+  if (body.enabled && !body.checks.length && !body.custom_policies) {
+    arMsg('Pick at least one check, or nothing will be found.', 'error');
+    return;
+  }
+  try {
+    arRender(await ddApi('/ai-reply-inspection', { method: 'PUT', body: JSON.stringify(body) }));
+    arMsg(body.enabled ? 'Saved. Extensions pick this up within 10 minutes.' : 'Saved. AI replies are not checked.', 'ok');
+  } catch (e) {
+    arMsg((e.errors && e.errors.length ? e.errors.join('; ') : e.message), 'error');
+  }
+}
+// ── Copy and paste (docs/specs/clipboard-copy-controls.md, task 2) ──
+function cpcMsg(text, kind) {
+  const el = document.getElementById('cpc-msg');
+  el.style.color = kind === 'error' ? 'var(--danger)' : kind === 'ok' ? 'var(--success)' : 'var(--text-muted)';
+  el.textContent = text;
+}
+function cpcRender(data) {
+  const s = data.settings || {};
+  const cfa = s.copy_from_ai || {}, pia = s.paste_into_apps || {}, pai = s.paste_into_ai || {};
+  document.getElementById('cpc-enabled').checked = !!s.enabled;
+  document.getElementById('cpc-risky').value = cfa.risky_scripts || 'warn';
+  document.getElementById('cpc-sensitive').value = cfa.sensitive || 'warn';
+  document.getElementById('cpc-paste').value = pia.action || 'log';
+  document.getElementById('cpc-window').value = pia.window_min || 60;
+  document.getElementById('cpc-paste-ai').checked = pai.check_at_paste !== false;
+  const on = new Set(pia.apps || []);
+  document.getElementById('cpc-apps').innerHTML = (data.apps || []).map(a =>
+    `<label title="${arEsc((a.hosts || []).join(', '))}"><input type="checkbox" class="cpc-app" value="${arEsc(a.name)}" ${on.has(a.name) ? 'checked' : ''}> ${arEsc(a.label)}</label>`).join('');
+  document.getElementById('cpc-server-off').classList.toggle('hidden', !data.server_off);
+}
+async function cpcLoad() {
+  if (!document.getElementById('cpc-card')) return;
+  try {
+    cpcRender(await ddApi('/copy-controls'));
+    cpcMsg('', '');
+  } catch (e) {
+    cpcMsg('Could not load: ' + e.message, 'error');
+  }
+}
+async function cpcSave() {
+  const windowMin = parseInt(document.getElementById('cpc-window').value, 10);
+  if (!Number.isFinite(windowMin)) { cpcMsg('Enter a number of minutes.', 'error'); return; }
+  const body = {
+    enabled: document.getElementById('cpc-enabled').checked,
+    copy_from_ai: { risky_scripts: document.getElementById('cpc-risky').value,
+                    sensitive: document.getElementById('cpc-sensitive').value },
+    paste_into_apps: { action: document.getElementById('cpc-paste').value, window_min: windowMin,
+                       apps: [...document.querySelectorAll('#cpc-apps .cpc-app:checked')].map(x => x.value) },
+    paste_into_ai: { check_at_paste: document.getElementById('cpc-paste-ai').checked },
+  };
+  try {
+    cpcRender(await ddApi('/copy-controls', { method: 'PUT', body: JSON.stringify(body) }));
+    cpcMsg(body.enabled ? 'Saved. Extensions pick this up within 10 minutes.' : 'Saved. Copy and paste are not checked.', 'ok');
+  } catch (e) {
+    cpcMsg((e.errors && e.errors.length ? e.errors.join('; ') : e.message), 'error');
+  }
+}
+// ── Downloads from AI sites (docs/specs/ai-download-controls.md, task 1) ──
+const DL_KINDS = ['executables', 'scripts', 'archives', 'documents'];
+function dlMsg(text, kind) {
+  const el = document.getElementById('dl-msg');
+  el.style.color = kind === 'error' ? 'var(--danger)' : kind === 'ok' ? 'var(--success)' : 'var(--text-muted)';
+  el.textContent = text;
+}
+function dlRender(data) {
+  const s = data.settings || {};
+  document.getElementById('dl-enabled').checked = !!s.enabled;
+  DL_KINDS.forEach(k => { document.getElementById('dl-' + k).value = s[k] || 'off'; });
+  document.getElementById('dl-check-scripts').checked = s.check_script_content !== false;
+  document.getElementById('dl-edr').checked = s.edr_handoff !== false;
+  document.getElementById('dl-server-off').classList.toggle('hidden', !data.server_off);
+}
+async function dlLoad() {
+  if (!document.getElementById('dl-card')) return;
+  try {
+    dlRender(await ddApi('/download-controls'));
+    dlMsg('', '');
+  } catch (e) {
+    dlMsg('Could not load: ' + e.message, 'error');
+  }
+}
+async function dlSave() {
+  const body = { enabled: document.getElementById('dl-enabled').checked,
+                 check_script_content: document.getElementById('dl-check-scripts').checked,
+                 edr_handoff: document.getElementById('dl-edr').checked };
+  DL_KINDS.forEach(k => { body[k] = document.getElementById('dl-' + k).value; });
+  try {
+    dlRender(await ddApi('/download-controls', { method: 'PUT', body: JSON.stringify(body) }));
+    dlMsg(body.enabled ? 'Saved. Extensions pick this up within 10 minutes.' : 'Saved. Downloads are not looked at.', 'ok');
+  } catch (e) {
+    dlMsg((e.errors && e.errors.length ? e.errors.join('; ') : e.message), 'error');
+  }
+}
+// ── Conversation memory (docs/specs/conversation-memory.md, task 4) ──
+function cmMsg(text, kind) {
+  const el = document.getElementById('cm-msg');
+  el.style.color = kind === 'error' ? 'var(--danger)' : kind === 'ok' ? 'var(--success)' : 'var(--text-muted)';
+  el.textContent = text;
+}
+function cmRender(data) {
+  const s = data.settings || {};
+  document.getElementById('cm-enabled').checked = !!s.enabled;
+  document.getElementById('cm-turns').value = s.max_turns || 8;
+  document.getElementById('cm-minutes').value = Math.round((s.ttl_s || 1800) / 60);
+  document.getElementById('cm-custom').checked = s.custom_policies !== false;
+  const on = new Set(s.joined_checks || []);
+  document.getElementById('cm-checks').innerHTML = (data.checks || []).map(c =>
+    `<label${c.configured ? '' : ' title="Not set up under Input guardrails above, so it finds nothing"'}><input type="checkbox" class="cm-check" value="${arEsc(c.name)}" ${on.has(c.name) ? 'checked' : ''}> ${arEsc(c.label)}${c.configured ? '' : ' <span style="color:var(--text-muted);">(not set up)</span>'}</label>`).join('');
+  document.getElementById('cm-server-off').classList.toggle('hidden', !data.server_off);
+}
+async function cmLoad() {
+  if (!document.getElementById('cm-card')) return;
+  try {
+    cmRender(await ddApi('/conversation-memory'));
+    cmMsg('', '');
+  } catch (e) {
+    cmMsg('Could not load: ' + e.message, 'error');
+  }
+}
+async function cmSave() {
+  const minutes = parseInt(document.getElementById('cm-minutes').value, 10);
+  const body = {
+    enabled: document.getElementById('cm-enabled').checked,
+    max_turns: parseInt(document.getElementById('cm-turns').value, 10),
+    ttl_s: Number.isFinite(minutes) ? minutes * 60 : NaN,
+    joined_checks: [...document.querySelectorAll('#cm-checks .cm-check:checked')].map(x => x.value),
+    custom_policies: document.getElementById('cm-custom').checked,
+  };
+  if (!Number.isFinite(body.max_turns) || !Number.isFinite(body.ttl_s)) {
+    cmMsg('Enter a number of prompts and minutes.', 'error');
+    return;
+  }
+  try {
+    cmRender(await ddApi('/conversation-memory', { method: 'PUT', body: JSON.stringify(body) }));
+    cmMsg(body.enabled ? 'Saved. Applies to the next prompt.' : 'Saved. Prompts are checked on their own.', 'ok');
+  } catch (e) {
+    cmMsg((e.errors && e.errors.length ? e.errors.join('; ') : e.message), 'error');
+  }
+}
 async function ddApi(path, options = {}) {
   options.headers = { ...(options.headers || {}), 'X-API-Key': API_KEY, 'Content-Type': 'application/json' };
   const r = await fetch(`${BASE_URL}/v1/tenant/me${path}`, options);
@@ -23384,6 +23959,7 @@ async function ddPolicy() {
     ddRenderModel();
     ddRenderDetectors();
     ddRenderGoogle();
+    ddRenderM365();
     ddRenderFiles();
     ddRenderNotify();
     xfMsg('dd-msg', p.stored ? `Saved policy ${xfEsc(p.hash.slice(0, 12))}, updated by ${xfEsc(p.updated_by || '?')}.`
@@ -23659,6 +24235,39 @@ async function ddRenderGoogle() {
   const warn = document.getElementById('dd-google-warn');
   if (warn) warn.innerHTML = ddGoogleWarning(on, root);
 }
+// Microsoft 365 Copilot (NDML RFP AG-01): the optional m365_copilot switch,
+// as google_ai_mode. Off writes nothing, so an untouched policy keeps its hash.
+const DD_M365_HOST = 'substrate.office.com';
+async function ddRenderM365() {
+  const pol = ddPolicyJson();
+  const box = document.getElementById('dd-m365');
+  if (!box) return;
+  if (!pol) { box.innerHTML = ''; return; }
+  const on = pol.m365_copilot === true;
+  box.innerHTML = '<div style="border:1px solid var(--border);border-radius:8px;padding:0.75rem;">'
+    + '<div style="font-weight:600;margin-bottom:0.25rem;">Microsoft 365 Copilot</div>'
+    + `<label style="font-size:13px;"><input type="checkbox" data-config-write ${on ? 'checked' : ''} onchange="ddSetM365(this.checked)"> Screen prompts typed into Microsoft 365 Copilot chat (${DD_M365_HOST}, Copilot chat only)</label>`
+    + '<div class="muted" style="font-size:12px;margin-top:0.4rem;">Agent 0.9.3 or later. Microsoft 365 Copilot sends chat over the same host as Outlook mail and calendar, so laptops send all of ' + DD_M365_HOST + ' through the agent, which decrypts it on the laptop and reads only the Copilot chat; mail and calendar are not read or sent anywhere. If Outlook or Teams refuse the laptop certificate, set ' + DD_M365_HOST + ' to allow_and_log in pinned_host_action.</div>'
+    + '<div id="dd-m365-warn" style="font-size:12px;margin-top:0.4rem;"></div></div>';
+  if (!on) return;
+  let root = null;
+  try { root = await ddApi('/devices/root-ca'); } catch (e) { root = null; }
+  const warn = document.getElementById('dd-m365-warn');
+  if (!warn) return;
+  if (root && (root.missing_hosts || []).includes(DD_M365_HOST)) {
+    warn.innerHTML = `<div style="color:var(--danger);">The root certificate for Macs does not cover ${DD_M365_HOST} yet. Reissue it (Enrollment, or download a new kit) and upload the new profile to your MDM; until then Microsoft 365 keeps working on Macs but Copilot is not inspected there.</div>`;
+  } else if (root === null) {
+    warn.innerHTML = '<div class="muted">Could not check the root certificate for Macs; see Enrollment.</div>';
+  }
+}
+function ddSetM365(on) {
+  const pol = ddPolicyJson();
+  if (!pol) return xfMsg('dd-msg', 'Fix the policy JSON first.', 'error');
+  if (on) pol.m365_copilot = true; else delete pol.m365_copilot;
+  document.getElementById('dd-policy').value = JSON.stringify(pol, null, 2);
+  xfMsg('dd-msg', (on ? 'Turned on Microsoft 365 Copilot.' : 'Turned off Microsoft 365 Copilot.') + ' Save the policy to apply it.');
+  ddRenderM365();
+}
 function ddSetGoogle(on) {
   const pol = ddPolicyJson();
   if (!pol) return xfMsg('dd-msg', 'Fix the policy JSON first.', 'error');
@@ -23671,12 +24280,24 @@ function ddSetGoogle(on) {
 // optional file_screening switch. Off writes nothing (Shield drops false), so
 // an untouched policy keeps its hash.
 const DD_FILE_HOSTS = ['oaiusercontent.com'];
-function ddFilesWarning(on, root) {
+// Whose uploads are screened (docs/specs/device-agent-more-app-uploads.md),
+// held equal to core/dlp/device_policy.py by a test. file_screening_apps is
+// written only when it differs from the default, so a policy keeps its hash.
+const DD_FILE_APPS = [['chatgpt', 'ChatGPT'], ['claude', 'Claude'], ['perplexity', 'Perplexity'], ['copilot', 'Microsoft Copilot'], ['gemini', 'Gemini'], ['grok', 'Grok'], ['deepseek', 'DeepSeek'], ['generic', 'Any other upload to an AI site (generic)']];
+const DD_FILE_APPS_DEFAULT = ['chatgpt', 'claude'];
+const DD_FILE_APPS_READY = ['chatgpt', 'claude'];
+const DD_FILE_APP_HOSTS = {"chatgpt": ["oaiusercontent.com"]};
+function ddFileApps(pol) {
+  const apps = Array.isArray(pol && pol.file_screening_apps) ? pol.file_screening_apps : DD_FILE_APPS_DEFAULT;
+  return DD_FILE_APPS.map(a => a[0]).filter(k => apps.includes(k));
+}
+function ddFilesWarning(on, root, apps) {
   if (!on) return '';
   if (root === null) return '<div class="muted">Could not check the root certificate for Macs; see Enrollment.</div>';
-  const missing = DD_FILE_HOSTS.filter(h => ((root && root.missing_hosts) || []).includes(h));
+  const hosts = (apps || DD_FILE_APPS_DEFAULT).flatMap(a => DD_FILE_APP_HOSTS[a] || []);
+  const missing = hosts.filter(h => ((root && root.missing_hosts) || []).includes(h));
   if (!missing.length) return '';
-  return `<div style="color:var(--danger);">The root certificate for Macs does not cover ${xfEsc(missing.join(', '))} yet, where ChatGPT uploads files. Reissue it (Enrollment, or download a new kit) and upload the new profile to your MDM; until then ChatGPT keeps working on Macs but its uploads are not inspected there.</div>`;
+  return `<div style="color:var(--danger);">The root certificate for Macs does not cover ${xfEsc(missing.join(', '))} yet, where the apps you picked upload files. Reissue it (Enrollment, or download a new kit) and upload the new profile to your MDM; until then those apps keep working on Macs but their uploads are not inspected there.</div>`;
 }
 async function ddRenderFiles() {
   const pol = ddPolicyJson();
@@ -23685,14 +24306,41 @@ async function ddRenderFiles() {
   const on = pol.file_screening === true;
   box.innerHTML = '<div style="border:1px solid var(--border);border-radius:8px;padding:0.75rem;">'
     + '<div style="font-weight:600;margin-bottom:0.25rem;">File and image uploads</div>'
-    + `<label style="font-size:13px;"><input type="checkbox" data-config-write ${on ? 'checked' : ''} onchange="ddSetFiles(this.checked)"> Screen files and images uploaded to ChatGPT and Claude (web and desktop apps)</label>`
+    + `<label style="font-size:13px;"><input type="checkbox" data-config-write ${on ? 'checked' : ''} onchange="ddSetFiles(this.checked)"> Screen files and images uploaded to AI apps (web and desktop apps)</label>`
     + '<div class="muted" style="font-size:12px;margin-top:0.4rem;">Agent 0.6.0 or later. Each upload waits for your Shield guardrails (at least 15 s for images) and is blocked in enforce mode when a guardrail blocks it. Text in PDF, Word, Excel and PowerPoint files is checked by your input guardrails. For images, turn on Read Text in Images (so a PAN or Aadhaar number in a photo is checked like typed text) and Identity Document Images under Guardrails. Files over 10 MB are sent unscreened and recorded. Laptops also route oaiusercontent.com, where ChatGPT uploads files.</div>'
+    + (on ? ddFileAppsHtml(ddFileApps(pol)) : '')
     + '<div id="dd-files-warn" style="font-size:12px;margin-top:0.4rem;"></div></div>';
   if (!on) return;
   let root = null;
   try { root = await ddApi('/devices/root-ca'); } catch (e) { root = null; }
   const warn = document.getElementById('dd-files-warn');
-  if (warn) warn.innerHTML = ddFilesWarning(on, root);
+  if (warn) warn.innerHTML = ddFilesWarning(on, root, ddFileApps(pol));
+}
+function ddFileAppsHtml(apps) {
+  return '<div style="margin-top:0.5rem;font-size:13px;"><div style="font-weight:600;margin-bottom:0.2rem;">Apps</div>'
+    + DD_FILE_APPS.map(([k, label]) => {
+        const ready = DD_FILE_APPS_READY.includes(k);
+        const tick = apps.includes(k) ? ' checked' : '';
+        const off = ready ? '' : ' disabled';
+        const note = ready ? '' : ' <span class="muted">(not available yet)</span>';
+        return `<label style="display:block;"><input type="checkbox" data-config-write${tick}${off} onchange="ddSetFileApp('${k}', this.checked)"> ${xfEsc(label)}${note}</label>`;
+      }).join('')
+    + '<div class="muted" style="font-size:12px;margin-top:0.2rem;">Agents 0.8.7 and earlier screen ChatGPT and Claude uploads whatever is ticked here.</div></div>';
+}
+function ddSetFileApp(app, on) {
+  const pol = ddPolicyJson();
+  if (!pol) return xfMsg('dd-msg', 'Fix the policy JSON first.', 'error');
+  const cur = ddFileApps(pol);
+  const next = DD_FILE_APPS.map(a => a[0]).filter(k => k === app ? on : cur.includes(k));
+  if (!next.length) {
+    xfMsg('dd-msg', 'Keep at least one app, or turn off file and image screening.', 'error');
+    return ddRenderFiles();
+  }
+  if (next.join(',') === DD_FILE_APPS_DEFAULT.join(',')) delete pol.file_screening_apps;
+  else pol.file_screening_apps = next;
+  document.getElementById('dd-policy').value = JSON.stringify(pol, null, 2);
+  xfMsg('dd-msg', 'Changed which apps\' uploads are screened. Save the policy to apply it.');
+  ddRenderFiles();
 }
 function ddSetFiles(on) {
   const pol = ddPolicyJson();
@@ -23749,6 +24397,7 @@ async function ddSave() {
     ddRenderModel();
     ddRenderDetectors();
     ddRenderGoogle();
+    ddRenderM365();
     ddRenderFiles();
     ddRenderNotify();
     xfMsg('dd-msg', `Saved (${xfEsc(r.hash.slice(0, 12))}). Laptops pick it up on their next bundle poll.`, 'ok');

@@ -42,6 +42,17 @@ FILE_MAX_BYTES = 10 * 1024 * 1024    # Shield's SHIELD_FILE_MAX_BYTES default
 FILE_PER_MINUTE = 20
 FILE_CACHE_S = 600.0
 FILE_CACHE_MAX = 256
+#: Copies out of AI desktop apps (docs/specs/clipboard-copy-controls.md, task 5):
+#: Shield's /guardrails/output with source ai_copy. A tenant without copy
+#: controls answers "off": not asked again for this long.
+OUTPUT_PATH = "/guardrails/output"
+COPY_MAX_CHARS = 32000
+COPY_PER_MINUTE = 30
+COPY_OFF_S = 600.0
+#: AI replies in desktop apps (docs/specs/ai-reply-inspection.md, task 5):
+#: /guardrails/output with source ai_reply, after the reply has been shown.
+REPLY_PER_MINUTE = 30
+REPLY_OFF_S = 600.0
 
 
 def _shield_http(method: str, url: str, headers: dict, body: Optional[bytes],
@@ -85,6 +96,11 @@ class ShieldModel:
         self._file_cache: dict[str, tuple] = {}
         self._file_refused_until = 0.0
         self.key, self.device_id, self.http, self.clock = key, device_id, http, clock
+        self.output_url = shield_url.rstrip("/") + OUTPUT_PATH
+        self._copy_calls: deque = deque()
+        self._copy_off_until = 0.0
+        self._reply_calls: deque = deque()
+        self._reply_off_until = 0.0
         self.state = "unknown"
         self.samples: deque = deque(maxlen=50)
         self._calls: deque = deque()
@@ -110,17 +126,24 @@ class ShieldModel:
             self._file_cache.clear()
 
     def judge(self, text: str, *, destination: str, capture: str, timeout_s: float,
-              use_cache: bool = True, grant: Optional[str] = None) -> dict:
+              use_cache: bool = True, grant: Optional[str] = None,
+              conversation_key: str = "") -> dict:
         """`grant`: an approved exception's one-time grant, sent as
         X-Shield-Exception-Grant. Its answer is neither read from nor written to
-        the cache: a once-only release must not pass the prompt again."""
+        the cache: a once-only release must not pass the prompt again.
+
+        `conversation_key`: the chat this turn belongs to, sent as
+        context.conversation_key (docs/specs/conversation-memory.md) and part of
+        the cache key, so the same text in another chat is asked again."""
         import hashlib
         if grant:
             use_cache = False
         key = self.key()
         if not key:
             raise self._fail("shield_not_enrolled")
-        ckey = hashlib.sha256(f"{destination}|{' '.join(text.split()).lower()}".encode()).hexdigest()
+        conv = (conversation_key or "")[:200]
+        ckey = hashlib.sha256((f"{destination}|{' '.join(text.split()).lower()}"
+                               + (f"|{conv}" if conv else "")).encode()).hexdigest()
         now = self.clock()
         with self._lock:
             if use_cache:
@@ -142,7 +165,10 @@ class ShieldModel:
             headers["X-Device-Id"] = dev
         if grant:
             headers["X-Shield-Exception-Grant"] = grant
-        body = json.dumps({"message": text[:SHIELD_MAX_CHARS], "session_id": dev}).encode()
+        payload = {"message": text[:SHIELD_MAX_CHARS], "session_id": dev}
+        if conv:
+            payload["context"] = {"conversation_key": conv}
+        body = json.dumps(payload).encode()
         t0 = time.perf_counter()
         try:
             status, raw = self.http("POST", self.url, headers, body, timeout_s)
@@ -179,6 +205,139 @@ class ShieldModel:
                 self._cache[ckey] = (self.clock() + SHIELD_CACHE_S, ans)
         self.state = "ok"
         return ans
+
+    # ── AI replies in desktop apps (docs/specs/ai-reply-inspection.md, task 5) ──
+
+    def judge_reply(self, text: str, *, destination: str, session_id: str = "",
+                    truncated: bool = False, timeout_s: float = 10.0) -> dict:
+        """Shield's answer on a reply the person has already seen:
+        {"inspection": on|off, "reply_action": pass|flag|mask|hide, "reason",
+        "ms"}, or raises ModelUnavailable. Never cached, and never changes the
+        prompt model's state. A tenant without reply inspection answers "off":
+        not asked again for 10 minutes."""
+        key = self.key()
+        if not key:
+            raise ModelUnavailable("shield_not_enrolled")
+        now = self.clock()
+        with self._lock:
+            if now < self._reply_off_until:
+                return {"inspection": "off", "reply_action": "pass", "reason": "", "ms": 0.0,
+                        "cached": True}
+            while self._reply_calls and now - self._reply_calls[0] >= 60.0:
+                self._reply_calls.popleft()
+            if len(self._reply_calls) >= REPLY_PER_MINUTE:
+                raise ModelUnavailable("shield_skipped_rate", f"over {REPLY_PER_MINUTE} replies a minute")
+            self._reply_calls.append(now)
+        headers = {"Content-Type": "application/json", "X-API-Key": key,
+                   "X-Shield-Source": "device-agent", "X-Shield-Destination": destination}
+        dev = self.device_id()
+        if dev:
+            headers["X-Device-Id"] = dev
+        body = json.dumps({"output": text or "", "context": {
+            "source": "ai_reply", "destination": destination, "session_id": (session_id or "")[:200],
+            "truncated": bool(truncated)}}).encode()
+        t0 = time.perf_counter()
+        try:
+            status, raw = self.http("POST", self.output_url, headers, body, timeout_s)
+        except TimeoutError as e:
+            raise ModelUnavailable("shield_timeout", str(e)[:200])
+        except OSError as e:
+            raise ModelUnavailable("shield_unreachable", str(e)[:200])
+        if status in (401, 403):
+            raise ModelUnavailable("shield_refused", f"HTTP {status}")
+        if status != 200:
+            raise ModelUnavailable("shield_unreachable", f"HTTP {status}")
+        try:
+            j = json.loads(raw)
+            inspection = str(j.get("inspection") or "on")
+            action = str(j.get("reply_action") or "pass")
+        except (ValueError, TypeError, AttributeError) as e:
+            raise ModelUnavailable("shield_unreachable", f"unreadable answer: {e}")
+        if inspection == "off":
+            with self._lock:
+                self._reply_off_until = self.clock() + REPLY_OFF_S
+        if action not in ("pass", "flag", "mask", "hide"):
+            action = "pass"
+        return {"inspection": inspection, "reply_action": action,
+                "reason": str(j.get("reason") or "")[:300],
+                "ms": round((time.perf_counter() - t0) * 1000.0, 1)}
+
+    # ── copies out of AI desktop apps (docs/specs/clipboard-copy-controls.md) ──
+
+    def judge_copy(self, text: str, *, destination: str, timeout_s: float) -> dict:
+        """Shield's answer on text copied out of an AI app: {"inspection": on|off,
+        "copy_action": pass|log|warn|block, "copy_kind", "reason", "ms"}, or
+        raises ModelUnavailable (shield_timeout, shield_unreachable,
+        shield_refused, shield_skipped_rate, shield_not_enrolled). Never cached:
+        the same text copied twice is two copies. Never changes the prompt
+        model's state."""
+        key = self.key()
+        if not key:
+            raise ModelUnavailable("shield_not_enrolled")
+        now = self.clock()
+        with self._lock:
+            if now < self._copy_off_until:
+                return {"inspection": "off", "copy_action": "pass", "copy_kind": "text",
+                        "reason": "", "ms": 0.0, "cached": True}
+            while self._copy_calls and now - self._copy_calls[0] >= 60.0:
+                self._copy_calls.popleft()
+            if len(self._copy_calls) >= COPY_PER_MINUTE:
+                raise ModelUnavailable("shield_skipped_rate", f"over {COPY_PER_MINUTE} copies a minute")
+            self._copy_calls.append(now)
+        text = text or ""
+        truncated = len(text) > COPY_MAX_CHARS
+        if truncated:
+            text = text[:24000] + "\n…\n" + text[-8000:]
+        headers = {"Content-Type": "application/json", "X-API-Key": key,
+                   "X-Shield-Source": "device-agent", "X-Shield-Destination": destination}
+        dev = self.device_id()
+        if dev:
+            headers["X-Device-Id"] = dev
+        body = json.dumps({"output": text, "context": {"source": "ai_copy", "destination": destination,
+                                                        "truncated": truncated}}).encode()
+        t0 = time.perf_counter()
+        try:
+            status, raw = self.http("POST", self.output_url, headers, body, timeout_s)
+        except TimeoutError as e:
+            raise ModelUnavailable("shield_timeout", str(e)[:200])
+        except OSError as e:
+            raise ModelUnavailable("shield_unreachable", str(e)[:200])
+        if status in (401, 403):
+            raise ModelUnavailable("shield_refused", f"HTTP {status}")
+        if status != 200:
+            raise ModelUnavailable("shield_unreachable", f"HTTP {status}")
+        try:
+            j = json.loads(raw)
+            inspection = str(j.get("inspection") or "on")
+            action = str(j.get("copy_action") or "pass")
+        except (ValueError, TypeError, AttributeError) as e:
+            raise ModelUnavailable("shield_unreachable", f"unreadable answer: {e}")
+        if inspection == "off":
+            with self._lock:
+                self._copy_off_until = self.clock() + COPY_OFF_S
+        if action not in ("pass", "log", "warn", "block"):
+            action = "pass"
+        return {"inspection": inspection, "copy_action": action,
+                "copy_kind": str(j.get("copy_kind") or "text"),
+                "reason": str(j.get("reason") or "")[:300],
+                "ms": round((time.perf_counter() - t0) * 1000.0, 1)}
+
+    def post_download(self, context: dict, *, timeout_s: float = 10.0) -> int:
+        """The Telemetry row for a download from an AI site, after the hash and
+        the Defender scan (downloads.py). Returns Shield's HTTP status; raises
+        ModelUnavailable when not enrolled. No text is sent."""
+        key = self.key()
+        if not key:
+            raise ModelUnavailable("shield_not_enrolled")
+        dest = str(context.get("destination") or "")[:255]
+        headers = {"Content-Type": "application/json", "X-API-Key": key,
+                   "X-Shield-Source": "device-agent", "X-Shield-Destination": dest}
+        dev = self.device_id()
+        if dev:
+            headers["X-Device-Id"] = dev
+        body = json.dumps({"output": "", "context": {**context, "source": "ai_download"}}).encode()
+        status, _raw = self.http("POST", self.output_url, headers, body, timeout_s)
+        return status
 
     # ── files and images (docs/specs/device-agent-file-screening.md) ──
 

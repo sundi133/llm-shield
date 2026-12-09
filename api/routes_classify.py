@@ -441,12 +441,25 @@ async def classify(request: Request, body: dict):
     # Check for tenant-specific guardrail config (server-side, platform-enforced)
     tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
 
+    # Conversation memory (docs/specs/conversation-memory.md). No Redis work
+    # unless the tenant turned it on AND the request names a chat and a device.
+    _mem = await _conversation_memory_read(request, body, context, tenant_config)
+
     if tenant_config and "input_guardrails" in tenant_config:
         result = await _classify_tenant(message, tenant_config["input_guardrails"], context, start)
     elif not input_overrides:
         result = await _classify_with_defaults(message, context, start)
     else:
         result = await _classify_with_overrides(message, input_overrides, context, start)
+
+    # Findings that need this prompt AND the chat's earlier turns. Before the
+    # enforcement mode, so monitor mode applies to them too. Skipped when the
+    # prompt is already blocked or carries an exception grant.
+    if _mem is not None and _mem["earlier"] and result.get("action") != "block" \
+            and not request.headers.get("x-shield-exception-grant"):
+        from core import conversation_memory as _cm
+        result = _cm.merge(result, await _cm.joined_results(
+            message, _mem["earlier"], tenant_config, _mem["settings"]))
 
     # Apply the tenant's enforcement mode (monitor = dry-run, enforce = block).
     # No-op for requests without a tenant policy.
@@ -556,6 +569,16 @@ async def classify(request: Request, body: dict):
             **({"device_prompt": _device["meta"]} if _device is not None else {}),
         },
     })
+    # A block the extension asked about: a browser_blocked alert, in the
+    # background (core/browser_alerts.py, NDML RFP AG-47).
+    from core import browser_alerts as _ba
+    _ba.schedule(request, tenant_id, blocked=blocked, kind="prompt", user=agent_key,
+                 device_id=device_id, guardrails=triggered)
+
+    # A sent turn (not blocked) joins the chat's memory, after the response.
+    if _mem is not None and result.get("action") != "block":
+        from core import conversation_memory as _cm
+        _cm.append_bg(_mem["key"], message, _mem["settings"], _mem["previous_key"])
 
     # Closed-loop auto-revoke (opt-in): if a high-signal guardrail tripped on a
     # request that carries a verified agent identity, revoke that agent instance
@@ -582,6 +605,34 @@ async def classify(request: Request, body: dict):
 
 from core.file_archives import (  # noqa: E402  (stdlib only, safe at import)
     enabled as _archives_on, is_archive, note_for as note_for_archive, read_archive)
+
+
+async def _conversation_memory_read(request, body: dict, context, tenant_config) -> Optional[dict]:
+    """{key, previous_key, settings, earlier} when this prompt belongs to a
+    remembered chat, else None. Adds the earlier turns as conversation_history
+    for custom policies when the tenant allows it and the caller sent none."""
+    if not isinstance(context, dict) or not context.get("conversation_key"):
+        return None
+    from core import conversation_memory as cm
+    settings = cm.tenant_settings(tenant_config)
+    if settings is None:
+        return None
+    from storage.tenant_store import resolve_request_tenant_id
+    tenant_id = resolve_request_tenant_id(request)
+    device = request.headers.get("x-device-id", "") or str(body.get("device_id") or "")
+    destination = destination_host(request)
+    key = cm.chat_key(tenant_id, device, destination, str(context["conversation_key"]))
+    if key is None:
+        return None
+    previous = context.get("previous_key")
+    previous_key = cm.chat_key(tenant_id, device, destination, str(previous)) if previous else None
+    earlier = await cm.earlier_turns(key, settings)
+    if earlier == [] and previous_key:       # a new chat id: its turns are still under the tab key
+        earlier = await cm.earlier_turns(previous_key, settings)
+    earlier = earlier or []
+    if earlier and settings["custom_policies"] and "conversation_history" not in context:
+        context["conversation_history"] = cm.history_for_custom_policies(earlier)
+    return {"key": key, "previous_key": previous_key, "settings": settings, "earlier": earlier}
 
 
 def destination_host(request) -> str:
@@ -813,6 +864,11 @@ def _extract_file_text(filename: str, content_type: str, data: bytes,
             return _extract_xlsx(data, max_chars), None
         if ext == "pptx" or ctype == _PPTX_CONTENT_TYPE:
             return _extract_pptx(data, max_chars), None
+        # Office 97-2003: .doc, .xls, .ppt (core/legacy_office.py, NDML RFP AG-10/11).
+        from core import legacy_office
+        legacy = legacy_office.kind_for(filename, ctype)
+        if legacy:
+            return legacy_office.extract(data, legacy, max_chars)
         return "", "content not screenable (unsupported type)"
     except ImportError:
         return "", "extraction unavailable (missing library)"
@@ -1048,6 +1104,9 @@ async def screen_file(
             "policy_scope": _policy_scope,
         },
     })
+    from core import browser_alerts as _ba          # AG-47, in the background
+    _ba.schedule(request, tenant_id, blocked=blocked, kind="file", user=agent_key,
+                 device_id=dev, guardrails=triggered, file_name=filename)
 
     image_file_info = result.pop("file", None) or {}  # kind / image / ocr / note from the image checks
     result["file"] = {

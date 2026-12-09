@@ -24,6 +24,11 @@ if (typeof importScripts === "function") {
   importScripts("file_kind.js");
   // Google Search AI Mode: which navigations to screen first (ai_mode.js).
   importScripts("ai_mode.js");
+  // Fingerprints of text copied out of AI sites, for pastes into work apps (provenance.js).
+  importScripts("provenance.js");
+  // Downloads from AI sites: their types, and what to do with them (download_watch.js).
+  importScripts("download_kind.js");
+  importScripts("download_watch.js");
 }
 
 const DEFAULTS = {
@@ -171,7 +176,20 @@ async function resolveIdentity() {
 }
 
 // Returns { block, warn, reason, error?, mode, identity }
-async function screen(text, origin) {
+// The chat a prompt belongs to, as Shield's conversation memory reads it
+// (docs/specs/conversation-memory.md). undefined when the page sent none, so
+// the request is exactly as before 1.7.1.
+function conversationContext(conv) {
+  if (!conv || typeof conv !== "object") return undefined;
+  const key = String(conv.conversation_key || "").slice(0, 200);
+  if (!key) return undefined;
+  const out = { conversation_key: key };
+  const prev = String(conv.previous_key || "").slice(0, 200);
+  if (prev && prev !== key) out.previous_key = prev;
+  return out;
+}
+
+async function screen(text, origin, conv) {
   const cfg = await getConfig();
   const identity = await resolveIdentity();
   // A managed laptop with the Votal device agent decides locally, on the
@@ -205,6 +223,7 @@ async function screen(text, origin) {
     message: text,
     user_id: identity.userId || undefined,
     device_id: identity.deviceId || undefined,
+    context: conversationContext(conv),
   });
 
   try {
@@ -226,8 +245,11 @@ async function screen(text, origin) {
       status: exc.rec && outcome !== "released" ? exc.rec.status : "",   // earlier request for this prompt
       decision: (exc.rec && exc.rec.decision) || null,
     };
-    if (cfg.mode === "monitor") return { block: false, warn: flagged, reason, blocked_by, exception, mode: "monitor", identity };
-    return { block: flagged, warn: false, reason, blocked_by, exception, mode: "enforce", identity };
+    // A guardrail set to warn (AG-40): Shield answers safe, action "warn".
+    // The prompt is sent and the banner says why.
+    const warned = !flagged && data.action === "warn";
+    if (cfg.mode === "monitor") return { block: false, warn: flagged || warned, warned, reason, blocked_by, exception, mode: "monitor", identity };
+    return { block: flagged, warn: warned, warned, reason, blocked_by, exception, mode: "enforce", identity };
   } catch (e) {
     // A timeout is not an approval. In enforce mode the prompt is held unless
     // the operator has explicitly opted into failing open.
@@ -322,17 +344,354 @@ async function screenFile(meta) {
       status: exc.rec && outcome !== "released" ? exc.rec.status : "",   // earlier request for this file
       decision: (exc.rec && exc.rec.decision) || null,
     };
-    if (cfg.mode === "monitor") return { block: false, warn: flagged, reason, blocked_by, note, kind, exception, mode: "monitor", identity };
-    return { block: flagged, warn: false, reason, blocked_by, note, kind, exception, mode: "enforce", identity };
+    const warned = !flagged && data.action === "warn";   // AG-40
+    if (cfg.mode === "monitor") return { block: false, warn: flagged || warned, warned, reason, blocked_by, note, kind, exception, mode: "monitor", identity };
+    return { block: flagged, warn: warned, warned, reason, blocked_by, note, kind, exception, mode: "enforce", identity };
   } catch (e) {
     const timedOut = e && (e.name === "AbortError" || String(e).includes("aborted"));
     return unavailableVerdict(cfg, timedOut ? "Shield did not respond in time" : String(e), identity);
   }
 }
 
+// ── Extension settings (docs/specs/clipboard-copy-controls.md, task 3) ───────
+// GET /v1/shield/extension-settings: copy controls and AI reply settings, the
+// same for every user of a tenant. Cached for the server's ttl_s (10 minutes),
+// or 60 s after an error, per shieldUrl|tenantKey.
+const extSettingsCache = new Map();     // key -> { until, settings }
+
+async function extensionSettings() {
+  const cfg = await getConfig();
+  const out = { settings: null, failOpen: failsOpen(cfg) };
+  if (!cfg.shieldUrl) return out;
+  const key = (cfg.shieldUrl || "") + "|" + (cfg.tenantKey || "");
+  const hit = extSettingsCache.get(key);
+  if (hit && hit.until > Date.now()) return { ...out, settings: hit.settings };
+  const identity = await resolveIdentity();
+  let settings = null, ttl = 60;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const r = await fetch(cfg.shieldUrl.replace(/\/+$/, "") + "/v1/shield/extension-settings",
+                          { headers: shieldHeaders(cfg, identity, ""), signal: ctrl.signal });
+    clearTimeout(timer);
+    if (r.ok) {
+      settings = await r.json();
+      ttl = Math.max(60, Math.min(3600, Number(settings.ttl_s) || 600));
+    }
+  } catch (_) {}
+  extSettingsCache.set(key, { until: Date.now() + ttl * 1000, settings });
+  return { ...out, settings };
+}
+
+// Text copied out of an AI reply: Shield answers copy_action. The page
+// (copy_watch.js) applies it and its own 1.5 s wait.
+async function screenCopy(msg) {
+  const cfg = await getConfig();
+  if (!cfg.shieldUrl) return { inspection: "off" };
+  const identity = await resolveIdentity();
+  const origin = String(msg.origin || "");
+  const headers = { "Content-Type": "application/json", ...shieldHeaders(cfg, identity, origin) };
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const r = await fetch(cfg.shieldUrl.replace(/\/+$/, "") + "/guardrails/output", {
+      method: "POST", headers, signal: ctrl.signal,
+      body: JSON.stringify({ output: String(msg.text || ""),
+                             context: { source: "ai_copy", destination: origin, truncated: msg.truncated === true } }),
+    });
+    clearTimeout(timer);
+    if (!r.ok) return { error: "HTTP " + r.status };
+    const d = await r.json();
+    return { inspection: d.inspection, copy_action: d.copy_action, copy_kind: d.copy_kind,
+             reason: d.reason || "" };
+  } catch (e) {
+    return { error: String(e && e.name === "AbortError" ? "timeout" : e) };
+  }
+}
+
+// ── Paste of AI text into work apps (docs/specs/clipboard-copy-controls.md, task 4) ──
+// Fingerprints of recent copies (never the text) in chrome.storage.session,
+// memory only; a plain variable where that is missing.
+const COPIES_KEY = "votal_copies";
+let copiesFallback = [];
+
+async function loadCopies() {
+  try {
+    if (chrome.storage && chrome.storage.session) {
+      const r = await chrome.storage.session.get(COPIES_KEY);
+      return Array.isArray(r[COPIES_KEY]) ? r[COPIES_KEY] : [];
+    }
+  } catch (_) {}
+  return copiesFallback;
+}
+
+async function saveCopies(list) {
+  copiesFallback = list;
+  try {
+    if (chrome.storage && chrome.storage.session) await chrome.storage.session.set({ [COPIES_KEY]: list });
+  } catch (_) {}
+}
+
+function copyWindowMs(settings) {
+  const c = settings && settings.copy_controls;
+  const min = Number(c && c.paste_into_apps && c.paste_into_apps.window_min) || 60;
+  return Math.max(5, Math.min(1440, min)) * 60 * 1000;
+}
+
+async function recordCopy(msg) {
+  const { settings } = await extensionSettings();
+  const c = settings && settings.copy_controls;
+  if (!c || c.enabled !== true) return { recorded: false };
+  const list = provRecord(await loadCopies(), String(msg.text || ""), String(msg.site || ""),
+                          ["script", "code", "text"].includes(msg.kind) ? msg.kind : "text",
+                          Date.now(), copyWindowMs(settings));
+  await saveCopies(list);
+  return { recorded: true };
+}
+
+async function copyEntries() {
+  const { settings } = await extensionSettings();
+  const now = Date.now(), win = copyWindowMs(settings);
+  return { settings, entries: (await loadCopies()).filter((e) => e && now - e.ts < win) };
+}
+
+// The Telemetry row for a paste into a work app: no text, fire and forget.
+async function logPaste(msg) {
+  const cfg = await getConfig();
+  if (!cfg.shieldUrl) return;
+  const identity = await resolveIdentity();
+  const dest = String(msg.destination || "");
+  try {
+    await fetch(cfg.shieldUrl.replace(/\/+$/, "") + "/guardrails/output", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...shieldHeaders(cfg, identity, dest) },
+      body: JSON.stringify({ output: "", context: {
+        source: "app_paste", destination: dest, origin_site: String(msg.origin_site || ""),
+        copy_kind: String(msg.copy_kind || "text"), chars: Number(msg.chars) || 0,
+        paste_action: String(msg.paste_action || "log") } }),
+    });
+  } catch (_) {}
+}
+
+// ── AI reply inspection (docs/specs/ai-reply-inspection.md, task 3) ───────────
+// The page (reply_watch.js) sends each finished reply; Shield answers with the
+// tenant's reply action and match offsets, never the matched values. A tenant
+// that has not turned this on answers "inspection: off": stop asking for 10
+// minutes. At most 4 reply checks run at once per browser. Replies fail open.
+const REPLY_OFF_TTL_MS = 10 * 60 * 1000;
+const REPLY_MAX_CONCURRENT = 4;
+const replyOff = new Map();          // shieldUrl|tenantKey -> off until (ms)
+let replyActive = 0;
+const replyQueue = [];
+
+function replyOffKey(cfg) { return (cfg.shieldUrl || "") + "|" + (cfg.tenantKey || ""); }
+
+async function withReplySlot(fn) {
+  if (replyActive >= REPLY_MAX_CONCURRENT) await new Promise((r) => replyQueue.push(r));
+  replyActive++;
+  try { return await fn(); } finally {
+    replyActive--;
+    const next = replyQueue.shift();
+    if (next) next();
+  }
+}
+
+async function screenReply(msg) {
+  const cfg = await getConfig();
+  if (!cfg.shieldUrl) return { inspection: "off" };
+  const key = replyOffKey(cfg);
+  if ((replyOff.get(key) || 0) > Date.now()) return { inspection: "off" };
+  const identity = await resolveIdentity();
+  const origin = String(msg.origin || "");
+  const headers = { "Content-Type": "application/json", ...shieldHeaders(cfg, identity, origin) };
+  const url = cfg.shieldUrl.replace(/\/+$/, "") + "/guardrails/output";
+  const body = JSON.stringify({
+    output: String(msg.text || ""),
+    context: { source: "ai_reply", destination: origin, session_id: String(msg.session || ""),
+               truncated: msg.truncated === true },
+  });
+  return withReplySlot(async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), resolveTimeoutMs(cfg));
+    try {
+      const r = await fetch(url, { method: "POST", headers, body, signal: ctrl.signal });
+      if (!r.ok) return { error: "HTTP " + r.status };
+      const data = await r.json();
+      if (data && data.inspection === "off") replyOff.set(key, Date.now() + REPLY_OFF_TTL_MS);
+      return { inspection: data.inspection, reply_action: data.reply_action,
+               matches: Array.isArray(data.matches) ? data.matches : [], reason: data.reason || "" };
+    } catch (e) {
+      return { error: String(e && e.name === "AbortError" ? "timeout" : e) };
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+}
+
+// ── Downloads from AI sites (docs/specs/ai-download-controls.md, task 2) ─────
+// download_watch.js decides; these are the browser and network calls it uses.
+const DL_PROMPT_WAIT_MS = 10 * 60 * 1000;
+const dlChoices = new Map();          // download id -> resolve(choice), for the prompt window
+
+async function dlShieldPost(context, output, timeoutMs) {
+  const cfg = await getConfig();
+  if (!cfg.shieldUrl) return { inspection: "off" };
+  const identity = await resolveIdentity();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(cfg.shieldUrl.replace(/\/+$/, "") + "/guardrails/output", {
+      method: "POST", signal: ctrl.signal,
+      headers: { "Content-Type": "application/json", ...shieldHeaders(cfg, identity, context.destination) },
+      body: JSON.stringify({ output, context }),
+    });
+    if (!r.ok) return { error: "HTTP " + r.status };
+    return await r.json();
+  } catch (e) {
+    return { error: String(e && e.name === "AbortError" ? "timeout" : e) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Tabs of an AI site, the active one first. Host permissions let the
+// extension see these tabs' addresses; no "tabs" permission is needed.
+async function dlSiteTabs(site) {
+  try {
+    const tabs = await chrome.tabs.query({ url: `https://${site}/*` });
+    return tabs.sort((a, b) => (b.active === true) - (a.active === true));
+  } catch (_) {
+    return [];
+  }
+}
+
+async function dlTabSend(site, msg) {
+  for (const tab of await dlSiteTabs(site)) {
+    try {
+      const r = await chrome.tabs.sendMessage(tab.id, msg);
+      if (r && r.ok) return r;
+    } catch (_) {}
+  }
+  return null;
+}
+
+// Up to 1 MB of a text file. Never sends the browser's cookies.
+async function dlReadText(resp) {
+  const max = DownloadWatch.MAX_SCRIPT_CHARS;
+  if (!resp.body || !resp.body.getReader) return (await resp.text()).slice(0, max);
+  const reader = resp.body.getReader(), dec = new TextDecoder();
+  let out = "";
+  while (out.length < max) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    out += dec.decode(value, { stream: true });
+  }
+  try { reader.cancel(); } catch (_) {}
+  return out.slice(0, max);
+}
+
+async function dlReadScript(item, site) {
+  const url = String(item.finalUrl || item.url || "");
+  if (url.startsWith("blob:")) {
+    // Only the AI site's own pages can read its blob: addresses.
+    const r = await dlTabSend(site, { type: "votal-download-read", url, max: DownloadWatch.MAX_SCRIPT_CHARS });
+    return r ? String(r.text || "") : null;
+  }
+  if (!/^(https?|data):/.test(url)) return null;
+  const resp = await fetch(url, { credentials: "omit", cache: "no-store" });
+  return resp.ok ? dlReadText(resp) : null;
+}
+
+async function dlPromptWindow(params) {
+  const q = new URLSearchParams(params).toString();
+  try {
+    await chrome.windows.create({ url: chrome.runtime.getURL("download_prompt.html?" + q),
+                                  type: "popup", width: 460, height: 260, focused: true });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function dlAsk(a) {
+  const shown = await dlTabSend(a.site, { type: "votal-download-ask", ...a,
+                                          site_label: DownloadWatch.siteLabel(a.site) });
+  if (shown && (shown.choice === "keep" || shown.choice === "discard")) return shown.choice;
+  // No page of that site answered: a small window asks instead.
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { dlChoices.delete(a.id); resolve("discard"); }, DL_PROMPT_WAIT_MS);
+    dlChoices.set(a.id, (choice) => { clearTimeout(timer); dlChoices.delete(a.id); resolve(choice); });
+    dlPromptWindow({ mode: "ask", id: a.id, name: a.name, reason: a.reason }).then((ok) => {
+      if (!ok && dlChoices.has(a.id)) dlChoices.get(a.id)("discard");
+    });
+  });
+}
+
+async function dlNotify(n) {
+  const shown = await dlTabSend(n.site, { type: "votal-download-notice", ...n,
+                                          site_label: DownloadWatch.siteLabel(n.site) });
+  if (!shown) await dlPromptWindow({ mode: "notice", name: n.name, reason: n.reason });
+}
+
+const dlWatch = (typeof chrome !== "undefined" && chrome.downloads && typeof DownloadWatch !== "undefined")
+  ? DownloadWatch.create({
+      downloads: chrome.downloads,
+      settings: extensionSettings,
+      activeTabUrl: async () => {
+        const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        return tab ? tab.url || "" : "";
+      },
+      readScript: dlReadScript,
+      checkScript: (s) => dlShieldPost({ source: "ai_download", destination: s.site, file_name: s.name,
+                                         mime: s.mime, kind: s.kind }, s.text, DownloadWatch.WAIT_MS),
+      ask: dlAsk,
+      notify: dlNotify,
+      // The agent hashes the file, has Defender scan it and writes the row.
+      handoff: async (context, path) => {
+        const r = await agentCall("/v1/local/downloads/inspect", { ...context, path });
+        return !!(r && r.accepted);
+      },
+      record: (context) => dlShieldPost(context, "", 10000),
+    })
+  : null;
+if (dlWatch) {
+  chrome.downloads.onCreated.addListener((item) => { dlWatch.onCreated(item).catch(() => {}); });
+  chrome.downloads.onChanged.addListener((delta) => { dlWatch.onChanged(delta).catch(() => {}); });
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg && msg.type === "shield-download-choice") {
+    const resolve = dlChoices.get(Number(msg.id));
+    if (resolve) resolve(msg.choice === "keep" ? "keep" : "discard");
+    sendResponse({ ok: !!resolve });
+    return false;
+  }
+  if (msg && msg.type === "shield-ext-settings") {
+    extensionSettings().then(sendResponse, () => sendResponse({ settings: null, failOpen: false }));
+    return true;
+  }
+  if (msg && msg.type === "shield-copy-record") {
+    recordCopy(msg).then(sendResponse, () => sendResponse({ recorded: false }));
+    return true;
+  }
+  if (msg && msg.type === "shield-copy-entries") {
+    copyEntries().then(sendResponse, () => sendResponse({ settings: null, entries: [] }));
+    return true;
+  }
+  if (msg && msg.type === "shield-paste-log") {
+    logPaste(msg).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg && msg.type === "shield-screen-copy") {
+    screenCopy(msg).then(sendResponse, () => sendResponse({ error: "copy check failed" }));
+    return true;
+  }
+  if (msg && msg.type === "shield-screen-reply") {
+    screenReply(msg).then(sendResponse, () => sendResponse({ error: "reply check failed" }));
+    return true;
+  }
   if (msg && msg.type === "shield-screen") {
-    screen(String(msg.text || ""), msg.origin).then(sendResponse);
+    screen(String(msg.text || ""), msg.origin, msg.conv).then(sendResponse);
     return true; // async
   }
   if (msg && msg.type === "shield-screen-file") {

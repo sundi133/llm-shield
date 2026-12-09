@@ -8,6 +8,14 @@
   POST /v1/local/uploads  {destination}                          -> {screens}: whether the agent
                           checks uploads made there, so the extension leaves them to it
                           (docs/specs/agent-extension-one-upload-check.md)
+  POST /v1/local/copy     {text, app, destination}            -> Shield's ai_copy answer, for the
+                          user-session clipboard helper (docs/specs/clipboard-copy-controls.md)
+  POST /v1/local/clipboard-helper {platform}                    -> the helper's heartbeat
+  POST /v1/local/downloads/inspect {path, destination, file_name, ...} -> 202 {accepted}: a
+                          finished download from an AI site; the agent hashes it, has
+                          Defender scan it and writes its Telemetry row (downloads.py,
+                          docs/specs/ai-download-controls.md). Refused (403/404/413)
+                          unless it is a recent file in the signed-in user's home.
   POST /v1/local/claude-code/hook  Claude Code's hook input (tool call or prompt) -> its answer
   POST /v1/local/codex/hook        Codex's hook input (tool call or prompt) -> its answer
                           (asked of Shield with the device key; agent_hooks.py)
@@ -363,6 +371,18 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                     return self._send(200, d.public())
                 if self.path == "/v1/local/exception":
                     return self._local_exception(body)
+                if self.path == "/v1/local/copy":
+                    text, dest = body.get("text"), body.get("destination")
+                    if not isinstance(text, str) or not isinstance(dest, str) or not dest:
+                        return self._send(400, {"error": "text and destination are required"})
+                    return self._send(200, api.agent.check_copy(
+                        text, str(body.get("app") or "")[:40], dest[:255]))
+                if self.path == "/v1/local/downloads/inspect":
+                    status, answer = api.agent.inspect_download(body)
+                    return self._send(status, answer)
+                if self.path == "/v1/local/clipboard-helper":
+                    api.agent.clipboard_seen(str(body.get("platform") or ""))
+                    return self._send(200, {"ok": True})
                 if self.path == "/v1/local/uploads":
                     dest = body.get("destination")
                     if not isinstance(dest, str) or not dest:

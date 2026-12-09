@@ -103,13 +103,17 @@ def rows(data: bytes, fmt: str = "") -> Iterable[dict]:
 
 
 def observations(data: bytes, catalog: list, *, fmt: str = "", now: Optional[int] = None,
-                 progress=None) -> tuple[list[dict], dict]:
+                 progress=None, unknown: Optional[dict] = None,
+                 excludes: tuple = ()) -> tuple[list[dict], dict]:
     """Aggregated observations ({kind: domain, domain, subject, seen_at, count})
     for the catalog hosts in a log, and counts. Hosts outside the catalog are
-    dropped as they are read."""
+    dropped as they are read; when `unknown` is a dict, those that are not
+    common sites are counted into it ({site: hits}) for unknown AI discovery
+    (docs/specs/unknown-ai-sites.md). Catalog matching is unchanged."""
     now = int(now or time.time())
     agg: dict[tuple, dict] = {}
     host_cache: dict[str, bool] = {}
+    unk_cache: dict[str, Optional[str]] = {}
     counts = {"rows": 0, "matched": 0, "skipped": 0}
     for row in rows(data, fmt):
         counts["rows"] += 1
@@ -128,6 +132,15 @@ def observations(data: bytes, catalog: list, *, fmt: str = "", now: Optional[int
             if len(host_cache) > 200_000:
                 host_cache.clear()
         if not ok:
+            if unknown is not None:
+                from core.discovery import unknown_ai
+                if host not in unk_cache:
+                    if len(unk_cache) > 200_000:
+                        unk_cache.clear()
+                    unk_cache[host] = unknown_ai.candidate(host, catalog, excludes)
+                site = unk_cache[host]
+                if site and (site in unknown or len(unknown) < unknown_ai.MAX_CANDIDATES):
+                    unknown[site] = unknown.get(site, 0) + 1
             continue
         col, client = _pick(row, CLIENT_COLS)
         subject = {"type": "user" if col in USER_COLS else "device", "id": client[:200]} if client else None
@@ -191,7 +204,18 @@ def _run(tenant_id: str, j: dict, data: bytes, fmt: str) -> None:
     try:
         j["state"] = "reading"
         _save_job(tenant_id, j)
-        obs, counts = observations(data, cat.entries(tenant_id), fmt=fmt, progress=progress)
+        from core.discovery import unknown_ai
+        unk_settings = unknown_ai.settings_for(tenant_id)
+        unknown = {} if unk_settings and unk_settings["sources"]["log_imports"] else None
+        catalog = cat.entries(tenant_id)
+        obs, counts = observations(data, catalog, fmt=fmt, progress=progress, unknown=unknown,
+                                   excludes=tuple(unk_settings["exclude_domains"]) if unknown is not None else ())
+        if unknown:
+            seen = [{"d": d, "n": n} for d, n in unknown.items()]
+            for i in range(0, len(seen), unknown_ai.MAX_PER_REPORT):
+                unknown_ai.record(tenant_id, "log_imports", seen[i:i + unknown_ai.MAX_PER_REPORT],
+                                  settings=unk_settings, catalog=catalog)
+            j["unknown_sites"] = len(seen)
         j.update(rows=counts["rows"], matched=counts["matched"], observations=len(obs), state="recording")
         _save_job(tenant_id, j)
         raised: list = []

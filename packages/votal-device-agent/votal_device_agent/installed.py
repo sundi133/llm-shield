@@ -87,10 +87,33 @@ def install_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
     return out
 
 
+def announce_uninstall(os_name: str, p: Paths, timeout_s: float = 3.0) -> bool:
+    """Tell Shield this agent is being uninstalled, before the device key is
+    deleted (NDML RFP AG-31): Shield alerts at once, as no heartbeat will
+    follow. Upgrades never run uninstall-hooks. Best effort: never holds the
+    uninstall past timeout_s, never raises."""
+    done = []
+
+    def send():
+        try:
+            agent, _token = build_agent(os_name, p)
+            done.append(agent.send_stop("uninstall", timeout_s=timeout_s))
+        except Exception:
+            done.append(False)
+    t = threading.Thread(target=send, daemon=True, name="announce-uninstall")
+    t.start()
+    t.join(timeout_s + 2.0)
+    return bool(done and done[0])
+
+
 def uninstall_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
-                    run: Run = _run, registry=None) -> None:
+                    run: Run = _run, registry=None, announce=announce_uninstall) -> None:
     os_name = os_name or system()
     p = p or os_paths(os_name)
+    try:
+        announce(os_name, p)
+    except Exception:                     # telling Shield must never stop the uninstall
+        pass
     if os_name == "windows":
         try:
             machine_policies.remove(p.state_dir, registry)

@@ -46,7 +46,8 @@ def _main(argv=None) -> int:
     ap.add_argument("--config", help="agent.json (default: the installed location)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("service", "install-hooks", "uninstall-hooks", "upgrade-restore", "verify",
-                 "version", "run", "sync", "verify-audit", "claude-code-hook", "notify-check"):
+                 "version", "run", "sync", "verify-audit", "claude-code-hook", "notify-check",
+                 "clipboard-helper"):
         sub.add_parser(name)
     st = sub.add_parser("status")
     st.add_argument("--offline", action="store_true",
@@ -84,6 +85,12 @@ def _main(argv=None) -> int:
             "ps1_sha256": hashlib.sha256(hook_scripts.CLAUDE_CODE_HOOK_PS1.encode()).hexdigest(),
             "managed_settings": str(p.managed_settings), "hooks_dir": str(p.hooks_dir)}, indent=2))
         return 0
+    if args.cmd == "clipboard-helper":
+        # Runs in the signed-in user's session (LaunchAgent / logon Run entry),
+        # not as the service: docs/specs/clipboard-copy-controls.md, task 5.
+        from votal_device_agent import clipboard
+        from votal_device_agent.platform import paths
+        return clipboard.run(args.config or str(paths().config))
     if args.cmd == "native-host":
         from votal_device_agent import native_host
         from votal_device_agent.platform import paths
