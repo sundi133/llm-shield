@@ -103,6 +103,8 @@ POLICY_CHANGE_ACTIONS = frozenset({
     "tenant_set_embodied_profile", "tenant_delete_embodied_profile",
     # tool policies
     "tenant_bulk_tool_policy",
+    # a restore from policy version history (ADM-07)
+    "policy_restored",
 })
 
 #: Set to "off" to stop sending `policy_changed` (the audit entry is still written).
