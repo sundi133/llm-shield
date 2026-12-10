@@ -9,9 +9,10 @@ description: "Run the coding-agent hook checks Claude Code and Codex already hav
 # Spec: Shield hooks for VS Code (GitHub Copilot agent) and Copilot CLI
 
 Status: **APPROVED 2026-11-30.** Task 0 is done (§9.1, §9.2), and §1, §4, §5
-and §7 are revised to match what it measured. Tasks 1 to 4 are built (§10);
-task 3's live check is done in Copilot CLI except for the root-installed
-managed settings (§9.3). Next: task 5.
+and §7 are revised to match what it measured. **All five tasks are built**
+(§10). Task 3's live check is done in Copilot CLI except for the
+root-installed managed settings; that, VS Code with a Copilot licence, and
+Windows stay open (§9.3).
 
 Extends three shipped specs, and changes none of their behaviour for Claude
 Code or Codex:
@@ -819,4 +820,32 @@ managed settings carry.
 - **Customer guide:** `docs/copilot-hooks-rollout.md`, linked from the docs
   index. A test holds its numbers (deadline, timeout, escape hatch, paths)
   to the code.
+
+**Task 5 (2026-12-10).**
+
+- `tests/test_copilot_cli_e2e.py`, CI job **copilot cli (linux)**: the real
+  Copilot CLI, pinned to 1.0.117, offline against a scripted
+  OpenAI-compatible model (`tests/e2e_support/fake_openai.py`, task 0's
+  `model_stub.py` in-process). No GitHub account or licence.
+- **The test Shield is the real app**, not a fake: Shield's FastAPI app is
+  served on loopback through `tests/e2e_support/asgi_bridge.py` (Starlette's
+  TestClient behind an HTTP server), so the run covers Copilot, the kit's
+  plugin, the normaliser and the route together, with no uvicorn in the test
+  requirements. Only the two model-backed guards and the prompt check are
+  stubbed, as in the route tests.
+- **The plugin is the kit's own** (`hook_kit.copilot_plugin_files`), enabled
+  by the kit's managed-settings keys written to Copilot's user settings (a
+  test cannot write `/Library` or `/etc`).
+- **Cases:** a denied command never runs and the model is told why; a
+  redacted result reaches the model only as Shield's replacement; a withheld
+  result never reaches it; a blocked prompt makes no model turn; an MCP tool
+  (`shieldtest-get_record`) is checked as `mcp__shieldtest__get_record` and
+  denied by its Tool Registry rule; an unreachable Shield denies; the
+  fail-closed command hook denies.
+- **Redaction note:** in the test profile, Bash results are judged by the
+  model guard, so the stub does the redacting. The Secrets patterns alone
+  cover only tools outside `model_tools_after`; that is existing behaviour
+  of the shared result check, not Copilot's.
+- **Linux only.** Windows (PowerShell hooks, `%ProgramData%`) is not in CI
+  yet, matching §9.3.
 
