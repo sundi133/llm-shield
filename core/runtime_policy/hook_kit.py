@@ -173,6 +173,12 @@ def mobileconfig(settings: dict, *, tenant_id: str, agent: str) -> bytes:
         "PayloadOrganization": "Votal Shield", "PayloadContent": [inner]})
 
 
+def hook_version() -> str:
+    """The hook script's version (HOOK_VERSION, pinned to the plugin's)."""
+    m = re.search(r"^HOOK_VERSION=([0-9A-Za-z.+-]+)", _script("sh"), re.M)
+    return m.group(1) if m else "0.0.0"
+
+
 def _script(kind: str) -> str:
     with open(SCRIPT_FILES[kind], encoding="utf-8") as f:
         return f.read()
@@ -263,10 +269,25 @@ def install_script_windows(variant: str, *, shield_url: str, key: str, agent: st
     p = PATHS["windows"]
     settings = json.dumps(managed_settings(variant, "windows", shield_url=shield_url, key=key,
                                            agent=agent), indent=2)
-    acl = (f'"*{_WIN_SYSTEM}:(OI)(CI)F" "*{_WIN_ADMINS}:(OI)(CI)F" "*{_WIN_USERS}:(OI)(CI)RX"')
-    lines = [
+    lines = _win_prelude([
         "# Votal Shield for Claude Code: installer for Windows. Run as an administrator",
-        f"# (for example by Intune). Variant: {variant}, tier: {tier}.",
+        f"# (for example by Intune). Variant: {variant}, tier: {tier}."])
+    lines += _win_claude_code_body(variant, p, settings, shield_url=shield_url, key=key,
+                                   agent=agent, tier=tier)
+    return "\n".join(lines)
+
+
+_WIN_SHA = ("function Get-Sha([string]$Path) { $h = [Security.Cryptography.SHA256]::Create(); "
+            "try { [BitConverter]::ToString($h.ComputeHash([IO.File]::ReadAllBytes($Path)))"
+            ".Replace('-', '') } finally { $h.Dispose() } }")
+
+
+def _win_prelude(header: list[str]) -> list[str]:
+    """The administrator check, -Root, and the folder and file helpers that
+    lock what they write (owner Administrators, inheritance off, SYSTEM and
+    Administrators full control, Users read only)."""
+    acl = (f'"*{_WIN_SYSTEM}:(OI)(CI)F" "*{_WIN_ADMINS}:(OI)(CI)F" "*{_WIN_USERS}:(OI)(CI)RX"')
+    return header + [
         "param([string]$Root = \"\")",
         "$ErrorActionPreference = \"Stop\"",
         "$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())",
@@ -286,6 +307,11 @@ def install_script_windows(variant: str, *, shield_url: str, key: str, agent: st
         f"    & icacls.exe $Path /reset | Out-Null; & icacls.exe $Path /setowner \"*{_WIN_ADMINS}\" | Out-Null",
         "}",
     ]
+
+
+def _win_claude_code_body(variant: str, p: dict, settings: str, *, shield_url: str, key: str,
+                          agent: str, tier: str) -> list[str]:
+    lines: list[str] = []
     if variant == "command":
         # ntpath: these are Windows paths, built on a Linux server.
         conf_dir, script_dir = ntpath.dirname(p["conf"]), ntpath.dirname(p["script"])
@@ -319,7 +345,7 @@ def install_script_windows(variant: str, *, shield_url: str, key: str, agent: st
         "[Console]::Out.WriteLine(\"Votal Shield hook for Claude Code installed. Restart Claude Code sessions.\")",
         "",
     ]
-    return "\n".join(lines)
+    return lines
 
 
 def build(variant: str, os_name: str, *, shield_url: str, key: str, agent: str,
@@ -355,6 +381,242 @@ def build(variant: str, os_name: str, *, shield_url: str, key: str, agent: str,
     return files
 
 
+# ── GitHub Copilot (VS Code agent mode, Copilot CLI) ─────────────────────
+# docs/specs/copilot-agent-hooks.md section 4.4. Copilot's managed settings
+# have no hooks key: admin hooks come from a plugin that the managed settings
+# force-enable from a local folder (a "directory" marketplace), locked with
+# allowManagedHooksOnly. The plugin uses Claude Code's plugin format, which
+# Copilot loads unchanged (task 0, section 9.1).
+
+COPILOT_PLUGIN, COPILOT_MARKETPLACE = "votal-shield-hooks", "votal"
+COPILOT_EVENTS = {"PreToolUse": "preToolUse", "PostToolUse": "postToolUse",
+                  "UserPromptSubmit": "userPromptSubmitted"}
+COPILOT_PATHS = {
+    "macos": {"managed": "/Library/Application Support/GitHubCopilot/managed-settings.json",
+              "marketplace": "/Library/Application Support/Votal/copilot-marketplace",
+              "conf": "/Library/Application Support/Votal/copilot-hook.conf"},
+    "linux": {"managed": "/etc/github-copilot/managed-settings.json",
+              "marketplace": "/opt/votal/copilot-marketplace",
+              "conf": "/etc/votal/copilot-hook.conf"},
+    # Inferred from the macOS and Linux paths (spec 9.1); checked live in task 3.
+    "windows": {"managed": "C:\\ProgramData\\GitHubCopilot\\managed-settings.json",
+                "marketplace": "C:\\Program Files\\Votal\\copilot-marketplace",
+                "conf": "C:\\ProgramData\\Votal\\copilot-hook.conf"},
+}
+
+
+def _copilot_hook(variant: str, os_name: str, event: str, shield_url: str, key: str,
+                  agent: str) -> dict:
+    """One hook entry. Both timeout spellings: Claude's plugin format says
+    `timeout`, Copilot's own hook files `timeoutSec`."""
+    if variant == "http":
+        return {"type": "http",
+                "url": (shield_url.rstrip("/") + "/v1/shield/hooks/copilot?event="
+                        + COPILOT_EVENTS[event]),
+                "headers": {"X-API-Key": key, "X-Agent-Key": agent},
+                "timeout": HTTP_TIMEOUT_S, "timeoutSec": HTTP_TIMEOUT_S}
+    script = PATHS[os_name]["script"]
+    if os_name == "windows":
+        # Windows PowerShell 5.1 cannot parse "||" (seen with Codex); the
+        # script exits non-zero on its own failures, which Copilot denies.
+        command = (f'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass '
+                   f'-File "{script}" -Target copilot -Event {event}')
+    else:
+        command = f"/bin/sh '{script}' --target copilot --event {event}"
+        if event == "PreToolUse":
+            command += " || exit 2"     # a missing script denies too
+    return {"type": "command", "command": command,
+            "timeout": COMMAND_TIMEOUT_S, "timeoutSec": COMMAND_TIMEOUT_S}
+
+
+def copilot_hooks_json(variant: str, os_name: str, *, shield_url: str, key: str,
+                       agent: str) -> dict:
+    """The plugin's hooks/hooks.json. No matcher: every tool goes to Shield,
+    which checks what it knows, allows Copilot's own session tools and records
+    any tool it does not check, so a renamed tool shows up instead of slipping
+    past a matcher."""
+    return {"description": "Votal Shield for GitHub Copilot: every tool call, its result "
+                           "and each prompt are checked by your organization's policy.",
+            "hooks": {e: [{"hooks": [_copilot_hook(variant, os_name, e, shield_url, key, agent)]}]
+                      for e in EVENTS}}
+
+
+def copilot_managed_settings(os_name: str) -> dict:
+    return {"extraKnownMarketplaces": {COPILOT_MARKETPLACE: {"source": {
+                "source": "directory", "path": COPILOT_PATHS[os_name]["marketplace"]}}},
+            "enabledPlugins": {f"{COPILOT_PLUGIN}@{COPILOT_MARKETPLACE}": True},
+            "allowManagedHooksOnly": True}
+
+
+def copilot_plugin_files(variant: str, os_name: str, *, shield_url: str, key: str,
+                         agent: str) -> dict:
+    """{path inside the marketplace folder: text}, "/"-separated."""
+    version = hook_version()
+    return {
+        ".claude-plugin/marketplace.json": json.dumps({
+            "name": COPILOT_MARKETPLACE, "owner": {"name": "Votal AI"},
+            "plugins": [{"name": COPILOT_PLUGIN, "source": f"./{COPILOT_PLUGIN}",
+                         "version": version,
+                         "description": "Votal Shield for GitHub Copilot"}]}, indent=2) + "\n",
+        f"{COPILOT_PLUGIN}/.claude-plugin/plugin.json": json.dumps({
+            "name": COPILOT_PLUGIN, "version": version,
+            "description": "Votal Shield for GitHub Copilot (installed by your organization)"},
+            indent=2) + "\n",
+        f"{COPILOT_PLUGIN}/hooks/hooks.json": json.dumps(
+            copilot_hooks_json(variant, os_name, shield_url=shield_url, key=key, agent=agent),
+            indent=2) + "\n",
+    }
+
+
+def copilot_conf(*, shield_url: str, key: str, agent: str, tier: str = "standard") -> str:
+    return hook_conf(shield_url=shield_url, key=key, agent=agent, tier=tier).replace(
+        "# Votal Shield hook for Claude Code.", "# Votal Shield hook for GitHub Copilot.", 1)
+
+
+def _copilot_parts(variant: str, os_name: str, *, shield_url: str, key: str, agent: str,
+                   tier: str) -> list[tuple[str, str, str]]:
+    """(absolute path, text, mode) for every file but the managed settings."""
+    join = ntpath.join if os_name == "windows" else os.path.join
+    root = COPILOT_PATHS[os_name]["marketplace"]
+    parts = [(join(root, *rel.split("/")), text, "644") for rel, text in copilot_plugin_files(
+        variant, os_name, shield_url=shield_url, key=key, agent=agent).items()]
+    if variant == "command":
+        kind = "ps1" if os_name == "windows" else "sh"
+        parts.append((PATHS[os_name]["script"], _script(kind), "755"))
+        parts.append((COPILOT_PATHS[os_name]["conf"],
+                      copilot_conf(shield_url=shield_url, key=key, agent=agent, tier=tier), "644"))
+    return parts
+
+
+def copilot_install_script(variant: str, os_name: str, *, shield_url: str, key: str,
+                           agent: str, tier: str = "standard") -> str:
+    """A root install script for macOS or Linux (run by MDM): the plugin
+    folder, the hook and its config (command variant), and Copilot's managed
+    settings, refusing to overwrite managed settings someone else wrote."""
+    if os_name not in ("macos", "linux"):
+        raise KitError("install script: macOS or Linux; Windows has copilot_install_script_windows")
+    owner = PATHS[os_name]["owner"]
+    managed = COPILOT_PATHS[os_name]["managed"]
+    settings = json.dumps(copilot_managed_settings(os_name), indent=2)
+    eof = "VOTAL_COPILOT_FILE_EOF"
+    lines = [
+        "#!/bin/sh",
+        "# Votal Shield for GitHub Copilot: installer. Run as root (for example by MDM).",
+        f"# Variant: {variant}, tier: {tier}. Docs: docs/specs/copilot-agent-hooks.md",
+        "# VOTAL_INSTALL_ROOT prefixes every path (for testing); leave it unset.",
+        "set -eu",
+        'R="${VOTAL_INSTALL_ROOT:-}"',
+        'if [ -z "$R" ] && [ "$(id -u)" != 0 ]; then echo "run as root" >&2; exit 1; fi',
+        "umask 022",
+    ]
+    for path, text, mode in _copilot_parts(variant, os_name, shield_url=shield_url, key=key,
+                                           agent=agent, tier=tier) + [(managed + ".votal",
+                                                                       settings, "644")]:
+        if any(line.strip() == eof for line in text.splitlines()):
+            raise KitError(f"{os.path.basename(path)}: contains the installer's delimiter")
+        tmp = path if path.endswith(".votal") else path + ".new"
+        lines += [f'mkdir -p "$R{os.path.dirname(path)}"',
+                  f"cat > \"$R{tmp}\" <<'{eof}'", text.rstrip("\n"), eof,
+                  f'chmod {mode} "$R{tmp}"', f'[ -n "$R" ] || chown {owner} "{tmp}"']
+        if tmp != path:
+            lines.append(f'mv -f "$R{tmp}" "$R{path}"')
+    mark = os.path.join(COPILOT_PATHS[os_name]["marketplace"], "managed-settings.cksum")
+    lines += [
+        f'M="$R{managed}"', f'MARK="$R{mark}"',
+        'if [ -f "$M" ] && ! cmp -s "$M" "$M.votal"; then',
+        '  if [ ! -f "$MARK" ] || [ "$(cksum < "$M")" != "$(cat "$MARK")" ]; then',
+        '    echo "GitHub Copilot managed settings already exist at $M with other content." >&2',
+        '    echo "Not overwritten. Merge extraKnownMarketplaces, enabledPlugins and allowManagedHooksOnly from $M.votal into it." >&2',
+        "    exit 3",
+        "  fi",
+        "fi",
+        'mv -f "$M.votal" "$M"',
+        'cksum < "$M" > "$MARK"',
+        'echo "Votal Shield for GitHub Copilot installed. Restart VS Code and Copilot CLI sessions."',
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def copilot_install_script_windows(variant: str, *, shield_url: str, key: str, agent: str,
+                                   tier: str = "standard") -> str:
+    """An administrator install script for Windows (for example Intune or an
+    RMM): the same files as the macOS one, locked like the Claude Code kit's.
+    -Root prefixes every path, for testing; leave it unset."""
+    managed = COPILOT_PATHS["windows"]["managed"]
+    settings = json.dumps(copilot_managed_settings("windows"), indent=2)
+    lines = _win_prelude([
+        "# Votal Shield for GitHub Copilot: installer for Windows. Run as an administrator",
+        f"# (for example by Intune or an RMM). Variant: {variant}, tier: {tier}."])
+    folders = set()
+    for path, text, _mode in _copilot_parts(variant, "windows", shield_url=shield_url, key=key,
+                                            agent=agent, tier=tier):
+        folder = ntpath.dirname(path)
+        if folder not in folders:
+            folders.add(folder)
+            lines.append(f"Lock-Folder (P '{folder}')")
+        lines += ["$t = " + _ps_literal(text, ntpath.basename(path)),
+                  f"Write-Locked (P '{path}') $t"]
+    managed_dir = ntpath.dirname(managed)
+    lines += [
+        f"$managedDir = (P '{managed_dir}')",
+        "Lock-Folder $managedDir",
+        "$settings = " + _ps_literal(settings, "managed-settings.json"),
+        f"$m = (P '{managed}')",
+        "$mark = Join-Path $managedDir 'votal-managed-settings.sha256'",
+        _WIN_SHA,
+        "if (Test-Path -LiteralPath $m) {",
+        "    $ours = (Test-Path -LiteralPath $mark) -and ([IO.File]::ReadAllText($mark).Trim() -eq (Get-Sha $m))",
+        "    $same = ([IO.File]::ReadAllText($m).Replace(\"`r`n\", \"`n\").TrimEnd() -eq $settings.Replace(\"`r`n\", \"`n\").TrimEnd())",
+        "    if (-not $ours -and -not $same) {",
+        "        [Console]::Error.WriteLine(\"GitHub Copilot managed settings already exist at $m with other content. Not overwritten: merge extraKnownMarketplaces, enabledPlugins and allowManagedHooksOnly into it.\")",
+        "        exit 3 } }",
+        "Write-Locked $m $settings",
+        "[IO.File]::WriteAllText($mark, (Get-Sha $m))",
+        "[Console]::Out.WriteLine(\"Votal Shield for GitHub Copilot installed. Restart VS Code and Copilot CLI sessions.\")",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def build_copilot(variant: str, os_name: str, *, shield_url: str, key: str, agent: str,
+                  tier: str = "standard") -> dict:
+    """Every file an admin may need for Copilot, as {name: {content, path,
+    mime}}. HTTP is the default variant: Copilot's HTTP hooks deny when Shield
+    errors or cannot be reached (task 0, V7), so it needs nothing installed
+    beyond the plugin folder. The regulated tier therefore allows it too."""
+    check_inputs(shield_url=shield_url, key=key, agent=agent, variant=variant, os_name=os_name,
+                 tier="standard" if tier == "regulated" else tier)
+    files = {"managed-settings.json": {
+        "content": json.dumps(copilot_managed_settings(os_name), indent=2) + "\n",
+        "path": COPILOT_PATHS[os_name]["managed"], "mime": "application/json"}}
+    join = ntpath.join if os_name == "windows" else os.path.join
+    root = COPILOT_PATHS[os_name]["marketplace"]
+    for rel, text in copilot_plugin_files(variant, os_name, shield_url=shield_url, key=key,
+                                          agent=agent).items():
+        files["copilot-marketplace/" + rel] = {"content": text,
+                                               "path": join(root, *rel.split("/")),
+                                               "mime": "application/json"}
+    if os_name == "windows":
+        files["install-votal-copilot.ps1"] = {
+            "content": copilot_install_script_windows(variant, shield_url=shield_url, key=key,
+                                                      agent=agent, tier=tier),
+            "path": "", "mime": "text/plain"}
+    else:
+        files["install-votal-copilot.sh"] = {
+            "content": copilot_install_script(variant, os_name, shield_url=shield_url, key=key,
+                                              agent=agent, tier=tier),
+            "path": "", "mime": "text/x-shellscript"}
+    if variant == "command":
+        files["copilot-hook.conf"] = {
+            "content": copilot_conf(shield_url=shield_url, key=key, agent=agent, tier=tier),
+            "path": COPILOT_PATHS[os_name]["conf"], "mime": "text/plain"}
+        kind = "ps1" if os_name == "windows" else "sh"
+        files[os.path.basename(SCRIPT_FILES[kind])] = {
+            "content": _script(kind), "path": PATHS[os_name]["script"], "mime": "text/plain"}
+    return files
+
+
 def public_url(request_base: Optional[str] = None) -> str:
     return public_url_and_source(request_base)[0]
 
@@ -375,4 +637,7 @@ def public_url_and_source(request_base: Optional[str] = None) -> tuple[str, str]
 __all__ = ["COMMAND_TIMEOUT_S", "EVENTS", "KitError", "MATCHER", "OSES", "PATHS",
            "POST_MATCHER", "SCRIPT_FILES", "TIERS", "VARIANTS", "build", "check_inputs",
            "hook_conf", "install_script", "install_script_windows", "managed_settings",
-           "mobileconfig", "public_url", "public_url_and_source", "valid_key"]
+           "mobileconfig", "public_url", "public_url_and_source", "valid_key",
+           "COPILOT_PATHS", "build_copilot", "copilot_hooks_json", "copilot_install_script",
+           "copilot_install_script_windows", "copilot_managed_settings", "copilot_plugin_files",
+           "hook_version"]

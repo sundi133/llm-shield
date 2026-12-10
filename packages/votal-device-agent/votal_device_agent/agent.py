@@ -241,14 +241,50 @@ class Agent:
         except Exception:
             pass
 
-    # ── coding-agent hook calls (local_api: POST /v1/local/{claude-code,codex}/hook) ──
+    # ── coding-agent hook calls (local_api: POST /v1/local/{claude-code,codex,copilot}/hook) ──
 
     def _hook_setting(self) -> dict:
         s = self.engine.policy.get("agent_hooks") or {}
         return s if isinstance(s, dict) else {}
 
     #: The coding agent -> Shield's hook route for it.
-    HOOK_ROUTES = {"claude_code": "claude-code", "codex": "codex"}
+    HOOK_ROUTES = {"claude_code": "claude-code", "codex": "codex", "copilot": "copilot"}
+    #: Copilot's camelCase events and their alias -> the canonical name.
+    COPILOT_EVENTS = {"preToolUse": "PreToolUse", "postToolUse": "PostToolUse",
+                      "userPromptSubmitted": "UserPromptSubmit", "PreToolUse": "PreToolUse",
+                      "PostToolUse": "PostToolUse", "UserPromptSubmit": "UserPromptSubmit"}
+
+    @staticmethod
+    def _copilot_event(body, query_event: str = "") -> str:
+        """The URL's ?event= first (Copilot's camelCase input names no event),
+        then the alias's hook_event_name, then the input's shape: the same
+        order as Shield's route (core/runtime_policy/agent_formats.event_of)."""
+        ev = Agent.COPILOT_EVENTS
+        if query_event in ev:
+            return ev[query_event]
+        b = body if isinstance(body, dict) else {}
+        named = b.get("hook_event_name") or b.get("hookEventName")
+        if isinstance(named, str) and named in ev:
+            return ev[named]
+        if "toolResult" in b or "tool_result" in b:
+            return "PostToolUse"
+        if "prompt" in b and "toolName" not in b and "tool_name" not in b:
+            return "UserPromptSubmit"
+        return "PreToolUse"
+
+    @staticmethod
+    def _copilot_answer_ok(event: str, answer) -> bool:
+        """Copilot reads top-level fields only (copilot-agent-hooks.md 4.1)."""
+        if not isinstance(answer, dict):
+            return False
+        if answer == {}:
+            return True
+        if event == "PreToolUse":
+            return answer.get("permissionDecision") == "deny"
+        if event == "PostToolUse":
+            return isinstance(answer.get("modifiedResult"), dict) \
+                or answer.get("decision") == "block"
+        return answer.get("decision") == "block" or isinstance(answer.get("additionalContext"), str)
 
     @staticmethod
     def _hook_answer_ok(event: str, answer) -> bool:
@@ -310,27 +346,36 @@ class Agent:
             self._downloads = insp
         return insp.accept(body)
 
-    def coding_agent_hook(self, coding_agent: str, body: dict, user: str = "") -> dict:
-        """Ask Shield about one Claude Code or Codex hook call (a tool call or
-        a prompt), with this device's key. No answer, or an answer that is not
-        the coding agent's format for that event, gets the fleet's
-        on_unreachable decision."""
+    def coding_agent_hook(self, coding_agent: str, body: dict, user: str = "",
+                          event: str = "") -> dict:
+        """Ask Shield about one coding-agent hook call (a tool call, its result
+        or a prompt), with this device's key. No answer, or an answer that is
+        not the coding agent's format for that event, gets the fleet's
+        on_unreachable decision. event: Copilot's ?event= from the loopback URL."""
         s = self._hook_setting()
         route = self.HOOK_ROUTES.get(coding_agent)
         if route is None or s.get("mode") not in ("monitor", "enforce") \
                 or coding_agent not in (s.get("agents") or {}):
             return {}
-        event = body.get("hook_event_name") if isinstance(body, dict) else None
-        event = event if isinstance(event, str) and event else "PreToolUse"
+        copilot = coding_agent == "copilot"
+        if copilot:
+            event = self._copilot_event(body, event)
+            url = f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/{route}?event={event}"
+            ok = self._copilot_answer_ok
+        else:
+            event = body.get("hook_event_name") if isinstance(body, dict) else None
+            event = event if isinstance(event, str) and event else "PreToolUse"
+            url = f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/{route}"
+            ok = self._hook_answer_ok
         if self.creds is not None and not self.revoked:
             try:
                 status, _h, raw = self.hook_http(
-                    "POST", f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/{route}",
+                    "POST", url,
                     {"X-API-Key": self.creds.api_key, "Content-Type": "application/json",
                      "X-Shield-User": user[:200]}, json.dumps(body).encode())
                 if status == 200:
                     answer = json.loads(raw or b"{}")
-                    if self._hook_answer_ok(event, answer):
+                    if ok(event, answer):
                         return answer
             except (OSError, ValueError):
                 pass
@@ -340,6 +385,12 @@ class Agent:
                       "not allowed")
             if event == "UserPromptSubmit":
                 return {"decision": "block", "reason": reason}
+            if copilot and event == "PostToolUse":
+                # Withheld: the result never reaches the model unchecked.
+                return {"decision": "block", "reason": "[Shield withheld this result: Shield "
+                                                       "could not be reached]"}
+            if copilot:
+                return {"permissionDecision": "deny", "permissionDecisionReason": reason}
             return {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
                 "permissionDecisionReason": reason}}

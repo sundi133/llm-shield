@@ -18,6 +18,8 @@
                           unless it is a recent file in the signed-in user's home.
   POST /v1/local/claude-code/hook  Claude Code's hook input (tool call or prompt) -> its answer
   POST /v1/local/codex/hook        Codex's hook input (tool call or prompt) -> its answer
+  POST /v1/local/copilot/hook?event=<preToolUse|postToolUse|userPromptSubmitted>
+                                   GitHub Copilot's hook input -> its answer
                           (asked of Shield with the device key; agent_hooks.py)
   GET  /v1/local/status                                         -> agent state
   GET  /proxy.pac                                               -> the PAC file (no secret)
@@ -64,7 +66,8 @@ MAX_BODY = 1 << 20
 #: A Write's hook input carries the whole file; Shield accepts 4 MB.
 MAX_HOOK_BODY = 4 << 20
 #: Loopback hook routes -> the coding agent (docs/specs/rmm-kit-codex-hooks.md).
-HOOK_PATHS = {"/v1/local/claude-code/hook": "claude_code", "/v1/local/codex/hook": "codex"}
+HOOK_PATHS = {"/v1/local/claude-code/hook": "claude_code", "/v1/local/codex/hook": "codex",
+              "/v1/local/copilot/hook": "copilot"}
 SECRET_FILE = "local_secret"
 _STATUS = {"blocked": "Not asked", "pending": "Waiting for review", "approved": "Approved",
            "used": "Approved", "denied": "Not approved", "expired": "Expired unanswered",
@@ -353,13 +356,17 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                     return self._exception_submit(self.path[len("/exception/"):])
                 if not self._allowed():
                     return
-                hook = HOOK_PATHS.get(self.path)
+                path, _, query = self.path.partition("?")
+                hook = HOOK_PATHS.get(path)
                 body = self._body(MAX_HOOK_BODY if hook else MAX_BODY)
                 if body is None:
                     return
                 if hook:
+                    # Copilot's input names no event, so its hook URL does.
+                    event = (parse_qs(query).get("event") or [""])[0][:40]
                     return self._send(200, api.agent.coding_agent_hook(
-                        hook, body, user=str(self.headers.get("X-Shield-User") or "")))
+                        hook, body, user=str(self.headers.get("X-Shield-User") or ""),
+                        event=event))
                 if self.path == "/v1/local/check":
                     text, dest = body.get("text"), body.get("destination")
                     if not isinstance(text, str) or not isinstance(dest, str) or not dest:

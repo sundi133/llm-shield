@@ -6126,10 +6126,10 @@ if __name__ == "__main__":
 
       <div class="card" id="cc-card">
         <div class="card-header"><div><div class="card-title">Coding agents on laptops</div>
-          <div class="card-desc">Claude Code asks Shield before it runs a command, writes a file or fetches a URL, and its runtime profile decides. On laptops with the Votal device agent, turn it on here and choose a mode for each fleet: the agent installs and maintains the hook, so there is nothing new to push by MDM and no key to hand out.</div></div></div>
+          <div class="card-desc">Claude Code, Codex and GitHub Copilot ask Shield before they run a command, write a file or fetch a URL, and the agent's runtime profile decides. On laptops with the Votal device agent, turn each one on here and choose a mode for each fleet: the agent installs and maintains the hooks, so there is nothing new to push by MDM and no key to hand out.</div></div></div>
         <div id="cc-status" style="font-size:13px;" class="muted">Loading...</div>
         <div class="card-title" style="margin-top:1.25rem;">Fleets</div>
-        <div class="card-desc" style="margin-bottom:0.5rem;"><b>Monitor</b> records what Shield would block and lets everything through, for a pilot. <b>Enforce</b> lets Shield decide. <b>If Shield can't be reached</b> applies when a laptop gets no answer. A fleet turned on for the first time covers Claude Code sessions started after its laptops' next sync (a few minutes); sessions already open are covered once restarted.</div>
+        <div class="card-desc" style="margin-bottom:0.5rem;"><b>Monitor</b> records what Shield would block and lets everything through, for a pilot. <b>Enforce</b> lets Shield decide. <b>If Shield can't be reached</b> applies when a laptop gets no answer. A fleet turned on for the first time covers coding-agent sessions started after its laptops' next sync (a few minutes); sessions already open are covered once restarted.</div>
         <div id="cc-fleets" style="font-size:13px;" class="muted">Loading...</div>
         <div style="display:flex;gap:0.5rem;margin-top:0.6rem;">
           <button class="primary small" onclick="ccSaveFleets()">Save fleet modes</button>
@@ -6160,6 +6160,39 @@ if __name__ == "__main__":
           </div>
           <div id="cc-msg" style="margin-top:0.75rem;font-size:13px;"></div>
           <div id="cc-files" style="font-size:13px;"></div>
+        </details>
+      </div>
+
+      <div class="card" id="cp-card">
+        <div class="card-header"><div><div class="card-title">GitHub Copilot (VS Code and Copilot CLI)</div>
+          <div class="card-desc">Copilot's agent in VS Code and in Copilot CLI asks Shield before each tool call, after it (a result can be redacted or withheld before the model reads it) and on each prompt. Turn it on and set each fleet's mode in <b>Coding agents on laptops</b> above: the mode is shared with Claude Code and Codex. On laptops with the Votal device agent (0.9.5 or later), the agent installs a Votal plugin and Copilot's managed settings, which let only managed hooks run, so developers cannot add their own or switch Shield's off.</div></div></div>
+        <div id="cp-status" style="font-size:13px;" class="muted">Loading...</div>
+        <div class="card-title" style="margin-top:1.25rem;">Tools Shield does not check</div>
+        <div class="card-desc" style="margin-bottom:0.5rem;">Copilot's hooks are a Preview API, so tool names can change. Shield checks the shell, file reads, writes and edits, searches, web fetches and MCP tools; a tool it cannot place is allowed and listed here, so a renamed or new tool shows up instead of slipping through. Copilot's own session tools (reading a shell's output, its task list, sub-agents) are not checked on purpose and are not listed.</div>
+        <div id="cp-unchecked" style="font-size:13px;" class="muted">Loading...</div>
+        <div class="card-title" style="margin-top:1.25rem;">What is not covered</div>
+        <ul style="font-size:13px;margin:0.25rem 0 0 1.1rem;padding:0;line-height:1.55;">
+          <li>Copilot cannot ask a person to confirm. A rule that would ask in Claude Code denies in Copilot.</li>
+          <li>Only Copilot on the laptop: VS Code's agent mode and Copilot CLI. Copilot's cloud agent, which works on GitHub's machines, is not covered.</li>
+          <li>Copilot runs a tool when a hook takes too long or answers something it cannot read. Shield answers within 20 seconds, by the fleet's <b>If Shield can't be reached</b> setting, so that does not happen; a laptop that cannot reach Shield at all is denied.</li>
+          <li>Tested with Copilot CLI 1.0.117 and VS Code 1.148. The policy lock, Windows, and Claude or Codex sessions inside VS Code once Copilot's managed settings apply are still being checked: try one laptop of each kind first.</li>
+        </ul>
+        <details id="cp-standalone" style="margin-top:1.25rem;">
+          <summary style="cursor:pointer;font-weight:600;font-size:14px;">Laptops without the Votal agent</summary>
+          <div class="card-desc" style="margin:0.5rem 0;">Build files to deploy by MDM yourself. <b>HTTP hook</b>: nothing to install beyond the plugin folder, and Copilot denies a call when Shield errors or cannot be reached; the key is in the plugin's files, which every user on the laptop can read. <b>Fail-closed hook</b>: a small script with its own config, for laptops that must keep the key out of the plugin. For the key, use a runtime key bound to the agent: an admin-scoped key is refused.</div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0.5rem;">
+            <select id="cp-variant"><option value="http">HTTP hook</option><option value="command">Fail-closed hook</option></select>
+            <select id="cp-os"><option value="macos">macOS</option><option value="linux">Linux</option><option value="windows">Windows</option></select>
+            <select id="cp-tier"><option value="standard">Standard</option><option value="regulated">Regulated (fail closed)</option></select>
+            <input id="cp-agent" type="text" value="copilot" placeholder="agent id">
+            <input id="cp-url" type="text" placeholder="Shield URL laptops reach">
+            <input id="cp-key" type="password" autocomplete="off" placeholder="tenant key for laptops (not stored)">
+          </div>
+          <div style="display:flex;gap:0.5rem;margin-top:0.6rem;">
+            <button class="primary small" onclick="cpBuild()">Build files</button>
+          </div>
+          <div id="cp-msg" style="margin-top:0.75rem;font-size:13px;"></div>
+          <div id="cp-files" style="font-size:13px;"></div>
         </details>
       </div>
 
@@ -23665,6 +23698,7 @@ async function ccLoad() {
   } catch (e) { xfMsg('cc-status', xfErrors(e), 'error'); }
   ccCoverage();
   ccFleets();
+  cpLoad();
 }
 // docs/specs/hooks-plugin-production.md task 3: GET /hooks/coverage.
 let CC_ROWS = [];
@@ -23686,14 +23720,20 @@ async function ccCoverage(cursor) {
       <span style="color:${d.stale_count ? 'var(--danger)' : 'var(--text-dim)'};">${d.stale_count} stale (no call for ${d.stale_after_hours} h)</span>.
       <span class="muted">Versions: ${versions || 'none'}.</span>${d.truncated ? ' <span class="muted">Only the 5,000 most recent laptops are shown.</span>' : ''}` : '';
     el.innerHTML = CC_ROWS.length ? `<table style="width:100%;border-collapse:collapse;">
-      <thead><tr style="text-align:left;color:var(--text-dim);"><th style="${DD_TD}">Laptop</th><th style="${DD_TD}">User</th><th style="${DD_TD}">Install</th><th style="${DD_TD}">Hook</th><th style="${DD_TD}">Profile</th><th style="${DD_TD}">Last call</th><th style="${DD_TD}">When</th></tr></thead>
+      <thead><tr style="text-align:left;color:var(--text-dim);"><th style="${DD_TD}">Laptop</th><th style="${DD_TD}">User</th><th style="${DD_TD}">Agent</th><th style="${DD_TD}">Install</th><th style="${DD_TD}">Hook</th><th style="${DD_TD}">Profile</th><th style="${DD_TD}">Last call</th><th style="${DD_TD}">When</th></tr></thead>
       <tbody>${CC_ROWS.map(ccRow).join('')}</tbody></table>` : '<div class="muted">No laptop has called Shield yet.</div>';
     document.getElementById('cc-more').innerHTML = d.next_cursor
       ? `<button class="small" onclick="ccCoverage('${xfEsc(d.next_cursor)}')">Show more</button>` : '';
   } catch (e) { xfMsg('cc-laptops', xfErrors(e), 'error'); }
 }
 // docs/specs/rmm-kit-codex-hooks.md: Codex rides the same fleet switch.
-const CC_AGENTS = [['claude_code', 'Claude Code', 'claude-code'], ['codex', 'Codex', 'codex']];
+// docs/specs/copilot-agent-hooks.md task 4: so does GitHub Copilot.
+const CC_AGENTS = [['claude_code', 'Claude Code', 'claude-code'], ['codex', 'Codex', 'codex'],
+                   ['copilot', 'GitHub Copilot', 'copilot']];
+const CC_AGENT_NOTES = {
+  codex: ' Codex then runs only these managed hooks: developers\' own Codex hooks are turned off on those laptops, as for Claude Code.',
+  copilot: ' Copilot then runs only managed hooks: developers\' own Copilot hooks (in a repository or their settings) are turned off on those laptops.',
+};
 function ccStatus(st) {
   const el = document.getElementById('cc-status');
   el.classList.remove('muted');
@@ -23702,9 +23742,9 @@ function ccStatus(st) {
     if (c.covered && c.profile) {
       return `<div style="margin-bottom:0.4rem;">${label} is checked as agent <b>${xfEsc(c.agent)}</b> against runtime profile <b>${xfEsc(c.profile)}</b>.</div>`;
     }
-    const codexNote = ca === 'codex' ? ' Codex then runs only these managed hooks: developers\' own Codex hooks are turned off on those laptops, as for Claude Code.' : '';
-    // ca, label and codexNote are this page's own constants, not data.
-    return '<div style="margin-bottom:0.4rem;">' + label + ' is not set up yet. Turning it on creates the <b>coding-agent-baseline</b> profile (or keeps yours), binds it to agent <b>' + xfEsc(c.agent || dflt) + '</b>, and covers ' + label + ' on your fleets.' + codexNote
+    const agentNote = CC_AGENT_NOTES[ca] || '';
+    // ca, label and agentNote are this page's own constants, not data.
+    return '<div style="margin-bottom:0.4rem;">' + label + ' is not set up yet. Turning it on creates the <b>coding-agent-baseline</b> profile (or keeps yours), binds it to agent <b>' + xfEsc(c.agent || dflt) + '</b>, and covers ' + label + ' on your fleets.' + agentNote
       + ' <button class="primary small" style="margin-left:0.4rem;" onclick="ccEnable(null, \'' + ca + '\')">Turn on for ' + label + '</button></div>';
   });
   el.innerHTML = lines.join('') + `<div class="muted" style="font-size:12px;">Each fleet's mode below applies to every coding agent that is on. Tool calls are checked before they run; prompts are checked too when the agent's runtime profile has <b>Check prompts</b> on.</div>`;
@@ -23741,7 +23781,7 @@ async function ccFleets() {
       return;
     }
     el.innerHTML = banner + `<table style="width:100%;border-collapse:collapse;">
-      <thead><tr style="text-align:left;color:var(--text-dim);"><th style="${DD_TD}">Fleet</th><th style="${DD_TD}">Laptops</th><th style="${DD_TD}">Mode</th><th style="${DD_TD}">If Shield can't be reached</th><th style="${DD_TD}">Claude Code hook</th><th style="${DD_TD}">Codex hook</th></tr></thead>
+      <thead><tr style="text-align:left;color:var(--text-dim);"><th style="${DD_TD}">Fleet</th><th style="${DD_TD}">Laptops</th><th style="${DD_TD}">Mode</th><th style="${DD_TD}">If Shield can't be reached</th><th style="${DD_TD}">Claude Code hook</th><th style="${DD_TD}">Codex hook</th><th style="${DD_TD}">Copilot hook</th></tr></thead>
       <tbody>${d.fleets.map(ccFleetRow).join('')}</tbody></table>`;
   } catch (e) { xfMsg('cc-fleets', xfErrors(e), 'error'); }
 }
@@ -23753,7 +23793,8 @@ function ccFleetRow(f) {
     <td style="${DD_TD}"><select class="cc-mode" style="min-width:120px;">${CC_MODES.map(m => opt(m, f.mode, m)).join('')}</select></td>
     <td style="${DD_TD}"><select class="cc-unreach" style="min-width:100px;">${opt('allow', f.on_unreachable, 'allow')}${opt('deny', f.on_unreachable, 'deny')}</select></td>
     <td style="${DD_TD}">${ccStates((f.states || {}).claude_code)}</td>
-    <td style="${DD_TD}">${ccStates((f.states || {}).codex)}</td></tr>`;
+    <td style="${DD_TD}">${ccStates((f.states || {}).codex)}</td>
+    <td style="${DD_TD}">${ccStates((f.states || {}).copilot)}</td></tr>`;
 }
 async function ccSaveFleets() {
   const fleets = {};
@@ -23780,6 +23821,7 @@ function ccRow(r) {
   return `<tr>
     <td style="${DD_TD}">${xfEsc(r.hostname || r.device || '-')}${fleet}</td>
     <td style="${DD_TD}">${xfEsc(r.user || '-')}</td>
+    <td style="${DD_TD}">${xfEsc(r.agent || '-')}</td>
     <td style="${DD_TD}"><span style="color:${inst[1]};">${inst[0]}</span></td>
     <td style="${DD_TD}">${hook}</td>
     <td style="${DD_TD}">${r.profile ? xfEsc(r.profile) : '<span class="muted">none: not checked</span>'}</td>
@@ -23828,6 +23870,79 @@ function ccDownload(i) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([f.content], { type: f.mime || 'text/plain' }));
   a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+// ── GitHub Copilot (docs/specs/copilot-agent-hooks.md task 4) ──
+// Status, fleets and laptops are in the shared card above; this card has
+// what only Copilot has. The key typed in its standalone section builds the
+// files and is not kept.
+let CP_FILES = {};
+async function cpLoad() {
+  try {
+    const d = await ddApi('/hooks/copilot');
+    const url = document.getElementById('cp-url');
+    if (!url.value) url.value = d.shield_url || '';
+    const st = d.status || {};
+    const sEl = document.getElementById('cp-status');
+    sEl.classList.remove('muted');
+    sEl.innerHTML = st.covered && st.profile
+      ? `Checked as agent <b>${xfEsc(st.agent)}</b> against runtime profile <b>${xfEsc(st.profile)}</b>. Set each fleet's mode above; laptops show the Copilot hook's state in the fleets table.`
+      : 'Not turned on yet: use <b>Turn on for GitHub Copilot</b> above.';
+    const el = document.getElementById('cp-unchecked');
+    el.classList.remove('muted');
+    if (d.unchecked === null) { el.innerHTML = '<span style="color:var(--warn);">The list could not be read right now.</span>'; return; }
+    const rows = d.unchecked || [];
+    el.innerHTML = rows.length ? `<table style="width:100%;border-collapse:collapse;">
+      <thead><tr style="text-align:left;color:var(--text-dim);"><th style="${DD_TD}">Tool</th><th style="${DD_TD}">Agent</th><th style="${DD_TD}">Last laptop</th><th style="${DD_TD}">First seen</th><th style="${DD_TD}">Last seen</th></tr></thead>
+      <tbody>${rows.map(r => `<tr><td style="${DD_TD}"><code>${xfEsc(r.tool)}</code></td><td style="${DD_TD}">${xfEsc(r.agent || '-')}</td><td style="${DD_TD}">${xfEsc(r.device || r.user || '-')}</td>
+        <td style="${DD_TD}white-space:nowrap;" title="${xfEsc(rpWhen(r.first_seen))}">${ddAgo(r.first_seen)}</td>
+        <td style="${DD_TD}white-space:nowrap;" title="${xfEsc(rpWhen(r.last_seen))}">${ddAgo(r.last_seen)}</td></tr>`).join('')}</tbody></table>
+      <div class="muted" style="margin-top:0.4rem;">Tell Votal about a tool listed here that should be checked.</div>`
+      : '<div class="muted">None so far: every Copilot tool call Shield has seen was checked, or was one of Copilot\'s session tools.</div>';
+  } catch (e) { xfMsg('cp-unchecked', xfErrors(e), 'error'); }
+}
+const CP_FILE_NOTES = {
+  'managed-settings.json': 'GitHub Copilot managed settings: turn on the Votal plugin from the folder below and let only managed hooks run. Put it at the path shown, or merge its three keys into the settings you already manage.',
+  'install-votal-copilot.sh': 'Run as root, for example as an MDM policy script. Writes everything below; never overwrites Copilot managed settings someone else wrote.',
+  'install-votal-copilot.ps1': 'Run as an administrator, for example as an Intune or RMM script. Writes everything below, readable by users and writable only by administrators; never overwrites Copilot managed settings someone else wrote.',
+  'copilot-hook.conf': 'The hook\'s settings, readable by users and writable only by root. Holds the key.',
+  'claude_code_hook.sh': 'The fail-closed hook (shared with Claude Code), run with --target copilot.',
+  'claude_code_hook.ps1': 'The fail-closed hook for Windows (shared with Claude Code), run with -Target copilot.',
+};
+async function cpBuild() {
+  const body = {
+    variant: document.getElementById('cp-variant').value,
+    os: document.getElementById('cp-os').value,
+    tier: document.getElementById('cp-tier').value,
+    agent: document.getElementById('cp-agent').value.trim(),
+    shield_url: document.getElementById('cp-url').value.trim(),
+    hook_key: document.getElementById('cp-key').value.trim(),
+  };
+  try {
+    const d = await ddApi('/hooks/copilot/kit', { method: 'POST', body: JSON.stringify(body) });
+    CP_FILES = d.files || {};
+    const names = Object.keys(CP_FILES);
+    const note = n => CP_FILE_NOTES[n] || (n.startsWith('copilot-marketplace/') ? 'Part of the Votal plugin folder that the managed settings point at.' : '');
+    document.getElementById('cp-files').innerHTML = names.map((n, i) => `
+      <div style="border:1px solid var(--border);border-radius:8px;padding:0.6rem 0.75rem;margin-top:0.5rem;">
+        <div style="display:flex;justify-content:space-between;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+          <div><b>${xfEsc(n)}</b>${CP_FILES[n].path ? ` <span class="muted">to ${xfEsc(CP_FILES[n].path)}</span>` : ''}</div>
+          <button class="small" onclick="cpDownload(${i})">Download</button>
+        </div>
+        <div class="muted" style="margin-top:0.25rem;">${xfEsc(note(n))}</div>
+        ${n === 'managed-settings.json' ? `<pre class="mono" style="margin-top:0.5rem;max-height:260px;overflow:auto;">${xfEsc(CP_FILES[n].content)}</pre>` : ''}
+      </div>`).join('');
+    const warn = (d.warnings || []).map(w => `<div style="color:var(--warn);">${xfEsc(w)}</div>`).join('');
+    document.getElementById('cp-msg').innerHTML = `<div style="color:var(--success);">Files built. The key is in them: hand them only to your MDM.</div>${warn}`;
+  } catch (e) { CP_FILES = {}; document.getElementById('cp-files').innerHTML = ''; xfMsg('cp-msg', xfErrors(e), 'error'); }
+}
+function cpDownload(i) {
+  const name = Object.keys(CP_FILES)[i];
+  if (!name) return;
+  const f = CP_FILES[name];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([f.content], { type: f.mime || 'text/plain' }));
+  a.download = name.split('/').pop(); a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 // ── Device DLP (laptop agent) ─────────────────────────────
