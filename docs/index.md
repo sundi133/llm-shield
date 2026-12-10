@@ -95,6 +95,7 @@ permalink: /
 | Stop Claude Code on laptops from encrypting files, reading credentials or writing outside the project | [Claude Code guardrails]({{ "/claude-code-runtime-guardrails/" | relative_url }}) |
 | Roll Shield checks out to every developer laptop running Claude Code or Cowork, so developers cannot switch them off | [Claude Code rollout for production]({{ "/claude-code-production-rollout/" | relative_url }}) |
 | Check GitHub Copilot's agent in VS Code and Copilot CLI on every laptop, with the same policies as Claude Code | [GitHub Copilot rollout]({{ "/copilot-hooks-rollout/" | relative_url }}) |
+| Pilot and roll out the device agent, browser extension and coding-agent hooks on Windows and Mac, end to end (a free Intune trial is enough to test) | [Endpoint runbook for SecOps]({{ "/endpoint-secops-runbook/" | relative_url }}) |
 | Create a workspace yourself and get an API key, or switch self-serve sign-up on as an operator | [Sign up and get an API key]({{ "/self-serve-signup/" | relative_url }}) |
 | Give a partner a webhook URL and see each delivery exactly as it arrived, with credentials masked | [Receive a partner's webhooks]({{ "/webhook-inbox/" | relative_url }}) |
 | Stop agents moving data between apps (Drive to public GitHub, CRM to external mail) | [Cross-App Flow Control]({{ "/cross-app-flow-control/" | relative_url }}) |
