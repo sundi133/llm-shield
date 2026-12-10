@@ -33,7 +33,7 @@ from core.auth import get_tenant_from_request
 from core.runtime_policy import agent_formats
 from core.runtime_policy import check as runtime_check
 from core.runtime_policy import events as rt_events
-from core.runtime_policy import hook_limits, hook_policies, hook_seen, hooks
+from core.runtime_policy import hook_limits, hook_policies, hook_seen, hook_unchecked, hooks
 
 router = APIRouter(prefix="/v1/shield/hooks", tags=["runtime"])
 logger = logging.getLogger("votal.routes_hooks")
@@ -208,6 +208,10 @@ async def _copilot_pre(request: Request, background: BackgroundTasks, call: agen
                         decision=decision.decision, tool=tool,
                         profile=cp.name if cp else None, session_id=payload.get("session_id") or "",
                         fleet=fleet, monitor=monitor, **_hook_client(request))
+    if call.unchecked:
+        # Listed in the portal: "Copilot tools Shield does not check".
+        background.add_task(hook_unchecked.record, tenant_id, tool=call.tool_original,
+                            agent=agent, device=device_id, user=user)
     try:
         raw_ev = hooks.runtime_event(decision, payload, agent_id=agent, profile=cp, user=user,
                                      device_id=device_id, fleet=fleet, monitor=monitor)

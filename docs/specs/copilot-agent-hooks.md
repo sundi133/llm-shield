@@ -9,9 +9,9 @@ description: "Run the coding-agent hook checks Claude Code and Codex already hav
 # Spec: Shield hooks for VS Code (GitHub Copilot agent) and Copilot CLI
 
 Status: **APPROVED 2026-11-30.** Task 0 is done (§9.1, §9.2), and §1, §4, §5
-and §7 are revised to match what it measured. Tasks 1 to 3 are built (§10);
+and §7 are revised to match what it measured. Tasks 1 to 4 are built (§10);
 task 3's live check is done in Copilot CLI except for the root-installed
-managed settings (§9.3). Next: task 4.
+managed settings (§9.3). Next: task 5.
 
 Extends three shipped specs, and changes none of their behaviour for Claude
 Code or Codex:
@@ -795,4 +795,28 @@ managed settings carry.
 - `vscode.allowedHarnesses` (§5) is still left out: V8 is not measured, and
   writing a key whose effect is unknown into a file that locks VS Code is
   the larger risk. It follows the VS Code check.
+
+**Task 4 (2026-12-10).**
+
+- **Shared parts stay in one card.** Status ("Turn on for GitHub Copilot"),
+  the fleets table and the laptops list are in **Coding agents on laptops**,
+  as Codex's are: the fleet mode is shared, so a second fleets table would
+  be two switches for one setting. The fleets table gains a **Copilot hook**
+  column and the laptops list an **Agent** column.
+- **The GitHub Copilot card** beside it holds what only Copilot has: its
+  status line, "Tools Shield does not check", the gaps (§5) and the kit for
+  laptops without the device agent.
+- **One new Redis key**, against §3's "no new Redis keys": the unchecked
+  tools list needs a store, because those calls otherwise reach only
+  telemetry, which has no cheap per-tenant query. `hook_unchecked:{tenant}`
+  is a hash of `"copilot|<tool>"` to `{tool, agent, first_seen, last_seen,
+  calls, device, user}`, written by the route's background task at most once
+  every 10 minutes per tool, capped at 200 tools per tenant, never on the
+  answer path. Copilot's session tools are not listed.
+- `GET /v1/tenant/me/hooks/copilot` (both planes) returns the list, the
+  session tools, Copilot's status and the kit's choices. `/enable` names a
+  created agent "GitHub Copilot (laptops)".
+- **Customer guide:** `docs/copilot-hooks-rollout.md`, linked from the docs
+  index. A test holds its numbers (deadline, timeout, escape hatch, paths)
+  to the code.
 

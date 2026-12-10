@@ -357,6 +357,7 @@ def test_card_is_wired():
     served = {(m, r.path) for r in router.routes for m in r.methods}
     assert served == {("GET", "/v1/tenant/me/hooks/claude-code"),
                       ("POST", "/v1/tenant/me/hooks/claude-code/kit"),
+                      ("GET", "/v1/tenant/me/hooks/copilot"),
                       ("POST", "/v1/tenant/me/hooks/copilot/kit"),
                       ("POST", "/v1/tenant/me/hooks/enable"),
                       ("GET", "/v1/tenant/me/hooks/fleets"),
