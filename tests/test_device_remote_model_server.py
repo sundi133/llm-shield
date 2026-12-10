@@ -28,6 +28,9 @@ def test_device_paths_are_exactly_these():
         ("POST", "/v1/devices/ca"),
         ("POST", "/v1/shield/runtime/events"),
         ("POST", "/v1/shield/hooks/claude-code"),
+        # docs/specs/rmm-kit-codex-hooks.md, docs/specs/copilot-agent-hooks.md
+        ("POST", "/v1/shield/hooks/codex"),
+        ("POST", "/v1/shield/hooks/copilot"),
         ("POST", "/guardrails/input"),
         # docs/specs/device-agent-file-screening.md, task 1
         ("POST", "/guardrails/file"),

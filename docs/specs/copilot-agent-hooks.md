@@ -9,7 +9,8 @@ description: "Run the coding-agent hook checks Claude Code and Codex already hav
 # Spec: Shield hooks for VS Code (GitHub Copilot agent) and Copilot CLI
 
 Status: **APPROVED 2026-11-30.** Task 0 is done (§9.1, §9.2), and §1, §4, §5
-and §7 are revised to match what it measured. Next: task 1.
+and §7 are revised to match what it measured. Task 1 is built (§10). Next:
+task 2.
 
 Extends three shipped specs, and changes none of their behaviour for Claude
 Code or Codex:
@@ -650,3 +651,37 @@ withholds `api/routes_hooks.py` from this session (the route that task 1
 extends). Task 1 needs that file readable, or a split in which the new
 route lives in its own module and calls only the shared functions in
 `core/runtime_policy/`.
+
+## 10. Amendments made while building
+
+**Task 1 (2026-12-09).**
+
+- **The event comes from the hook URL.** A camelCase body does not name its
+  event (task 0, V1), so each hook registers
+  `/v1/shield/hooks/copilot?event=preToolUse` (or `postToolUse`,
+  `userPromptSubmitted`). Without `?event=`, the route reads the alias's
+  `hook_event_name`, then the body's shape (a result means after a call, a
+  tool name means before it, a prompt means a prompt). Task 2's kit writes the
+  `?event=` URLs.
+- **Events keep `source: "claude_code"`**, not a new `copilot` source (§3).
+  The Telemetry tab merges coding-agent decisions by that source, so a new one
+  would hide Copilot's. Copilot rows carry `detail.agent_format = "copilot"`,
+  `detail.tool_original` (when the name was mapped) and `detail.unchecked`
+  (when the tool was allowed without a check). Task 4's "tools Shield does
+  not check" list reads `unchecked`.
+- **Refusals are answered as denies, not HTTP errors.** A missing
+  `X-Agent-Key`, a key bound to another agent, an admin key or an unreadable
+  body gets a 200 with Copilot's deny (or block) and the reason, so the
+  developer sees why. An unknown event gets both forms at once
+  (`permissionDecision: deny` and `decision: block`).
+- **At the deadline,** a device caller gets its fleet's `on_unreachable`;
+  a tenant-key caller gets a deny.
+- **Device paths:** `/v1/shield/hooks/copilot` joins `DEVICE_PATHS`, and so
+  does `/v1/shield/hooks/codex`, which was missing: the device agent has
+  posted Codex hook calls there since `rmm-kit-codex-hooks` task 3, and the
+  middleware refused the device key with 403, so Codex on enrolled laptops
+  got the fleet's `on_unreachable` answer instead of Shield's.
+- **Session tools** are the 13 captured in task 0 only. A tool that sends
+  input to a shell is not one of them, so it falls back on its shape (a
+  `command` is checked as Bash).
+
