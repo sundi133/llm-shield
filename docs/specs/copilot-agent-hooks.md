@@ -9,8 +9,8 @@ description: "Run the coding-agent hook checks Claude Code and Codex already hav
 # Spec: Shield hooks for VS Code (GitHub Copilot agent) and Copilot CLI
 
 Status: **APPROVED 2026-11-30.** Task 0 is done (§9.1, §9.2), and §1, §4, §5
-and §7 are revised to match what it measured. Task 1 is built (§10). Next:
-task 2.
+and §7 are revised to match what it measured. Tasks 1 and 2 are built (§10).
+Next: task 3.
 
 Extends three shipped specs, and changes none of their behaviour for Claude
 Code or Codex:
@@ -684,4 +684,42 @@ route lives in its own module and calls only the shared functions in
 - **Session tools** are the 13 captured in task 0 only. A tool that sends
   input to a shell is not one of them, so it falls back on its shape (a
   `command` is checked as Bash).
+
+**Task 2 (2026-12-09).**
+
+- **No environment switch.** The script takes `--target copilot` from the
+  hook command only. `COPILOT_CLI=1` does not switch it (§4.3 proposed it):
+  the environment is the user's, and every other setting already refuses it.
+  The kit and the device agent write `--target copilot` explicitly, so one
+  plugin serving both agents is not needed.
+- **`--event`** names the event, because a camelCase input does not. Without
+  it the script reads `hook_event_name`, then the input's shape, like the
+  route. The script adds `?event=` to the URL it posts to.
+- **Its own config file:** `copilot-hook.conf` beside `hook.conf` (managed
+  path, or `~/.votal/`), so a Copilot key bound to the `copilot` agent never
+  replaces Claude Code's. `SHIELD_AGENT` defaults to `copilot` for it.
+- **A denial is exit 2 plus Copilot's JSON** (`permissionDecision: deny`):
+  either alone blocks (task 0, V2), and the JSON carries the reason. Shield
+  never asks Copilot; an `ask` from Shield is treated as an answer the script
+  does not understand, which denies.
+- **No matcher** in the plugin's hooks: every tool reaches Shield, which
+  checks what it knows, allows Copilot's session tools and records the rest
+  as unchecked, so a renamed tool shows up in the portal instead of slipping
+  past a matcher.
+- **Kit:** `POST /v1/tenant/me/hooks/copilot/kit` (both planes), variant
+  `http` by default. It returns the managed settings, the marketplace folder
+  (`.claude-plugin/marketplace.json`, the plugin's `plugin.json` and
+  `hooks/hooks.json`), an install script (`install-votal-copilot.sh` or
+  `.ps1`) and, for the command variant, the script and `copilot-hook.conf`.
+  Hook entries carry both `timeout` and `timeoutSec` (30). The installers
+  never overwrite Copilot managed settings they did not write (exit 3). The
+  Windows paths are inferred, as in §9.1, and checked in task 3. The regulated
+  tier is allowed with the HTTP variant, which already denies on an outage.
+- **Not verified yet:** that Copilot loads an `http` hook from a plugin's
+  `hooks.json` (task 0 measured HTTP hooks in a repository's hook file), and
+  that it accepts the plugin manifest written here. Both are part of task 3's
+  live check; the command variant is the fallback.
+- The `.mobileconfig` and `.reg` files of §4.4 are left out: the managed
+  settings file is the one channel task 0 confirmed. They follow when the
+  MDM keys are confirmed.
 

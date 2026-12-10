@@ -1,15 +1,30 @@
 #!/bin/sh
-# Votal Shield fail-closed hook for Claude Code and Codex (PreToolUse and
-# PostToolUse).
+# Votal Shield fail-closed hook for Claude Code, Codex and GitHub Copilot
+# (PreToolUse, PostToolUse and UserPromptSubmit).
 # Specs: docs/specs/agent-hook-adapter.md section 4.3 (before a call);
 #        docs/specs/agent-hooks-tool-policies.md section 4.3 (after a call, Codex).
 #
 # Arguments, in any order:
 #   --config <path>                  the config file (see below)
-#   --target claude-code | codex     whose hook this is (default claude-code).
+#   --target claude-code | codex | copilot
+#                                    whose hook this is (default claude-code).
 #                                    Codex has no HTTP hooks, so it always uses
 #                                    this script; it posts to
-#                                    /v1/shield/hooks/codex.
+#                                    /v1/shield/hooks/codex. Copilot (VS Code
+#                                    agent mode, Copilot CLI) posts to
+#                                    /v1/shield/hooks/copilot; never chosen
+#                                    from the environment, which is the user's
+#                                    (docs/specs/copilot-agent-hooks.md).
+#   --event <name>                   the event, when the agent's input does
+#                                    not name it (Copilot's camelCase hooks):
+#                                    PreToolUse, PostToolUse, UserPromptSubmit
+#                                    or preToolUse, postToolUse,
+#                                    userPromptSubmitted.
+#
+# COPILOT: Shield answers in Copilot's top-level fields and they are passed
+# on; a denial is also exit 2 (Copilot denies on any non-zero exit). Its config
+# is a separate file, copilot-hook.conf beside hook.conf (managed or
+# ~/.votal/), so a Copilot key and agent never mix with Claude Code's.
 #
 # AFTER a call (PostToolUse) Shield's answer is passed through unchanged: the
 # redacted result, or a note that it was withheld. When Shield cannot answer,
@@ -72,8 +87,17 @@
 # Needs only sh, curl, sed, tr and mktemp: no Python, which on a Mac without
 # developer tools is a stub that fails, and would fail open.
 
+# A string made safe to put inside JSON quotes.
+json_str() {
+    printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\000-\037' | cut -c1-500
+}
+
 deny() {
     printf 'Blocked by Votal Shield: %s\n' "$1" >&2
+    if [ "$TARGET" = "copilot" ]; then
+        printf '{"permissionDecision":"deny","permissionDecisionReason":"Blocked by Votal Shield: %s"}\n' \
+            "$(json_str "$1")"
+    fi
     exit 2
 }
 
@@ -97,7 +121,7 @@ fail() {
     fi
     if [ "$EVENT" = "PostToolUse" ]; then
         if [ "$ON_UNREACHABLE_RESULT" = "withhold" ]; then
-            if [ "$TARGET" = "codex" ]; then
+            if [ "$TARGET" = "codex" ] || [ "$TARGET" = "copilot" ]; then
                 printf '{"decision":"block","reason":"[Shield withheld this result: Shield could not check it]"}\n'
             else
                 printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":"[Shield withheld this result: Shield could not check it]"}}\n'
@@ -113,18 +137,27 @@ fail() {
 }
 
 CONF=""
+EVENT_ARG=""
 while [ $# -gt 0 ]; do
     case "$1" in
         # Never "shift 2" past the end: in some shells that is fatal, and an
         # exit code other than 2 lets the call through.
         --config) CONF="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
         --target) TARGET="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+        --event) EVENT_ARG="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
         *) shift ;;
     esac
 done
 case "$TARGET" in
-    claude-code|codex) ;;
-    *) deny "unknown --target '$TARGET' (claude-code or codex), so this action is not allowed" ;;
+    claude-code|codex|copilot) ;;
+    *) T=$TARGET; TARGET=claude-code
+       deny "unknown --target '$T' (claude-code, codex or copilot), so this action is not allowed" ;;
+esac
+case "$EVENT_ARG" in
+    ''|PreToolUse|preToolUse) ;;
+    PostToolUse|postToolUse) EVENT=PostToolUse ;;
+    UserPromptSubmit|userPromptSubmitted) EVENT=UserPromptSubmit ;;
+    *) deny "unknown --event '$EVENT_ARG', so this action is not allowed" ;;
 esac
 
 # Windows: Claude Code runs a hook command through Git Bash, so a plugin's
@@ -141,12 +174,11 @@ case "$(uname -s 2>/dev/null)" in
             *) PS1=claude_code_hook.ps1 ;;
         esac
         [ -f "$PS1" ] || deny "the Windows hook claude_code_hook.ps1 is missing beside $0, so this action is not allowed"
-        if [ -n "$CONF" ]; then
-            exec powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass \
-                -File "$(winpath "$PS1")" -Target "$TARGET" -Config "$(winpath "$CONF")"
-        fi
+        set -- -Target "$TARGET"
+        [ -n "$EVENT_ARG" ] && set -- "$@" -Event "$EVENT_ARG"
+        [ -n "$CONF" ] && set -- "$@" -Config "$(winpath "$CONF")"
         exec powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass \
-            -File "$(winpath "$PS1")" -Target "$TARGET"
+            -File "$(winpath "$PS1")" "$@"
         ;;
 esac
 
@@ -154,6 +186,13 @@ HOOK_VERSION=1.2.0   # the plugin's version (plugin.json); tests pin them togeth
 MANAGED_UID=0
 MANAGED_CONF_DARWIN="/Library/Application Support/Votal/hook.conf"
 MANAGED_CONF_OTHER="/etc/votal/hook.conf"
+CONF_NAME=hook.conf
+if [ "$TARGET" = "copilot" ]; then
+    # Copilot's own file beside Claude Code's: its key and agent never mix.
+    CONF_NAME=copilot-hook.conf
+    MANAGED_CONF_DARWIN="${MANAGED_CONF_DARWIN%/*}/$CONF_NAME"
+    MANAGED_CONF_OTHER="${MANAGED_CONF_OTHER%/*}/$CONF_NAME"
+fi
 if [ "$(uname -s 2>/dev/null)" = "Darwin" ]; then
     HOOK_OS=darwin MANAGED_CONF=$MANAGED_CONF_DARWIN
 else
@@ -180,23 +219,37 @@ managed_ok() {
 IN=$(mktemp "${TMPDIR:-/tmp}/votal-hook.XXXXXX") || deny "could not create a temporary file"
 chmod 600 "$IN"
 cat > "$IN"
-case "$(tr -d ' \t\r\n' < "$IN")" in
-    *'"hook_event_name":"PostToolUse"'*) EVENT=PostToolUse ;;
-    *'"hook_event_name":"UserPromptSubmit"'*) EVENT=UserPromptSubmit ;;
-esac
+if [ -z "$EVENT_ARG" ]; then
+    INPUT=$(tr -d ' \t\r\n' < "$IN")
+    case "$INPUT" in
+        *'"hook_event_name":"PostToolUse"'*) EVENT=PostToolUse ;;
+        *'"hook_event_name":"UserPromptSubmit"'*) EVENT=UserPromptSubmit ;;
+        *'"hook_event_name":'*) ;;
+        *)
+            # Copilot's camelCase input names no event: its shape does.
+            if [ "$TARGET" = "copilot" ]; then
+                case "$INPUT" in
+                    *'"toolResult":'*) EVENT=PostToolUse ;;
+                    *'"toolName":'*) ;;
+                    *'"prompt":'*) EVENT=UserPromptSubmit ;;
+                esac
+            fi ;;
+    esac
+fi
 MODE=user
 if [ -e "$MANAGED_CONF" ]; then
     CONF=$MANAGED_CONF
     managed_ok "$CONF" || fail "$CONF and its folder must be owned by root and writable by no one else, so this action is not allowed"
     MODE=managed
 else
-    [ -n "$CONF" ] || CONF="${HOME:-}/.votal/hook.conf"
+    [ -n "$CONF" ] || CONF="${HOME:-}/.votal/$CONF_NAME"
     [ -r "$CONF" ] && managed_ok "$CONF" && MODE=managed
 fi
 [ -n "$CONF" ] && [ -r "$CONF" ] || fail "hook config $CONF is missing or unreadable, so this action is not allowed"
 
 # Parse KEY=value lines; never source the file.
 URL="" KEY="" AGENT="claude-code" TIMEOUT="4" SECRET_FILE="" UNREACH="deny"
+[ "$TARGET" = "copilot" ] && AGENT=copilot
 while IFS= read -r line || [ -n "$line" ]; do
     line=$(printf '%s' "$line" | tr -d '\r')
     case "$line" in
@@ -247,6 +300,8 @@ esac
 command -v curl >/dev/null 2>&1 || fail "curl is not installed, so Shield cannot be asked and this action is not allowed"
 
 ENDPOINT="${URL%/}/v1/shield/hooks/$TARGET"
+# Copilot's camelCase input does not name its event, so the URL does.
+[ "$TARGET" = "copilot" ] && ENDPOINT="$ENDPOINT?event=$EVENT"
 if [ -n "$SECRET_FILE" ]; then
     # One loopback route per coding agent: /v1/local/claude-code/hook, /v1/local/codex/hook.
     ENDPOINT="${URL%/}/v1/local/$TARGET/hook"
@@ -288,7 +343,7 @@ if [ "$EVENT" = "PostToolUse" ]; then
     # Shield's answer is already in this agent's format: pass it on whole.
     case "$COMPACT" in
         '{}') exit 0 ;;
-        '{'*'"updatedToolOutput"'*'}'|'{'*'"decision":"block"'*'}')
+        '{'*'"updatedToolOutput"'*'}'|'{'*'"decision":"block"'*'}'|'{'*'"modifiedResult"'*'}')
             printf '%s\n' "$ANSWER"
             exit 0 ;;
     esac
@@ -322,6 +377,10 @@ case "$COMPACT" in
         why=${why#Blocked by Votal Shield: }
         deny "${why:-denied by policy}" ;;
     *'"permissionDecision":"ask"'*)
+        if [ "$TARGET" = "copilot" ]; then
+            # Shield never asks Copilot (nobody answers in an unattended session).
+            fail "Shield's answer was not understood, so this action is not allowed"
+        fi
         why=$(reason)
         printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' \
             "${why:-Votal Shield: this action needs your confirmation}"

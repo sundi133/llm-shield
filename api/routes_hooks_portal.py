@@ -140,6 +140,34 @@ async def claude_code_kit(request: Request, body: dict = Body(...)):
     return {"files": files, "warnings": warnings}
 
 
+@router.post("/copilot/kit")
+async def copilot_kit(request: Request, body: dict = Body(...)):
+    """GitHub Copilot (VS Code agent mode, Copilot CLI) on laptops without the
+    Votal device agent (docs/specs/copilot-agent-hooks.md section 4.4).
+    Body: {variant: http (default) | command, os: macos|linux|windows, tier:
+    standard|regulated, shield_url, hook_key, agent (default copilot)}.
+    Returns {files: {name: {content, path, mime}}, warnings: [...]}."""
+    tenant_id = get_tenant_from_request(request)
+    key = str(body.get("hook_key") or "").strip()
+    agent = str(body.get("agent") or "copilot").strip()
+    key_errors, warnings = _hook_key_problems(tenant_id, key, agent)
+    try:
+        files = hook_kit.build_copilot(
+            str(body.get("variant") or "http"), str(body.get("os") or ""),
+            shield_url=str(body.get("shield_url") or "").strip(),
+            key=key, agent=agent, tier=str(body.get("tier") or "standard"))
+    except hook_kit.KitError as e:
+        raise HTTPException(status_code=422, detail={"message": "The files could not be built.",
+                                                     "errors": e.errors + key_errors})
+    if key_errors:
+        raise HTTPException(status_code=422, detail={"message": "The files could not be built.",
+                                                     "errors": key_errors})
+    if str(body.get("variant") or "http") == "http":
+        warnings.append("The HTTP hook puts the key in the plugin's hooks.json, which every "
+                        "user on the laptop can read: use a runtime key bound to the agent")
+    return {"files": files, "warnings": warnings}
+
+
 # ── coverage ────────────────────────────────────────────────────────
 
 COVERAGE_MAX = 5000
