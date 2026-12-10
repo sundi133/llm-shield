@@ -38,15 +38,21 @@
 
 param([string]$Config = "",
       [ValidateSet("claude-code", "codex", "copilot")][string]$Target = "claude-code",
+      # -Event on the command line. Not named $Event: that is $script:Event
+      # below (PowerShell variables ignore scope prefixes at script level),
+      # which would make every call look like it named an event.
+      [Alias("Event")]
       [ValidateSet("", "PreToolUse", "PostToolUse", "UserPromptSubmit", "preToolUse",
-                   "postToolUse", "userPromptSubmitted")][string]$Event = "")
+                   "postToolUse", "userPromptSubmitted")][string]$HookEvent = "")
 
 $ErrorActionPreference = "Stop"
 
 $HookVersion = '1.2.0'   # the plugin's version (plugin.json); tests pin them together
 # From the known-folder API, not $env:ProgramData: the environment is the user's.
 $ConfName = if ($Target -eq "copilot") { "copilot-hook.conf" } else { "hook.conf" }
-$ManagedConf = Join-Path ([Environment]::GetFolderPath("CommonApplicationData")) "Votal\$ConfName"
+$ManagedConf = Join-Path ([Environment]::GetFolderPath("CommonApplicationData")) "Votal\hook.conf"
+# Copilot's own file beside it: its key and agent never mix with Claude Code's.
+if ($Target -eq "copilot") { $ManagedConf = Join-Path (Split-Path -Parent $ManagedConf) $ConfName }
 # Administrators, SYSTEM, TrustedInstaller.
 $ManagedOwners = @("S-1-5-32-544", "S-1-5-18",
                    "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")
@@ -124,9 +130,9 @@ trap { Fail "the hook failed ($($_.Exception.Message)), so this action is not al
 # Read the event first, so a broken setup after a call is a PostToolUse failure.
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 $body = [Console]::In.ReadToEnd()
-if ($Event) {
-    if ($Event -in @("PostToolUse", "postToolUse")) { $script:Event = "PostToolUse" }
-    elseif ($Event -in @("UserPromptSubmit", "userPromptSubmitted")) { $script:Event = "UserPromptSubmit" }
+if ($HookEvent) {
+    if ($HookEvent -in @("PostToolUse", "postToolUse")) { $script:Event = "PostToolUse" }
+    elseif ($HookEvent -in @("UserPromptSubmit", "userPromptSubmitted")) { $script:Event = "UserPromptSubmit" }
 } elseif ($body -match '"hook_event_name"\s*:\s*"PostToolUse"') { $script:Event = "PostToolUse" }
 elseif ($body -match '"hook_event_name"\s*:\s*"UserPromptSubmit"') { $script:Event = "UserPromptSubmit" }
 elseif ($Target -eq "copilot" -and -not ($body -match '"hook_event_name"\s*:')) {

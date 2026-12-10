@@ -300,3 +300,19 @@ def test_kit_route(app):
                    json={"os": "macos", "shield_url": URL, "hook_key": laptop,
                          "agent": "claude-code"})
     assert other.status_code == 422 and "bound to agent 'copilot'" in json.dumps(other.json())
+
+
+def test_the_powershell_event_parameter_is_not_the_scripts_own_event():
+    """PowerShell ignores `script:` at script level, so a parameter named
+    $Event is $script:Event: once the script set it to PreToolUse, every call
+    (Claude Code's and Codex's too) looked like it named an event, and
+    results and prompts were checked as tool calls. Runs without PowerShell,
+    which the Windows CI jobs need to catch it."""
+    import re
+    src = open(PS1, encoding="utf-8").read()
+    params = src[src.index("param("):src.index("$ErrorActionPreference")]
+    assert not re.search(r"\]\s*\$Event\b", params)
+    assert '[Alias("Event")]' in params and "$HookEvent" in params
+    # The exact line the Windows tests replace to move the managed config.
+    from tests.test_hook_script_windows import MANAGED_LINE
+    assert src.count(MANAGED_LINE) == 1
