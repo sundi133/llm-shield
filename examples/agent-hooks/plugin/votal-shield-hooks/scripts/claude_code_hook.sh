@@ -300,12 +300,14 @@ esac
 command -v curl >/dev/null 2>&1 || fail "curl is not installed, so Shield cannot be asked and this action is not allowed"
 
 ENDPOINT="${URL%/}/v1/shield/hooks/$TARGET"
-# Copilot's camelCase input does not name its event, so the URL does.
-[ "$TARGET" = "copilot" ] && ENDPOINT="$ENDPOINT?event=$EVENT"
 if [ -n "$SECRET_FILE" ]; then
-    # One loopback route per coding agent: /v1/local/claude-code/hook, /v1/local/codex/hook.
+    # One loopback route per coding agent: /v1/local/claude-code/hook,
+    # /v1/local/codex/hook, /v1/local/copilot/hook.
     ENDPOINT="${URL%/}/v1/local/$TARGET/hook"
 fi
+# Copilot's camelCase input does not name its event, so the URL does (the
+# device agent's loopback route passes it on).
+[ "$TARGET" = "copilot" ] && ENDPOINT="$ENDPOINT?event=$EVENT"
 USER_NAME=${USER:-$(id -un 2>/dev/null)}
 HOST_NAME=$(hostname 2>/dev/null)
 

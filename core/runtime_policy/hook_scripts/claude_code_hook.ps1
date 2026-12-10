@@ -196,7 +196,8 @@ if ($timeout -lt 1 -or $timeout -gt 30) { $timeout = 4 }
 
 if ($local) {
     $headers = @{ "X-Votal-Local-Secret" = $secret; "X-Shield-User" = $env:USERNAME }
-    # One loopback route per coding agent: /v1/local/claude-code/hook, /v1/local/codex/hook.
+    # One loopback route per coding agent: /v1/local/claude-code/hook, /v1/local/codex/hook,
+    # /v1/local/copilot/hook.
     $endpoint = $url.TrimEnd("/") + "/v1/local/$Target/hook"
 } else {
     $headers = @{
@@ -206,9 +207,10 @@ if ($local) {
         "X-Device-Id"   = $env:COMPUTERNAME
     }
     $endpoint = $url.TrimEnd("/") + "/v1/shield/hooks/$Target"
-    # Copilot's camelCase input does not name its event, so the URL does.
-    if ($Target -eq "copilot") { $endpoint += "?event=$($script:Event)" }
 }
+# Copilot's camelCase input does not name its event, so the URL does (the
+# device agent's loopback route passes it on).
+if ($Target -eq "copilot") { $endpoint += "?event=$($script:Event)" }
 $headers["X-Votal-Hook-Version"] = $HookVersion
 $headers["X-Votal-Hook-Mode"] = $script:Mode
 $headers["X-Votal-Hook-OS"] = "windows"

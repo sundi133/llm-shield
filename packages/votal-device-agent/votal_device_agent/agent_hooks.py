@@ -1,7 +1,8 @@
 """Coding-agent hooks on this laptop: the fleet's `agent_hooks` setting from
-the signed bundle, applied to Claude Code and Codex. Specs:
+the signed bundle, applied to Claude Code, Codex and GitHub Copilot. Specs:
 docs/specs/claude-code-fleet-rollout.md section 4.5,
-docs/specs/rmm-kit-codex-hooks.md section 4.4.
+docs/specs/rmm-kit-codex-hooks.md section 4.4,
+docs/specs/copilot-agent-hooks.md section 4.4.
 
 On every bundle the agent trusts, apply() makes the laptop match the fleet,
 for each coding agent the tenant covers:
@@ -17,6 +18,11 @@ for each coding agent the tenant covers:
         owns. Both keys and allow_managed_hooks_only were read from the Codex
         0.155.1 binary; the Windows location of requirements.toml is not
         verified yet (spec task 0).
+      - GitHub Copilot (VS Code agent mode, Copilot CLI): its managed settings
+        have no hooks key, so they force-enable a plugin from a folder this
+        agent owns (hooks/copilot-marketplace), locked with
+        allowManagedHooksOnly. The plugin's hooks run the same script with
+        --target copilot, before and after each tool call and on each prompt.
   * off, after having been on: rewrite the managed file to empty but valid
     instead of deleting it. A running Claude Code session follows edits to a
     settings file that exists but ignores one that appears mid-session (task
@@ -46,9 +52,10 @@ from votal_device_agent import hook_scripts
 
 CLAUDE_CODE = "claude_code"
 CODEX = "codex"
-CODING_AGENTS = (CLAUDE_CODE, CODEX)
-#: 2: UserPromptSubmit next to PreToolUse, and Codex.
-HOOK_VERSION = "2"
+COPILOT = "copilot"
+CODING_AGENTS = (CLAUDE_CODE, CODEX, COPILOT)
+#: 2: UserPromptSubmit next to PreToolUse, and Codex. 3: GitHub Copilot.
+HOOK_VERSION = "3"
 CODEX_MATCHER = "*"
 #: The same matcher the portal's rollout files use (core/runtime_policy/hook_kit.py).
 MATCHER = "Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Glob|Grep|WebFetch|mcp__.*"
@@ -58,6 +65,11 @@ MATCHER = "Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Glob|Grep|WebFetch|mcp__.
 HOOK_TIMEOUT_S = 30          # Claude Code's limit for the hook
 SCRIPT_TIMEOUT_S = 25        # the script's own limit: below the hook's (agent-hook-adapter 4.3)
 STATE_FILE = "agent_hooks.json"
+#: Copilot's plugin, the same names as the portal's Copilot kit (hook_kit.COPILOT_*).
+COPILOT_PLUGIN, COPILOT_MARKETPLACE = "votal-shield-hooks", "votal"
+#: Copilot's camelCase event names, which the hook commands pass on (--event).
+COPILOT_EVENTS = {"PreToolUse": "preToolUse", "PostToolUse": "postToolUse",
+                  "UserPromptSubmit": "userPromptSubmitted"}
 ON_MODES = ("monitor", "enforce")
 
 
@@ -66,24 +78,31 @@ class HookPaths:
     managed_settings: Path     # Claude Code's managed-settings.json
     hooks_dir: Path            # the hook script and hook.conf; root/SYSTEM-owned, user-readable
     codex_requirements: Optional[Path] = None   # Codex's managed requirements.toml
+    copilot_managed: Optional[Path] = None      # GitHub Copilot's managed-settings.json
 
 
 #: UNVERIFIED on Windows (spec task 0): the binary read on macOS names
 #: /etc/codex/requirements.toml only.
 CODEX_REQUIREMENTS_WINDOWS = ("OpenAI", "Codex", "requirements.toml")
+#: Inferred from the macOS and Linux paths (copilot-agent-hooks.md 9.1); not
+#: checked on Windows yet.
+COPILOT_MANAGED_WINDOWS = ("GitHubCopilot", "managed-settings.json")
 
 
 def default_paths(os_name: str, install_dir: Path) -> HookPaths:
     if os_name == "macos":
         return HookPaths(Path("/Library/Application Support/ClaudeCode/managed-settings.json"),
-                         install_dir / "hooks", Path("/etc/codex/requirements.toml"))
+                         install_dir / "hooks", Path("/etc/codex/requirements.toml"),
+                         Path("/Library/Application Support/GitHubCopilot/managed-settings.json"))
     if os_name == "windows":
         prog = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
         data = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
         return HookPaths(prog / "ClaudeCode" / "managed-settings.json", install_dir / "hooks",
-                         data.joinpath(*CODEX_REQUIREMENTS_WINDOWS))
+                         data.joinpath(*CODEX_REQUIREMENTS_WINDOWS),
+                         data.joinpath(*COPILOT_MANAGED_WINDOWS))
     return HookPaths(Path("/etc/claude-code/managed-settings.json"), install_dir / "hooks",
-                     Path("/etc/codex/requirements.toml"))
+                     Path("/etc/codex/requirements.toml"),
+                     Path("/etc/github-copilot/managed-settings.json"))
 
 
 def _sha(text: str) -> str:
@@ -138,22 +157,32 @@ class AgentHooks:
     def conf_path(self) -> Path:
         return self.paths.hooks_dir / "hook.conf"
 
-    def hook_command(self, target: str = "claude-code") -> str:
+    def hook_command(self, target: str = "claude-code", event: str = "") -> str:
+        """event: Copilot only (its input does not name the event)."""
         if self.os_name == "windows":
             cmd = (f'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '
                    f'"{self.script_path}" -Config "{self.conf_path}" -Target {target}')
-            if target == "codex":
+            if event:
+                cmd += f" -Event {event}"
+            if target in ("codex", "copilot"):
                 # Codex runs hook commands through PowerShell (-NoProfile
                 # -Command), and Windows PowerShell 5.1 cannot parse "||": the
                 # whole command failed before the script ran, so every call
                 # went through (seen on a Windows Server 2022 VM, Codex
                 # 0.155.1). The script answers with JSON and exits non-zero
-                # on its own failures, so the suffix adds nothing here.
+                # on its own failures, so the suffix adds nothing here. Copilot
+                # denies on any non-zero exit, so it needs none either.
                 return cmd
             # Claude Code runs Windows hooks in Git Bash, which has "||".
             return cmd + " || exit 2"
-        return (f"/bin/sh '{self.script_path}' --config '{self.conf_path}' --target {target} "
-                f"|| exit 2")
+        cmd = f"/bin/sh '{self.script_path}' --config '{self.conf_path}' --target {target}"
+        if event:
+            cmd += f" --event {event}"
+            if event != "PreToolUse":
+                # After a call and on a prompt Copilot reads the answer, not
+                # the exit code: no suffix, the same as the portal's kit.
+                return cmd
+        return cmd + " || exit 2"
 
     def settings_text(self) -> str:
         """Claude Code's managed settings: before each tool call and on each prompt."""
@@ -192,6 +221,57 @@ class AgentHooks:
                 f"{key} = {json.dumps(str(self.codex_dir))}\n")
 
     CODEX_OFF = "# Written by the Votal device agent: Codex hooks are off.\n"
+
+    @property
+    def copilot_marketplace(self) -> Path:
+        return self.paths.hooks_dir / "copilot-marketplace"
+
+    def copilot_hooks_text(self) -> str:
+        """The plugin's hooks/hooks.json. No matcher: every tool reaches
+        Shield, which records the ones it does not check. Both timeout
+        spellings: Claude's plugin format reads `timeout`, Copilot's own hook
+        files `timeoutSec`."""
+        def entry(event: str) -> dict:
+            return {"type": "command", "command": self.hook_command("copilot", event),
+                    "timeout": HOOK_TIMEOUT_S, "timeoutSec": HOOK_TIMEOUT_S}
+        return json.dumps({
+            "description": "Votal Shield for GitHub Copilot: every tool call, its result and "
+                           "each prompt are checked by your organization's policy.",
+            "hooks": {e: [{"hooks": [entry(e)]}] for e in COPILOT_EVENTS}}, indent=2) + "\n"
+
+    def copilot_plugin_files(self) -> dict:
+        """{path inside the marketplace folder: text}."""
+        from votal_device_agent._version import __version__
+        return {
+            ".claude-plugin/marketplace.json": json.dumps({
+                "name": COPILOT_MARKETPLACE, "owner": {"name": "Votal AI"},
+                "plugins": [{"name": COPILOT_PLUGIN, "source": f"./{COPILOT_PLUGIN}",
+                             "version": __version__,
+                             "description": "Votal Shield for GitHub Copilot"}]}, indent=2) + "\n",
+            f"{COPILOT_PLUGIN}/.claude-plugin/plugin.json": json.dumps({
+                "name": COPILOT_PLUGIN, "version": __version__,
+                "description": "Votal Shield for GitHub Copilot (installed by your organization)"},
+                indent=2) + "\n",
+            f"{COPILOT_PLUGIN}/hooks/hooks.json": self.copilot_hooks_text(),
+        }
+
+    def copilot_settings_text(self) -> str:
+        """Copilot's managed settings: force-enable our plugin, managed hooks only."""
+        return json.dumps({
+            "extraKnownMarketplaces": {COPILOT_MARKETPLACE: {"source": {
+                "source": "directory", "path": str(self.copilot_marketplace)}}},
+            "enabledPlugins": {f"{COPILOT_PLUGIN}@{COPILOT_MARKETPLACE}": True},
+            "allowManagedHooksOnly": True}, indent=2) + "\n"
+
+    def _copilot_files(self, hooks_text: Optional[str] = None) -> None:
+        for rel, text in self.copilot_plugin_files().items():
+            if hooks_text is not None and rel.endswith("hooks/hooks.json"):
+                text = hooks_text
+            path = self.copilot_marketplace.joinpath(*rel.split("/"))
+            if hooks_text is not None and not path.parent.exists():
+                continue             # turning off: nothing of ours to empty
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._write_if_changed(path, text, 0o644)
 
     def conf_text(self, on_unreachable: str) -> str:
         return ("# Written by the Votal device agent. Read by claude_code_hook on each call.\n"
@@ -251,6 +331,8 @@ class AgentHooks:
         for ca in CODING_AGENTS:
             if ca == CODEX and self.paths.codex_requirements is None:
                 continue
+            if ca == COPILOT and self.paths.copilot_managed is None:
+                continue
             mine = data.setdefault(ca, {})
             on = mode_on and ca in covered
             if not on and not mine.get("ever_on") and ca not in covered:
@@ -265,6 +347,14 @@ class AgentHooks:
                         shared_done = True
                     if ca == CLAUDE_CODE:
                         state, reason = self._managed(self.settings_text(), mine)
+                    elif ca == COPILOT:
+                        # The plugin first: the settings must never name a
+                        # folder that is not there yet.
+                        self._copilot_files()
+                        self._grant_users_read()
+                        state, reason = self._managed(
+                            self.copilot_settings_text(), mine, self.paths.copilot_managed,
+                            "merge the Copilot settings shown in the portal")
                     else:
                         self.codex_dir.mkdir(parents=True, exist_ok=True)
                         self._write_if_changed(self.codex_dir / "hooks.json",
@@ -279,6 +369,14 @@ class AgentHooks:
                 elif mine.get("ever_on"):
                     if ca == CLAUDE_CODE:
                         state, reason = self._managed("{}\n", mine)
+                    elif ca == COPILOT:
+                        # Empty but valid, like Claude Code's: a running
+                        # session keeps following a file that exists.
+                        state, reason = self._managed("{}\n", mine, self.paths.copilot_managed)
+                        try:
+                            self._copilot_files('{"hooks": {}}\n')
+                        except OSError:
+                            pass
                     else:
                         state, reason = self._managed(self.CODEX_OFF, mine,
                                                       self.paths.codex_requirements)
@@ -317,5 +415,5 @@ class AgentHooks:
         self._grant_users_read()
 
 
-__all__ = ["AgentHooks", "CLAUDE_CODE", "CODEX", "CODING_AGENTS", "HookPaths", "MATCHER",
-           "default_paths"]
+__all__ = ["AgentHooks", "CLAUDE_CODE", "CODEX", "CODING_AGENTS", "COPILOT", "HookPaths",
+           "MATCHER", "default_paths"]

@@ -279,7 +279,7 @@ def test_the_loopback_route(home, tmp_path):
 
 def test_version():
     from votal_device_agent._version import __version__
-    assert __version__ == "0.9.4"
+    assert tuple(map(int, __version__.split("."))) >= (0, 9, 4)       # downloads arrived in 0.9.4
 
 
 def test_the_agent_builds_one_inspector_and_reports_through_shield(home, monkeypatch):

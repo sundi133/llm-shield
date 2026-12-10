@@ -9,8 +9,9 @@ description: "Run the coding-agent hook checks Claude Code and Codex already hav
 # Spec: Shield hooks for VS Code (GitHub Copilot agent) and Copilot CLI
 
 Status: **APPROVED 2026-11-30.** Task 0 is done (§9.1, §9.2), and §1, §4, §5
-and §7 are revised to match what it measured. Tasks 1 and 2 are built (§10).
-Next: task 3.
+and §7 are revised to match what it measured. Tasks 1 to 3 are built (§10);
+task 3's live check is done in Copilot CLI except for the root-installed
+managed settings (§9.3). Next: task 4.
 
 Extends three shipped specs, and changes none of their behaviour for Claude
 Code or Codex:
@@ -652,6 +653,48 @@ extends). Task 1 needs that file readable, or a split in which the new
 route lives in its own module and calls only the shared functions in
 `core/runtime_policy/`.
 
+## 9.3 Task 3 live check (2026-12-10)
+
+**Copilot CLI 1.0.117 on macOS**, with task 0's scripted model on loopback
+and its HTTP stub playing Shield. The plugin folders were built by
+`hook_kit.copilot_plugin_files` (task 2), with the URL pointed at the stub.
+The plugin was registered at user level (`copilot plugin marketplace add
+<folder>`, then `copilot plugin install votal-shield-hooks@votal`), which
+writes the same `extraKnownMarketplaces` and `enabledPlugins` keys the
+managed settings carry.
+
+- **The plugin manifest is accepted.** Copilot lists it as a live plugin
+  "loaded from a local marketplace directory, never copied", so the device
+  agent's updates to the folder reach the next session.
+- **HTTP hooks inside a plugin's `hooks.json` run.** All three events
+  posted to `/v1/shield/hooks/copilot?event=...` with `X-Agent-Key`:
+  `userPromptSubmitted`, `preToolUse` and `postToolUse` (with
+  `tool_result`).
+- **The payloads are the PascalCase alias** (`hook_event_name`,
+  `tool_name: "Bash"`, `tool_input`, `tool_use_id`), because the plugin's
+  `hooks.json` uses Claude's PascalCase keys. The route reads both forms.
+- **Deny works in both variants.** The stub's deny stopped the call (no
+  file written); Copilot showed "Denied by preToolUse hook: Blocked by Votal
+  Shield: ...".
+- **Fail closed in both variants.** A 500 from Shield stopped the call: the
+  HTTP hook by itself, the command hook through the script's exit 2.
+- **The command variant** (the device agent's form: `/bin/sh <script>
+  --config <conf> --target copilot --event <Event>`) ran for all three
+  events and posted `?event=PreToolUse` and so on.
+
+**Still open** (each needs something this session does not have):
+
+- **V6, root:** the same plugin force-enabled from
+  `/Library/Application Support/GitHubCopilot/managed-settings.json` for a
+  normal user, and `allowManagedHooksOnly` stopping a repository hook. Run
+  as root on a test Mac: the device agent's `apply` (or the kit's
+  `install-votal-copilot.sh`), then task 0's `make_workspace.sh` repository
+  hook, and check that only the Votal hook fires.
+- **VS Code with a Copilot licence**, and V8 (Claude and Codex sessions in
+  VS Code once managed settings apply).
+- **Windows:** the `%ProgramData%\GitHubCopilot` path and the shell tool's
+  name.
+
 ## 10. Amendments made while building
 
 **Task 1 (2026-12-09).**
@@ -722,4 +765,34 @@ route lives in its own module and calls only the shared functions in
 - The `.mobileconfig` and `.reg` files of §4.4 are left out: the managed
   settings file is the one channel task 0 confirmed. They follow when the
   MDM keys are confirmed.
+
+**Task 3 (2026-12-10).**
+
+- **The device agent writes the plugin into its own hooks folder**
+  (`<install>/hooks/copilot-marketplace`, root-owned, readable by users)
+  and Copilot's managed settings at the paths in §4.4. The plugin's hooks
+  run the script and `hook.conf` that Claude Code's hook already uses, with
+  `--target copilot --event <Event>`, for `PreToolUse`, `PostToolUse` and
+  `UserPromptSubmit`. No matcher, as in the kit; a drift test holds the
+  agent's plugin and the kit's command variant to the same shape.
+- **Off** leaves both files empty but valid (`{}` and `{"hooks": {}}`), as
+  Claude Code's does, so a running session follows the change. Managed
+  settings the agent did not write are `conflict` and never touched, on or
+  off.
+- **The loopback route carries the event:** the script posts to
+  `/v1/local/copilot/hook?event=<Event>`, and the agent asks Shield's
+  `/v1/shield/hooks/copilot?event=<Event>`. Without `?event=`, the agent
+  reads the event like the route does (`hook_event_name`, then the shape).
+- **The agent checks Shield's answer is one Copilot reads** (top-level
+  fields only): `permissionDecision: deny` before a call, `modifiedResult`
+  or `decision: block` after it, `decision: block` or `additionalContext`
+  on a prompt. Anything else counts as no answer.
+- **No answer, with the fleet's `on_unreachable: deny`:** deny before a
+  call, block the prompt, and **withhold the result** after a call (the
+  result never reaches the model unchecked). With `allow`, `{}`.
+- Agent 0.9.5; `HOOK_VERSION` 3 in the heartbeat. The script change is one
+  line: the loopback URL keeps `?event=` for Copilot.
+- `vscode.allowedHarnesses` (§5) is still left out: V8 is not measured, and
+  writing a key whose effect is unknown into a file that locks VS Code is
+  the larger risk. It follows the VS Code check.
 
