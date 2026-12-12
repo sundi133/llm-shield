@@ -160,7 +160,7 @@ for everyone and reads nothing tenant-scoped.
 | `/tenant#signup` when sign-up is off | Sign-in card, no error |
 | `/tenant#key` | The API key block opens, as clicking "Use an API key instead" does today |
 | A narrow phone screen | Both pages stack into one column. The sign-in product panel is hidden below 920 px. No horizontal scroll at 375 px |
-| Dark theme on the sign-in screen | The theme toggle and tokens work as today. The left panel is dark in both themes |
+| Theme | Light by default on both pages. The sign-in panel follows the portal theme; the landing page uses the same saved choice (`shield.portal.theme`) and has its own switch |
 | JavaScript disabled on the landing page | Content and Sign in still show. Start free trial needs the config call, so it does not show |
 | Google Fonts blocked (air-gapped) | System font fallback, no broken layout |
 

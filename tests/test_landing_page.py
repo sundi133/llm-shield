@@ -283,3 +283,54 @@ console.log(JSON.stringify(calls));"""
         r = subprocess.run([node, "-e", src], capture_output=True, text=True, timeout=30)
         assert r.returncode == 0, r.stderr[:800]
         assert json.loads(r.stdout.strip()) == want
+
+
+# ── theme: light by default ──────────────────────────────────────────
+
+
+def _theme_script() -> str:
+    head = PAGE[:PAGE.index("</head>")]
+    second = head.index("<script>", head.index("</script>"))
+    return head[second + 8:head.index("</script>", second)]
+
+
+def _theme_run(stored, *, throws=False, toggles=0) -> list:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    src = f"""
+const store = {{ 'shield.portal.theme': {json.dumps(stored)} }}; const seen = [];
+const localStorage = {{ getItem: k => {{ if ({json.dumps(throws)}) throw new Error('blocked'); return store[k] ?? null; }},
+  setItem: (k, v) => {{ store[k] = v; }} }};
+const attrs = {{}};
+const document = {{ documentElement: {{ setAttribute: (k, v) => {{ attrs[k] = v; }}, removeAttribute: k => {{ delete attrs[k]; }},
+  getAttribute: k => attrs[k] ?? null }} }};
+{_theme_script()}
+seen.push(attrs['data-theme'] || 'light');
+for (let i = 0; i < {toggles}; i++) {{ landingToggleTheme(); seen.push((attrs['data-theme'] || 'light') + ':' + store['shield.portal.theme']); }}
+console.log(JSON.stringify(seen));"""
+    r = subprocess.run([node, "-e", src], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr[:800]
+    return json.loads(r.stdout.strip())
+
+
+@pytest.mark.parametrize("stored,want", [(None, "light"), ("light", "light"), ("dark", "dark"),
+                                         ("DARK", "light"), ("<x>", "light")])
+def test_light_unless_dark_was_chosen(stored, want):
+    assert _theme_run(stored) == [want]
+
+
+def test_blocked_storage_stays_light():
+    assert _theme_run(None, throws=True) == ["light"]
+
+
+def test_the_switch_flips_and_saves_the_shared_setting():
+    assert _theme_run(None, toggles=2) == ["light", "dark:dark", "light:light"]
+
+
+def test_light_is_the_root_palette():
+    css = PAGE[PAGE.index("<style>"):PAGE.index("</style>")]
+    root = css[css.index(":root {"):css.index("}", css.index(":root {"))]
+    assert "--bg: #ffffff" in root and "color-scheme: light" in root
+    assert 'html[data-theme="dark"] {' in css
+    assert 'onclick="landingToggleTheme()"' in PAGE[PAGE.index('<header class="nav"'):PAGE.index("</header>")]
