@@ -1446,6 +1446,23 @@ def create_admin_app() -> FastAPI:
         if not messages:
             return JSONResponse(status_code=400, content={"error": "messages required"})
 
+        # Both URLs come from the request and are dialled with the caller's
+        # bearer token, so check them first (core/url_safety.validate_caller_url).
+        # The operator's own playground settings are trusted as they are.
+        from core.url_safety import UnsafeURLError, validate_caller_url
+        try:
+            if llm_base_url:
+                llm_base_url = await asyncio.to_thread(
+                    validate_caller_url, llm_base_url, kind="llm", purpose="chat-agent-llm",
+                    trusted=(os.environ.get("PLAYGROUND_LLM_BASE_URL", ""),))
+            if shield_endpoint:
+                shield_endpoint = await asyncio.to_thread(
+                    validate_caller_url, shield_endpoint, kind="shield", purpose="chat-agent-shield",
+                    trusted=(os.environ.get("PLAYGROUND_SHIELD_ENDPOINT", ""),
+                             os.environ.get("SHIELD_LLM_URL", "")))
+        except UnsafeURLError as e:
+            return JSONResponse(status_code=400, content={"error": "URL rejected", "detail": str(e)})
+
         # Strip RBAC block/allow messages from history so the LLM doesn't
         # learn to avoid tools that were previously blocked.
         _rbac_phrases = ("don't have access", "Executing ", "Tool calls requested")
@@ -2020,7 +2037,7 @@ def create_admin_app() -> FastAPI:
         """
         import logging as _logging
         import uuid as _uuid
-        from core.url_safety import UnsafeURLError, validate_outbound_url
+        from core.url_safety import UnsafeURLError, same_origin_join, validate_outbound_url
 
         target_url_raw = request.headers.get("X-Playground-Target", "").rstrip("/")
         if not target_url_raw:
@@ -2028,6 +2045,9 @@ def create_admin_app() -> FastAPI:
 
         try:
             target_url = validate_outbound_url(target_url_raw, purpose="playground-proxy")
+            # The path is the caller's too: the joined URL must stay on the
+            # validated target's scheme, host and port.
+            upstream_url = same_origin_join(target_url, path)
         except UnsafeURLError as e:
             return JSONResponse(
                 {"error": "target URL rejected", "detail": str(e)},
@@ -2053,13 +2073,13 @@ def create_admin_app() -> FastAPI:
             try:
                 if request.method == "GET":
                     resp = await client.get(
-                        f"{target_url}/{path}",
+                        upstream_url,
                         headers=forward_headers,
                     )
                 else:
                     body = await request.body()
                     resp = await client.post(
-                        f"{target_url}/{path}",
+                        upstream_url,
                         content=body,
                         headers=forward_headers,
                     )
