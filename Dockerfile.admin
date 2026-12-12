@@ -50,6 +50,10 @@ COPY core/policy_scopes.py core/
 # Identity policy layers (docs/specs/identity-policy-layers.md): the effective
 # view and assignment routes in api/routes_policy_scopes.py. Stdlib only.
 COPY core/identity_scopes.py core/
+# The laptop's verified console user for identity policies. core/dlp/devices.py
+# imports it at module load (heartbeat and device rows), so admin_app needs it
+# through api/routes_devices.py. Stdlib plus identity_scopes and tenant_store.
+COPY core/identity_guard.py core/
 COPY core/prompt_exceptions.py core/
 COPY core/prompt_exception_rules.py core/
 COPY core/run_context.py core/

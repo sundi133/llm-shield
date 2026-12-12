@@ -28,6 +28,14 @@ def _collect(stmts, mods: set[str]) -> None:
         if isinstance(node, ast.ImportFrom) and node.module:
             if node.module.split(".")[0] in FIRST_PARTY:
                 mods.add(node.module)
+                # `from core import identity_guard` loads the submodule
+                # core/identity_guard.py, not just core/__init__.py: follow
+                # each imported name that is a module file in the repo.
+                base = os.path.join(ROOT, *node.module.split("."))
+                for alias in node.names:
+                    if os.path.isfile(os.path.join(base, alias.name + ".py")) or \
+                            os.path.isfile(os.path.join(base, alias.name, "__init__.py")):
+                        mods.add(f"{node.module}.{alias.name}")
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name.split(".")[0] in FIRST_PARTY:
