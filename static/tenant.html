@@ -2898,6 +2898,11 @@
     --c-link: #1f6dd8;
     --c-scrim: rgba(0, 0, 0, 0.32);
     --c-knob: #ffffff;
+    --c-login-panel: #0a0a0a;
+    --c-login-panel-fg: #fafafa;
+    --c-login-panel-muted: #a3a3a3;
+    --c-login-panel-line: #2a2a2a;
+    --c-login-glow: rgba(99, 102, 241, 0.32);
     --c-on-color: #ffffff;
     --c-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236a6a6a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     /* Status: text / tint / hairline */
@@ -3187,6 +3192,31 @@
   .login-card button.primary, .login-card button { min-height: var(--control-h-lg); }
   .login-card input { height: var(--control-h-lg); }
 
+  /* Two-column sign-in (docs/specs/product-landing-signin.md, task 1): a
+     product panel beside the card. The panel is dark in both themes; below
+     920px it is hidden and the card stands alone, as before. */
+  .login-wrap.login-split { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); align-items: stretch; padding: 0; }
+  .login-side { position: relative; overflow: hidden; display: flex; flex-direction: column; padding: 2.5rem 3.5rem; background: var(--c-login-panel); color: var(--c-login-panel-fg); }
+  .login-side::after { content: ""; position: absolute; right: -20%; bottom: -40%; width: 40rem; height: 40rem; border-radius: 50%; background: radial-gradient(closest-side, var(--c-login-glow), transparent); pointer-events: none; }
+  .login-brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 700; font-size: var(--t-base); color: var(--c-login-panel-fg); position: relative; z-index: 1; }
+  .login-brand .logo-icon { background: var(--c-login-panel-fg); color: var(--c-login-panel); }
+  .login-side-title { font-size: 2.5rem; font-weight: 700; line-height: 1.1; letter-spacing: -0.025em; margin: auto 0 1rem; max-width: 32rem; position: relative; z-index: 1; }
+  .login-side-lede { color: var(--c-login-panel-muted); font-size: var(--t-lg); line-height: 1.6; max-width: 31rem; margin: 0 0 1.75rem; position: relative; z-index: 1; }
+  .login-points { display: grid; gap: 0.9rem; max-width: 32rem; margin: 0 0 auto; position: relative; z-index: 1; }
+  .login-point { padding-left: 0.9rem; border-left: 2px solid var(--c-login-panel-line); }
+  .login-point b { display: block; font-size: var(--t-base); }
+  .login-point span { font-size: var(--t-sm); color: var(--c-login-panel-muted); }
+  .login-side-foot { margin-top: 2rem; font-size: var(--t-sm); color: var(--c-login-panel-muted); position: relative; z-index: 1; }
+  .login-side-foot a { color: var(--c-login-panel-muted); text-decoration: none; }
+  .login-side-foot a:hover { color: var(--c-login-panel-fg); }
+  .login-main { display: flex; align-items: center; justify-content: center; padding: 2rem; min-height: 100vh; }
+  .login-divider { display: flex; align-items: center; gap: 0.6rem; margin: 0.9rem 0; font-size: var(--t-xs); color: var(--text-muted); }
+  .login-divider::before, .login-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+  @media (max-width: 920px) {
+    .login-wrap.login-split { grid-template-columns: 1fr; }
+    .login-side { display: none; }
+  }
+
   /* Dark theme (task 2): same token names, dark values, on html[data-theme="dark"].
      The head script sets the attribute from localStorage before first paint. */
   html[data-theme="dark"] {
@@ -3211,6 +3241,11 @@
     --c-link: #5ba5f6;
     --c-scrim: rgba(0, 0, 0, 0.6);
     --c-knob: #f5f5f5;
+    --c-login-panel: #050505;
+    --c-login-panel-fg: #fafafa;
+    --c-login-panel-muted: #a3a3a3;
+    --c-login-panel-line: #222222;
+    --c-login-glow: rgba(99, 102, 241, 0.22);
     --c-on-color: #ffffff;
     --c-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23868686' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     --c-red: #f86a6b;    --c-red-bg: rgba(240, 85, 91, 0.13);    --c-red-border: rgba(240, 85, 91, 0.34);
@@ -3266,8 +3301,24 @@
 <body>
 
 <!-- Login Screen -->
-<div id="login-screen" class="login-wrap">
+<div id="login-screen" class="login-wrap login-split">
   <button type="button" class="theme-toggle theme-toggle-corner small" onclick="togglePortalTheme()" aria-pressed="false"><svg class="theme-toggle-icon theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="theme-toggle-icon theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><span class="theme-toggle-label">Dark mode</span></button>
+  <!-- Product panel (docs/specs/product-landing-signin.md, task 1). Static
+       copy only. The link back to the landing page shows only when the
+       server says that page is on (/landing-config); with it off, / would
+       only reload this screen. -->
+  <section class="login-side" aria-label="About Votal Shield">
+    <div class="login-brand"><div class="logo-icon">V</div>Votal Shield</div>
+    <div class="login-side-title">Guardrails for every place AI touches your data.</div>
+    <p class="login-side-lede">Your apps, your agents and MCP tools, and the AI your employees use on their laptops, under one policy.</p>
+    <div class="login-points">
+      <div class="login-point"><b>Watch before you block</b><span>Shadow mode shows what a policy would stop, team by team.</span></div>
+      <div class="login-point"><b>Every surface, one policy</b><span>Browsers, desktop AI apps, coding agents, APIs and MCP.</span></div>
+      <div class="login-point"><b>Your cloud or ours</b><span>Managed, your VPC, or on-premises and air-gapped.</span></div>
+    </div>
+    <div class="login-side-foot"><a id="login-home" class="hidden">&larr; Back to Votal Shield</a></div>
+  </section>
+  <div class="login-main">
   <!-- Create an account (docs/specs/self-serve-signup.md): shown instead of the
        sign-in card, only when /v1/signup/config says sign-up is available. -->
   <div class="login-card hidden" id="signup-card">
@@ -3307,48 +3358,6 @@
     </div>
     <div class="login-desc">Sign in to the Tenant Portal</div>
 
-    <!-- Email and password (docs/specs/password-sign-in.md, task 4). Shown
-         only when /v1/tenant/auth/password/config says passwords are on;
-         every other way in below is unchanged. -->
-    <div id="pw-block" class="hidden">
-      <div class="field">
-        <label>Email</label>
-        <input type="text" inputmode="email" id="pw-email" placeholder="you@company.com" autocomplete="username">
-      </div>
-      <div class="field">
-        <label>Password</label>
-        <input type="password" id="pw-password" autocomplete="current-password"
-               onkeydown="if (event.key === 'Enter') passwordSignIn()">
-      </div>
-      <div class="field"><div id="pw-captcha"></div></div>
-      <div id="pw-choose" class="hidden" style="margin-bottom:0.75rem;"></div>
-      <button class="primary" style="width:100%;" id="pw-button" onclick="passwordSignIn()">Sign in</button>
-      <div style="text-align:right;margin-top:0.4rem;">
-        <a href="#" id="forgot-toggle" class="hidden" onclick="revealForgot(event)"
-           style="font-size:12px;color:var(--accent);text-decoration:none;">Forgot password?</a>
-      </div>
-      <div style="display:flex;align-items:center;gap:0.6rem;margin:0.9rem 0;">
-        <div style="flex:1;height:1px;background:var(--border);"></div>
-        <span style="font-size:var(--t-xs);color:var(--text-muted);">or</span>
-        <div style="flex:1;height:1px;background:var(--border);"></div>
-      </div>
-    </div>
-
-    <div id="forgot-block" class="hidden">
-      <div class="field">
-        <label>Email</label>
-        <input type="text" inputmode="email" id="forgot-email" placeholder="you@company.com" autocomplete="email">
-      </div>
-      <div class="field"><div id="forgot-captcha"></div></div>
-      <button class="primary" style="width:100%;" id="forgot-button" onclick="sendPasswordReset()">Email me a reset link</button>
-      <div class="cp-hint" style="text-align:center;margin-top:0.5rem;">
-        Also sets a first password, if you have never had one. The link works once, for 30 minutes.
-      </div>
-      <div style="text-align:center;margin-top:0.6rem;">
-        <a href="#" onclick="hideForgot(event)" style="font-size:12px;color:var(--accent);text-decoration:none;">Back to sign in</a>
-      </div>
-    </div>
-
     <!-- SSO is the PRIMARY human login. The API-key form is a labelled fallback
          below; the API key itself is unchanged and stays a machine/API
          credential (it still authenticates the guard path) — it is only demoted
@@ -3365,6 +3374,46 @@
       <div id="sso-hint" style="font-size:12px;color:var(--text-muted);
                                 margin-top:0.5rem;text-align:center;">
         Enter your organisation to sign in with your identity provider.
+      </div>
+    </div>
+
+    <!-- Email and password (docs/specs/password-sign-in.md, task 4). Shown
+         only when /v1/tenant/auth/password/config says passwords are on;
+         every other way in is unchanged. Below SSO, which leads
+         (docs/specs/product-landing-signin.md, D2). -->
+    <div id="pw-block" class="hidden">
+      <div class="login-divider">or with email</div>
+      <div class="field">
+        <label>Email</label>
+        <input type="text" inputmode="email" id="pw-email" placeholder="you@company.com" autocomplete="username">
+      </div>
+      <div class="field">
+        <label>Password</label>
+        <input type="password" id="pw-password" autocomplete="current-password"
+               onkeydown="if (event.key === 'Enter') passwordSignIn()">
+      </div>
+      <div class="field"><div id="pw-captcha"></div></div>
+      <div id="pw-choose" class="hidden" style="margin-bottom:0.75rem;"></div>
+      <button class="primary" style="width:100%;" id="pw-button" onclick="passwordSignIn()">Sign in</button>
+      <div style="text-align:right;margin-top:0.4rem;">
+        <a href="#" id="forgot-toggle" class="hidden" onclick="revealForgot(event)"
+           style="font-size:12px;color:var(--accent);text-decoration:none;">Forgot password?</a>
+      </div>
+    </div>
+
+    <div id="forgot-block" class="hidden">
+      <div class="login-divider">reset your password</div>
+      <div class="field">
+        <label>Email</label>
+        <input type="text" inputmode="email" id="forgot-email" placeholder="you@company.com" autocomplete="email">
+      </div>
+      <div class="field"><div id="forgot-captcha"></div></div>
+      <button class="primary" style="width:100%;" id="forgot-button" onclick="sendPasswordReset()">Email me a reset link</button>
+      <div class="cp-hint" style="text-align:center;margin-top:0.5rem;">
+        Also sets a first password, if you have never had one. The link works once, for 30 minutes.
+      </div>
+      <div style="text-align:center;margin-top:0.6rem;">
+        <a href="#" onclick="hideForgot(event)" style="font-size:12px;color:var(--accent);text-decoration:none;">Back to sign in</a>
       </div>
     </div>
 
@@ -3421,6 +3470,7 @@
     <div id="login-sent" class="hidden" style="margin-top:1rem;padding:0.8rem;border:1px solid var(--border);
          border-radius:8px;font-size:13px;text-align:center;"></div>
     <div class="muted" id="login-footer" style="text-align: center; margin-top: 1.25rem;">Need a key? Contact your administrator</div>
+  </div>
   </div>
 </div>
 
@@ -8738,8 +8788,45 @@ async function login() {
 }
 
 initCaptcha();
-initSelfServe();
+const SELF_SERVE_READY = initSelfServe();
 initPasswordSignIn();
+SELF_SERVE_READY.then(applyLoginHash);
+window.addEventListener('hashchange', applyLoginHash);
+initLandingLink();
+
+// Open a form from the address (docs/specs/product-landing-signin.md, task 1).
+// The landing page links to /tenant#signup; #link and #key open those forms.
+// Only these three names are read, and each only chooses what is visible:
+// nothing is filled in or submitted. Sign-up and the email link open only
+// where the server says they work; otherwise the sign-in card stays.
+const LOGIN_HASHES = {
+  signup: () => { if (SIGNUP_CFG && SIGNUP_CFG.available) revealSignup(); },
+  link: () => { if (SIGNUP_CFG && SIGNUP_CFG.email_link_available) revealLink(); },
+  key: () => revealKey(),
+};
+
+function applyLoginHash() {
+  const name = String(window.location.hash || '').replace(/^#/, '');
+  if (!Object.prototype.hasOwnProperty.call(LOGIN_HASHES, name)) return;
+  // Used once: a later sign-out comes back to the plain sign-in card.
+  try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) { /* keep it */ }
+  if (document.getElementById('login-screen').classList.contains('hidden')) return;
+  LOGIN_HASHES[name]();
+}
+
+// The product panel's link back to the landing page, only where / serves one
+// (SHIELD_LANDING_PAGE on the admin plane). Elsewhere / is this screen.
+async function initLandingLink() {
+  try {
+    const r = await fetch(`${BASE_URL}/landing-config`);
+    if (!r.ok) return;
+    const d = await r.json();
+    if (!d || d.landing !== true) return;
+    const a = document.getElementById('login-home');
+    a.setAttribute('href', '/');
+    a.classList.remove('hidden');
+  } catch (e) { /* no link */ }
+}
 
 // Reveal the API-key fallback. SSO is the primary path; the key form stays
 // hidden until a tenant without SSO (or a service operator) asks for it.
