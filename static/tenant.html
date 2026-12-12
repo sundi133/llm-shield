@@ -6347,6 +6347,10 @@ if __name__ == "__main__":
           <button class="small" onclick="ddDevices()">Refresh</button></div>
         <div id="dd-cards" class="stats-grid stat-grid-compact" style="grid-template-columns:repeat(auto-fill,minmax(140px,1fr));margin-bottom:0.75rem;"></div>
         <div class="filter-bar">
+          <select id="dd-q-by" style="width:auto;" title="Search by hostname, or by a user signed in on the laptop in the last 30 days (Record the signed-in user, in the DLP policy)" onchange="ddSearchBy(this.value)">
+            <option value="hostname">Search by: hostname</option>
+            <option value="user">Search by: user</option>
+          </select>
           <input id="dd-q" type="text" autocomplete="off" maxlength="64" placeholder="Search hostname (starts with)" oninput="ddSearch()" style="flex:1;min-width:180px;">
           <select id="dd-f-fleet" style="width:auto;" onchange="ddSetFilter({fleet: this.value})"><option value="">All fleets</option></select>
           <select id="dd-f-state" style="width:auto;" onchange="ddSetFilter({state: this.value})">
@@ -6461,6 +6465,7 @@ if __name__ == "__main__":
         <div id="dd-m365" style="margin-bottom:0.75rem;"></div>
         <div id="dd-files" style="margin-bottom:0.75rem;"></div>
         <div id="dd-notify" style="margin-bottom:0.75rem;"></div>
+        <div id="dd-user" style="margin-bottom:0.75rem;"></div>
         <textarea id="dd-policy" spellcheck="false" style="width:100%;min-height:320px;"></textarea>
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.75rem;">
           <button class="small" onclick="ddValidate()">Validate</button>
@@ -11789,10 +11794,30 @@ function telemetryDeviceMessageDetail(entry, dp) {
     <div class="telemetry-device-hint">To keep the prompt, set it in Device DLP &gt; DLP policy: <code>privacy.capture_full: true</code> keeps all of it (up to 8,000 characters, agent 0.5.5 or later), <code>privacy.capture_excerpt: true</code> the first 200. Values your DLP rules mask on the laptop stay masked.</div>`;
 }
 
+// The person signed in at the laptop (docs/specs/device-user-identity.md).
+// verified: true means the laptop's own heartbeat reported this user; false
+// means only the call named them; absent means Shield could not check.
+function telemetryDeviceUserBadge(u) {
+  if (u.verified === true) {
+    return ' <span class="badge" title="This laptop\'s heartbeat reported this user. It is what the laptop says, not a sign-in proof.">Verified</span>';
+  }
+  if (u.verified === false) {
+    return ' <span class="badge badge-warn" title="Named on this check, but the laptop\'s heartbeat has not reported this user">Not verified</span>';
+  }
+  return '';
+}
+
 function telemetryAgentCell(entry, dp) {
   if (dp) {
     const name = entry.device_hostname || entry.device_id || 'unknown device';
     const title = entry.device_hostname && entry.device_id ? ` title="${escapeHtml(entry.device_id)}"` : '';
+    const u = entry.device_user;
+    if (u && u.name) {
+      const tip = [u.upn, u.key, entry.device_id].filter(Boolean).join('\n');
+      return `
+      <div class="telemetry-row-strong" title="${escapeHtml(tip)}">${escapeHtml(u.name)} <span class="telemetry-row-sub">on</span> ${escapeHtml(name)}</div>
+      <div class="telemetry-row-sub">Device agent${telemetryDeviceUserBadge(u)}</div>`;
+    }
     return `
       <div class="telemetry-row-strong"${title}>${escapeHtml(name)}</div>
       <div class="telemetry-row-sub">Device agent</div>`;
@@ -24421,6 +24446,7 @@ async function ddPolicy() {
     ddRenderM365();
     ddRenderFiles();
     ddRenderNotify();
+    ddRenderUser();
     xfMsg('dd-msg', p.stored ? `Saved policy ${xfEsc(p.hash.slice(0, 12))}, updated by ${xfEsc(p.updated_by || '?')}.`
                              : 'Defaults (nothing saved yet).');
   } catch (e) { xfMsg('dd-msg', xfErrors(e), 'error'); }
@@ -24432,9 +24458,20 @@ async function ddPolicy() {
 const DD_PAGE = 50;
 const DD_STATES = ['ok', 'never_seen', 'no_bundle', 'stale_bundle', 'model_unavailable',
                    'model_unsupported', 'model_mismatch', 'degraded'];
-let ddView = { fleet: '', state: '', capture: '', stale: false, q: '', cursors: [''], page: 0 };
+let ddView = { fleet: '', state: '', capture: '', stale: false, q: '', by: 'hostname', cursors: [''], page: 0 };
 let ddSeq = 0;
 let ddQTimer = null;
+// The last whole-tenant summary: a search by user returns devices only.
+let ddSummary = null;
+// Search by user (docs/specs/device-user-identity.md): GET /devices/by-user
+// finds laptops one of whose users from the last 30 days matches, newest first.
+// It is a separate lookup, so the list's cursors and filters stay as they are.
+function ddSearchBy(by) {
+  const q = document.getElementById('dd-q');
+  q.placeholder = by === 'user' ? 'Search user: account, DOMAIN\\account or UPN (starts with)'
+                                : 'Search hostname (starts with)';
+  ddSetFilter({ by: by === 'user' ? 'user' : 'hostname' });
+}
 function ddSetFilter(change) {
   Object.assign(ddView, change, { cursors: [''], page: 0 });
   ddSelectNone(true);
@@ -24564,6 +24601,28 @@ function ddCapture(c) {
   const badge = uncovered.length && !cls ? 'badge-warn' : cls;
   return `<span class="badge ${badge}" title="${xfEsc(tips.join('\n'))}">${xfEsc(label)}</span>`;
 }
+// The User column: who is signed in at the console now, with the UPN, the
+// other sessions and the last 30 days' users on hover. Reported by the agent
+// when the policy's privacy.capture_user is on (agent 0.11.0 or later).
+function ddWhen(t) {
+  return t ? new Date(t * 1000).toLocaleString() : '';
+}
+function ddUser(r) {
+  const u = r.user, recent = r.recent_users || [], sessions = r.sessions || [];
+  const m = r.matched_user;
+  if (!u && !recent.length && !m) return '<span class="muted">-</span>';
+  const tips = [];
+  if (u) tips.push(`Signed in now: ${u.name}${u.upn ? ` (${u.upn})` : ''}`, u.key);
+  else tips.push('No one signed in at the console');
+  const others = sessions.filter(s => !u || s.key !== u.key);
+  if (others.length) tips.push('Other sessions: ' + others.map(s => `${s.name} (${s.type || '?'}, ${s.state || '?'})`).join(', '));
+  if (recent.length) tips.push('Last 30 days:\n' + recent.map(x => `  ${x.name}${x.upn ? ` (${x.upn})` : ''}, last ${ddWhen(x.last)}`).join('\n'));
+  const label = u ? `<b>${xfEsc(u.name)}</b>${u.upn ? `<div class="muted" style="font-size:var(--t-xs);">${xfEsc(u.upn)}</div>` : ''}`
+                  : '<span class="muted">no one signed in</span>';
+  const was = m && (!u || m.key !== u.key)
+    ? `<div class="muted" style="font-size:var(--t-xs);">${xfEsc(m.name)} used it ${xfEsc(ddAgo(m.last))}</div>` : '';
+  return `<div title="${xfEsc(tips.join('\n'))}">${label}${was}</div>`;
+}
 function ddRenderControls(s) {
   const any = ddView.fleet || ddView.state || ddView.capture || ddView.stale || ddView.q;
   const cards = [ddCard('All devices', s.devices, !any, 'ddClearFilters()'),
@@ -24587,27 +24646,34 @@ function ddRenderControls(s) {
 }
 async function ddDevices() {
   const seq = ++ddSeq;          // a slow, older response must not overwrite a newer one
+  const byUser = ddView.by === 'user' && !!ddView.q;
   let d;
   try {
-    d = await ddApi(`/devices?${ddQuery()}`);
+    d = byUser
+      ? await ddApi(`/devices/by-user?${new URLSearchParams({ q: ddView.q, limit: '100' })}`)
+      : await ddApi(`/devices?${ddQuery()}`);
   } catch (e) {
     if (seq !== ddSeq) return;
-    if (e.status === 400 && ddView.page) { ddView.cursors = ['']; ddView.page = 0; return ddDevices(); }
+    if (e.status === 400 && ddView.page && !byUser) { ddView.cursors = ['']; ddView.page = 0; return ddDevices(); }
     return xfMsg('dd-list', xfErrors(e), 'error');
   }
   if (seq !== ddSeq) return;
-  const s = d.summary;
+  if (d.summary) ddSummary = d.summary;
+  const s = ddSummary || { devices: d.devices.length, stale: 0, by_fleet: {}, by_state: {} };
   ddRenderControls(s);
+  if (byUser) d.next_cursor = null;     // one list, newest use first, no pages
   if (d.next_cursor) ddView.cursors[ddView.page + 1] = d.next_cursor;
   const any = ddView.fleet || ddView.state || ddView.capture || ddView.stale || ddView.q;
   document.getElementById('dd-list').innerHTML = !d.devices.length
-    ? `<div class="muted">${!s.devices ? 'No devices yet. Create an enrollment token under Enrollment and add it to your MDM install profile.'
+    ? `<div class="muted">${byUser ? 'No laptop had a user matching this in the last 30 days. Users are recorded only when Record the signed-in user is on in the DLP policy (agent 0.11.0 or later).'
+        : !s.devices ? 'No devices yet. Create an enrollment token under Enrollment and add it to your MDM install profile.'
         : any ? (d.next_cursor ? 'No matching devices on this page; try Next.' : 'No devices match these filters.') : 'No devices on this page.'}</div>`
     : `<table style="width:100%;border-collapse:collapse;"><thead><tr style="text-align:left;color:var(--text-dim);">
-        <th style="${DD_TD}"><input type="checkbox" id="dd-sel-all" title="Select every device on this page" onchange="ddToggleAll(this.checked)"></th><th style="${DD_TD}">Device</th><th style="${DD_TD}">Fleet</th><th style="${DD_TD}">OS</th><th style="${DD_TD}">Agent</th><th style="${DD_TD}">Last seen</th><th style="${DD_TD}">State</th><th style="${DD_TD}" title="Whether the laptop's proxy setting still points at the agent">Capture</th><th style="${DD_TD}" title="Disk encryption, firewall, OS protection, app control and antivirus, as the agent reports them">Posture</th><th style="${DD_TD}">Mode</th><th style="${DD_TD}">Model</th><th style="${DD_TD}"></th></tr></thead>
+        <th style="${DD_TD}"><input type="checkbox" id="dd-sel-all" title="Select every device on this page" onchange="ddToggleAll(this.checked)"></th><th style="${DD_TD}">Device</th><th style="${DD_TD}" title="Signed in at the console now. Hover for the UPN, other sessions and the last 30 days' users.">User</th><th style="${DD_TD}">Fleet</th><th style="${DD_TD}">OS</th><th style="${DD_TD}">Agent</th><th style="${DD_TD}">Last seen</th><th style="${DD_TD}">State</th><th style="${DD_TD}" title="Whether the laptop's proxy setting still points at the agent">Capture</th><th style="${DD_TD}" title="Disk encryption, firewall, OS protection, app control and antivirus, as the agent reports them">Posture</th><th style="${DD_TD}">Mode</th><th style="${DD_TD}">Model</th><th style="${DD_TD}"></th></tr></thead>
       <tbody>${d.devices.map(r => `<tr>
         <td style="${DD_TD}"><input type="checkbox" class="dd-sel" data-id="${xfEsc(r.device_id)}" ${ddSel.has(r.device_id) ? 'checked' : ''} onchange="ddToggle(this.dataset.id, this.checked)"></td>
         <td style="${DD_TD}"><b>${xfEsc(r.hostname)}</b><div class="muted" style="font-size:var(--t-xs);"><code>${xfEsc(r.device_id)}</code></div></td>
+        <td style="${DD_TD}">${ddUser(r)}</td>
         <td style="${DD_TD}white-space:nowrap;">${xfEsc(r.fleet)}${ddFleetState(r)}</td>
         <td style="${DD_TD}">${xfEsc(r.os)} ${xfEsc(r.os_version)}</td>
         <td style="${DD_TD}">${xfEsc(r.agent_version)}${r.detectors_schema == null && r.last_seen ? '<div class="muted" style="font-size:var(--t-xs);" title="This agent build does not run the built-in financial detectors. Upgrade the agent.">no built-in detectors</div>' : ''}</td>
@@ -24901,6 +24967,29 @@ function ddSetNotify(value) {
   xfMsg('dd-msg', `Block notifications: ${label}. Save the policy to apply it.`);
   ddRenderNotify();
 }
+// Record the signed-in user (docs/specs/device-user-identity.md): the optional
+// privacy.capture_user switch. Off removes the key, so an untouched policy and
+// one switched back off keep their hash and every laptop's bundle.
+function ddRenderUser() {
+  const pol = ddPolicyJson();
+  const box = document.getElementById('dd-user');
+  if (!pol) { box.innerHTML = ''; return; }
+  const on = (pol.privacy || {}).capture_user === true;
+  box.innerHTML = '<div style="border:1px solid var(--border);border-radius:8px;padding:0.75rem;">'
+    + '<div style="font-weight:600;margin-bottom:0.25rem;">Record the signed-in user</div>'
+    + `<label style="font-size:13px;"><input type="checkbox" data-config-write ${on ? 'checked' : ''} onchange="ddSetUser(this.checked)"> Name the person signed in at each laptop on Devices and Telemetry</label>`
+    + '<div class="muted" style="font-size:12px;margin-top:0.4rem;">Needs agent 0.11.0 or later. The agent reads who is signed in at the console (Windows: the account, its SID and, when Windows has it, the UPN; Mac: the local account) and sends it with each check and heartbeat. Shield stores that key, the account name, the UPN and when each user was last seen; Devices lists the users of the last 30 days. Prompt rows name the user, marked Verified when the laptop\'s own heartbeat reported that user. This turns laptop records into records about people: check it is covered by your privacy notice before turning it on. Turning it off stops the laptops reading and sending it; users already stored age out after 30 days, and revoking a device deletes them at once.</div></div>';
+}
+function ddSetUser(on) {
+  const pol = ddPolicyJson();
+  if (!pol) return xfMsg('dd-msg', 'Fix the policy JSON first.', 'error');
+  const privacy = Object.assign({}, pol.privacy || {});
+  if (on) privacy.capture_user = true; else delete privacy.capture_user;
+  pol.privacy = privacy;
+  document.getElementById('dd-policy').value = JSON.stringify(pol, null, 2);
+  xfMsg('dd-msg', (on ? 'Turned on recording the signed-in user.' : 'Turned off recording the signed-in user.') + ' Save the policy to apply it.');
+  ddRenderUser();
+}
 function ddEditor() {
   try { return JSON.parse(document.getElementById('dd-policy').value); }
   catch (e) { throw Object.assign(new Error('Policy is not valid JSON: ' + e.message), { errors: [] }); }
@@ -24925,6 +25014,7 @@ async function ddSave() {
     ddRenderM365();
     ddRenderFiles();
     ddRenderNotify();
+    ddRenderUser();
     xfMsg('dd-msg', `Saved (${xfEsc(r.hash.slice(0, 12))}). Laptops pick it up on their next bundle poll.`, 'ok');
   } catch (e) { xfMsg('dd-msg', xfErrors(e), 'error'); }
 }

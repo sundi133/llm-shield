@@ -589,7 +589,11 @@ def validate_policy(raw: Any) -> dict:
     if not isinstance(priv, dict):
         errors.append("privacy: an object")
         priv = {}
-    _unknown(priv, ("capture_excerpt", "capture_full", "server_screen"), "privacy.", errors)
+    # capture_user (docs/specs/device-user-identity.md): the signed-in user on
+    # devices and events. Off unless set, and never added as a default, so a
+    # policy that does not mention it keeps its hash.
+    _unknown(priv, ("capture_excerpt", "capture_full", "server_screen", "capture_user"),
+             "privacy.", errors)
     # capture_full (docs/specs/device-full-prompt-capture.md) wins over
     # capture_excerpt: Shield keeps the whole prompt each laptop sent it.
     priv = {"capture_excerpt": False, "capture_full": False, "server_screen": False, **priv}

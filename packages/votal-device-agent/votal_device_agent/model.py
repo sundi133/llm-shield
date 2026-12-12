@@ -88,8 +88,12 @@ class ShieldModel:
 
     def __init__(self, shield_url: str, key: Callable[[], Optional[str]], *,
                  device_id: Callable[[], str] = lambda: "", http: Http = _shield_http,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time,
+                 user: Callable[[], Optional[dict]] = lambda: None):
         self.url = shield_url.rstrip("/") + SHIELD_PATH
+        # The console user, only when the tenant turned on privacy.capture_user
+        # (docs/specs/device-user-identity.md): read from memory, never looked up here.
+        self.user = user
         self.file_url = shield_url.rstrip("/") + FILE_PATH
         self.file_state = "unknown"
         self._file_calls: deque = deque()
@@ -117,6 +121,25 @@ class ShieldModel:
         if state in ("shield_timeout", "shield_unreachable", "shield_refused"):
             self.state = state
         return ModelUnavailable(state, detail)
+
+    def _user_headers(self, headers: dict) -> None:
+        """X-Shield-User (the key) and X-Shield-User-Name. A name that is not
+        plain ASCII (an accented or Devanagari account name) goes
+        percent-encoded after "utf-8''": not every HTTP client sends other
+        bytes in a header."""
+        try:
+            u = self.user()
+        except Exception:
+            u = None
+        if not u or not u.get("key"):
+            return
+        headers["X-Shield-User"] = u["key"]
+        name = str(u.get("name") or "")
+        if not name.isascii() or not name.isprintable():
+            from urllib.parse import quote
+            name = "utf-8''" + quote(name, safe="\\@.-_ ")
+        if name:
+            headers["X-Shield-User-Name"] = name
 
     def clear_caches(self) -> None:
         """Forget cached verdicts: an approved exception applies at the next send
@@ -165,6 +188,7 @@ class ShieldModel:
             headers["X-Device-Id"] = dev
         if grant:
             headers["X-Shield-Exception-Grant"] = grant
+        self._user_headers(headers)
         payload = {"message": text[:SHIELD_MAX_CHARS], "session_id": dev}
         if conv:
             payload["context"] = {"conversation_key": conv}
@@ -408,6 +432,7 @@ class ShieldModel:
             headers["X-Device-Id"] = dev
         if grant:
             headers["X-Shield-Exception-Grant"] = grant
+        self._user_headers(headers)
         if declared_size:
             headers["X-Shield-Upload-Size"] = str(int(declared_size))
         t0 = time.perf_counter()

@@ -291,7 +291,30 @@ def _device_telemetry(request, message: str) -> Optional[dict]:
                  "input_len": len(message),
                  "capture": mode,
                  "source": (request.headers.get("x-shield-source") or "device-agent")[:40]},
+        "user": device_user(request),
     }
+
+
+#: The user keys a laptop may send (core.dlp.devices.USER_KEY; a test holds
+#: them equal). Compiled here so the guard path imports nothing more.
+_DEVICE_USER_KEY = re.compile(r"^(sid:S-1-[0-9]{1,2}(-[0-9]{1,10}){1,15}|local:[A-Za-z0-9._-]{1,64})$")
+
+
+def device_user(request) -> Optional[dict]:
+    """The console user a laptop's agent named on this call
+    (docs/specs/device-user-identity.md): X-Shield-User (its key) and
+    X-Shield-User-Name. Only for device-key calls, which the caller has already
+    established; two header reads, no I/O. Never used for policy: it is
+    written to the audit row and nothing else."""
+    key = (request.headers.get("x-shield-user") or "").strip()
+    if not _DEVICE_USER_KEY.match(key):
+        return None
+    name = (request.headers.get("x-shield-user-name") or "").strip()
+    if name.startswith("utf-8''"):
+        from urllib.parse import unquote
+        name = unquote(name[7:], errors="replace")
+    name = "".join(c for c in name if c.isprintable())[:128]
+    return {"key": key, "name": name}
 
 
 #: How much of a file's extracted text the audit row keeps, by the laptop's
@@ -567,6 +590,7 @@ async def classify(request: Request, body: dict):
             "usage": {},
             "policy_scope": _policy_scope,
             **({"device_prompt": _device["meta"]} if _device is not None else {}),
+            **({"device_user": _device["user"]} if _device is not None and _device["user"] else {}),
         },
     })
     # A block the extension asked about: a browser_blocked alert, in the
@@ -1058,6 +1082,7 @@ async def screen_file(
     _keep_messages = _device_mode is None or _device_mode != "hash"
     _audit_text = f"file:{filename}: {text[:_keep_chars]}" if _keep_chars else f"file:{filename}"
     _device_file_meta = None
+    _device_file_user = device_user(request) if _device_mode is not None else None
     if _device_mode is not None:
         import hashlib
         _device_file_meta = {"input_sha256": hashlib.sha256(data).hexdigest(), "input_len": len(data),
@@ -1088,6 +1113,7 @@ async def screen_file(
                              if blocked else None),
             "session_id": session_id,
             **({"device_prompt": _device_file_meta} if _device_file_meta is not None else {}),
+            **({"device_user": _device_file_user} if _device_file_user else {}),
             "file": {
                 "name": filename,
                 "size": upload_size,

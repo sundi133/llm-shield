@@ -63,9 +63,15 @@ def build(args):
     # the harness measures the agent, not Shield's rate limit.
     import votal_device_agent.model as vmodel
     vmodel.SHIELD_PER_MINUTE = 10 ** 9
+    # VOTAL_LOADTEST_USER=1: a signed-in user on every call and record, as with
+    # privacy.capture_user on (docs/specs/device-user-identity.md).
+    user = (lambda: {"key": "sid:S-1-5-21-1-2-3-1104", "name": "LOADTEST\\jdoe"}) \
+        if os.environ.get("VOTAL_LOADTEST_USER") == "1" else (lambda: None)
     model = ShieldModel("https://shield.loadtest.invalid", key=lambda: "vdk_loadtest",
-                        device_id=lambda: "loadtest", http=FakeShield(args.model_latency_ms))
+                        device_id=lambda: "loadtest", http=FakeShield(args.model_latency_ms),
+                        user=user)
     audit = AuditLog(state / "audit", device_id="loadtest")
+    audit.user = user
     records = {"n": 0}
     original = audit.record
 

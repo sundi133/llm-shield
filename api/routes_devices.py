@@ -11,6 +11,8 @@
   DELETE /v1/tenant/me/devices/rollout-kits/{kit_id}          both planes: revoke its token
   GET, PUT, DELETE /v1/tenant/me/devices/inventory            both planes: opt-in serial allow list
   GET    /v1/tenant/me/devices                                both planes, fleet view
+  GET    /v1/tenant/me/devices/by-user?q=                     both planes: laptops by recent user
+                                                              (docs/specs/device-user-identity.md)
   DELETE /v1/tenant/me/devices/{device_id}                    both planes, revoke
   PATCH  /v1/tenant/me/devices/{device_id}                    both planes: {fleet}, move it
   POST   /v1/tenant/me/devices/move                           both planes: {device_ids, fleet}
@@ -432,6 +434,25 @@ async def list_devices(request: Request):
     except dv.DeviceError as e:
         raise _http(e)
     return {"tenant_id": tenant_id, **out}
+
+
+@tenant_router.get("/by-user")
+async def devices_by_user(request: Request, q: str = "", limit: int = 50):
+    """Laptops whose recent users match `q` (the start of an account name,
+    with or without its domain, or a UPN), most recently used first.
+    Spec: docs/specs/device-user-identity.md §4."""
+    tenant_id = get_tenant_from_request(request)
+    try:
+        from core.dlp import device_store
+        expected = device_store.get_policy(tenant_id)["model"].get("digest", "")
+    except Exception:
+        expected = ""
+    from core.dlp import device_index
+    try:
+        rows = device_index.by_user(tenant_id, q, limit, expected_digest=expected)
+    except dv.DeviceError as e:
+        raise _http(e)
+    return {"tenant_id": tenant_id, "q": q.strip().lower()[:device_index.Q_MAX], "devices": rows}
 
 
 @tenant_router.post("/reindex")

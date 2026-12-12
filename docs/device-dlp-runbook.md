@@ -650,6 +650,60 @@ prompt prints `"api_ok": true`.
 One laptop: `VOTAL_BLOCK_NOTIFICATIONS=off` in the agent's environment, then
 restart the agent.
 
+## See who is signed in (`capture_user`)
+
+From agent 0.11.0 the agent can report who is signed in at each laptop, so
+Devices and Telemetry name a person, not only a hostname. It is off until you
+turn it on: Device DLP > DLP policy > **Record the signed-in user**, then
+Save. Laptops pick it up on their next policy sync.
+
+**What it records.**
+
+| Where | What you see |
+|---|---|
+| Devices, User column | Who is signed in at the console now (Windows: `DOMAIN\account` or `AzureAD\account`, and the UPN when Windows has it; Mac: the local account). Hover for the account's SID or key, other sessions on the laptop, and every user of the last 30 days. |
+| Devices, Search by: user | Laptops one of whose users of the last 30 days starts with what you type: the account (`jdoe`), `DOMAIN\jdoe` or the UPN (`jdoe@example.com`). Most recent use first. |
+| Telemetry, device rows | "jdoe on LAPTOP-1", with **Verified** when that laptop's own heartbeat reported this user, **Not verified** when only the check named them. No badge means Shield could not look it up just then. Telemetry search also matches the user's name. |
+| The agent's own decisions | Each runtime event carries the user's key and name. |
+
+**What Verified means.** The laptop reported this user. The agent runs as
+LocalSystem (Windows) or root (Mac), so the person at the keyboard cannot
+change what it sends, but it is not a directory sign-in proof. A renamed
+account shows its new name on old rows, because rows keep the SID and the
+name is looked up when Telemetry is read.
+
+**Check one laptop.**
+
+1. Upgrade it to agent 0.11.0 (`votal-device-agent version`), turn the
+   switch on and save.
+2. Wait for a heartbeat (up to 5 minutes; Devices shows Last seen). The User
+   column shows the signed-in account.
+3. Type a prompt your policy blocks. The Telemetry row says "you on
+   LAPTOP-1", Verified.
+4. Switch to another user (Windows: sign in as B; Mac: fast user switching).
+   Within 10 seconds new rows name B.
+5. Sign out with no one else signed in: new rows name no one.
+
+**The User column stays empty.**
+
+| Check | What it means |
+|---|---|
+| Agent version below 0.11.0 | It does not read the user. Upgrade. |
+| `votal-device-agent status` shows `"capture_user": false` | The laptop has not loaded the policy with the switch yet, or its bundle failed verification. Check State is `ok`. |
+| `"capture_user": true`, `"user": null` | No one is signed in, or (Mac) only the login window is up. On a Windows machine with two or more people signed in at once (a Remote Desktop server, Citrix), no one is named: hover the column for Sessions. One person over Remote Desktop with no one at the console is named. |
+| The UPN is missing | Windows did not have it in the places the agent reads (the Entra identity cache, or Office's signed-in account). The account and SID are still recorded. |
+
+**Turn it off.** Untick the switch and save. Laptops stop reading and
+sending the user on their next policy sync. Users already stored age out of
+the device record after 30 days; revoking a device deletes them at once.
+Rows already in Telemetry keep the name until telemetry retention removes
+them.
+
+**Privacy.** This makes laptop records into records about people. Tell
+employees and check it with your privacy or works-council process before
+turning it on (see Privacy in `docs/device-dlp-agent.md` for exactly what is
+stored).
+
 ## Move a laptop to another fleet (agent 0.10.0)
 
 Install everyone with one kit, then put each laptop in the fleet whose policy it
