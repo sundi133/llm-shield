@@ -37,6 +37,10 @@ DEFAULT_AI_HOSTS: tuple[str, ...] = (
     "api.groq.com",
     "api.x.ai",
     "openrouter.ai",
+    # ChatGPT's file uploads and downloads (files.oaiusercontent.com) and
+    # its web assets (cdn.oaistatic.com), used by the web app and ChatGPT Desktop.
+    "oaiusercontent.com",
+    "oaistatic.com",
 )
 
 # Never inspected, and never even routed to the proxy. Categories where

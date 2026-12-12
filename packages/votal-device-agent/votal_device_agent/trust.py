@@ -34,7 +34,7 @@ DEFAULT_AI_HOSTS = (
     "copilot.com", "perplexity.ai", "grok.com", "deepseek.com", "meta.ai", "poe.com",
     "openai.com", "anthropic.com", "generativelanguage.googleapis.com",
     "githubcopilot.com", "api.cohere.ai", "mistral.ai", "api.groq.com",
-    "api.x.ai", "openrouter.ai",
+    "api.x.ai", "openrouter.ai", "oaiusercontent.com", "oaistatic.com",
 )
 
 BUILTIN_FALLBACK = {
