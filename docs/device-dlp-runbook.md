@@ -126,6 +126,30 @@ exception from the laptop:
   reason box for each. Notifications cannot hold a link, so the person types
   the address into a browser.
 
+Before agent 0.8.4, sending the form on that page answered "Refused. Requests
+are only accepted from this page." in every browser, and so did the reason
+page (`/justify/...`). Upgrade to 0.8.4. Requests made with the extension's
+**Request exception** button were not affected.
+
+Before agent 0.8.5, an approved prompt could still be blocked in Claude's
+desktop app and Claude Code. When the person sends again after a block (for
+example "try now"), the app puts the new text in the same message as the
+blocked prompt, so the agent saw a new prompt that the approval did not cover.
+From 0.8.5 the agent finds the approved prompt inside that message, lets the
+approval apply to it, and checks the new text on its own as usual. Upgrade to
+0.8.5.
+
+Before agent 0.8.6, Claude (claude.ai and the desktop app) could answer and
+then show "Can't connect. Retrying" for ever. The browser's Network tab shows
+every `StreamTimeline` request answered 403 with `blocked_by_votal_dlp`. That
+call carries the reply stream, not a prompt, but the agent read its binary body
+as text; a redact rule in the policy (for example an email mask) matched it,
+and a binary body cannot be redacted, so it was blocked. From 0.8.6 the agent
+screens only the prompt the person typed in Claude and passes Claude's other
+calls. Upgrade to 0.8.6. Until then, setting the fleet to monitor stops the
+blocks. To screen those calls again on one laptop, set the environment
+variable `VOTAL_SCREEN_CLAUDE_RPC=on` for the agent.
+
 Requests arrive on the Exception Requests page with the laptop's name
 (`device:dev_...`, and its hostname). When you approve, choose:
 
@@ -196,6 +220,29 @@ Laptops keep enforcing without Shield:
 
 After an outage, devices may show as stale until their next heartbeat, a few
 minutes after Shield returns. No action is needed.
+
+### A new laptop cannot reach Shield to enroll
+
+The agent keeps running and tries again every 5 minutes (agent 0.8.3). Its
+log (`%ProgramData%\Votal\DeviceAgent\logs\agent.log` on Windows) and
+`votal-device-agent status` say `Shield could not be reached at <host>`. The
+usual cause is the laptop's network: a firewall or proxy refusing
+`<host>:443`. Allow it, and the laptop enrolls at the next try.
+
+Agents before 0.8.3 crashed instead: on Windows the service stopped at every
+start with `WIN32_EXIT_CODE 1066` and service-specific error `0x20000001`,
+and the log ended in `service crashed: URLError(...)`. Upgrade to 0.8.3; the
+network still has to allow Shield.
+
+On Windows, the service runs as SYSTEM, so a proxy set only for the
+signed-in user does not apply to it. To check what the service sees, run in
+an administrator Command Prompt:
+
+```
+curl.exe -sS -o NUL -w "%{http_code}\n" https://api.guardrails.votal.ai/health
+netsh winhttp show proxy
+reg query "HKU\S-1-5-18\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyServer
+```
 
 ## Many laptops cannot use the model
 
@@ -544,7 +591,18 @@ What to know:
   minute from each laptop's key (over that it answers 429). A file over
   either limit is not checked and `fail_mode` decides. An image with both image guardrails on takes a few
   seconds to check.
-- **Over 10 MB** a file is sent and noted, never blocked for its size.
+- **Over 10 MB** a file is sent and noted, never blocked for its size. From
+  agent 0.8.7 an archive over 10 MB (zip, jar, tar, tgz, gz) is the exception:
+  its name and size go to Shield without its content. If the tenant's
+  `source_code_protection` guardrail is on, Shield treats it as an archive it
+  could not open and applies that guardrail's action (block, warn or log) for
+  an AI site not marked sanctioned in Discovery. With the guardrail off it is
+  sent and noted as before. No exception request is offered for it.
+- **Which apps.** Under the checkbox, one box per app. ChatGPT and Claude
+  are ticked by default; Perplexity, Microsoft Copilot, Gemini, Grok, DeepSeek
+  and "any other upload" show as not available yet until the agent supports
+  them (docs/specs/device-agent-more-app-uploads.md). Agents 0.8.7 and earlier
+  screen ChatGPT and Claude whatever is ticked.
 - **`fail_mode: block`** blocks every upload while Shield is unreachable.
 - **One laptop off:** `VOTAL_FILE_SCREENING=off` in the agent's environment,
   then restart the agent.
@@ -646,6 +704,59 @@ employees and check it with your privacy or works-council process before
 turning it on (see Privacy in `docs/device-dlp-agent.md` for exactly what is
 stored).
 
+## Move a laptop to another fleet (agent 0.10.0)
+
+Install everyone with one kit, then put each laptop in the fleet whose policy it
+should follow. A move needs no reinstall and no new kit.
+
+**Move one laptop.** In **Endpoint DLP > Devices**, click **Move** on its row and
+enter the fleet.
+
+**Move many.** Tick the laptops, or the box in the header for the whole page,
+enter the fleet in the bar above the list and click **Move to fleet**. Up to 500
+at a time. Laptops that could not be moved are listed with the reason.
+
+A fleet name is lowercase letters, digits, `.`, `_` and `-`. A fleet with no
+settings of its own follows the tenant defaults, like any fleet.
+
+**What happens.**
+
+1. Shield records the move at once and serves the laptop only the new fleet's
+   policy from then on. The audit log records it as `tenant_move_device`, with
+   the old and new fleet.
+2. At its next heartbeat (within 5 minutes while it is online) the agent fetches
+   the move, signed with the key your MDM pinned, checks that it names this laptop,
+   and downloads the new fleet's policy.
+3. Until that policy verifies, the laptop keeps enforcing the old fleet's policy.
+   A move never leaves a laptop unprotected.
+4. The row shows **Moving** until the laptop reports the new fleet.
+
+**Check one laptop.** `votal-device-agent status` (see Reference) shows:
+- `fleet`: the fleet whose policy it enforces now;
+- `assigned_fleet`: the fleet it was moved to;
+- `initial_fleet`: the fleet of the kit it was installed with.
+
+**Still Moving after an hour.**
+
+| Cause | What to do |
+|---|---|
+| The laptop is off or offline | Nothing. It finishes the move when it is back. |
+| The agent log says `fleet assignment refused: ...` | The move did not verify (Shield's signing key differs from the pinned one, or the answer was tampered with on the way). The laptop stays on its old fleet. Check the key under "Rotate Shield's keys". |
+| The agent log says `fleet ... -> ...` but the row still shows Moving | The new fleet's policy did not download yet; see "A laptop stopped reporting". |
+
+**Agents before 0.10.0 cannot be moved.** **Move** answers "agent_too_old", and
+the bulk move skips them. Upgrade the agent first (see "Upgrade the agent"), or
+reinstall the laptop with the other fleet's kit.
+
+**Reinstalling a moved laptop.** It keeps its new fleet, even when it is
+reinstalled with its original kit, because Shield recognises it by its serial
+number. A laptop whose serial number the agent cannot read lands in the kit's
+fleet and shows as a new device. With an agent older than 0.10.0, the reinstall
+is refused with "this laptop was moved to fleet ..." and no token use is taken:
+install 0.10.0, or use that fleet's kit.
+
+**Undo.** Move the laptop back. This also applies to later reinstalls.
+
 ## Remove the agent from a fleet
 
 1. **Uninstall through the MDM:**
@@ -678,6 +789,8 @@ gate is enforced)
 | One page of devices (what the portal uses) | `GET /v1/tenant/me/devices?limit=50`, with optional `fleet`, `state`, `stale=true`, `q` (hostname prefix) and the previous page's `next_cursor` as `cursor` |
 | Rebuild the device indexes | `POST /v1/tenant/me/devices/reindex` |
 | Revoke a device | `DELETE /v1/tenant/me/devices/{device_id}` |
+| Move a device to another fleet | `PATCH /v1/tenant/me/devices/{device_id}` with `{"fleet": "finance"}` |
+| Move up to 500 devices | `POST /v1/tenant/me/devices/move` with `{"device_ids": [...], "fleet": "finance"}`; the answer lists `moved` and `skipped` (with `why`) |
 | Kits | `GET`, `POST /v1/tenant/me/devices/rollout-kits`; `DELETE .../{kit_id}` |
 | Company inventory | `GET`, `PUT`, `DELETE /v1/tenant/me/devices/inventory` |
 | Mac root certificate | `GET /v1/tenant/me/devices/root-ca`; `POST .../root-ca/reissue` |

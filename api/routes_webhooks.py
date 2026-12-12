@@ -50,6 +50,12 @@ VALID_EVENTS = [
     "agent_fleet.indicators",
     "agent_fleet.ended",
     "guardrail_blocked",
+    # A prompt or file the browser extension sent and Shield blocked
+    # (core/browser_alerts.py, NDML RFP AG-47).
+    "browser_blocked",
+    # A file downloaded from an AI site that was warned, blocked, a risky
+    # script, or flagged by Defender (core/ai_download.py, NDML RFP AG-26).
+    "ai_download_flagged",
     "tool_disabled",
     "tool_enabled",
     "policy_changed",
@@ -75,6 +81,9 @@ VALID_EVENTS = [
     # A device agent was stopped, restarted without a reboot, lost the system
     # proxy setting, or went silent (opt-in); and 'returned' when healthy again.
     "device_agent_alert",
+    # An AI site that is not in the catalog was seen and classified as AI.
+    # Once per domain per tenant. Spec: docs/specs/unknown-ai-sites.md
+    "unknown_ai_detected",
 ]
 
 

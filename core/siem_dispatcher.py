@@ -35,6 +35,7 @@ _MAX_RETRIES = 2
 # test_event, …) return None and always bypass the status filter.
 _EVENT_STATUS = {
     "guardrail_blocked": "block",
+    "browser_blocked": "block",
     "guardrail_warning": "warn",
 }
 

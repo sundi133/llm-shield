@@ -32,7 +32,7 @@ from typing import Any, Optional
 #: Coding agents whose hooks the device agent can install. A new one is a new
 #: entry here, an input mapping on the hook route and a settings writer in
 #: the device agent.
-CODING_AGENTS = ("claude_code", "codex")
+CODING_AGENTS = ("claude_code", "codex", "copilot")
 MODES = ("off", "monitor", "enforce")
 ON_UNREACHABLE = ("allow", "deny")
 DEFAULT_SETTING = {"mode": "off", "on_unreachable": "allow"}
@@ -41,7 +41,7 @@ DEFAULT_AGENTS = {"claude_code": "claude-code"}
 #: another. Not the same as DEFAULT_AGENTS: that decides which coding agents a
 #: block without "agents" covers, and stays Claude Code only so existing
 #: tenants' bundles do not change.
-DEFAULT_AGENT_IDS = {"claude_code": "claude-code", "codex": "codex"}
+DEFAULT_AGENT_IDS = {"claude_code": "claude-code", "codex": "codex", "copilot": "copilot"}
 _KEYS = {"agents", "default", "fleets"}
 _SETTING_KEYS = {"mode", "on_unreachable"}
 _AGENT_ID = re.compile(r"^[A-Za-z0-9_.@:-]{1,200}$")

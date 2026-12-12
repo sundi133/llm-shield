@@ -60,6 +60,44 @@ def _slug(v: str) -> str:
     return re.sub(r"[^a-z0-9_]+", "_", (v or "").lower()).strip("_")[:64] or "server"
 
 
+#: Tenant config field holding the hosts of the AI apps marked sanctioned in
+#: the inventory. Read by the source_code_protection guardrail on the guard
+#: path (from the tenant config the request already loaded, no Redis read).
+#: A top-level field, so saving guardrail policies never overwrites it.
+SANCTIONED_FIELD = "sanctioned_ai_hosts"
+MAX_SANCTIONED = 200
+
+
+def sanctioned_hosts(tenant_id: str) -> list[str]:
+    """The hosts of every inventory entry marked sanctioned."""
+    out: list[str] = []
+    catalog = None
+    for e in inventory.all_entries(tenant_id):
+        if e.get("status") != "sanctioned":
+            continue
+        if catalog is None:
+            catalog = cat.by_id(tenant_id)
+        for h in hosts_for(e, catalog.get(e.get("catalog_id") or "")):
+            if h not in out:
+                out.append(h)
+    return sorted(out)[:MAX_SANCTIONED]
+
+
+def sync_sanctioned(tenant_id: str) -> Optional[list]:
+    """Write the sanctioned hosts into the tenant config when they changed.
+    Never raises: a failed write leaves the old list, which is stricter only
+    for hosts sanctioned since. docs/specs/github-account-restriction-and-code-uploads.md"""
+    try:
+        from storage import tenant_store
+        hosts = sanctioned_hosts(tenant_id)
+        config = tenant_store.get_tenant(tenant_id) or {}
+        if config and sorted(config.get(SANCTIONED_FIELD) or []) != hosts:
+            tenant_store.update_tenant(tenant_id, {SANCTIONED_FIELD: hosts})
+        return hosts
+    except Exception:
+        return None
+
+
 def apply(tenant_id: str, entry_id: str, action: str, *, actor: str = "") -> dict:
     """Run one action. Returns {action, entry, ...what changed or the prefill}."""
     if action not in ACTIONS:
@@ -69,12 +107,17 @@ def apply(tenant_id: str, entry_id: str, action: str, *, actor: str = "") -> dic
         raise ActionError(f"no entry '{entry_id}'", 404)
     if action in ("sanction", "unsanction", "ignore"):
         status = {"sanction": "sanctioned", "unsanction": "unsanctioned", "ignore": "ignored"}[action]
-        return {"action": action, "entry": inventory.review(tenant_id, entry_id, status=status, actor=actor)}
+        out = {"action": action, "entry": inventory.review(tenant_id, entry_id, status=status, actor=actor)}
+        sync_sanctioned(tenant_id)
+        return out
     if action == "route_through_gateway":
         return _route(entry)
     if action == "register":
         return _register(tenant_id, entry)
-    return _policy(tenant_id, entry, action, actor)
+    out = _policy(tenant_id, entry, action, actor)
+    if action == "block":
+        sync_sanctioned(tenant_id)          # blocking also unsanctions it
+    return out
 
 
 def _policy(tenant_id: str, entry: dict, action: str, actor: str) -> dict:

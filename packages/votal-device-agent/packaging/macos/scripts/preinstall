@@ -17,4 +17,8 @@ case "$MAJOR" in
 esac
 # Stop a running agent before its files are replaced (upgrades).
 /bin/launchctl bootout system/ai.votal.device-agent 2>/dev/null || true
+CONSOLE_UID=$(/usr/bin/stat -f %u /dev/console 2>/dev/null || echo 0)
+if [ "$CONSOLE_UID" != "0" ]; then
+  /bin/launchctl bootout "gui/$CONSOLE_UID/ai.votal.clipboard-helper" 2>/dev/null || true
+fi
 exit 0

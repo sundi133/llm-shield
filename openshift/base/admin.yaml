@@ -1,5 +1,9 @@
 # Admin plane: the portal and admin/tenant APIs (admin_app.py). CPU only.
 # Secret shield-admin-secrets (you create it): REDIS_URL, SHIELD_ADMIN_KEY.
+# Optional, the same on shield-admin and shield-guardrail (README "Agent platforms"):
+#   SHIELD_WAG_ENABLED=on with SHIELD_OAUTH_ISSUER_URL set accepts Workload
+#   Authorization Grants from agent platforms; SHIELD_WAG_ALLOW_PRIVATE_JWKS=on
+#   only for a platform whose keys are on a private address.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

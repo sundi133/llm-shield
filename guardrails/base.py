@@ -29,6 +29,42 @@ def request_tenant_id() -> Optional[str]:
     return _request_tenant.get()
 
 
+# What /guardrails/file found in an archive upload (core/file_archives.py
+# ArchiveRead.info()), and the AI site the content is going to (the
+# X-Shield-Destination header). Set by the route for the request, read by
+# source_code_protection. docs/specs/github-account-restriction-and-code-uploads.md
+_request_upload: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar(
+    "_request_upload", default=None
+)
+_request_destination: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "_request_destination", default=None
+)
+
+
+def request_upload() -> Optional[dict]:
+    """The archive found in this request's upload, or None."""
+    return _request_upload.get()
+
+
+_request_sanctioned: contextvars.ContextVar[tuple] = contextvars.ContextVar(
+    "_request_sanctioned", default=()
+)
+
+
+def request_sanctioned_hosts() -> tuple:
+    """The AI hosts this request's tenant marked sanctioned in Discovery
+    (tenant config `sanctioned_ai_hosts`), set by the route."""
+    return _request_sanctioned.get()
+
+
+def request_destination() -> Optional[str]:
+    """The AI host this request's content is going to, as the client named it
+    (lower case, no port); "" when a screening route was called without one;
+    None outside /guardrails/input and /guardrails/file (Shield's own chat
+    proxies and gateway, whose destination is the tenant's own model)."""
+    return _request_destination.get()
+
+
 SERVER_SETTINGS_ONLY_ENV = "SHIELD_GUARDRAIL_SETTINGS_SERVER_ONLY"
 
 

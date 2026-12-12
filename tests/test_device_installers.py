@@ -37,6 +37,21 @@ def _req(version: str, mdm: str = "rmm") -> rk.KitRequest:
     ("0.8.0", "single", ""),
     ("0.8.1", "single", ""),
     ("0.8.2", "single", ""),
+    ("0.8.3", "single", ""),
+    ("0.8.4", "single", ""),
+    ("0.8.5", "single", ""),
+    ("0.8.6", "single", ""),
+    ("0.8.7", "single", ""),
+    ("0.8.8", "single", ""),
+    ("0.8.9", "single", ""),
+    ("0.9.0", "single", ""),
+    ("0.9.1", "single", ""),
+    ("0.9.2", "single", ""),
+    ("0.9.3", "single", ""),
+    ("0.9.4", "single", ""),
+    ("0.9.5", "single", ""),
+    ("0.10.0", "single", ""),
+    ("0.11.0", "single", ""),
 ])
 def test_kits_always_take_the_installer_without_a_local_model(version, kind, suffix):
     req = _req(version)

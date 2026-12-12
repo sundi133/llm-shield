@@ -1,5 +1,9 @@
-# Votal Shield fail-closed hook for Claude Code and Codex (PreToolUse and
-# PostToolUse), Windows. -Target claude-code (default) or codex; after a call
+# Votal Shield fail-closed hook for Claude Code, Codex and GitHub Copilot
+# (PreToolUse, PostToolUse, UserPromptSubmit), Windows. -Target claude-code
+# (default), codex or copilot; -Event names the event when the input does not
+# (Copilot's camelCase hooks). Copilot's config is copilot-hook.conf beside
+# hook.conf, and its answers are its own top-level fields, passed on; a
+# denial also exits 2 (docs/specs/copilot-agent-hooks.md). After a call
 # Shield's answer is passed through, and a failure follows
 # ON_UNREACHABLE_RESULT (allow, the default, or withhold). For a submitted
 # prompt (UserPromptSubmit) a refusal or note is passed through, and a failure
@@ -33,13 +37,22 @@
 #   Never read from the environment. Windows PowerShell 5.1 or later.
 
 param([string]$Config = "",
-      [ValidateSet("claude-code", "codex")][string]$Target = "claude-code")
+      [ValidateSet("claude-code", "codex", "copilot")][string]$Target = "claude-code",
+      # -Event on the command line. Not named $Event: that is $script:Event
+      # below (PowerShell variables ignore scope prefixes at script level),
+      # which would make every call look like it named an event.
+      [Alias("Event")]
+      [ValidateSet("", "PreToolUse", "PostToolUse", "UserPromptSubmit", "preToolUse",
+                   "postToolUse", "userPromptSubmitted")][string]$HookEvent = "")
 
 $ErrorActionPreference = "Stop"
 
 $HookVersion = '1.2.0'   # the plugin's version (plugin.json); tests pin them together
 # From the known-folder API, not $env:ProgramData: the environment is the user's.
+$ConfName = if ($Target -eq "copilot") { "copilot-hook.conf" } else { "hook.conf" }
 $ManagedConf = Join-Path ([Environment]::GetFolderPath("CommonApplicationData")) "Votal\hook.conf"
+# Copilot's own file beside it: its key and agent never mix with Claude Code's.
+if ($Target -eq "copilot") { $ManagedConf = Join-Path (Split-Path -Parent $ManagedConf) $ConfName }
 # Administrators, SYSTEM, TrustedInstaller.
 $ManagedOwners = @("S-1-5-32-544", "S-1-5-18",
                    "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")
@@ -75,6 +88,10 @@ function Test-Managed([string]$Path) {
 
 function Deny([string]$Why) {
     [Console]::Error.WriteLine("Blocked by Votal Shield: $Why")
+    if ($Target -eq "copilot") {
+        $o = @{ permissionDecision = "deny"; permissionDecisionReason = "Blocked by Votal Shield: $Why" }
+        [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress -Depth 4))
+    }
     exit 2
 }
 
@@ -95,7 +112,7 @@ function Fail([string]$Why) {
     if ($script:Event -eq "PostToolUse") {
         if ($script:OnUnreachableResult -eq "withhold") {
             $note = "[Shield withheld this result: Shield could not check it]"
-            if ($Target -eq "codex") { $o = @{ decision = "block"; reason = $note } }
+            if ($Target -ne "claude-code") { $o = @{ decision = "block"; reason = $note } }
             else { $o = @{ hookSpecificOutput = @{ hookEventName = "PostToolUse"; updatedToolOutput = $note } } }
             [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress -Depth 4))
         }
@@ -113,8 +130,16 @@ trap { Fail "the hook failed ($($_.Exception.Message)), so this action is not al
 # Read the event first, so a broken setup after a call is a PostToolUse failure.
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 $body = [Console]::In.ReadToEnd()
-if ($body -match '"hook_event_name"\s*:\s*"PostToolUse"') { $script:Event = "PostToolUse" }
+if ($HookEvent) {
+    if ($HookEvent -in @("PostToolUse", "postToolUse")) { $script:Event = "PostToolUse" }
+    elseif ($HookEvent -in @("UserPromptSubmit", "userPromptSubmitted")) { $script:Event = "UserPromptSubmit" }
+} elseif ($body -match '"hook_event_name"\s*:\s*"PostToolUse"') { $script:Event = "PostToolUse" }
 elseif ($body -match '"hook_event_name"\s*:\s*"UserPromptSubmit"') { $script:Event = "UserPromptSubmit" }
+elseif ($Target -eq "copilot" -and -not ($body -match '"hook_event_name"\s*:')) {
+    # Copilot's camelCase input names no event: its shape does.
+    if ($body -match '"toolResult"\s*:') { $script:Event = "PostToolUse" }
+    elseif (-not ($body -match '"toolName"\s*:') -and $body -match '"prompt"\s*:') { $script:Event = "UserPromptSubmit" }
+}
 
 $script:Mode = "user"
 if (Test-Path -LiteralPath $ManagedConf) {
@@ -124,14 +149,15 @@ if (Test-Path -LiteralPath $ManagedConf) {
     }
     $script:Mode = "managed"
 } else {
-    if (-not $Config) { $Config = Join-Path $env:USERPROFILE ".votal\hook.conf" }
+    if (-not $Config) { $Config = Join-Path $env:USERPROFILE ".votal\$ConfName" }
     if ((Test-Path -LiteralPath $Config -PathType Leaf) -and (Test-Managed $Config)) { $script:Mode = "managed" }
 }
 if (-not (Test-Path -LiteralPath $Config -PathType Leaf)) {
     Fail "hook config $Config is missing or unreadable, so this action is not allowed"
 }
 
-$settings = @{ SHIELD_URL = ""; SHIELD_API_KEY = ""; SHIELD_AGENT = "claude-code"; SHIELD_TIMEOUT = "4";
+$defaultAgent = if ($Target -eq "copilot") { "copilot" } else { "claude-code" }
+$settings = @{ SHIELD_URL = ""; SHIELD_API_KEY = ""; SHIELD_AGENT = $defaultAgent; SHIELD_TIMEOUT = "4";
               SHIELD_LOCAL_SECRET_FILE = ""; ON_UNREACHABLE = "deny"; ON_UNREACHABLE_RESULT = "allow";
               ON_UNREACHABLE_PROMPT = "allow" }
 foreach ($line in Get-Content -LiteralPath $Config) {
@@ -176,7 +202,8 @@ if ($timeout -lt 1 -or $timeout -gt 30) { $timeout = 4 }
 
 if ($local) {
     $headers = @{ "X-Votal-Local-Secret" = $secret; "X-Shield-User" = $env:USERNAME }
-    # One loopback route per coding agent: /v1/local/claude-code/hook, /v1/local/codex/hook.
+    # One loopback route per coding agent: /v1/local/claude-code/hook, /v1/local/codex/hook,
+    # /v1/local/copilot/hook.
     $endpoint = $url.TrimEnd("/") + "/v1/local/$Target/hook"
 } else {
     $headers = @{
@@ -187,6 +214,9 @@ if ($local) {
     }
     $endpoint = $url.TrimEnd("/") + "/v1/shield/hooks/$Target"
 }
+# Copilot's camelCase input does not name its event, so the URL does (the
+# device agent's loopback route passes it on).
+if ($Target -eq "copilot") { $endpoint += "?event=$($script:Event)" }
 $headers["X-Votal-Hook-Version"] = $HookVersion
 $headers["X-Votal-Hook-Mode"] = $script:Mode
 $headers["X-Votal-Hook-OS"] = "windows"
@@ -210,7 +240,8 @@ if ($names.Count -eq 0) { exit 0 }                                  # {} = allow
 if ($script:Event -eq "PostToolUse") {
     # Already in this agent's format (redacted result or withheld note): pass it on.
     $hso = $answer.hookSpecificOutput
-    if (($hso -and $null -ne $hso.updatedToolOutput) -or [string]$answer.decision -eq "block") {
+    if (($hso -and $null -ne $hso.updatedToolOutput) -or [string]$answer.decision -eq "block" -or
+        $null -ne $answer.modifiedResult) {
         [Console]::Out.WriteLine($resp.Content)
         exit 0
     }
@@ -220,7 +251,8 @@ if ($script:Event -eq "PostToolUse") {
 if ($script:Event -eq "UserPromptSubmit") {
     # A refusal or a note for the agent, already in its format: pass it on.
     $hso = $answer.hookSpecificOutput
-    if ([string]$answer.decision -eq "block" -or ($hso -and $null -ne $hso.additionalContext)) {
+    if ([string]$answer.decision -eq "block" -or ($hso -and $null -ne $hso.additionalContext) -or
+        ($Target -eq "copilot" -and $null -ne $answer.additionalContext)) {
         [Console]::Out.WriteLine($resp.Content)
         exit 0
     }
@@ -228,6 +260,7 @@ if ($script:Event -eq "UserPromptSubmit") {
 }
 
 $out = $answer.hookSpecificOutput
+if ($Target -eq "copilot") { $out = $answer }        # Copilot's answers are top-level
 $decision = if ($out) { [string]$out.permissionDecision } else { "" }
 $reason = if ($out) { [string]$out.permissionDecisionReason } else { "" }
 $reason = ($reason -replace '[\x00-\x1f]', ' ')
@@ -238,7 +271,7 @@ if ($decision -eq "deny") {
     if (-not $why) { $why = "denied by policy" }
     Deny $why
 }
-if ($decision -eq "ask") {
+if ($decision -eq "ask" -and $Target -ne "copilot") {
     if (-not $reason) { $reason = "Votal Shield: this action needs your confirmation" }
     $ask = @{ hookSpecificOutput = @{ hookEventName = "PreToolUse"; permissionDecision = "ask";
                                       permissionDecisionReason = $reason } }

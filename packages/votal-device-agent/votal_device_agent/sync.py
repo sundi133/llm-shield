@@ -121,6 +121,21 @@ class SyncError(Exception):
     pass
 
 
+class ShieldUnreachable(SyncError):
+    """No answer from Shield at all (connection refused, DNS, timeout, TLS).
+    Before 0.8.3 this escaped enrollment and crashed the Windows service
+    (0x20000001); now the agent keeps running and retries sooner."""
+
+
+def _unreachable(url: str, e: OSError) -> ShieldUnreachable:
+    reason = getattr(e, "reason", None) or e
+    host = url.split("/")[2] if url.count("/") >= 2 else url
+    return ShieldUnreachable(
+        f"Shield could not be reached at {host}: {type(reason).__name__}: {reason}. "
+        f"Check that this computer can open https://{host} (a firewall or proxy may be "
+        f"refusing it); retrying every 5 minutes")
+
+
 def _server_time(headers: dict, store: TrustStore) -> None:
     date = {k.lower(): v for k, v in (headers or {}).items()}.get("date")
     if date:
@@ -131,23 +146,31 @@ def _server_time(headers: dict, store: TrustStore) -> None:
 
 
 def enroll(cfg: AgentConfig, token: str, info: dict, *, http: Http = _urllib,
-           store=None) -> Credentials:
+           store=None, trust: Optional[TrustStore] = None) -> Credentials:
     """Exchange the MDM's enrollment token for this device's key. Refuses when
     Shield's signing key is not the one MDM pinned. Sends the tenant and fleet
     this install is configured for, so Shield refuses a token for another
     fleet before spending a use or creating a device (older Shields ignore
-    the two fields, and the check after the answer still catches it)."""
+    the two fields, and the check after the answer still catches it).
+
+    A laptop moved in the portal enrolls into its new fleet
+    (docs/specs/device-fleet-reassign.md §4.4): taken only with an assignment
+    signed by the pinned key for the new device id, applied to `trust`."""
     from votal_device_agent.platform.managed import clean_token
     token = clean_token(token)
     if not token.startswith("vde."):
         raise SyncError("enrollment token is empty or malformed after removing spaces and "
                         "control characters; copy it again from the rollout kit")
-    status, _h, body = http("POST", f"{cfg.shield_url.rstrip('/')}/v1/devices/enroll",
-                            {"X-Enrollment-Token": token, "Content-Type": "application/json"},
-                            json.dumps({**info, "agent_version": info.get("agent_version")
-                                        or AGENT_VERSION,
-                                        "expected_tenant_id": cfg.tenant_id,
-                                        "expected_fleet": cfg.fleet}).encode())
+    url = f"{cfg.shield_url.rstrip('/')}/v1/devices/enroll"
+    try:
+        status, _h, body = http("POST", url,
+                                {"X-Enrollment-Token": token, "Content-Type": "application/json"},
+                                json.dumps({**info, "agent_version": info.get("agent_version")
+                                            or AGENT_VERSION,
+                                            "expected_tenant_id": cfg.tenant_id,
+                                            "expected_fleet": cfg.fleet}).encode())
+    except OSError as e:          # URLError, refused, DNS, timeout, TLS: all OSError
+        raise _unreachable(url, e) from e
     if status != 200:
         try:
             detail = json.loads(body).get("detail")
@@ -162,9 +185,23 @@ def enroll(cfg: AgentConfig, token: str, info: dict, *, http: Http = _urllib,
     if out.get("pinned_public_key", "").lower() != cfg.pinned_public_key:
         raise SyncError("Shield's bundle signing key is not the key your MDM pinned: refusing "
                         "to enroll (wrong Shield, or an interception)")
-    if out.get("tenant_id") != cfg.tenant_id or out.get("fleet") != cfg.fleet:
+    moved = out.get("fleet") != cfg.fleet
+    if out.get("tenant_id") != cfg.tenant_id or (moved and not out.get("assignment")) \
+            or (moved and trust is None):
         raise SyncError(f"enrolled into {out.get('tenant_id')}/{out.get('fleet')}, but this "
                         f"install is for {cfg.tenant_id}/{cfg.fleet}")
+    if trust is not None:
+        if moved:
+            try:
+                trust.apply_assignment(out["assignment"], out.get("device_id", ""))
+            except (BundleError, KeyError, TypeError, ValueError) as e:
+                raise SyncError(f"enrolled into fleet {out.get('fleet')!r}, but its fleet "
+                                f"assignment was refused: {e}") from e
+            if trust.fleet != out.get("fleet"):
+                raise SyncError(f"enrolled into fleet {out.get('fleet')!r}, but the signed "
+                                f"assignment names {trust.fleet!r}")
+        elif trust.fleet != cfg.fleet:
+            trust.clear_assignment()             # an old move, since undone in the portal
     creds = Credentials(device_id=out["device_id"], api_key=out["api_key"],
                         tenant_id=out["tenant_id"], fleet=out["fleet"])
     (store or CredentialStore(cfg.state_dir)).save(creds)
@@ -193,7 +230,8 @@ def pull_bundle(cfg: AgentConfig, creds: Credentials, store: TrustStore, *,
     headers = {"X-API-Key": creds.api_key}
     if etag_file.exists() and _fresh(store.bundle_path, store.now()):
         headers["If-None-Match"] = etag_file.read_text().strip()
-    q = urllib.parse.urlencode({"fleet": cfg.fleet})
+    # The fleet in force: the install's, or the one a verified move put it in.
+    q = urllib.parse.urlencode({"fleet": store.fleet})
     try:
         status, resp_headers, body = http("GET", f"{cfg.shield_url.rstrip('/')}/v1/edge/dlp-bundle?{q}",
                                           headers, None)
@@ -257,8 +295,11 @@ def request_ca(cfg: AgentConfig, creds: Credentials, csr_pem: str, *,
 
 
 def heartbeat(cfg: AgentConfig, creds: Credentials, payload: dict, store: TrustStore, *,
-              http: Http = _urllib) -> int:
-    """HTTP status (204 on success, 0 when Shield is unreachable)."""
+              http: Http = _urllib, hints: Optional[dict] = None) -> int:
+    """HTTP status (204 on success, 0 when Shield is unreachable). `hints`, when
+    given, gets `fleet`: the fleet the portal has this laptop in
+    (X-Votal-Fleet). Only a hint: nothing changes until a signed assignment
+    verifies (docs/specs/device-fleet-reassign.md §4.2)."""
     try:
         status, resp_headers, _b = http("POST", f"{cfg.shield_url.rstrip('/')}/v1/devices/heartbeat",
                                         {"X-API-Key": creds.api_key,
@@ -267,4 +308,27 @@ def heartbeat(cfg: AgentConfig, creds: Credentials, payload: dict, store: TrustS
     except OSError:
         return 0
     _server_time(resp_headers, store)
+    if hints is not None and status == 204:
+        fleet = {k.lower(): v for k, v in (resp_headers or {}).items()}.get("x-votal-fleet")
+        if isinstance(fleet, str) and fleet.strip():
+            hints["fleet"] = fleet.strip()[:64]
     return status
+
+
+def fetch_assignment(cfg: AgentConfig, creds: Credentials, store: TrustStore, *,
+                     http: Http = _urllib) -> dict:
+    """This laptop's signed fleet assignment. Raises SyncError; the caller
+    verifies it (TrustStore.apply_assignment)."""
+    try:
+        status, resp_headers, body = http("GET",
+                                          f"{cfg.shield_url.rstrip('/')}/v1/devices/fleet-assignment",
+                                          {"X-API-Key": creds.api_key}, None)
+    except OSError as e:
+        raise SyncError(f"shield unreachable ({e})") from e
+    _server_time(resp_headers, store)
+    if status != 200:
+        raise SyncError(f"HTTP {status}")
+    try:
+        return json.loads(body)
+    except ValueError as e:
+        raise SyncError("not JSON") from e

@@ -342,12 +342,15 @@ def get_tenant(tenant_id: str, include_deleted: bool = False) -> Optional[dict]:
     return config
 
 
-def update_tenant(tenant_id: str, updates: dict) -> Optional[dict]:
+def update_tenant(tenant_id: str, updates: dict, *, actor: str = "",
+                  history_reason: str = "save",
+                  restored_from: Optional[int] = None) -> Optional[dict]:
     """Update a tenant's config (merge, not replace).
 
     Args:
         tenant_id: Tenant to update
         updates: Fields to merge into existing config
+        actor: Who made the change, for policy version history (ADM-07)
 
     Returns:
         Updated config, or None if tenant not found.
@@ -357,6 +360,7 @@ def update_tenant(tenant_id: str, updates: dict) -> Optional[dict]:
     if config is None:
         return None
     updates = dict(updates)
+    before = _history_before(config, updates)
 
     # Deep merge guardrail configs
     for section in ("input_guardrails", "output_guardrails", "rbac"):
@@ -377,13 +381,39 @@ def update_tenant(tenant_id: str, updates: dict) -> Optional[dict]:
     _cache_set(f"tenant:{tenant_id}", config)
     _cache_delete(f"tenant:{tenant_id}")
     logger.info(f"Updated tenant: {tenant_id}")
+    _history_after(tenant_id, before, config, actor, history_reason, restored_from)
     return config
+
+
+def _history_before(config: dict, updates: dict) -> Optional[dict]:
+    """The tenant config before a write, when the write touches a versioned
+    policy field (storage/policy_history.py). None means: nothing to version."""
+    from storage.policy_history import GUARDRAIL_FIELDS
+    if not any(f in updates for f in GUARDRAIL_FIELDS):
+        return None
+    return json.loads(json.dumps(config, default=str))
+
+
+def _history_after(tenant_id: str, before: Optional[dict], after: dict, actor: str,
+                   reason: str, restored_from: Optional[int]) -> None:
+    if before is None:
+        return
+    try:
+        from storage import policy_history
+        policy_history.note_tenant_change(tenant_id, before, after, actor=actor,
+                                          reason=reason, restored_from=restored_from)
+    except Exception as e:  # history never fails a save
+        logger.warning(f"policy history skipped for {tenant_id}: {e}")
 
 
 def set_tenant_policies(
     tenant_id: str,
     input_guardrails: dict = None,
     output_guardrails: dict = None,
+    *,
+    actor: str = "",
+    history_reason: str = "save",
+    restored_from: Optional[int] = None,
 ) -> Optional[dict]:
     """Replace guardrail policy sections entirely (full replace, not merge).
 
@@ -394,6 +424,8 @@ def set_tenant_policies(
     config = get_tenant(tenant_id)
     if config is None:
         return None
+    before = _history_before(config, {"input_guardrails": input_guardrails,
+                                      "output_guardrails": output_guardrails})
 
     if input_guardrails is not None:
         config["input_guardrails"] = input_guardrails
@@ -410,6 +442,7 @@ def set_tenant_policies(
 
     _cache_delete(f"tenant:{tenant_id}")
     logger.info(f"Replaced policies for tenant: {tenant_id}")
+    _history_after(tenant_id, before, config, actor, history_reason, restored_from)
     return config
 
 
@@ -475,6 +508,11 @@ def delete_tenant(tenant_id: str, soft: bool = True) -> bool:
 
     _cache_delete(f"tenant:{tenant_id}")
     _delete_inboxes(tenant_id)
+    try:
+        from storage import policy_history
+        policy_history.delete_all(tenant_id)
+    except Exception as e:
+        logger.warning(f"policy history not removed for {tenant_id}: {e}")
     logger.info(f"Hard-deleted tenant: {tenant_id}")
     return True
 

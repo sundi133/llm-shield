@@ -84,8 +84,9 @@ async def apply_template(tenant_id: str, body: ApplyTemplateRequest, request: Re
         tenant_id,
         input_guardrails=template["input_guardrails"],
         output_guardrails=template["output_guardrails"],
+        actor=admin_actor(request),
     )
-    config = update_tenant(tenant_id, {"policy_mode": mode})
+    config = update_tenant(tenant_id, {"policy_mode": mode}, actor=admin_actor(request))
 
     log_admin_action(
         action="apply_policy_template",
@@ -124,7 +125,7 @@ async def set_policy_mode(tenant_id: str, body: PolicyModeRequest, request: Requ
     if not before:
         raise HTTPException(status_code=404, detail=f"Tenant '{tenant_id}' not found")
 
-    config = update_tenant(tenant_id, {"policy_mode": body.mode})
+    config = update_tenant(tenant_id, {"policy_mode": body.mode}, actor=admin_actor(request))
 
     log_admin_action(
         action="set_policy_mode",

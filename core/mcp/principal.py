@@ -40,12 +40,22 @@ logger = logging.getLogger("votal.mcp.principal")
 # How the identity was established. Only the first three are verified.
 METHOD_OAUTH_USER = "oauth_user"
 METHOD_OAUTH_SERVICE_ACCOUNT = "oauth_service_account"
+METHOD_OAUTH_WORKLOAD_AGENT = "oauth_workload_agent"  # docs/specs/workload-authz-grant.md
 METHOD_PRINCIPAL_KEY = "principal_key"
 METHOD_OAUTH_LEGACY = "oauth_legacy"            # Shield token with no principal
 METHOD_PRINCIPAL_INACTIVE = "principal_inactive"  # suspended, deprovisioned or unknown
 METHOD_TENANT_MISMATCH = "principal_tenant_mismatch"
 METHOD_TENANT_KEY = "tenant_key"
 METHOD_NONE = "none"
+
+# Every principal type must have one; tests/test_wag_agents.py checks it
+# covers storage.principal_store.TYPES, so a new type cannot fall through to
+# another type's label.
+OAUTH_METHOD_BY_TYPE = {
+    "user": METHOD_OAUTH_USER,
+    "service_account": METHOD_OAUTH_SERVICE_ACCOUNT,
+    "workload_agent": METHOD_OAUTH_WORKLOAD_AGENT,
+}
 
 _CACHE_TTL_S = 15.0
 _CACHE_MAX = 10_000
@@ -71,6 +81,8 @@ class Caller:
     role_override_refused: bool = False
     credential_scope: str = ""      # set by the router once the route is read
     upstream_account: str = ""      # per-person routes: whose upstream account
+    # A workload agent's platform and its own id there (WAG), for the audit.
+    agent_platform: dict = field(default_factory=dict)
     # A per-CREDENTIAL tool allowlist that can only NARROW the principal's
     # permissions (from the API key's scope_ceiling). None = no ceiling; a list
     # (incl. empty) restricts this credential to exactly those tools.
@@ -89,6 +101,7 @@ class Caller:
             "role_override_refused": self.role_override_refused,
             "credential_scope": self.credential_scope,
             "upstream_account": self.upstream_account,
+            **self.agent_platform,
         }
 
 
@@ -147,6 +160,10 @@ def _apply_principal(caller: Caller, tenant_id: str, doc: Optional[dict],
     caller.principal_id = doc["id"]
     caller.principal_type = doc.get("type", "")
     caller.email = doc.get("email", "")
+    if doc.get("type") == "workload_agent":
+        caller.agent_platform = {"wip_id": doc.get("wip_id", ""),
+                                 "wag_sub": doc.get("wag_sub", ""),
+                                 "agent_nickname": doc.get("nickname", "")}
     roles = token_roles if isinstance(token_roles, list) else doc.get("roles")
     ordered: list = []
     for r in roles or []:
@@ -200,7 +217,7 @@ def _attach_principal(caller: Caller, request, oauth_claims: Callable[[Any], Opt
             doc = _cached_principal(token_tenant, pid)
             if doc is not None and doc.get("type") != ptype:
                 doc = None
-            method = (METHOD_OAUTH_USER if ptype == "user" else METHOD_OAUTH_SERVICE_ACCOUNT)
+            method = OAUTH_METHOD_BY_TYPE[ptype]
             _apply_principal(caller, token_tenant, doc, method,
                              token_roles=claims.get("roles"))
             if not caller.verified and caller.tenant_id == token_tenant \
