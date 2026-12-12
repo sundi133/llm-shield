@@ -213,7 +213,7 @@ for everyone and reads nothing tenant-scoped.
    - the `GET /` flag and `/landing-config` in `admin_app.py`;
    - tests.
 3. **Docs:**
-   - the operator flags in `docs/installation-guide.md` and `docs/self-serve-signup.md`;
+   - the operator flags in `docs/signup-and-api-keys.md` (the `/self-serve-signup/` page);
    - a line in `docs/portal-sso.md` on the new layout.
 
 ## 10. Decisions (approved 2026-12-11: D1 off by default and on for shield.votal.ai, D2 SSO first, D3 Contact us or hidden)
