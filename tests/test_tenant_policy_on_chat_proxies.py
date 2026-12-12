@@ -119,7 +119,11 @@ class _Ctx:
         return TestClient(self.app)
 
     def __exit__(self, *exc):
-        for p in self._patches:
+        # Reverse order: two of the patches target the same audit_logger
+        # instance (via routes_openai_compat and routes_gateway). Stopped in
+        # start order, the second restores the first's mock and leaks a fake
+        # audit_logger.log into every later test.
+        for p in reversed(self._patches):
             p.stop()
         import config.schema as cs
 
