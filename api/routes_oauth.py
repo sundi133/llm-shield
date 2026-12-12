@@ -251,6 +251,8 @@ async def oauth_token(request: Request):
     - grant_type=authorization_code (with PKCE)
     - grant_type=refresh_token
     - grant_type=urn:ietf:params:oauth:grant-type:token-exchange (RFC 8693)
+    - grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer with a Workload
+      Authorization Grant, when SHIELD_WAG_ENABLED=on (core/oauth/wag.py)
     """
     # Accept both form-encoded and JSON
     content_type = request.headers.get("content-type", "")
@@ -289,6 +291,9 @@ async def oauth_token(request: Request):
     elif grant_type == "urn:ietf:params:oauth:grant-type:token-exchange":
         return await _handle_token_exchange(body, request)
 
+    elif grant_type == "urn:ietf:params:oauth:grant-type:jwt-bearer" and _wag_enabled():
+        return await _handle_wag(body)
+
     else:
         return JSONResponse(
             status_code=400,
@@ -297,6 +302,32 @@ async def oauth_token(request: Request):
                 "error_description": f"unsupported grant_type: {grant_type}",
             },
         )
+
+
+def _wag_enabled() -> bool:
+    from core.oauth.wag import enabled
+    return enabled()
+
+
+async def _handle_wag(body: dict) -> JSONResponse:
+    """A Workload Authorization Grant from a registered agent platform.
+
+    No client authentication: the WAG is the credential, and the draft says
+    the authorization server must not require a per-agent client. Any
+    client_id, client_secret or scope parameter is ignored; scope comes from
+    the assertion. Spec: docs/specs/workload-authz-grant.md (§4.1)
+    """
+    from core.oauth.wag import WAGError, exchange
+    assertion = body.get("assertion")
+    resource = body.get("resource")
+    try:
+        result = await exchange(assertion if isinstance(assertion, str) else "",
+                                (resource or "").strip() if isinstance(resource, str) else "")
+    except WAGError as exc:
+        logger.info("wag grant refused: %s (%s)", exc.error, exc.description)
+        return JSONResponse(status_code=exc.status, content=exc.body(),
+                            headers={"Cache-Control": "no-store"})
+    return JSONResponse(content=result, headers={"Cache-Control": "no-store"})
 
 
 async def _handle_client_credentials(body: dict, request: Request) -> JSONResponse:

@@ -8,6 +8,7 @@ Flow:
   5. Return structured response with per-tool allow/block decisions
 """
 
+import asyncio
 import json
 from datetime import datetime
 from typing import Optional
@@ -379,6 +380,16 @@ async def agent_chat(request: Request):
                 "error": "identity_required", "detail": _req_err, "agent_key": agent_key})
     llm_api_key = body.get("llm_master_key") or body.get("llm_api_key")
     llm_base_url = body.get("llm_base_url")
+    if llm_base_url:
+        # Dialled with the caller's bearer key: check it first. The configured
+        # upstream is trusted as it is (core/url_safety.validate_caller_url).
+        from core.url_safety import UnsafeURLError, validate_caller_url
+        try:
+            llm_base_url = await asyncio.to_thread(
+                validate_caller_url, llm_base_url, kind="llm", purpose="agent-chat-llm",
+                trusted=(_get_upstream_url() or "",))
+        except UnsafeURLError as e:
+            return JSONResponse(status_code=400, content={"error": "URL rejected", "detail": str(e)})
     llm_model = body.get("llm_model")
     custom_tools = body.get("tools")
 

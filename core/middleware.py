@@ -356,8 +356,8 @@ class ShieldMiddleware(BaseHTTPMiddleware):
             return JSONResponse(status_code=403, content={
                 "error": "device_key_scope",
                 "detail": "A device key may only fetch its DLP bundle, send heartbeats, "
-                          "renew its CA, post runtime events, ask the Claude Code "
-                          "hook route, check a prompt on /guardrails/input and "
+                          "renew its CA, post runtime events, ask the coding-agent "
+                          "hook routes, check a prompt on /guardrails/input and "
                           "check an upload on /guardrails/file and ask for an "
                           "exception to a block."})
 

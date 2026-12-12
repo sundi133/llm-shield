@@ -390,6 +390,7 @@ async def update_my_policies(request: Request, body: TenantSelfUpdateRequest):
         tenant_id,
         input_guardrails=updates.get("input_guardrails"),
         output_guardrails=updates.get("output_guardrails"),
+        actor=_actor(request, tenant_id),
     )
 
     log_admin_action(
@@ -505,7 +506,7 @@ async def set_my_policy_mode(request: Request, body: PolicyModeUpdate):
                             detail="The tenant store is unavailable, so the mode was not "
                                    "changed. Try again shortly.")
 
-    update_tenant(tenant_id, {"policy_mode": body.mode})
+    update_tenant(tenant_id, {"policy_mode": body.mode}, actor=_actor(request, tenant_id))
     # update_tenant rewrites the whole tenant record, so a write landing at the
     # same moment can replace ours. It also dropped this process's cache entry,
     # so this read comes from the store. It narrows, not closes, the window.
@@ -1504,7 +1505,7 @@ async def create_custom_policy(request: Request, body: CustomPolicyRequest):
         policy = save_custom_policy(
             tenant_id=tenant_id,
             policy_data=body.dict(),
-            created_by=f"tenant:{tenant_id}",
+            created_by=_actor(request, tenant_id),
             stage=body.stage
         )
 
@@ -1573,7 +1574,7 @@ async def update_custom_policy_by_id(request: Request, policy_id: str, body: Cus
             tenant_id=tenant_id,
             policy_id=policy_id,
             updates=updates,
-            updated_by=f"tenant:{tenant_id}"
+            updated_by=_actor(request, tenant_id)
         )
 
         if not updated_policy:
@@ -1612,7 +1613,7 @@ async def delete_custom_policy_by_id(request: Request, policy_id: str):
     if not existing_policy:
         raise HTTPException(status_code=404, detail="Policy not found")
 
-    success = delete_custom_policy(tenant_id, policy_id)
+    success = delete_custom_policy(tenant_id, policy_id, _actor(request, tenant_id))
     if not success:
         raise HTTPException(status_code=404, detail="Policy not found")
 
@@ -1635,7 +1636,7 @@ async def enable_custom_policy_by_id(request: Request, policy_id: str):
     tenant_id = _require_tenant(request)
     require_config_write(request, tenant_id, "enable a custom policy")
 
-    success = enable_custom_policy(tenant_id, policy_id)
+    success = enable_custom_policy(tenant_id, policy_id, _actor(request, tenant_id))
     if not success:
         raise HTTPException(status_code=404, detail="Policy not found")
 
@@ -1659,7 +1660,7 @@ async def disable_custom_policy_by_id(request: Request, policy_id: str):
     tenant_id = _require_tenant(request)
     require_config_write(request, tenant_id, "disable a custom policy")
 
-    success = disable_custom_policy(tenant_id, policy_id)
+    success = disable_custom_policy(tenant_id, policy_id, _actor(request, tenant_id))
     if not success:
         raise HTTPException(status_code=404, detail="Policy not found")
 

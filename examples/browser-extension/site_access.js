@@ -22,6 +22,9 @@ function patternHost(pattern) {
 function accessTargets(manifest, shieldUrl) {
   const sites = [];
   for (const cs of (manifest && manifest.content_scripts) || []) {
+    // The work apps of copy and paste controls (paste_watch.js) are not AI
+    // sites: losing access to them is not reported here.
+    if ((cs.js || []).includes("paste_watch.js")) continue;
     for (const m of cs.matches || []) {
       if (!LOOPBACK_PATTERN.test(m) && !sites.includes(m)) sites.push(m);
     }

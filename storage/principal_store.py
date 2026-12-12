@@ -7,6 +7,8 @@ a verified caller resolves to, and what the audit trail names.
 
     principal:{tenant}:{pid}                          the record, no TTL
     principal_idx:{tenant}:{sha256(iss|sub)[:24]}     -> pid, no TTL
+    principal_idx:{tenant}:{sha256(wag:wip|sub)[:24]} -> pid of a workload agent
+    wip_agents:{tenant}:{wip_id}                      SET of that platform's agent pids
     principals:{tenant}                               SET of pid
     principalkey:{sha256(key)}                        a principal's API key
     principalkeys:{tenant}:{pid}                      SET of that principal's key hashes
@@ -25,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+import threading
 import time
 from typing import Any, Optional
 
@@ -32,21 +35,24 @@ from storage.tenant_store import _fallback_store, _get_redis
 
 TYPE_USER = "user"
 TYPE_SERVICE_ACCOUNT = "service_account"
-TYPES = (TYPE_USER, TYPE_SERVICE_ACCOUNT)
+# An agent of a registered agent platform, created on its first Workload
+# Authorization Grant (core/oauth/wag.py, docs/specs/workload-authz-grant.md §3.2).
+TYPE_WORKLOAD_AGENT = "workload_agent"
+TYPES = (TYPE_USER, TYPE_SERVICE_ACCOUNT, TYPE_WORKLOAD_AGENT)
 
 STATUS_ACTIVE = "active"
 STATUS_SUSPENDED = "suspended"
 STATUS_DEPROVISIONED = "deprovisioned"
 STATUSES = (STATUS_ACTIVE, STATUS_SUSPENDED, STATUS_DEPROVISIONED)
 
-SOURCES = ("jit", "scim", "admin")
+SOURCES = ("jit", "scim", "admin", "wag")
 
 #: A principal key is recognisable on sight, so a leaked one can be reported
 #: and so the gateway only looks one up when the prefix says it might be one.
 KEY_PREFIX = "shk_"
 _KEY_PREFIX_LEN = 12
 
-_ID_PREFIX = {TYPE_USER: "usr_", TYPE_SERVICE_ACCOUNT: "sa_"}
+_ID_PREFIX = {TYPE_USER: "usr_", TYPE_SERVICE_ACCOUNT: "sa_", TYPE_WORKLOAD_AGENT: "wag_"}
 
 
 def _key(tenant_id: str, pid: str) -> str:
@@ -68,6 +74,17 @@ def _pkey_key(key_hash: str) -> str:
 
 def _pkeys_set(tenant_id: str, pid: str) -> str:
     return f"principalkeys:{tenant_id}:{pid}"
+
+
+def _agent_index_key(tenant_id: str, wip_id: str, sub: str) -> str:
+    """Keyed on (platform registration, sub) as the WAG draft requires. The
+    "wag:" prefix keeps it apart from every person's (issuer, sub) entry."""
+    digest = hashlib.sha256(f"wag:{wip_id}|{sub}".encode()).hexdigest()[:24]
+    return f"principal_idx:{tenant_id}:{digest}"
+
+
+def _wip_agents_key(tenant_id: str, wip_id: str) -> str:
+    return f"wip_agents:{tenant_id}:{wip_id}"
 
 
 def _hash(value: str) -> str:
@@ -96,6 +113,21 @@ def _put(key: str, value: str) -> None:
         r.set(key, value)
     else:
         _fallback_store[key] = value
+
+
+_nx_lock = threading.Lock()
+
+
+def _put_nx(key: str, value: str) -> bool:
+    """SET NX: True if this call created the key."""
+    r = _get_redis()
+    if r:
+        return bool(r.set(key, value, nx=True))
+    with _nx_lock:
+        if key in _fallback_store:
+            return False
+        _fallback_store[key] = value
+        return True
 
 
 def _add_member(set_key: str, member: str) -> None:
@@ -205,6 +237,69 @@ def create_service_account(tenant_id: str, *, name: str, roles: Any = None,
         "last_seen_at": 0, "updated_at": now,
     }
     return _save(tenant_id, doc)
+
+
+class AgentLimitReached(Exception):
+    """The platform already has as many agents as its registration allows."""
+
+
+def find_workload_agent(tenant_id: str, wip_id: str, sub: str) -> Optional[dict]:
+    pid = _get(_agent_index_key(tenant_id, wip_id, sub))
+    if isinstance(pid, bytes):
+        pid = pid.decode()
+    return get_principal(tenant_id, pid) if pid else None
+
+
+def list_workload_agents(tenant_id: str, wip_id: str) -> list[dict]:
+    return [d for d in (get_principal(tenant_id, p)
+                        for p in _members(_wip_agents_key(tenant_id, wip_id))) if d]
+
+
+def upsert_workload_agent(tenant_id: str, *, wip_id: str, issuer: str, sub: str,
+                          nickname: str = "", roles: Any = None, pending: bool = False,
+                          max_agents: int = 0) -> tuple[dict, bool]:
+    """The agent for (platform, sub), created on first sight. Returns (doc, created).
+
+    Roles are replaced on every grant (they come from the registration). Status
+    is never changed here, so a suspended agent stays suspended. A new agent is
+    created suspended when the platform requires approval (`pending`), and is
+    refused with AgentLimitReached once the platform has `max_agents`. Two
+    concurrent first grants create one agent (SET NX on the index); the cap may
+    be overshot by the number of such concurrent first grants.
+    """
+    if not tenant_id or not wip_id or not sub:
+        raise ValueError("tenant_id, wip_id and sub are required")
+    now = int(time.time())
+    nickname = (nickname or "")[:64]
+    doc = find_workload_agent(tenant_id, wip_id, sub)
+    created = False
+    if doc is None:
+        if max_agents and len(_members(_wip_agents_key(tenant_id, wip_id))) >= max_agents:
+            raise AgentLimitReached(wip_id)
+        status = STATUS_SUSPENDED if pending else STATUS_ACTIVE
+        fresh = {
+            "id": new_principal_id(TYPE_WORKLOAD_AGENT), "type": TYPE_WORKLOAD_AGENT,
+            "name": nickname or sub, "email": "", "groups": [], "issuer": issuer,
+            "wip_id": wip_id, "wag_sub": sub, "nickname": nickname, "roles": [],
+            "status": status, "pending_approval": pending, "source": "wag",
+            "created_at": now, "status_changed_at": now, "last_seen_at": 0,
+        }
+        if _put_nx(_agent_index_key(tenant_id, wip_id, sub), fresh["id"]):
+            doc, created = fresh, True
+            _add_member(_wip_agents_key(tenant_id, wip_id), doc["id"])
+        else:
+            doc = find_workload_agent(tenant_id, wip_id, sub)
+            if doc is None:     # index won by a writer whose record is not saved yet
+                raise RuntimeError("agent record is being created; retry")
+    if nickname:
+        doc["nickname"] = nickname
+        doc["name"] = nickname
+    if roles is not None:
+        doc["roles"] = _ordered_roles(roles)
+    if doc.get("pending_approval") and doc.get("status") == STATUS_ACTIVE:
+        doc["pending_approval"] = False        # an admin approved it
+    doc.update(last_seen_at=now, updated_at=now)
+    return _save(tenant_id, doc), created
 
 
 def set_status(tenant_id: str, pid: str, status: str) -> Optional[dict]:

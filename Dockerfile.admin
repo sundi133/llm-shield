@@ -33,6 +33,10 @@ COPY config/__init__.py config/
 COPY config/schema.py config/
 COPY core/__init__.py core/
 COPY core/auth.py core/
+COPY core/ai_reply.py core/
+COPY core/conversation_memory.py core/
+COPY core/copy_controls.py core/
+COPY core/ai_download.py core/
 COPY core/middleware.py core/
 COPY core/rbac.py core/
 COPY core/feature_flags.py core/
@@ -163,6 +167,8 @@ COPY api/routes_mcp_connect.py api/
 COPY api/routes_principals.py api/
 COPY api/routes_agent_policy_draft.py api/
 COPY api/routes_discovery.py api/
+COPY api/routes_discovery_sources.py api/
+COPY api/routes_unknown_ai.py api/
 COPY api/routes_llm_gateway_admin.py api/
 COPY core/principal_lifecycle.py core/
 COPY core/mcp/__init__.py core/mcp/
@@ -170,6 +176,9 @@ COPY core/mcp/resource.py core/mcp/
 COPY core/mcp/policy_lang.py core/mcp/
 COPY storage/identity_policy.py storage/
 COPY storage/principal_store.py storage/
+# Trusted agent platforms for the Workload Authorization Grant (core/oauth/wag.py)
+COPY storage/wip_store.py storage/
+COPY api/routes_wips.py api/
 COPY api/routes_a2a.py api/
 COPY api/routes_agentic_control_plane.py api/
 COPY api/routes_identity_config.py api/
@@ -180,6 +189,10 @@ COPY api/routes_flow_control.py api/
 COPY api/routes_runtime_policy.py api/
 COPY api/routes_embodied.py api/
 COPY api/routes_device_dlp.py api/
+COPY api/routes_ai_reply_settings.py api/
+COPY api/routes_conversation_memory_settings.py api/
+COPY api/routes_copy_controls.py api/
+COPY api/routes_policy_history.py api/
 COPY api/routes_exception_review.py api/
 COPY api/routes_hooks_portal.py api/
 COPY api/routes_devices.py api/
@@ -216,6 +229,7 @@ COPY storage/admin_sessions.py storage/
 COPY storage/admin_credentials.py storage/
 COPY storage/tenant_models.py storage/
 COPY storage/admin_audit.py storage/
+COPY storage/policy_history.py storage/
 COPY storage/custom_policies.py storage/
 # storage/custom_policies.py validates Sigma-format policies with core/sigma.py;
 # api/routes_tenant_self.py imports/exports them via core/sigma_io.py.

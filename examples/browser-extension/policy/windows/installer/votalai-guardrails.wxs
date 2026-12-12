@@ -4,13 +4,22 @@
   (WiX Toolset v5, built by build_msi.ps1; docs/specs/extension-windows-msi.md).
 
   The MSI does not carry the extension: Chrome and Edge force-install it from
-  the update URL. It writes that policy and the extension's managed settings
-  (managed_schema.json), and takes them away on uninstall.
+  the update URL, Firefox from FIREFOXURL (the signed .xpi). It writes that
+  policy and the extension's managed settings (managed_schema.json), and takes
+  them away on uninstall (docs/specs/extension-msi-firefox.md for Firefox).
 
     msiexec /i votalai-guardrails-setup.msi /qn TENANTKEY=<key> MODE=enforce
             [SHIELDURL=https://...] [DEVICEID=...] [USERID=...] [UPDATEURL=https://...]
+            [FAILOPEN=0|1] [TIMEOUTMS=1000..120000]
+            [FIREFOX=1|0|force] [FIREFOXURL=https://...]
 
   A property left out on an upgrade keeps what the earlier install wrote.
+  FAILOPEN (default 0: block when Shield cannot be reached) and TIMEOUTMS
+  (default 45000) are always written, so users cannot change them in the
+  extension's Settings page.
+  FIREFOX (default 1) also sets up Firefox, unless a Firefox folder has its own
+  distribution\policies.json (then FIREFOX=force); FIREFOX=0 leaves Firefox
+  alone.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="VotalAI Guardrails Browser Extension" Manufacturer="Votal AI"
@@ -29,6 +38,10 @@
     <Property Id="DEVICEID" Secure="yes" />
     <Property Id="USERID" Secure="yes" />
     <Property Id="UPDATEURL" Secure="yes" />
+    <Property Id="FAILOPEN" Secure="yes" />
+    <Property Id="TIMEOUTMS" Secure="yes" />
+    <Property Id="FIREFOX" Secure="yes" />
+    <Property Id="FIREFOXURL" Secure="yes" />
     <!-- An earlier install's key, so an upgrade needs no TENANTKEY. -->
     <Property Id="PREVTENANTKEY" Secure="yes" Hidden="yes">
       <RegistrySearch Id="PrevTenantKey" Root="HKLM" Bitness="always64"
@@ -40,6 +53,10 @@
             Message="Set TENANTKEY to your Shield tenant key, for example: msiexec /i votalai-guardrails-setup.msi /qn TENANTKEY=..." />
     <Launch Condition='Installed OR NOT MODE OR MODE="monitor" OR MODE="enforce"'
             Message="MODE must be monitor or enforce." />
+    <Launch Condition='Installed OR NOT FAILOPEN OR FAILOPEN="0" OR FAILOPEN="1"'
+            Message="FAILOPEN must be 0 (block when Shield cannot be reached) or 1." />
+    <Launch Condition='Installed OR NOT FIREFOX OR FIREFOX="0" OR FIREFOX="1" OR FIREFOX="force"'
+            Message="FIREFOX must be 1 (set up Firefox too), 0 (leave Firefox alone) or force." />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="VotalDir" Name="Votal">
@@ -60,7 +77,7 @@
          Return="check": a failed install rolls back instead of looking
          installed while forcing nothing. -->
     <CustomAction Id="ApplyPolicy" Directory="INSTALLFOLDER"
-                  ExeCommand='"[System64Folder]WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "[INSTALLFOLDER]extension-policy.ps1" -Action Install -TenantKey "=[TENANTKEY]" -Mode "=[MODE]" -ShieldUrl "=[SHIELDURL]" -DeviceId "=[DEVICEID]" -UserId "=[USERID]" -UpdateUrl "=[UPDATEURL]"'
+                  ExeCommand='"[System64Folder]WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "[INSTALLFOLDER]extension-policy.ps1" -Action Install -TenantKey "=[TENANTKEY]" -Mode "=[MODE]" -ShieldUrl "=[SHIELDURL]" -DeviceId "=[DEVICEID]" -UserId "=[USERID]" -UpdateUrl "=[UPDATEURL]" -FailOpen "=[FAILOPEN]" -TimeoutMs "=[TIMEOUTMS]" -Firefox "=[FIREFOX]" -FirefoxUrl "=[FIREFOXURL]"'
                   Execute="deferred" Impersonate="no" Return="check" HideTarget="yes" />
     <CustomAction Id="RemovePolicy" Directory="INSTALLFOLDER"
                   ExeCommand='"[System64Folder]WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "[INSTALLFOLDER]extension-policy.ps1" -Action Uninstall'

@@ -2,7 +2,10 @@
 """Pack the browser extension for self-hosted (no Chrome Web Store) install.
 
 Writes a signed CRX3 package and the update.xml Chrome polls, and prints the
-extension id. The same result as Chrome's --pack-extension, without starting a
+extension id. It also writes votalai-guardrails-<version>.zip, the same files
+unsigned, for "Load unpacked" on a machine that cannot force-install the
+extension (a Mac without MDM, a Windows PC that is not domain-joined): unzip it
+and pick the folder. manifest "key" gives that copy the signed id. The same result as Chrome's --pack-extension, without starting a
 browser, so it runs in CI. See docs/enterprise-install.md.
 
     python scripts/pack_extension.py \\
@@ -266,16 +269,23 @@ def main(argv=None) -> int:
     if "key" in manifest and base64.b64decode(manifest["key"]) != public_der(key):
         raise SystemExit(f"manifest.json: \"key\" is not {key_path.name}'s public key "
                          f"(an unpacked copy would not get id {ext_id})")
-    crx = build_crx(build_zip(args.src), key)
+    archive = build_zip(args.src)
+    crx = build_crx(archive, key)
 
     args.out.mkdir(parents=True, exist_ok=True)
     crx_name = f"{NAME}-{version}.crx"
     (args.out / crx_name).write_bytes(crx)
+    # The same archive the .crx signs, for Load unpacked. Explorer and Finder
+    # open a .zip but not a .crx (its header comes before the zip).
+    zip_name = f"{NAME}-{version}.zip"
+    (args.out / zip_name).write_bytes(archive)
     (args.out / "update.xml").write_text(update_xml(ext_id, version, f"{base}/{crx_name}"))
     print(f"extension id   {ext_id}")
     print(f"version        {version}")
     print(f"package        {args.out / crx_name} ({len(crx)} bytes, "
           f"sha256 {hashlib.sha256(crx).hexdigest()})")
+    print(f"unpacked zip   {args.out / zip_name} ({len(archive)} bytes, "
+          f"sha256 {hashlib.sha256(archive).hexdigest()})")
     print(f"update url     {base}/update.xml")
     print(f"force-install  {ext_id};{base}/update.xml")
     return 0

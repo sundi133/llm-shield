@@ -190,7 +190,7 @@ def test_the_windows_twin_has_the_same_rules():
     branches, not run."""
     from tests.test_claude_code_hook import PS1
     src = open(PS1, encoding="utf-8").read()
-    for needle in ('[ValidateSet("claude-code", "codex")][string]$Target',
+    for needle in ('[ValidateSet("claude-code", "codex", "copilot")][string]$Target',
                    '/v1/shield/hooks/$Target', 'ON_UNREACHABLE_RESULT',
                    '"PostToolUse"', 'updatedToolOutput', 'decision = "block"'):
         assert needle in src, needle

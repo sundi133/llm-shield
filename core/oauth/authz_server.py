@@ -259,7 +259,7 @@ def build_server_metadata(base_url: str) -> dict:
     issuer = (os.environ.get("SHIELD_OAUTH_ISSUER_URL", "").strip().rstrip("/")
               or os.environ.get("SHIELD_ISSUER", "shield").strip() or "shield")
     base = base_url.rstrip("/")
-    return {
+    meta = {
         "issuer": issuer,
         "authorization_endpoint": f"{base}/oauth/authorize",
         "token_endpoint": f"{base}/oauth/token",
@@ -281,3 +281,10 @@ def build_server_metadata(base_url: str) -> dict:
         "code_challenge_methods_supported": ["S256"],
         "service_documentation": f"{base}/docs",
     }
+    # Workload Authorization Grant (docs/specs/workload-authz-grant.md §4.2).
+    # The grant type alone does not identify WAG; the grant profile does.
+    from core.oauth.wag import GRANT_PROFILE, GRANT_TYPE, enabled as wag_enabled
+    if wag_enabled():
+        meta["grant_types_supported"].append(GRANT_TYPE)
+        meta["authorization_grant_profiles_supported"] = [GRANT_PROFILE]
+    return meta

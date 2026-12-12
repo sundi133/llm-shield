@@ -10,6 +10,10 @@ Spec: docs/specs/device-dlp-agent.md §5.2, §6.
   device_users:{tenant_id}                       HASH "{device_id}|{user_key}" -> {name, upn?,
                                                  first, last}: the users each laptop
                                                  reported (docs/specs/device-user-identity.md)
+  device_assign:{tenant_id}                      HASH serial_hash -> {fleet, at_ms, by}: the
+                                                 portal's fleet for a laptop, kept across
+                                                 reinstall (docs/specs/device-fleet-reassign.md)
+  device_lock:{tenant_id}:{device_id}            one writer of a device record at a time
 
 An enrollment token looks like `vde.<tenant_id>.<secret>`: the agent has
 nothing else to go on at install, so the token names its tenant. Only the
@@ -55,6 +59,10 @@ DEVICE_PATHS = frozenset({
     ("POST", "/v1/devices/ca"),
     ("POST", "/v1/shield/runtime/events"),
     ("POST", "/v1/shield/hooks/claude-code"),
+    # The device agent asks these for Codex and GitHub Copilot the same way
+    # (docs/specs/rmm-kit-codex-hooks.md, docs/specs/copilot-agent-hooks.md).
+    ("POST", "/v1/shield/hooks/codex"),
+    ("POST", "/v1/shield/hooks/copilot"),
     # Shield's model for prompts the laptop rules did not settle
     # (docs/specs/device-remote-model.md, task 1).
     ("POST", "/guardrails/input"),
@@ -65,6 +73,9 @@ DEVICE_PATHS = frozenset({
     # (docs/specs/prompt-exception-always.md, tasks 3 and 5).
     ("POST", "/v1/shield/exceptions"),
     ("POST", "/v1/shield/exceptions/file"),
+    # Its own fleet, signed, after a move in the portal
+    # (docs/specs/device-fleet-reassign.md §4.3).
+    ("GET", "/v1/devices/fleet-assignment"),
 })
 #: Paths with an id in them: method -> the whole path, matched exactly.
 DEVICE_PATH_PATTERNS = (
@@ -109,6 +120,27 @@ def enabled() -> bool:
 #: How recently a device must have been heard from for its serial to be
 #: "live" (spec: docs/specs/device-rollout-kit.md §5, point 1).
 LIVE_WINDOW_S = 24 * 3600
+
+
+#: The first agent that follows a fleet move (docs/specs/device-fleet-reassign.md).
+#: Older agents verify every bundle against the fleet they were installed with,
+#: so moving one would only cut it off its policy.
+FLEET_ASSIGN_MIN = "0.10.0"
+#: How long a signed fleet assignment is valid. The agent fetches it right
+#: after the heartbeat that names the new fleet.
+ASSIGNMENT_VALID_S = 600
+LOCK_S = 5
+
+
+def version_tuple(v) -> Optional[tuple]:
+    """(major, minor, patch) of an agent version, or None when it is not one."""
+    m = re.match(r"^(\d{1,4})\.(\d{1,4})\.(\d{1,4})", str(v or ""))
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def can_follow_moves(agent_version) -> bool:
+    have = version_tuple(agent_version)
+    return have is not None and have >= version_tuple(FLEET_ASSIGN_MIN)
 
 
 def reenroll_live_mode() -> str:
@@ -547,6 +579,19 @@ def enroll(token: str, body: dict) -> dict:
                 f"this enrollment token is for {what} {have!r}, but this install is configured "
                 f"for {what} {str(want)[:64]!r}; use a token for {str(want)[:64]!r} or fix the "
                 f"install's {what}. No token use was taken.", status=409)
+    # A laptop moved in the portal keeps its fleet when reinstalled with its
+    # original kit (docs/specs/device-fleet-reassign.md §4.4). Decided before a
+    # use is taken: an agent that cannot follow the move is refused here
+    # instead of being left with a device record it can never use.
+    token_fleet = fleet
+    assigned = assignment_for(tenant_id, info["serial_hash"])
+    if assigned and assigned["fleet"] != fleet:
+        if not can_follow_moves(info["agent_version"]):
+            raise DeviceError(
+                f"this laptop was moved to fleet {assigned['fleet']!r} in the portal; install "
+                f"agent {FLEET_ASSIGN_MIN} or later, or use a {assigned['fleet']!r} rollout kit. "
+                "No token use was taken.", status=409)
+        fleet = assigned["fleet"]
     if inventory_allows(tenant_id, info["serial_hash"]) is False:
         raise DeviceError(
             "this laptop is not in the company inventory; ask IT to add its serial number",
@@ -590,14 +635,134 @@ def enroll(token: str, body: dict) -> dict:
     now = int(time.time())
     record = {**info, "fleet": fleet, "enrolled_at": now, "key_hash": _sha(api_key),
               "enrollment_token_id": rec.get("token_id", token_sha[:16]),
-              "reenrolled": int((replaced or {}).get("reenrolled", -1)) + 1}
+              "reenrolled": int((replaced or {}).get("reenrolled", -1)) + 1,
+              "enrolled_fleet": token_fleet}
+    if fleet != token_fleet:
+        record.update(fleet_assigned_at=int(assigned["at_ms"]), fleet_assigned_by=assigned["by"],
+                      previous_fleet=token_fleet)
     _hset(_devices_key(tenant_id), device_id, record)
     from core.dlp import device_index
     device_index.note_enrolled(tenant_id, device_id, record, replaced)
-    return {"device_id": device_id, "api_key": api_key, "fleet": fleet, "tenant_id": tenant_id,
-            "pinned_public_key": public_key, "kid": edge_bundle.kid(),
-            "note": "Verify pinned_public_key equals the key your MDM installed; if they "
-                    "differ, refuse it."}
+    out = {"device_id": device_id, "api_key": api_key, "fleet": fleet, "tenant_id": tenant_id,
+           "pinned_public_key": public_key, "kid": edge_bundle.kid(),
+           "note": "Verify pinned_public_key equals the key your MDM installed; if they "
+                   "differ, refuse it."}
+    if fleet != token_fleet:
+        out["assignment"] = signed_assignment(tenant_id, device_id, record)
+    return out
+
+
+# ── moving a device to another fleet (docs/specs/device-fleet-reassign.md) ──
+
+
+def _assign_key(tenant_id: str) -> str:
+    return f"device_assign:{tenant_id}"
+
+
+def assignment_for(tenant_id: str, serial_hash: str) -> Optional[dict]:
+    """The portal's fleet for this laptop's serial, or None."""
+    if not serial_hash:
+        return None
+    a = _hget(_assign_key(tenant_id), serial_hash)
+    if not isinstance(a, dict) or not isinstance(a.get("fleet"), str):
+        return None
+    return {"fleet": a["fleet"], "at_ms": int(a.get("at_ms") or 0), "by": str(a.get("by") or "")}
+
+
+def _lock_key(tenant_id: str, device_id: str) -> str:
+    return f"device_lock:{tenant_id}:{device_id}"
+
+
+def _lock(tenant_id: str, device_id: str, wait_s: float = 0.0) -> Optional[str]:
+    """A token when this caller now holds the device's write lock, else None."""
+    from core.dlp import device_index
+    token = secrets.token_hex(8)
+    deadline = time.monotonic() + wait_s
+    while True:
+        if device_index._set(_lock_key(tenant_id, device_id), token, LOCK_S, nx=True):
+            return token
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.05)
+
+
+def _unlock(tenant_id: str, device_id: str, token: str) -> None:
+    from core.dlp import device_index
+    key = _lock_key(tenant_id, device_id)
+    if device_index._get(key) == token:      # never release a lock that expired into another's
+        device_index._delete(key)
+
+
+def _last_agent_version(tenant_id: str, device_id: str, record: dict) -> str:
+    seen = _hget(_seen_key(tenant_id), device_id) or {}
+    return str(seen.get("agent_version") or record.get("agent_version") or "")
+
+
+def move(tenant_id: str, device_id: str, fleet: str, actor: str) -> dict:
+    """Put a device in another fleet. Returns {record, previous_fleet, changed}.
+    Raises DeviceError: 404 no device, 400 bad fleet, 409 agent_too_old or
+    busy, 503 no signing key."""
+    from core.dlp.device_policy import valid_fleet
+    from core.embodied import bundle as edge_bundle
+    if not _ID.match(device_id or ""):
+        raise DeviceError("device not found", status=404)
+    if not isinstance(fleet, str) or not valid_fleet(fleet):
+        raise DeviceError("fleet: lowercase letters, digits, . _ - (1-64 characters)")
+    record = _hget(_devices_key(tenant_id), device_id)
+    if not record:
+        raise DeviceError("device not found", status=404)
+    old = record.get("fleet", "")
+    if old == fleet:
+        return {"record": record, "previous_fleet": record.get("previous_fleet", ""),
+                "changed": False}
+    if edge_bundle.public_key_hex() is None:
+        raise DeviceError("bundle signing is not configured on this Shield "
+                          "(SHIELD_RUNTIME_BUNDLE_PRIVATE_KEY): the laptop could verify nothing",
+                          status=503)
+    have = _last_agent_version(tenant_id, device_id, record)
+    if not can_follow_moves(have):
+        raise DeviceError(f"agent_too_old: this laptop runs agent {have or 'unknown'}; moving "
+                          f"it needs agent {FLEET_ASSIGN_MIN} or later. Update it first.",
+                          status=409)
+    token = _lock(tenant_id, device_id)
+    if token is None:
+        raise DeviceError("busy: this device is being changed; try again", status=409)
+    try:
+        record = _hget(_devices_key(tenant_id), device_id)       # fresh, under the lock
+        if not record:
+            raise DeviceError("device not found", status=404)
+        before = dict(record)
+        old = record.get("fleet", "")
+        if old == fleet:
+            return {"record": record, "previous_fleet": record.get("previous_fleet", ""),
+                    "changed": False}
+        at_ms = int(time.time() * 1000)
+        record.update(fleet=fleet, previous_fleet=old, fleet_assigned_at=at_ms,
+                      fleet_assigned_by=actor[:200])
+        record.setdefault("enrolled_fleet", old)          # records from before this field
+        _hset(_devices_key(tenant_id), device_id, record)
+        if record.get("serial_hash"):
+            _hset(_assign_key(tenant_id), record["serial_hash"],
+                  {"fleet": fleet, "at_ms": at_ms, "by": actor[:200]})
+    finally:
+        _unlock(tenant_id, device_id, token)
+    from core.dlp import device_index
+    device_index.note_moved(tenant_id, device_id, before, record)
+    return {"record": record, "previous_fleet": old, "changed": True}
+
+
+def signed_assignment(tenant_id: str, device_id: str, record: dict) -> Optional[dict]:
+    """The device's fleet, signed with the bundle key the laptop pinned
+    (docs/specs/device-fleet-reassign.md §4.3), or None without a signing key.
+    Its version is the time of the move, so fetching it again is the same
+    assignment and an older move can never be replayed over a newer one."""
+    from core.embodied import bundle as edge_bundle
+    fleet = record.get("fleet", "")
+    version = int(record.get("fleet_assigned_at") or (int(record.get("enrolled_at", 0)) * 1000))
+    policy = {"kind": "fleet_assignment", "device_id": device_id, "fleet": fleet,
+              "from_fleet": record.get("previous_fleet", "")}
+    return edge_bundle.sign_bundle(policy, tenant_id=tenant_id, fleet_id=fleet,
+                                   bundle_version=version, valid_s=ASSIGNMENT_VALID_S)
 
 
 def is_device_key(api_key: Optional[str]) -> bool:
@@ -858,6 +1023,11 @@ def heartbeat(tenant_id: str, device_id: str, body: dict, record: Optional[dict]
     av = body.get("agent_version")
     if isinstance(av, str) and 0 < len(av) <= 40:
         seen["agent_version"] = av
+    # The fleet the agent enforces now (docs/specs/device-fleet-reassign.md):
+    # differs from the record's while a move is on its way. Bad values dropped.
+    fl = body.get("fleet")
+    if isinstance(fl, str) and re.match(r"^[a-z0-9][a-z0-9._-]{0,63}$", fl):
+        seen["fleet"] = fl
     ds = body.get("detectors_schema")
     # The built-in detector schema the agent runs (docs/specs/builtin-financial-
     # patterns-decoded-pii.md). Optional: older agents omit it; a bad value is
@@ -1016,10 +1186,18 @@ def users_for(tenant_id: str, pairs: list[tuple[str, str]]) -> dict[tuple[str, s
 
 
 def note_ca(tenant_id: str, device_id: str, not_after: int) -> None:
-    rec = _hget(_devices_key(tenant_id), device_id)
-    if rec:
-        rec["ca_not_after"], rec["ca_issued_at"] = int(not_after), int(time.time())
-        _hset(_devices_key(tenant_id), device_id, rec)
+    # Under the device lock, on a fresh read: a fleet move between this read
+    # and write would otherwise be undone silently. Written without the lock
+    # after a short wait: the CA date is worth less than a stuck renewal.
+    token = _lock(tenant_id, device_id, wait_s=1.0)
+    try:
+        rec = _hget(_devices_key(tenant_id), device_id)
+        if rec:
+            rec["ca_not_after"], rec["ca_issued_at"] = int(not_after), int(time.time())
+            _hset(_devices_key(tenant_id), device_id, rec)
+    finally:
+        if token:
+            _unlock(tenant_id, device_id, token)
 
 
 def device_state(seen: Optional[dict]) -> str:
@@ -1065,6 +1243,12 @@ def _row(did: str, d: dict, s: Optional[dict], now: int, limit: int,
         row["user"] = s.get("console_user")
         row["recent_users"] = [_public_user(u) for u in s.get("recent_users") or []]
         row["sessions"] = s.get("sessions") or []
+    if s.get("fleet"):
+        row["reported_fleet"] = s["fleet"]
+    # A moved laptop: "moving" until it reports the new fleet. A device never
+    # moved lists exactly as before.
+    if d.get("fleet_assigned_at"):
+        row["fleet_state"] = "moving" if s.get("fleet") != d.get("fleet") else "applied"
     row["model_ok"] = (None if not (expected_digest and row["model_digest"])
                        else row["model_digest"] == expected_digest)
     return row

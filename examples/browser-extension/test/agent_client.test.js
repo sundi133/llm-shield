@@ -138,3 +138,16 @@ test("the agent's request link is left out of the banner text when the button as
     { body: { action: "block", verdict: "block", enforced: true, notice: "Blocked: rule r1." } }] }));
   assert.strictEqual((await mod.agentScreen("x", "chatgpt.com")).reason, "Blocked: rule r1.");
 });
+
+test("a guardrail set to warn: sent, and marked warned so the banner shows (AG-40)", async () => {
+  const { mod } = load({ hello: HELLO, responses: [
+    { body: { action: "allow", verdict: "monitor", enforced: true, warned: true,
+              notice: "Flagged by your company's AI data policy: toxicity. It was sent; take care with what you share." } },
+    { body: { action: "allow", verdict: "allow", enforced: true, warned: false } },
+  ] });
+  const w = await mod.agentScreen("you idiot", "chatgpt.com");
+  assert.deepStrictEqual([w.block, w.warn, w.warned, w.mode], [false, true, true, "enforce"]);
+  assert.match(w.reason, /^Flagged by your company's AI data policy/);
+  const ok = await mod.agentScreen("hello", "chatgpt.com");
+  assert.deepStrictEqual([ok.warn, ok.warned], [false, undefined]);
+});

@@ -237,7 +237,7 @@ def test_powershell_twin_has_the_same_rules():
     assert 'if ($decision -eq "deny") {' in src and "Deny $why" in src   # Shield's deny never Fail
     assert "trap {" in src and '$ErrorActionPreference = "Stop"' in src
     assert "$env:SHIELD" not in src                     # config file only
-    assert "/v1/shield/hooks/$Target" in src and '[ValidateSet("claude-code", "codex")]' in src
+    assert "/v1/shield/hooks/$Target" in src and '[ValidateSet("claude-code", "codex", "copilot")]' in src
     assert "-TimeoutSec $timeout" in src
 
 

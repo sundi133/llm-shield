@@ -46,7 +46,7 @@ def test_claude_code_also_checks_prompts(tmp_path):
     assert "matcher" not in prompt
     assert prompt["hooks"][0]["command"] == s["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
     assert "--target claude-code" in prompt["hooks"][0]["command"]
-    assert vh.HOOK_VERSION == "2"
+    assert vh.HOOK_VERSION == "3"
 
 
 def test_codex_gets_managed_requirements_pointing_at_our_hooks(tmp_path):
@@ -193,12 +193,12 @@ def test_codex_not_covered_or_off_answers_without_asking():
     for setting in (CLAUDE_ONLY, {**BOTH, "mode": "off"}, None):
         fake = _fake_agent(setting, {"decision": "block"})
         assert _call(fake, "codex", PRE) == {} and not fake.calls
-    assert _call(_fake_agent(BOTH), "copilot", PRE) == {}
+    assert _call(_fake_agent(BOTH), "cursor", PRE) == {}
 
 
 def test_the_local_routes_name_both_coding_agents():
     assert HOOK_PATHS == {"/v1/local/claude-code/hook": "claude_code",
-                          "/v1/local/codex/hook": "codex"}
+                          "/v1/local/codex/hook": "codex", "/v1/local/copilot/hook": "copilot"}
     assert set(HOOK_PATHS.values()) == set(vh.CODING_AGENTS) == set(Agent.HOOK_ROUTES)
 
 

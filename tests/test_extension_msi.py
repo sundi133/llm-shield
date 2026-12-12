@@ -48,10 +48,26 @@ def test_settings_names_are_what_the_extension_reads():
     """Every value written under 3rdparty is a managed_schema.json key, and the
     set is the one the MDM files push."""
     schema = json.loads((EXT / "managed_schema.json").read_text())["properties"]
-    written = set(re.findall(r'Set-String \$cfg "([A-Za-z]+)"', PS1.read_text()))
-    assert written == set(mdm.settings()), written
-    assert written <= set(schema)
-    assert all(schema[k]["type"] == "string" for k in written)
+    text = PS1.read_text()
+    strings = set(re.findall(r'Set-String \$cfg "([A-Za-z]+)"', text))
+    dwords = set(re.findall(r'Set-DWord \$cfg "([A-Za-z]+)"', text))
+    assert strings | dwords == set(mdm.settings()), strings | dwords
+    assert all(schema[k]["type"] == "string" for k in strings)
+    # Chrome and Edge read boolean and integer policy values from REG_DWORD.
+    assert all(schema[k]["type"] in ("boolean", "integer") for k in dwords)
+
+
+def test_fail_open_and_timeout_are_always_locked():
+    """Written on every install (default fail closed, 45 s), so the user cannot
+    turn on fail open or shorten the timeout in the Settings page."""
+    text = PS1.read_text()
+    assert {"failOpen", "timeoutMs"} <= set(re.findall(r'Set-DWord \$cfg "(\w+)"', text))
+    assert '$fail = Pick $FailOpen "failOpen" "0"' in text
+    assert "$DefaultTimeoutMs = 45000" in text
+    assert mdm.settings()["failOpen"] is False and mdm.settings()["timeoutMs"] == 45000
+    pkg = _wxs()
+    conds = [c.get("Condition") for c in pkg.findall("w:Launch", NS)]
+    assert any('FAILOPEN="0"' in c and 'FAILOPEN="1"' in c for c in conds)
 
 
 def test_the_tenant_key_stays_out_of_logs():
@@ -153,3 +169,105 @@ def test_mac_detection_script(tmp_path):
     r = run()
     assert r.returncode == 0 and r.stdout.strip() == "<result>installed</result>"
     assert "k-secret" not in r.stdout
+
+
+
+@pytest.mark.skipif(not pathlib.Path("/usr/bin/plutil").exists(), reason="macOS only")
+def test_mac_detection_script_checks_firefox_on_request(tmp_path):
+    """docs/specs/extension-mdm-firefox-mac.md: with "firefox" it also needs
+    our forced entry and a tenant key in org.mozilla.firefox; without it the
+    output is exactly what Jamf smart groups already match."""
+    import plistlib
+    import subprocess
+    sh = EXT / "policy" / "macos" / "detect-macos.sh"
+    prefs, app = tmp_path / "prefs", tmp_path / "Firefox.app"
+    prefs.mkdir()
+    ext = _ps1_const("ExtId")
+    for d in ("com.google.Chrome", "com.microsoft.Edge"):
+        subprocess.run(["defaults", "write", str(prefs / d), "ExtensionInstallForcelist",
+                        "-array", f"{ext};https://u"], check=True)
+        subprocess.run(["defaults", "write", str(prefs / f"{d}.extensions.{ext}"),
+                        "tenantKey", "k-secret"], check=True)
+
+    def run(*args):
+        return subprocess.run(["sh", str(sh), *args], capture_output=True, text=True,
+                              env={"VOTAL_MANAGED_PREFS": str(prefs), "VOTAL_FIREFOX_APP": str(app)})
+
+    assert run().stdout.strip() == "<result>installed</result>"
+    # No Firefox on this Mac: not missing.
+    r = run("firefox")
+    assert r.returncode == 0 and r.stdout.strip() == "<result>installed (firefox:not-installed)</result>"
+    app.mkdir()
+    r = run("firefox")
+    assert r.returncode == 1 and "Firefox:not-forced" in r.stdout and "Firefox:no-tenant-key" in r.stdout
+    assert run().stdout.strip() == "<result>installed</result>"      # unchanged without the argument
+    gecko = _packer().GECKO_ID
+    profile = plistlib.loads(mdm.firefox_mobileconfig(ext, "https://x.example/ext/update.xml"))
+    pol = {k: v for k, v in profile["PayloadContent"][0].items() if not k.startswith("Payload")}
+    pol["3rdparty"]["Extensions"][gecko]["tenantKey"] = "k-ff-secret"
+    (prefs / "org.mozilla.firefox.plist").write_bytes(plistlib.dumps(pol, fmt=plistlib.FMT_BINARY))
+    r = run("firefox")
+    assert r.returncode == 0 and r.stdout.strip() == "<result>installed</result>", r.stdout
+    assert "k-ff-secret" not in r.stdout and "k-secret" not in r.stdout
+    pol["EnterprisePoliciesEnabled"] = False
+    (prefs / "org.mozilla.firefox.plist").write_bytes(plistlib.dumps(pol))
+    r = run("firefox")
+    assert r.returncode == 1 and "Firefox:policies-off" in r.stdout
+
+# ── Firefox (MSI 1.2.0, docs/specs/extension-msi-firefox.md) ─────────────────
+
+def _packer():
+    spec = importlib.util.spec_from_file_location("pack_extension", ROOT / "scripts" / "pack_extension.py")
+    pe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pe)
+    return pe
+
+
+def test_firefox_policy_names_the_signed_add_on():
+    assert _ps1_const("GeckoId") == _packer().GECKO_ID
+    assert _ps1_const("DefaultFirefoxUrl") == (
+        "https://storage.googleapis.com/votal-public/extension/firefox/votalai-guardrails.xpi")
+    assert _ps1_const("FirefoxPolicy") == "$Root\\Policies\\Mozilla\\Firefox"
+    text = PS1.read_text()
+    assert '"force_installed"' in text and "install_url" in text
+    assert "3rdparty\\Extensions\\$GeckoId" in text
+
+
+def test_firefox_gets_the_same_settings_as_chrome():
+    """The Firefox subkey carries every managed setting Chrome's does."""
+    text = PS1.read_text()
+    body = text.split("function Install-Firefox", 1)[1].split("\nfunction ", 1)[0]
+    loop = re.search(r'foreach \(\$n in @\(([^)]*)\)\) \{ Set-String \$cfg \$n', body).group(1)
+    names = set(re.findall(r'"(\w+)"', loop))
+    names |= set(re.findall(r'Set-(?:String|DWord) \$cfg "(\w+)"', body))
+    assert names == set(mdm.settings()), names
+
+
+def test_firefox_choice_is_checked_by_the_msi_and_the_script():
+    conds = [c.get("Condition") for c in _wxs().findall("w:Launch", NS)]
+    assert any('FIREFOX="0"' in c and 'FIREFOX="1"' in c and 'FIREFOX="force"' in c for c in conds)
+    text = PS1.read_text()
+    assert 'if ($ff -notin @("0", "1", "force"))' in text
+    assert "FIREFOXURL must be an https URL" in text
+    # It never takes a Firefox policy someone else manages.
+    assert 'distribution\\policies.json' in text
+    assert "skipped:" in text
+
+
+def test_msi_version_is_the_firefox_release():
+    assert (DIR / "VERSION").read_text().strip() == "1.2.0"
+
+
+def test_detection_script_checks_firefox_when_written():
+    det = (DIR / "detect.ps1").read_text()
+    assert _packer().GECKO_ID in det
+    assert "Mozilla\\Firefox" in det and '-eq "written"' in det
+
+
+def test_ci_covers_firefox():
+    wf = WORKFLOW.read_text()
+    for case in ("FIREFOX=0 wrote Firefox", "wrote Firefox despite policies.json",
+                 "FIREFOX=force did not write", "overwrote invalid ExtensionSettings",
+                 "removed an entry an admin changed", "Firefox foreign entry removed",
+                 "Firefox changed Chrome or Edge policy"):
+        assert case in wf, case

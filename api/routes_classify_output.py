@@ -8,6 +8,9 @@ from typing import Optional
 from core.identity_resolution import resolve_identity
 from fastapi import APIRouter, HTTPException, Request
 
+from core import ai_reply as _ai_reply
+from core import ai_download as _download
+from core import copy_controls as _copy
 from core.models import GuardrailResult, PipelineResult
 from core.pipeline import run_pipeline
 from core.policy_scopes import request_scope
@@ -451,12 +454,28 @@ async def classify_output(request: Request, body: dict):
     - X-API-Key: Tenant API key for policy lookup
     """
     output = body.get("output")
+    # Copy out of an AI site, and paste of AI text into a corporate app
+    # (docs/specs/clipboard-copy-controls.md). A paste row carries no text, so
+    # this comes before the "output is required" check. Only callers that say
+    # so take this branch.
+    _ctx = body.get("context")
+    if isinstance(_ctx, dict) and _ctx.get("source") in _copy.SOURCES:
+        return await _classify_copy(request, str(output or ""), _ctx)
+    # A file downloaded from an AI site (docs/specs/ai-download-controls.md):
+    # a script's text to check, or the record of what happened (no text).
+    if isinstance(_ctx, dict) and _ctx.get("source") == _download.SOURCE:
+        return await _classify_download(request, str(output or ""), _ctx)
     if not output:
         raise HTTPException(status_code=400, detail="'output' field is required")
 
     start = datetime.now()
     guardrail_overrides = body.get("guardrails")
     context = body.get("context", {})
+
+    # An AI site's reply shown to the user (docs/specs/ai-reply-inspection.md).
+    # Only callers that say so take this branch; everyone else is unchanged.
+    if isinstance(context, dict) and context.get("source") == _ai_reply.SOURCE:
+        return await _classify_ai_reply(request, str(output), context)
 
     # Multi-turn awareness: lift request `messages` into conversation_history so
     # opted-in custom output policies (and any history-aware guardrail) can judge
@@ -621,6 +640,104 @@ async def classify_output(request: Request, body: dict):
     })
 
     return response
+
+
+async def _classify_ai_reply(request: Request, output: str, context: dict) -> dict:
+    """Inspect an AI reply with the tenant's reply profile; off unless the
+    tenant turned it on. The answer and Telemetry carry offsets and types,
+    never the reply text or the matched values."""
+    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
+    settings = _ai_reply.tenant_settings(tenant_config)
+    if settings is None:
+        return _ai_reply.off_response()
+    ctx = {"source": _ai_reply.SOURCE,
+           "destination": str(context.get("destination") or request.headers.get("x-shield-destination") or ""),
+           "session_id": context.get("session_id") or "",
+           "truncated": context.get("truncated") is True}
+    body = await _ai_reply.inspect(output, tenant_config, settings, ctx)
+
+    tenant_id = getattr(request.state, "tenant_id", None) if hasattr(request, "state") else None
+    from storage.tenant_store import resolve_request_tenant_id
+    tenant_id = tenant_id or resolve_request_tenant_id(request) or ""
+    try:
+        await audit_logger.log(_ai_reply.telemetry_row(
+            body, ctx, tenant_id=tenant_id,
+            agent_id=request.headers.get("X-Agent-ID") or "",
+            device_id=request.headers.get("x-device-id", ""),
+            run_id=resolve_run_id(request, context)))
+    except Exception:
+        pass        # Telemetry never changes the answer
+    return body
+
+
+async def _classify_copy(request: Request, output: str, context: dict) -> dict:
+    """ai_copy: check text copied out of an AI reply. app_paste: record a paste
+    of AI text into a corporate app (the client already decided). Both are
+    off unless the tenant turned copy controls on; neither stores the text."""
+    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
+    settings = _copy.tenant_settings(tenant_config)
+    if settings is None:
+        return _copy.off_response()
+    source = context["source"]
+    ctx = {"source": source,
+           "destination": str(context.get("destination") or request.headers.get("x-shield-destination") or ""),
+           "session_id": context.get("session_id") or "",
+           "truncated": context.get("truncated") is True,
+           "origin_site": context.get("origin_site"), "copy_kind": context.get("copy_kind"),
+           "chars": context.get("chars"), "paste_action": context.get("paste_action")}
+    if source == _copy.SOURCE_COPY:
+        if not output.strip():
+            raise HTTPException(status_code=400, detail="'output' field is required")
+        body = await _copy.inspect_copy(output, tenant_config, settings, ctx)
+    else:
+        body = {"safe": True, "action": "pass", "inspection": "on", "logged": True,
+                "guardrail_results": []}
+    tenant_id = getattr(request.state, "tenant_id", None) if hasattr(request, "state") else None
+    from storage.tenant_store import resolve_request_tenant_id
+    tenant_id = tenant_id or resolve_request_tenant_id(request) or ""
+    try:
+        await audit_logger.log(_copy.telemetry_row(
+            source, body, ctx, tenant_id=tenant_id,
+            agent_id=request.headers.get("X-Agent-ID") or "",
+            device_id=request.headers.get("x-device-id", ""),
+            run_id=resolve_run_id(request, context)))
+    except Exception:
+        pass        # Telemetry never changes the answer
+    return body
+
+
+async def _classify_download(request: Request, output: str, context: dict) -> dict:
+    """ai_download with text: check a script from an AI site, no row. Without
+    text: write the download's one Telemetry row and, when it was flagged,
+    raise ai_download_flagged in the background. Off unless the tenant turned
+    download controls on; never stores the script or a local path."""
+    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
+    settings = _download.tenant_settings(tenant_config)
+    if settings is None:
+        return _download.off_response()
+    ctx = {**{k: context.get(k) for k in ("file_name", "mime", "kind", "size", "sha256",
+                                          "download_action", "script_verdict", "user_choice",
+                                          "removed_after_completion", "edr", "reported_by")},
+           "source": _download.SOURCE,
+           "destination": str(context.get("destination") or request.headers.get("x-shield-destination") or ""),
+           "session_id": context.get("session_id") or ""}
+    if output.strip():
+        return await _download.inspect_download(output, tenant_config, settings, ctx)
+    rec = _download.download_record(ctx)
+    tenant_id = getattr(request.state, "tenant_id", None) if hasattr(request, "state") else None
+    from storage.tenant_store import resolve_request_tenant_id
+    tenant_id = tenant_id or resolve_request_tenant_id(request) or ""
+    device_id = request.headers.get("x-device-id", "")
+    agent_id = request.headers.get("X-Agent-ID") or ""
+    try:
+        await audit_logger.log(_download.telemetry_row(
+            rec, ctx, tenant_id=tenant_id, agent_id=agent_id, device_id=device_id,
+            run_id=resolve_run_id(request, context)))
+    except Exception:
+        pass        # Telemetry never changes the answer
+    _download.schedule_event(tenant_id, rec, user=agent_id, device_id=device_id)
+    return {"safe": True, "action": "pass", "inspection": "on", "logged": True,
+            "download": rec, "flagged": _download.flagged(rec), "guardrail_results": []}
 
 
 def _build_response(pipeline_result: PipelineResult, start: datetime) -> dict:

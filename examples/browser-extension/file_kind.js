@@ -32,6 +32,23 @@ function fileTimeoutMs(size, base, isImage) {
   return isImage ? Math.max(t, IMAGE_MIN_TIMEOUT_MS) : t;
 }
 
+// Archives (zip, jar, tar, tar.gz). One over the size cap is not read or
+// sent: Shield gets its name and size only (X-Shield-Upload-Size), so a
+// tenant with source code protection can block a repository archive it could
+// not screen (docs/specs/github-account-restriction-and-code-uploads.md).
+// The same rule as the server's core/file_archives.is_archive.
+const ARCHIVE_EXTENSIONS = ["zip", "jar", "tar", "tgz", "gz"];
+const ARCHIVE_MIME = ["application/zip", "application/x-zip-compressed", "application/java-archive",
+  "application/x-tar", "application/gzip", "application/x-gzip", "application/x-compressed-tar",
+  "application/x-gtar"];
+
+function isArchiveFile(name, mime) {
+  const n = String(name || "").toLowerCase();
+  const base = n.split("/").pop();
+  if (base.includes(".")) return ARCHIVE_EXTENSIONS.includes(base.split(".").pop());
+  return ARCHIVE_MIME.includes(String(mime || "").toLowerCase().split(";")[0].trim());
+}
+
 if (typeof module !== "undefined") {
-  module.exports = { isImageFile, fileTimeoutMs, IMAGE_MIN_TIMEOUT_MS };
+  module.exports = { isImageFile, isArchiveFile, fileTimeoutMs, IMAGE_MIN_TIMEOUT_MS };
 }
