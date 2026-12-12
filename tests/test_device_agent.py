@@ -701,3 +701,46 @@ def test_a_never_reporting_twin_is_named_as_such(tmp_path, shield, shield_model)
     new = _agent(tmp_path / "new", shield, shield_model)
     with pytest.raises(vsync.SyncError, match="has never reported"):
         new.enroll_if_needed(token, LAPTOP)
+
+
+def test_an_unreachable_shield_at_enrollment_is_retried_not_a_crash(tmp_path, shield, shield_model):
+    """Agent 0.8.3. A Windows laptop whose network refused api.guardrails.votal.ai
+    (WinError 10061): the URLError escaped enrollment and the service crashed
+    (0x20000001) at every start. Now it is a SyncError the start path already
+    logs and survives, reported in status, retried every 5 minutes."""
+    import urllib.error
+    token = shield.post("/v1/tenant/me/devices/enrollment-tokens",
+                        json={"fleet": "sales"}).json()["enrollment_token"]
+    agent = _agent(tmp_path, shield, shield_model)
+    refused = urllib.error.URLError(ConnectionRefusedError(10061, "actively refused"))
+
+    def down(method, url, headers, body):
+        raise refused
+
+    agent.http = down
+    with pytest.raises(vsync.ShieldUnreachable) as err:
+        agent.enroll_if_needed(token, LAPTOP)
+    assert isinstance(err.value, vsync.SyncError)          # what the start path catches
+    assert "could not be reached at shield.test" in str(err.value)
+    assert "could not be reached" in agent.status()["enroll_error"]
+    for e in (TimeoutError("timed out"), OSError("tls")):  # other no-answer failures
+        agent.http = lambda *a, e=e: (_ for _ in ()).throw(e)
+        with pytest.raises(vsync.ShieldUnreachable):
+            agent.enroll_if_needed(token, LAPTOP)
+
+    agent.http = shield.http                                # the network is fixed
+    assert agent.sync_once()["skipped"] == "not enrolled"  # not before 5 minutes
+    agent._enroll_tried -= agent.ENROLL_RETRY_UNREACHABLE_S + 1
+    agent.sync_once()
+    assert agent.creds is not None and agent.status()["enroll_error"] == ""
+    assert agent.ENROLL_RETRY_UNREACHABLE_S < agent.ENROLL_RETRY_S
+
+
+def test_the_service_start_survives_an_unreachable_shield(tmp_path, monkeypatch):
+    """run_installed catches SyncError around enrollment; ShieldUnreachable is one."""
+    import inspect
+    from votal_device_agent import installed
+    src = inspect.getsource(installed.run_installed)
+    block = src[src.index("agent.enroll_if_needed(token)"):]
+    assert block.index("except sync.SyncError") < block.index("agent.sync_once()")
+    assert issubclass(vsync.ShieldUnreachable, vsync.SyncError)

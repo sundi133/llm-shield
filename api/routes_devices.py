@@ -129,6 +129,12 @@ async def device_heartbeat(request: Request, body: dict = Body(...)):
         from core.dlp import device_alerts
         asyncio.get_running_loop().create_task(
             device_alerts.deliver(tenant_id, device_alerts.EVENT_HEALTH, seen["_alerts"]))
+    if isinstance(body.get("domains_seen"), list) and body["domains_seen"]:
+        # Unknown AI discovery (docs/specs/unknown-ai-sites.md): recorded in a
+        # worker thread, never awaited; a failure loses this hour's report only.
+        import asyncio
+        asyncio.get_running_loop().run_in_executor(
+            None, _domains_seen, tenant_id, device_id, body["domains_seen"])
     events = _ai_inventory(tenant_id, device_id, record, body.get("ai_inventory"))
     if events:
         try:
@@ -176,6 +182,18 @@ def _ai_inventory(tenant_id: str, device_id: str, record, observations) -> list:
         logging.getLogger("votal.discovery").warning("device %s: AI inventory not recorded", device_id,
                                                      exc_info=True)
         return []
+
+
+def _domains_seen(tenant_id: str, device_id: str, seen: list) -> dict:
+    """Domains a laptop in observe mode saw that are not catalog AI hosts."""
+    try:
+        from core.discovery import unknown_ai
+        return unknown_ai.record(tenant_id, "device_agent", seen, device_id=device_id)
+    except Exception:
+        import logging
+        logging.getLogger("votal.discovery").warning("device %s: domains_seen not recorded", device_id,
+                                                     exc_info=True)
+        return {}
 
 
 def _policy_hosts(tenant_id: str) -> list:

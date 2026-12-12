@@ -293,7 +293,7 @@ SIGNALS = {'domains': ['*-aiplatform.googleapis.com',
               'writer-sdk': ['writer', 'Writer'],
               'xai-sdk': ['grok', 'Grok'],
               'zhipuai': ['zhipu', 'Zhipu GLM']},
- 'version': '2026.11.1'}
+ 'version': '2026.12.1'}
 
 VERSION = SIGNALS["version"]
 #: package name (PyPI as is, npm as "npm:<name>") -> [catalog id, name]

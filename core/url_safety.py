@@ -317,3 +317,69 @@ def guarded_async_client(**kwargs):
     hooks = kwargs.pop("event_hooks", {}) or {}
     hooks = {**hooks, "response": list(hooks.get("response", [])) + [_check]}
     return httpx.AsyncClient(follow_redirects=True, event_hooks=hooks, **kwargs)
+
+
+# ── URLs a caller sends in a request body ───────────────────────────
+#
+# /v1/shield/chat/agent (both planes) takes llm_base_url and, on the admin
+# plane, shield_endpoint from the request body and posts to them with the
+# caller's bearer token attached. Unchecked, that is the same SSRF and
+# token-exfiltration path the May 2026 VAPT found in /playground/llm-proxy.
+#
+# The rule, in order:
+#   1. A URL the operator configured (env or config) is trusted as is, so a
+#      playground pointed at an on-premises LLM keeps working.
+#   2. A host the operator listed in SHIELD_LLM_PROXY_ALLOWED_HOSTS may be a
+#      private address (never loopback, link-local or metadata).
+#   3. Anything else: an LLM URL must be a known provider
+#      (validate_proxy_base_url, with its SHIELD_LLM_PROXY_ALLOW_ANY_HOST
+#      escape hatch); a Shield endpoint must be a public address.
+
+
+def _norm(url: str) -> str:
+    return (url or "").strip().rstrip("/")
+
+
+def _operator_listed_host(host: str) -> bool:
+    raw = os.environ.get("SHIELD_LLM_PROXY_ALLOWED_HOSTS", "").strip()
+    listed = tuple(h.strip().lower() for h in raw.split(",") if h.strip())
+    return bool(listed) and _host_in_domains(host, listed)
+
+
+def validate_caller_url(url: str, *, kind: str, trusted=(), purpose: str = "outbound") -> str:
+    """Check a URL taken from a request before dialling it.
+
+    kind: "llm" for an LLM base URL, "shield" for a Shield endpoint.
+    trusted: operator-configured URLs that are accepted as they are.
+    Returns the URL without a trailing slash; raises UnsafeURLError.
+    """
+    if kind not in ("llm", "shield"):
+        raise ValueError(f"unknown kind {kind!r}")
+    if not url or not isinstance(url, str):
+        raise UnsafeURLError("URL is empty or not a string")
+    clean = _norm(url)
+    if clean in {_norm(t) for t in trusted if isinstance(t, str) and t.strip()}:
+        return clean
+    try:
+        host = (urlparse(clean).hostname or "").lower()
+    except Exception:
+        raise UnsafeURLError("URL could not be parsed")
+    if host and _operator_listed_host(host):
+        return _norm(validate_outbound_url(clean, purpose=purpose, check_env_allowlist=False,
+                                           allow_private=True))
+    if kind == "llm":
+        return _norm(validate_proxy_base_url(clean, purpose=purpose))
+    return _norm(validate_outbound_url(clean, purpose=purpose, check_env_allowlist=False))
+
+
+def same_origin_join(base: str, path: str) -> str:
+    """base + "/" + path, refusing anything that leaves base's scheme, host or port.
+
+    For proxies that append a caller-chosen path to an already-validated
+    base URL: the joined URL must still point at the base's origin.
+    """
+    joined = f"{_norm(base)}/{(path or '').lstrip('/')}"
+    a, b = urlparse(_norm(base)), urlparse(joined)
+    if (a.scheme, a.hostname, a.port) != (b.scheme, b.hostname, b.port) or "\\" in path or "@" in (b.netloc or ""):
+        raise UnsafeURLError("path leaves the target origin")
+    return joined

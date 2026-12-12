@@ -16,6 +16,7 @@ deny and ask, telemetry for every call) is written after the answer.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import logging
@@ -29,9 +30,10 @@ from starlette.concurrency import run_in_threadpool
 
 from api.routes_tool import _shield_hosts
 from core.auth import get_tenant_from_request
+from core.runtime_policy import agent_formats
 from core.runtime_policy import check as runtime_check
 from core.runtime_policy import events as rt_events
-from core.runtime_policy import hook_limits, hook_policies, hook_seen, hooks
+from core.runtime_policy import hook_limits, hook_policies, hook_seen, hook_unchecked, hooks
 
 router = APIRouter(prefix="/v1/shield/hooks", tags=["runtime"])
 logger = logging.getLogger("votal.routes_hooks")
@@ -67,7 +69,204 @@ async def codex_hook(request: Request, background: BackgroundTasks, response: Re
     return await _handle(request, background, TARGET_CODEX, response)
 
 
-TARGET_CLAUDE_CODE, TARGET_CODEX = "claude-code", "codex"
+TARGET_CLAUDE_CODE, TARGET_CODEX, TARGET_COPILOT = "claude-code", "codex", "copilot"
+
+
+# ── GitHub Copilot (VS Code agent mode, Copilot CLI) ──────────────────────
+# docs/specs/copilot-agent-hooks.md section 4.1. Copilot runs the tool when a
+# hook answers something that is not JSON or does not answer in time (task 0,
+# V3 and V7), so this route always answers JSON, before its own deadline, and
+# in Copilot's top-level fields (camelCase hooks ignore hookSpecificOutput).
+
+COPILOT_ENV = "SHIELD_HOOK_COPILOT"
+COPILOT_DEADLINE_ENV = "SHIELD_HOOK_COPILOT_DEADLINE_S"
+COPILOT_DEADLINE_S = 20.0           # below the kit's timeoutSec (30)
+
+
+def _copilot_on() -> bool:
+    return os.environ.get(COPILOT_ENV, "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _copilot_deadline() -> float:
+    try:
+        v = float(os.environ.get(COPILOT_DEADLINE_ENV, "") or COPILOT_DEADLINE_S)
+    except ValueError:
+        return COPILOT_DEADLINE_S
+    return v if 0 < v <= 60 else COPILOT_DEADLINE_S
+
+
+def _copilot_refuse(event: Optional[str], reason: str) -> dict:
+    """Copilot's "no" for this event. An unknown event gets both forms: a
+    tool call reads permissionDecision, a prompt or a result reads decision."""
+    text = f"Blocked by Votal Shield: {reason}"
+    if event == agent_formats.PRE:
+        return {"permissionDecision": "deny", "permissionDecisionReason": text}
+    if event in (agent_formats.POST, agent_formats.PROMPT):
+        return {"decision": "block", "reason": text}
+    return {"permissionDecision": "deny", "permissionDecisionReason": text,
+            "decision": "block", "reason": text}
+
+
+@router.post("/copilot")
+async def copilot_hook(request: Request, background: BackgroundTasks, response: Response):
+    """GitHub Copilot's hooks (preToolUse, postToolUse, userPromptSubmitted,
+    camelCase or the PascalCase alias). The hook URL names the event
+    (`?event=preToolUse`), since a camelCase body does not."""
+    if not _copilot_on():
+        return {}
+    try:
+        body = await _payload(request)
+    except HTTPException as e:
+        return _copilot_refuse(None, str(e.detail))
+    call = agent_formats.normalise_copilot(body, request.query_params.get("event", ""))
+    state: dict = {}
+    try:
+        return await asyncio.wait_for(
+            _copilot(request, background, response, call, state), _copilot_deadline())
+    except HTTPException as e:
+        # A refusal (bad key, wrong agent) is a deny Copilot shows, not an
+        # HTTP error the user cannot read.
+        return _copilot_refuse(call.event, str(e.detail))
+    except asyncio.TimeoutError:
+        if state.get("on_unreachable") == "allow":
+            return {}
+        return _copilot_refuse(call.event, "Shield could not finish checking this in time, so "
+                                           "it is not allowed")
+    except Exception as e:      # noqa: BLE001 - never an answer that is not JSON
+        logger.exception("copilot hook failed: %s", type(e).__name__)
+        return _copilot_refuse(call.event, "Shield could not check this, so it is not allowed")
+
+
+_RANK = {"allow": 0, "ask": 1, "deny": 2}
+
+
+async def _copilot(request: Request, background: BackgroundTasks, response: Response,
+                   call: agent_formats.Call, state: dict) -> dict:
+    caller = _caller(request, TARGET_COPILOT, response)
+    if caller is None or call.event is None:
+        return {}
+    state["on_unreachable"] = caller.on_unreachable
+    tenant_id, agent = caller.tenant_id, caller.agent
+    monitor = caller.mode == "monitor"
+    cp = runtime_check.profile_for(tenant_id, agent)
+    user = (request.headers.get("x-shield-user") or "").strip()
+    no_profile = (f"agent '{agent}' has no runtime profile, and this tenant requires one"
+                  if cp is None and _requires_profile(request, tenant_id) else "")
+    common = dict(tenant_id=tenant_id, agent=agent, cp=cp, user=user,
+                  device_id=caller.device_id, fleet=caller.fleet, monitor=monitor)
+    if no_profile and call.event != agent_formats.POST:
+        return {} if monitor else _copilot_refuse(call.event, no_profile)
+    if call.event == agent_formats.PROMPT:
+        return await _user_prompt_submit(request, background, payload=call.payload,
+                                         target=TARGET_COPILOT, **common)
+    if call.event == agent_formats.POST:
+        return await _copilot_post(request, background, call, **common)
+    return await _copilot_pre(request, background, call, **common)
+
+
+async def _copilot_pre(request: Request, background: BackgroundTasks, call: agent_formats.Call,
+                       *, tenant_id: str, agent: str, cp, user: str, device_id: str,
+                       fleet: str, monitor: bool) -> dict:
+    """The Claude Code decision path on every reading of the call; the most
+    restrictive answer wins. `ask` becomes deny: nobody answers it in an
+    unattended session."""
+    payload = call.payload
+    if call.unchecked or not call.payloads:
+        decision = hooks.Decision("allow", "", call.tool_original,
+                                  "not checked by the hook adapter", checked=False)
+    else:
+        decision = None
+        for p in call.payloads:
+            d = hooks.decide(cp, p, _shield_hosts(request))
+            if decision is None or _RANK[d.decision] > _RANK[decision.decision]:
+                decision, payload = d, p
+            if d.decision == "deny":
+                break
+    if cp is not None and cp.raw.get("limits") and decision.decision != "deny" \
+            and any(hooks.file_changes(payload)):
+        over = await run_in_threadpool(hook_limits.check, tenant_id, cp, payload, decision)
+        if over:
+            decision = hooks.Decision("deny", decision.kind or "file", decision.value, over,
+                                      op=decision.op)
+    policy_check = None
+    settings = hook_policies.settings_for(cp)
+    if settings is not None and settings.before_call and decision.decision != "deny" \
+            and call.payloads:
+        checks = await asyncio.gather(*(
+            hook_policies.check_call(tenant_id, p["tool_name"], p.get("tool_input"), settings)
+            for p in call.payloads))
+        policy_check = next((c for c in checks if c.action == hook_policies.DENY), checks[0])
+        if policy_check.action == hook_policies.DENY:
+            decision = hooks.Decision("deny", "tool", payload.get("tool_name") or "",
+                                      policy_check.reason)
+    if decision.decision == "ask":
+        decision = hooks.Decision("deny", decision.kind, decision.value,
+                                  f"{decision.reason} (needs a person's confirmation, which "
+                                  f"Copilot hooks cannot ask for)", op=decision.op)
+    tool = payload.get("tool_name") or call.tool_original
+    background.add_task(hook_seen.record, tenant_id, agent=agent, user=user, device=device_id,
+                        decision=decision.decision, tool=tool,
+                        profile=cp.name if cp else None, session_id=payload.get("session_id") or "",
+                        fleet=fleet, monitor=monitor, **_hook_client(request))
+    if call.unchecked:
+        # Listed in the portal: "Copilot tools Shield does not check".
+        background.add_task(hook_unchecked.record, tenant_id, tool=call.tool_original,
+                            agent=agent, device=device_id, user=user)
+    try:
+        raw_ev = hooks.runtime_event(decision, payload, agent_id=agent, profile=cp, user=user,
+                                     device_id=device_id, fleet=fleet, monitor=monitor)
+        raw_ev["detail"].update(_copilot_detail(call))
+        if policy_check is not None:
+            raw_ev["detail"].update(policy_check.event_fields())
+        background.add_task(rt_events.ingest, tenant_id, [rt_events.normalize(raw_ev)],
+                            source_ip=request.client.host if request.client else "")
+    except rt_events.EventError:
+        pass
+    if monitor or decision.decision == "allow":
+        return {}
+    return {"permissionDecision": "deny",
+            "permissionDecisionReason": f"Blocked by Votal Shield: {decision.reason}"}
+
+
+def _copilot_detail(call: agent_formats.Call) -> dict:
+    """What the audit keeps about the Copilot call itself."""
+    out = {"agent_format": "copilot"}
+    if call.tool_original and call.tool_original != call.payload.get("tool_name"):
+        out["tool_original"] = call.tool_original[:200]
+    if call.unchecked:
+        out["unchecked"] = True
+    return out
+
+
+_RESULT_RANK = {hook_policies.ALLOW: 0, hook_policies.REDACT: 1, hook_policies.WITHHOLD: 2}
+
+
+async def _copilot_post(request: Request, background: BackgroundTasks, call: agent_formats.Call,
+                        *, tenant_id: str, agent: str, cp, user: str, device_id: str,
+                        fleet: str, monitor: bool) -> dict:
+    """The result rules on what the tool returned. Redacted: modifiedResult
+    replaces it. Withheld: decision block (the model sees "Tool result
+    blocked: <reason>"). Both verified in task 0 (V4)."""
+    settings = hook_policies.settings_for(cp)
+    if settings is None or not settings.after_call:
+        return {}
+    readings = call.payloads or [call.payload]
+    text = call.payload.get("tool_response") or ""
+    found = await asyncio.gather(*(
+        hook_policies.check_result(tenant_id, p.get("tool_name") or "", text, settings)
+        for p in readings))
+    i = max(range(len(found)), key=lambda k: _RESULT_RANK.get(found[k].action, 0))
+    d, payload = found[i], readings[i]
+    background.add_task(_record_result_event, request, tenant_id, agent, cp, payload, d,
+                        user=user, device_id=device_id, fleet=fleet, monitor=monitor)
+    if monitor or d.action == hook_policies.ALLOW:
+        return {}
+    if d.action == hook_policies.REDACT:
+        return {"modifiedResult": {"resultType": call.result_type or "success",
+                                   "textResultForLlm": d.sanitized or ""},
+                "additionalContext": "Votal Shield redacted sensitive data from this result "
+                                     "under your organization's policy."}
+    return {"decision": "block", "reason": hook_policies.withheld_text(d)}
 
 
 ADMIN_KEY_ENV = "SHIELD_HOOKS_ALLOW_ADMIN_KEY"
@@ -131,6 +330,50 @@ def _hook_client(request: Request) -> dict:
             "os_name": os_name if os_name in ("darwin", "linux", "windows") else "unknown"}
 
 
+@dataclasses.dataclass
+class _Caller:
+    tenant_id: str
+    device_id: str
+    fleet: str
+    mode: str                   # enforce or monitor (off never gets here)
+    agent: str
+    on_unreachable: str = "deny"
+
+
+#: Route target -> the coding agent in the fleet's agent_hooks setting.
+_CODING_AGENT = {"claude-code": "claude_code", "codex": "codex", "copilot": "copilot"}
+
+
+def _caller(request: Request, target: str, response: Optional[Response]) -> Optional[_Caller]:
+    """Who is asking, and for which agent; None when the device's fleet has
+    this coding agent off (the route then answers {})."""
+    from core.dlp import agent_hooks
+    from core.dlp import devices as dv
+
+    try:
+        device = dv.caller_device_cached(request)
+    except dv.DeviceError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    if device:
+        tenant_id, device_id, record = device
+        fleet = str(record.get("fleet") or "")
+        # The fleet's setting for this coding agent (docs/specs/rmm-kit-codex-hooks.md):
+        # off when the tenant does not cover it.
+        setting = agent_hooks.setting_for(tenant_id, fleet, _CODING_AGENT[target])
+        if setting["mode"] == "off":
+            return None
+        return _Caller(tenant_id, device_id, fleet, setting["mode"], setting["agent"],
+                       setting.get("on_unreachable") or "allow")
+    tenant_id = get_tenant_from_request(request)
+    device_id = (request.headers.get("x-device-id") or "").strip()
+    agent = (request.headers.get("x-agent-key") or "").strip()[:200]
+    agent = _laptop_key_agent(request, agent, response)
+    if not agent:
+        raise HTTPException(status_code=400, detail="X-Agent-Key: the agent id whose "
+                            "runtime profile applies (for example claude-code)")
+    return _Caller(tenant_id, device_id, "", "enforce", agent)
+
+
 async def _handle(request: Request, background: BackgroundTasks, target: str,
                   response: Optional[Response] = None):
     """Two kinds of caller:
@@ -144,32 +387,11 @@ async def _handle(request: Request, background: BackgroundTasks, target: str,
       claude_code or codex (the route's target).
       X-Agent-Key and X-Device-Id are ignored.
     """
-    from core.dlp import agent_hooks
-    from core.dlp import devices as dv
-
-    try:
-        device = dv.caller_device_cached(request)
-    except dv.DeviceError as e:
-        raise HTTPException(status_code=e.status, detail=str(e))
-    fleet, mode = "", "enforce"
-    if device:
-        tenant_id, device_id, record = device
-        fleet = str(record.get("fleet") or "")
-        # The fleet's setting for this coding agent (docs/specs/rmm-kit-codex-hooks.md):
-        # off when the tenant does not cover it.
-        coding_agent = "codex" if target == TARGET_CODEX else "claude_code"
-        setting = agent_hooks.setting_for(tenant_id, fleet, coding_agent)
-        mode, agent = setting["mode"], setting["agent"]
-        if mode == "off":
-            return {}
-    else:
-        tenant_id = get_tenant_from_request(request)
-        device_id = (request.headers.get("x-device-id") or "").strip()
-        agent = (request.headers.get("x-agent-key") or "").strip()[:200]
-        agent = _laptop_key_agent(request, agent, response)
-        if not agent:
-            raise HTTPException(status_code=400, detail="X-Agent-Key: the agent id whose "
-                                "runtime profile applies (for example claude-code)")
+    caller = _caller(request, target, response)
+    if caller is None:
+        return {}
+    tenant_id, device_id, fleet, mode, agent = (caller.tenant_id, caller.device_id,
+                                                caller.fleet, caller.mode, caller.agent)
     payload = await _payload(request)
     cp = runtime_check.profile_for(tenant_id, agent)
     user = (request.headers.get("x-shield-user") or "").strip()
@@ -328,6 +550,10 @@ async def _user_prompt_submit(request: Request, background: BackgroundTasks, *, 
     if target == TARGET_CODEX:
         return {}
     names = ", ".join(d.policies) or "a policy"
+    if target == TARGET_COPILOT:
+        # Copilot reads top-level fields only (docs/specs/copilot-agent-hooks.md 9.1 V5).
+        return {"additionalContext": f"Votal Shield: this request falls under your "
+                                     f"organization's policy ({names}). Follow that policy."}
     return {"hookSpecificOutput": {
         "hookEventName": "UserPromptSubmit",
         "additionalContext": f"Votal Shield: this request falls under your organization's "

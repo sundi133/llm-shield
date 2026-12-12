@@ -73,3 +73,34 @@ test("an image custom-policy violation names that policy", () => {
   assert.strictEqual(out.reason, "“No whiteboards” policy: Image breaks this policy");
   assert.strictEqual(out.items[0].policyId, "p1");
 });
+
+// Archives over the cap: name and size only, so Shield's source code
+// protection can block a repository archive it could not read
+// (docs/specs/github-account-restriction-and-code-uploads.md).
+const { isArchiveFile } = require("../file_kind.js");
+
+test("archives by extension, or by MIME type only when the name has no extension", () => {
+  for (const n of ["repo.zip", "lib.jar", "src.tar", "src.tgz", "src.tar.gz", "REPO.ZIP"]) {
+    assert.equal(isArchiveFile(n, ""), true, n);
+  }
+  assert.equal(isArchiveFile("blob", "application/zip"), true);
+  // An Office file is a zip too, and some sites say so: not an archive.
+  assert.equal(isArchiveFile("report.docx", "application/zip"), false);
+  assert.equal(isArchiveFile("notes.txt", "text/plain"), false);
+  assert.equal(isArchiveFile("", ""), false);
+});
+
+test("an oversize archive is sent as name and size, never read", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const dir = path.join(__dirname, "..");
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8"));
+  const js = manifest.content_scripts[0].js;
+  assert.ok(js.indexOf("file_kind.js") > -1 && js.indexOf("file_kind.js") < js.indexOf("content.js"));
+  const content = fs.readFileSync(path.join(dir, "content.js"), "utf8");
+  assert.match(content, /if \(!oversizeArchive\) dataB64 = await readAsB64\(file\)/);
+  const bg = fs.readFileSync(path.join(dir, "background.js"), "utf8");
+  assert.match(bg, /headers\["X-Shield-Upload-Size"\] = String\(meta\.size\)/);
+  assert.match(bg, /probe \? new Uint8Array\(0\)/);
+  assert.match(bg, /probe && resp\.status === 413/);   // protection off: unscreened, as before
+});

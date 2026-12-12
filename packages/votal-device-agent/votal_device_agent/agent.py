@@ -192,6 +192,8 @@ class Agent:
     # ── lifecycle ──────────────────────────────────────────────────────
 
     ENROLL_RETRY_S = 3600
+    #: Shield did not answer at all (0.8.3): try again sooner than a refusal.
+    ENROLL_RETRY_UNREACHABLE_S = 300
 
     def enroll_if_needed(self, token: str = "", info: Optional[dict] = None) -> sync.Credentials:
         if self.creds is None:
@@ -206,8 +208,10 @@ class Agent:
                                          store=self.credentials, trust=self.store)
             except sync.SyncError as e:
                 self.enroll_error = str(e)[:300]
+                self._enroll_unreachable = isinstance(e, sync.ShieldUnreachable)
                 raise
             self.enroll_error = ""
+            self._enroll_unreachable = False
             self.audit.device_id = self.creds.device_id
         return self.creds
 
@@ -215,7 +219,9 @@ class Agent:
         token = getattr(self, "_enroll_token", "")
         if self.creds is not None or not token:
             return
-        if time.time() - getattr(self, "_enroll_tried", 0) < self.ENROLL_RETRY_S:
+        wait = (self.ENROLL_RETRY_UNREACHABLE_S if getattr(self, "_enroll_unreachable", False)
+                else self.ENROLL_RETRY_S)
+        if time.time() - getattr(self, "_enroll_tried", 0) < wait:
             return
         try:
             self.enroll_if_needed(token, getattr(self, "_enroll_info", None))
@@ -240,14 +246,50 @@ class Agent:
         except Exception:
             pass
 
-    # ── coding-agent hook calls (local_api: POST /v1/local/{claude-code,codex}/hook) ──
+    # ── coding-agent hook calls (local_api: POST /v1/local/{claude-code,codex,copilot}/hook) ──
 
     def _hook_setting(self) -> dict:
         s = self.engine.policy.get("agent_hooks") or {}
         return s if isinstance(s, dict) else {}
 
     #: The coding agent -> Shield's hook route for it.
-    HOOK_ROUTES = {"claude_code": "claude-code", "codex": "codex"}
+    HOOK_ROUTES = {"claude_code": "claude-code", "codex": "codex", "copilot": "copilot"}
+    #: Copilot's camelCase events and their alias -> the canonical name.
+    COPILOT_EVENTS = {"preToolUse": "PreToolUse", "postToolUse": "PostToolUse",
+                      "userPromptSubmitted": "UserPromptSubmit", "PreToolUse": "PreToolUse",
+                      "PostToolUse": "PostToolUse", "UserPromptSubmit": "UserPromptSubmit"}
+
+    @staticmethod
+    def _copilot_event(body, query_event: str = "") -> str:
+        """The URL's ?event= first (Copilot's camelCase input names no event),
+        then the alias's hook_event_name, then the input's shape: the same
+        order as Shield's route (core/runtime_policy/agent_formats.event_of)."""
+        ev = Agent.COPILOT_EVENTS
+        if query_event in ev:
+            return ev[query_event]
+        b = body if isinstance(body, dict) else {}
+        named = b.get("hook_event_name") or b.get("hookEventName")
+        if isinstance(named, str) and named in ev:
+            return ev[named]
+        if "toolResult" in b or "tool_result" in b:
+            return "PostToolUse"
+        if "prompt" in b and "toolName" not in b and "tool_name" not in b:
+            return "UserPromptSubmit"
+        return "PreToolUse"
+
+    @staticmethod
+    def _copilot_answer_ok(event: str, answer) -> bool:
+        """Copilot reads top-level fields only (copilot-agent-hooks.md 4.1)."""
+        if not isinstance(answer, dict):
+            return False
+        if answer == {}:
+            return True
+        if event == "PreToolUse":
+            return answer.get("permissionDecision") == "deny"
+        if event == "PostToolUse":
+            return isinstance(answer.get("modifiedResult"), dict) \
+                or answer.get("decision") == "block"
+        return answer.get("decision") == "block" or isinstance(answer.get("additionalContext"), str)
 
     @staticmethod
     def _hook_answer_ok(event: str, answer) -> bool:
@@ -264,27 +306,81 @@ class Agent:
     def claude_code_hook(self, body: dict, user: str = "") -> dict:
         return self.coding_agent_hook("claude_code", body, user)
 
-    def coding_agent_hook(self, coding_agent: str, body: dict, user: str = "") -> dict:
-        """Ask Shield about one Claude Code or Codex hook call (a tool call or
-        a prompt), with this device's key. No answer, or an answer that is not
-        the coding agent's format for that event, gets the fleet's
-        on_unreachable decision."""
+    # ── copies out of AI desktop apps (docs/specs/clipboard-copy-controls.md, task 5) ──
+
+    def clipboard_seen(self, platform_name: str = "") -> None:
+        """The user-session clipboard helper is running (its heartbeat)."""
+        self._clipboard_helper = {"last_seen": time.time(), "platform": str(platform_name)[:20]}
+
+    def clipboard_state(self) -> dict:
+        h = getattr(self, "_clipboard_helper", None)
+        if not h:
+            return {"state": "missing", "last_seen": None}
+        stale = time.time() - h["last_seen"] > 180
+        return {"state": "missing" if stale else "running", "last_seen": h["last_seen"],
+                "platform": h.get("platform", "")}
+
+    def check_copy(self, text: str, app: str, destination: str) -> dict:
+        """Text the helper read from an AI app's copy: Shield's answer, or
+        {"error": state} (the helper then leaves the clipboard alone)."""
+        from votal_device_agent.clipboard import APPS
+        hosts = {h for _, h in APPS.values()}
+        if destination not in hosts:
+            return {"error": "not an AI desktop app this agent checks"}
+        self.clipboard_seen(getattr(self, "_clipboard_helper", {}).get("platform", ""))
+        try:
+            ans = self.shield.judge_copy(text, destination=destination,
+                                         timeout_s=self.engine.policy.get("model_timeout_ms", 5000) / 1000.0)
+        except model_mod.ModelUnavailable as e:
+            self.engine._count("copy_" + e.state)
+            return {"error": e.state}
+        self.engine._count("copy_" + ans["copy_action"])
+        return ans
+
+    def inspect_download(self, body: dict) -> tuple[int, dict]:
+        """A finished download from an AI site, handed over by the extension
+        (docs/specs/ai-download-controls.md, task 3): the path is checked at
+        once; hash, Defender scan and the Telemetry row follow in the
+        background (downloads.py)."""
+        insp = getattr(self, "_downloads", None)
+        if insp is None:
+            from votal_device_agent import downloads
+            from votal_device_agent import platform as plat
+            insp = downloads.DownloadInspector(
+                lambda ctx: self.shield.post_download(ctx), plat.system(), count=self.engine._count)
+            self._downloads = insp
+        return insp.accept(body)
+
+    def coding_agent_hook(self, coding_agent: str, body: dict, user: str = "",
+                          event: str = "") -> dict:
+        """Ask Shield about one coding-agent hook call (a tool call, its result
+        or a prompt), with this device's key. No answer, or an answer that is
+        not the coding agent's format for that event, gets the fleet's
+        on_unreachable decision. event: Copilot's ?event= from the loopback URL."""
         s = self._hook_setting()
         route = self.HOOK_ROUTES.get(coding_agent)
         if route is None or s.get("mode") not in ("monitor", "enforce") \
                 or coding_agent not in (s.get("agents") or {}):
             return {}
-        event = body.get("hook_event_name") if isinstance(body, dict) else None
-        event = event if isinstance(event, str) and event else "PreToolUse"
+        copilot = coding_agent == "copilot"
+        if copilot:
+            event = self._copilot_event(body, event)
+            url = f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/{route}?event={event}"
+            ok = self._copilot_answer_ok
+        else:
+            event = body.get("hook_event_name") if isinstance(body, dict) else None
+            event = event if isinstance(event, str) and event else "PreToolUse"
+            url = f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/{route}"
+            ok = self._hook_answer_ok
         if self.creds is not None and not self.revoked:
             try:
                 status, _h, raw = self.hook_http(
-                    "POST", f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/{route}",
+                    "POST", url,
                     {"X-API-Key": self.creds.api_key, "Content-Type": "application/json",
                      "X-Shield-User": user[:200]}, json.dumps(body).encode())
                 if status == 200:
                     answer = json.loads(raw or b"{}")
-                    if self._hook_answer_ok(event, answer):
+                    if ok(event, answer):
                         return answer
             except (OSError, ValueError):
                 pass
@@ -294,6 +390,12 @@ class Agent:
                       "not allowed")
             if event == "UserPromptSubmit":
                 return {"decision": "block", "reason": reason}
+            if copilot and event == "PostToolUse":
+                # Withheld: the result never reaches the model unchecked.
+                return {"decision": "block", "reason": "[Shield withheld this result: Shield "
+                                                       "could not be reached]"}
+            if copilot:
+                return {"permissionDecision": "deny", "permissionDecisionReason": reason}
             return {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
                 "permissionDecisionReason": reason}}
@@ -474,7 +576,28 @@ class Agent:
         # Blocked hosts go to the proxy too, which refuses them. AI hosts only
         # when the CA covers them (covered_ai_hosts).
         return render(self.covered_ai_hosts() + tuple(getattr(self.engine, "blocked_hosts", ())), self.proxy_port,
-                      fail_open=self.engine.policy.get("fail_mode") != "block")
+                      fail_open=self.engine.policy.get("fail_mode") != "block",
+                      observe=Agent.observe_tally(self) is not None)
+
+    # ── observe mode (docs/specs/unknown-ai-sites.md, task 4) ──────────
+
+    def observe_tally(self):
+        """The host counter when the trusted bundle turns observe mode on,
+        else None (and the proxy counts nothing)."""
+        from votal_device_agent import observe
+        s = observe.settings(getattr(self.engine, "policy", None))
+        trust = getattr(self.engine, "trust", None)
+        if s is None or getattr(trust, "status", "") not in ("verified", "grace"):
+            if getattr(self.engine, "observe_tally", None) is not None:
+                self.engine.observe_tally = None
+            return None
+        tally = getattr(self.engine, "observe_tally", None)
+        if tally is None:
+            tally = self.engine.observe_tally = observe.Tally(s.get("common_domains") or (),
+                                                            s.get("exclude_domains") or ())
+        else:
+            tally.update(s.get("common_domains") or (), s.get("exclude_domains") or ())
+        return tally
 
     def sync_once(self) -> dict:
         """Pull the bundle, push the audit log, send a heartbeat. Offline is fine."""
@@ -507,6 +630,9 @@ class Agent:
             payload = {**payload, "capture": capture_check.legacy(payload["capture"])}
             out["heartbeat"] = sync.heartbeat(self.cfg, self.creds, payload, self.store,
                                               http=self.http, hints=hints)
+        if out["heartbeat"] != 204 and payload.get("domains_seen") \
+                and getattr(self.engine, "observe_tally", None) is not None:
+            self.engine.observe_tally.put_back(payload["domains_seen"])
         if out["heartbeat"] == 204 and "ai_inventory" in payload:
             # Only now is the inventory known to have reached Shield.
             self._disc_sent = (self._disc_pending, time.time())
@@ -734,6 +860,11 @@ class Agent:
         posture = self.device_posture()
         if posture is not None:
             out["posture"] = posture
+        tally = self.observe_tally()
+        if tally is not None and tally.due():
+            seen = tally.take()
+            if seen:
+                out["domains_seen"] = seen
         return out
 
     # ── AI inventory (docs/specs/ai-discovery.md, task 2) ──────────────
@@ -822,4 +953,5 @@ class Agent:
                             "uncovered_hosts": self.uncovered_hosts(),
                             "self_check": self.capture.current,
                             "last_intercept_at": self.last_intercept_at()},
-                "audit": self.audit.verify().detail}
+                "audit": self.audit.verify().detail,
+                "clipboard_helper": self.clipboard_state()}

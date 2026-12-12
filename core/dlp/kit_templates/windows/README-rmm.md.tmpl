@@ -23,3 +23,33 @@ PowerShell monitor.
 To remove it, uninstall "Votal Device Agent" with your tool (or
 `msiexec /x`). From agent 0.4.0, the proxy, Firefox and extension policies
 the installer set are removed with it.
+
+### Try it on one PC first
+
+As an administrator, run the steps above by hand: `windows/get-installer.ps1`
+in an administrator PowerShell
+(`powershell -ExecutionPolicy Bypass -File windows\get-installer.ps1`), then
+the `msiexec` line from `windows/install-command.txt`.
+
+If the line has `EXTENSIONUPDATEURL=`, the installer force-installs the
+browser extension. Chrome and Edge accept that only on a PC they treat as
+managed. Check first, in Command Prompt:
+
+    dsregcmd /status
+
+- `DomainJoined : YES`: run the line as it is. After a browser restart,
+  `chrome://extensions` shows the extension as installed by your
+  administrator.
+- Otherwise (a workgroup PC, which RMM-only PCs usually are): for the test,
+  remove ` EXTENSIONUPDATEURL=...` from the line and keep `EXTENSIONIDS=`.
+  Left in, `chrome://policy` shows the entry as `[BLOCKED]`, and the blocked
+  entry also removes a copy you load yourself. Then download
+  `votalai-guardrails-<version>.zip` from the newest `extension-v<version>`
+  release at {{release_page}}, extract it, and at `chrome://extensions` (and
+  `edge://extensions`) turn on Developer mode, click **Load unpacked** and
+  pick the folder. `EXTENSIONIDS` lets that copy reach the agent.
+
+Check it: `windows/detect.ps1` (as administrator) exits 0 a few minutes after
+install; the extension is still there after closing every browser window;
+`chrome://policy` shows no `[BLOCKED]` entry; a prompt your policy blocks is
+blocked, and the PC appears under Device DLP in the portal.

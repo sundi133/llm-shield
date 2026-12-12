@@ -56,6 +56,10 @@ DEVICE_PATHS = frozenset({
     ("POST", "/v1/devices/ca"),
     ("POST", "/v1/shield/runtime/events"),
     ("POST", "/v1/shield/hooks/claude-code"),
+    # The device agent asks these for Codex and GitHub Copilot the same way
+    # (docs/specs/rmm-kit-codex-hooks.md, docs/specs/copilot-agent-hooks.md).
+    ("POST", "/v1/shield/hooks/codex"),
+    ("POST", "/v1/shield/hooks/copilot"),
     # Shield's model for prompts the laptop rules did not settle
     # (docs/specs/device-remote-model.md, task 1).
     ("POST", "/guardrails/input"),

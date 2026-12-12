@@ -85,6 +85,8 @@ async function agentScreen(text, destination) {
   if (d.action === "block") return { ...base, block: true, warn: false };
   if (d.action === "justify") return { ...base, block: false, warn: false, justify: true };
   if (d.action === "redact") return { ...base, block: false, warn: false, redact: true, text: d.text };
+  // A guardrail set to warn flagged it and it is sent (AG-40).
+  if (d.warned) return { ...base, block: false, warn: true, warned: true };
   // allow: in monitor mode say what would have happened
   const flagged = !d.enforced && ["block", "justify", "redact"].includes(d.verdict);
   return { ...base, block: false, warn: flagged || d.verdict === "monitor" };
