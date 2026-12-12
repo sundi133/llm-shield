@@ -18,262 +18,247 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
   :root {
-    --ink: #0f172a; --ink-2: #334155; --ink-3: #64748b; --line: #e5e7eb; --bg: #ffffff; --bg-2: #f8fafc;
-    --brand: #4f46e5; --brand-2: #ede9fe;
-    --apps: #4f46e5; --agents: #0891b2; --end: #059669; --gov: #d97706;
+    --bg: #07080c; --bg-2: #0d0f16; --card: #11141d; --line: rgba(255,255,255,.08); --line-2: rgba(255,255,255,.14);
+    --fg: #f4f5f8; --fg-2: #a9afbf; --fg-3: #6b7285;
+    --violet: #8b7cff; --cyan: #3ad1e6; --green: #34d399; --amber: #fbbf24; --red: #f87171;
   }
   * { box-sizing: border-box; }
-  html { scroll-padding-top: 120px; }
-  body { margin: 0; font-family: Inter, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: var(--ink); background: var(--bg); line-height: 1.6; }
-  a { color: var(--brand); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+  body { margin: 0; font-family: Inter, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.6; -webkit-font-smoothing: antialiased; }
+  a { color: inherit; text-decoration: none; }
   .hidden { display: none !important; }
+  html { scroll-padding-top: 80px; }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 0 28px; }
 
-  .top { position: sticky; top: 0; z-index: 10; background: rgba(255,255,255,.94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
-  .top .wrap { display: flex; align-items: center; gap: 28px; height: 60px; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; color: var(--ink); }
-  .brand:hover { text-decoration: none; }
-  .mark { width: 30px; height: 30px; border-radius: 8px; background: #0a0a0a; color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 15px; }
-  .links { display: flex; gap: 22px; flex: 1; }
-  .links a { color: var(--ink-2); font-size: 14px; font-weight: 500; }
-  .auth { display: flex; align-items: center; gap: 16px; margin-left: auto; }
-  .signin { color: var(--ink); font-weight: 600; font-size: 14px; }
+  /* nav */
+  .nav { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(14px); background: rgba(7,8,12,.72); border-bottom: 1px solid var(--line); }
+  .nav .wrap { display: flex; align-items: center; height: 64px; gap: 36px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -.01em; }
+  .mark { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font-weight: 800; font-size: 14px; color: #07080c;
+          background: linear-gradient(135deg, #fff, #c9c3ff); box-shadow: 0 0 24px rgba(139,124,255,.45); }
+  .links { display: flex; gap: 26px; font-size: 14px; color: var(--fg-2); flex: 1; }
+  .links a:hover { color: var(--fg); }
+  .auth { display: flex; gap: 10px; align-items: center; font-size: 14px; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px; border-radius: 999px; font-weight: 600; font-size: 14px; border: 1px solid var(--line-2); transition: .15s; }
+  .btn:hover { border-color: rgba(255,255,255,.3); }
+  .btn.white { background: #fff; color: #07080c; border-color: #fff; }
+  .btn.white:hover { box-shadow: 0 0 0 4px rgba(255,255,255,.12); }
+  .btn.lg { height: 48px; padding: 0 24px; font-size: 15px; }
+  .ghost { color: var(--fg-2); padding: 0 8px; } .ghost:hover { color: var(--fg); }
 
-  .hero { padding: 72px 0 48px; border-bottom: 1px solid var(--line); }
-  .eyebrow { display: inline-block; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--brand); background: var(--brand-2); padding: 5px 12px; border-radius: 999px; }
-  h1 { font-size: 52px; line-height: 1.08; letter-spacing: -.03em; margin: 20px 0 18px; max-width: 880px;
-       background: linear-gradient(135deg, #0f172a 0%, #4f46e5 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .lede { font-size: 20px; color: var(--ink-2); max-width: 760px; margin: 0 0 28px; }
-  .cta { display: flex; gap: 12px; flex-wrap: wrap; }
-  .btn { display: inline-block; padding: 11px 20px; border-radius: 8px; border: 1px solid var(--line); font-weight: 600; font-size: 15px; color: var(--ink); background: #fff; }
-  .btn:hover { text-decoration: none; box-shadow: 0 4px 14px rgba(15,23,42,.08); }
-  .btn.dark { background: #0a0a0a; color: #fff; border-color: #0a0a0a; }
-  .btn.ghost { border-color: transparent; color: var(--brand); }
-  .btn.sm { padding: 8px 14px; font-size: 14px; }
+  /* hero */
+  .hero { position: relative; padding: 96px 0 40px; text-align: center; overflow: hidden; }
+  .hero::before { content: ""; position: absolute; inset: -30% -10% auto; height: 820px; pointer-events: none;
+    background: radial-gradient(50% 50% at 50% 40%, rgba(139,124,255,.28), transparent 70%), radial-gradient(30% 30% at 75% 30%, rgba(58,209,230,.16), transparent 70%); }
+  .hero::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .5;
+    background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: 56px 56px; mask-image: radial-gradient(60% 50% at 50% 30%, #000, transparent); }
+  .hero > * { position: relative; z-index: 1; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px 6px 8px; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(255,255,255,.03); font-size: 13px; color: var(--fg-2); }
+  .pill b { background: rgba(52,211,153,.14); color: var(--green); border-radius: 999px; padding: 2px 8px; font-size: 12px; font-weight: 600; }
+  h1 { font-size: clamp(42px, 6.4vw, 80px); line-height: 1.02; letter-spacing: -.045em; margin: 24px auto 22px; max-width: 980px; font-weight: 800; }
+  h1 .grad { background: linear-gradient(100deg, #fff 10%, #c9c3ff 45%, #7ee7f3 90%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sub { font-size: 19px; color: var(--fg-2); max-width: 680px; margin: 0 auto 34px; }
+  .ctas { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
 
-  .surfaces { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-top: 44px; }
-  .surface { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: var(--bg-2); }
-  .surface b { display: block; font-size: 14px; }
-  .surface span { font-size: 12.5px; color: var(--ink-3); }
-  .surface i { display: block; width: 26px; height: 4px; border-radius: 2px; margin-bottom: 10px; }
-  .s-apps i { background: var(--apps); } .s-agents i { background: var(--agents); } .s-end i { background: var(--end); }
+  /* product window */
+  .window { margin: 72px auto 0; max-width: 1040px; border-radius: 18px; border: 1px solid var(--line-2); background: linear-gradient(180deg, #121521, #0b0d14);
+            box-shadow: 0 40px 120px -20px rgba(139,124,255,.35), 0 0 0 1px rgba(255,255,255,.03) inset; text-align: left; overflow: hidden; }
+  .wbar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--fg-3); }
+  .wbar i { width: 10px; height: 10px; border-radius: 50%; background: #2a2f3d; }
+  .wbar span { margin-left: 12px; padding: 4px 12px; border-radius: 6px; background: rgba(255,255,255,.04); }
+  .wbody { display: grid; grid-template-columns: 1.25fr 1fr; }
+  .chat { padding: 28px; border-right: 1px solid var(--line); }
+  .who { font-size: 12px; color: var(--fg-3); margin-bottom: 8px; }
+  .bubble { background: rgba(255,255,255,.04); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; font-size: 15px; color: var(--fg); }
+  .hl { border-radius: 5px; padding: 1px 6px; font-weight: 600; }
+  .hl.r { background: rgba(248,113,113,.16); color: #fecaca; box-shadow: 0 0 0 1px rgba(248,113,113,.35) inset; }
+  .hl.a { background: rgba(251,191,36,.14); color: #fde68a; box-shadow: 0 0 0 1px rgba(251,191,36,.3) inset; }
+  .toast { margin-top: 18px; display: flex; gap: 12px; align-items: flex-start; border-radius: 14px; padding: 14px 16px; background: rgba(248,113,113,.07); border: 1px solid rgba(248,113,113,.25); }
+  .toast .ic { width: 28px; height: 28px; border-radius: 8px; background: rgba(248,113,113,.18); display: grid; place-items: center; flex: none; color: var(--red); }
+  .toast b { display: block; font-size: 14px; } .toast span { font-size: 13px; color: var(--fg-2); }
+  .toast .fl { display: inline-block; margin-top: 8px; font-size: 13px; font-weight: 600; color: #fff; border-bottom: 1px dashed rgba(255,255,255,.4); }
+  .trace { padding: 24px 26px; }
+  .trace h4 { margin: 0 0 14px; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--fg-3); font-weight: 600; }
+  .row { display: grid; grid-template-columns: 18px 1fr auto; gap: 12px; align-items: center; padding: 11px 0; border-bottom: 1px dashed var(--line); font-size: 14px; }
+  .row:last-of-type { border-bottom: 0; }
+  .row .dt { width: 8px; height: 8px; border-radius: 50%; margin-left: 4px; }
+  .row small { display: block; color: var(--fg-3); font-size: 12px; }
+  .tag { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; }
+  .t-pass { color: var(--green); background: rgba(52,211,153,.12); }
+  .t-red { color: var(--amber); background: rgba(251,191,36,.12); }
+  .t-block { color: var(--red); background: rgba(248,113,113,.12); }
+  .verdict { margin-top: 16px; border-radius: 12px; padding: 14px 16px; background: rgba(255,255,255,.03); border: 1px solid var(--line); font-size: 13px; color: var(--fg-2); }
+  .verdict b { color: var(--fg); }
 
-  .pnav { position: sticky; top: 61px; background: rgba(255,255,255,.92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); z-index: 5; }
-  .pnav .wrap { display: flex; gap: 6px; overflow-x: auto; padding-top: 10px; padding-bottom: 10px; }
-  .pnav a { white-space: nowrap; font-size: 14px; font-weight: 600; color: var(--ink-2); padding: 7px 12px; border-radius: 8px; }
-  .pnav a:hover { background: var(--bg-2); text-decoration: none; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; }
+  /* surfaces */
+  .surf { padding: 56px 0 24px; text-align: center; }
+  .surf p { color: var(--fg-3); font-size: 13px; letter-spacing: .08em; text-transform: uppercase; margin: 0 0 18px; }
+  .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+  .chips span { font-size: 14px; color: var(--fg-2); border: 1px solid var(--line); border-radius: 999px; padding: 8px 16px; background: rgba(255,255,255,.02); }
 
-  .pillar { padding: 64px 0; border-bottom: 1px solid var(--line); }
-  .pillar.alt { background: var(--bg-2); }
-  .phead { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; margin-bottom: 32px; }
-  .kicker { font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
-  h2 { font-size: 34px; letter-spacing: -.02em; line-height: 1.15; margin: 8px 0 12px; }
-  .phead p { color: var(--ink-2); font-size: 17px; margin: 0; }
-  .flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; font-weight: 600; margin-top: 6px; }
-  .flow span { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px; }
-  .flow .shield { color: #fff; border: 0; }
-  .flow em { font-style: normal; color: var(--ink-3); }
-  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-  .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px 18px 14px; display: flex; flex-direction: column; }
-  .card h3 { font-size: 16px; margin: 0 0 6px; }
-  .card p { font-size: 14px; color: var(--ink-2); margin: 0 0 12px; flex: 1; }
-  .card a { font-size: 13px; font-weight: 600; }
-  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
-  .tags span { font-size: 12px; font-weight: 600; color: var(--ink-2); background: var(--bg-2); border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px; }
+  /* sections */
+  section.block { padding: 110px 0 20px; }
+  .eyebrow { font-size: 13px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+  h2 { font-size: clamp(32px, 4vw, 52px); letter-spacing: -.035em; line-height: 1.06; margin: 12px 0 16px; max-width: 760px; }
+  .lead { color: var(--fg-2); font-size: 18px; max-width: 640px; margin: 0 0 44px; }
 
-  #apps .kicker, #apps .card a { color: var(--apps); } #apps .shield { background: var(--apps); }
-  #agents .kicker, #agents .card a { color: var(--agents); } #agents .shield { background: var(--agents); }
-  #endpoints .kicker, #endpoints .card a { color: var(--end); } #endpoints .shield { background: var(--end); }
-  #govern .kicker, #govern .card a { color: var(--gov); }
+  /* bento */
+  .bento { display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px; }
+  .b { position: relative; border-radius: 20px; border: 1px solid var(--line); background: linear-gradient(180deg, var(--card), var(--bg-2)); padding: 26px; overflow: hidden; }
+  .b:hover { border-color: var(--line-2); }
+  .b h3 { margin: 0 0 6px; font-size: 20px; letter-spacing: -.02em; }
+  .b p { margin: 0; color: var(--fg-2); font-size: 15px; max-width: 460px; }
+  .b .k { font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; margin-bottom: 12px; display: block; }
+  .b .more { display: inline-block; margin-top: 16px; font-size: 14px; font-weight: 600; color: var(--fg); }
+  .b .more::after { content: " \2192"; }
+  .w3 { grid-column: span 3; } .w2 { grid-column: span 2; } .w4 { grid-column: span 4; }
+  .viz { margin-top: 24px; border-radius: 14px; border: 1px solid var(--line); background: rgba(0,0,0,.25); padding: 16px; font-size: 13px; }
+  .flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .flow span { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line-2); background: rgba(255,255,255,.03); }
+  .flow .s { border-color: rgba(139,124,255,.5); background: rgba(139,124,255,.14); color: #ddd8ff; font-weight: 600; }
+  .flow em { font-style: normal; color: var(--fg-3); }
+  .tools div { display: grid; grid-template-columns: 1fr auto; padding: 8px 0; border-bottom: 1px dashed var(--line); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; color: var(--fg-2); }
+  .tools div:last-child { border-bottom: 0; }
+  .note { display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-radius: 12px; background: #1a1d28; border: 1px solid var(--line-2); box-shadow: 0 16px 40px rgba(0,0,0,.4); }
+  .note i { width: 26px; height: 26px; border-radius: 7px; background: rgba(52,211,153,.18); color: var(--green); display: grid; place-items: center; font-style: normal; font-weight: 800; flex: none; }
+  .note b { display: block; font-size: 13px; } .note span { font-size: 12px; color: var(--fg-3); }
+  .bars { display: flex; align-items: flex-end; gap: 8px; height: 90px; }
+  .bars div { flex: 1; border-radius: 6px 6px 2px 2px; background: linear-gradient(180deg, rgba(251,191,36,.8), rgba(251,191,36,.15)); }
+  .bars div.e { background: linear-gradient(180deg, rgba(52,211,153,.8), rgba(52,211,153,.15)); }
+  .legend { display: flex; gap: 14px; margin-top: 10px; color: var(--fg-3); font-size: 12px; }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .steps div { border-radius: 10px; padding: 10px; background: rgba(255,255,255,.03); border: 1px solid var(--line); }
+  .steps b { display: block; font-size: 13px; } .steps span { color: var(--fg-3); font-size: 12px; }
+  .glow-v { box-shadow: inset 0 1px 0 rgba(139,124,255,.3); } .glow-v .k { color: var(--violet); }
+  .glow-c { box-shadow: inset 0 1px 0 rgba(58,209,230,.3); } .glow-c .k { color: var(--cyan); }
+  .glow-g { box-shadow: inset 0 1px 0 rgba(52,211,153,.3); } .glow-g .k { color: var(--green); }
+  .glow-a { box-shadow: inset 0 1px 0 rgba(251,191,36,.3); } .glow-a .k { color: var(--amber); }
 
-  .life { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #fff; }
-  .life div { padding: 22px; border-right: 1px solid var(--line); }
-  .life div:last-child { border-right: 0; }
-  .life b { display: block; font-size: 13px; color: var(--ink-3); letter-spacing: .06em; text-transform: uppercase; }
-  .life h3 { margin: 6px 0; font-size: 18px; }
-  .life p { margin: 0; font-size: 14px; color: var(--ink-2); }
+  /* full feature index */
+  .index { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; border-top: 1px solid var(--line); }
+  .col { padding: 28px 24px 28px 0; }
+  .col h4 { margin: 0 0 14px; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  .col h4 i { width: 8px; height: 8px; border-radius: 50%; }
+  .col a { display: block; color: var(--fg-2); font-size: 14px; padding: 5px 0; }
+  .col a:hover { color: var(--fg); }
 
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  .role { border: 1px solid var(--line); border-radius: 12px; padding: 18px; background: #fff; }
-  .role h3 { margin: 0 0 8px; font-size: 16px; }
-  .role ul { margin: 0; padding-left: 18px; font-size: 14px; }
-  .role li { margin: 4px 0; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; background: #fff; border: 1px solid var(--line); }
-  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { background: var(--bg-2); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+  /* deploy */
+  .deploy { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .d { border-radius: 18px; border: 1px solid var(--line); padding: 26px; background: var(--bg-2); }
+  .d b { font-size: 18px; letter-spacing: -.01em; } .d p { color: var(--fg-2); font-size: 14px; margin: 8px 0 16px; }
+  .d a { font-size: 14px; font-weight: 600; } .d a::after { content: " \2192"; }
 
-  .band { background: #0a0a0a; color: #fff; padding: 64px 0; }
-  .band .wrap { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
-  .band h2 { color: #fff; margin: 0 0 6px; } .band p { color: #cbd5e1; margin: 0; max-width: 640px; }
-  .band .btn { background: #fff; color: #0a0a0a; border-color: #fff; }
-  .band .btn.out { background: transparent; color: #fff; border-color: #475569; }
+  /* cta */
+  .final { margin: 120px 0 0; padding: 90px 0; text-align: center; position: relative; overflow: hidden; border-top: 1px solid var(--line); }
+  .final::before { content: ""; position: absolute; inset: 0; background: radial-gradient(40% 70% at 50% 100%, rgba(139,124,255,.3), transparent 70%); }
+  .final > * { position: relative; }
+  .final h2 { margin: 0 auto 14px; } .final p { color: var(--fg-2); margin: 0 auto 30px; max-width: 560px; font-size: 18px; }
+  footer { border-top: 1px solid var(--line); padding: 44px 0 64px; color: var(--fg-3); font-size: 14px; }
+  .foot { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 28px; }
+  .foot b { color: var(--fg); display: block; margin-bottom: 10px; font-size: 14px; } .foot a { display: block; padding: 4px 0; } .foot a:hover { color: var(--fg); }
 
-  footer { padding: 40px 0 60px; color: var(--ink-3); font-size: 13px; }
-  .foot { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 24px; font-size: 14px; }
-  .foot b { display: block; color: var(--ink); margin-bottom: 8px; }
-  .foot a { display: block; color: var(--ink-3); margin: 4px 0; }
-  .foot .brand { display: flex; color: var(--ink); }
-
-  @media (max-width: 900px) {
-    h1 { font-size: 36px; } .surfaces { grid-template-columns: repeat(2, 1fr); }
-    .phead, .two { grid-template-columns: 1fr; } .grid { grid-template-columns: 1fr; }
-    .life { grid-template-columns: 1fr; } .life div { border-right: 0; border-bottom: 1px solid var(--line); }
-    .links { display: none; } .foot { grid-template-columns: 1fr 1fr; }
-    .top .js-trial { display: none !important; }
-    .wrap { padding: 0 16px; }
+  @media (max-width: 920px) {
+    .links { display: none; } .wbody { grid-template-columns: 1fr; } .chat { border-right: 0; border-bottom: 1px solid var(--line); }
+    .bento { grid-template-columns: 1fr; } .w2, .w3, .w4 { grid-column: auto; }
+    .index { grid-template-columns: 1fr 1fr; } .deploy, .foot { grid-template-columns: 1fr; } .steps { grid-template-columns: 1fr 1fr; }
+    .auth .white { display: none; } .wrap { padding: 0 18px; } .hero { padding-top: 64px; }
   }
 </style>
 </head>
 <body>
-<header class="top"><div class="wrap">
-  <a class="brand" href="#top" id="top"><span class="mark">V</span>Votal Shield</a>
-  <nav class="links" aria-label="Sections">
-    <a href="#apps">AI apps</a><a href="#agents">Agents and MCP</a><a href="#endpoints">Employees</a><a href="#govern">Governance</a><a href="#deploy">Deploy</a><a data-doc="/" href="https://docs.shield.votal.ai/">Docs</a>
-  </nav>
-  <div class="auth"><a class="signin" href="/tenant">Sign in</a><a class="btn dark sm js-trial hidden" href="/tenant#signup">Start free trial</a></div>
+<header class="nav" id="top"><div class="wrap">
+  <a class="brand" href="#top"><span class="mark">V</span>Votal Shield</a>
+  <nav class="links" aria-label="Sections"><a href="#product">Product</a><a href="#features">Features</a><a href="#deploy">Deploy</a><a data-doc="/" href="https://docs.shield.votal.ai/">Docs</a></nav>
+  <div class="auth"><a class="ghost" href="/tenant">Sign in</a><a class="btn white js-trial hidden" href="/tenant#signup">Start free trial</a></div>
 </div></header>
 
 <main>
-<section class="hero">
-  <div class="wrap">
-    <span class="eyebrow">AI security platform</span>
-    <h1>Guardrails for every place AI touches your data.</h1>
-    <p class="lede">One policy engine for the apps you build, the agents and MCP tools they call, and the AI your employees use on their laptops. Watch first in shadow mode, then enforce, with an audit trail your regulators can check.</p>
-    <div class="cta">
-      <a class="btn dark js-trial hidden" href="/tenant#signup">Start free trial</a>
-      <a class="btn" href="/tenant">Sign in</a>
-      <a class="btn ghost" data-doc="/" href="https://docs.shield.votal.ai/">Read the docs &rarr;</a>
+<section class="hero"><div class="wrap">
+  <span class="pill"><b>Shadow mode</b> Watch first. Enforce when you are ready.</span>
+  <h1>Guardrails for <span class="grad">every place AI touches</span> your data.</h1>
+  <p class="sub">One policy engine for the apps you build, the agents and MCP tools they call, and the AI your employees use every day.</p>
+  <div class="ctas"><a class="btn white lg js-trial hidden" href="/tenant#signup">Start free trial</a><a class="btn lg" href="/tenant">Sign in</a></div>
+
+  <div class="window" aria-label="Example: Shield stops a prompt">
+    <div class="wbar"><i></i><i></i><i></i><span>chatgpt.com, screened by the Votal Shield device agent</span></div>
+    <div class="wbody">
+      <div class="chat">
+        <div class="who">priya.n &middot; Finance &middot; MacBook</div>
+        <div class="bubble">Summarise this for the board: Q3 accruals for <span class="hl a">customer 4417-22</span>, card <span class="hl r">4111 1111 1111 1111</span>, and the unreleased <span class="hl r">pricing model v7</span>.</div>
+        <div class="toast"><div class="ic">!</div><div><b>Not sent to ChatGPT</b><span>Card numbers and unreleased pricing are not allowed in AI tools.</span><br><span class="fl">Request an exception</span></div></div>
+      </div>
+      <div class="trace">
+        <h4>Shield decision trace</h4>
+        <div class="row"><span class="dt" style="background:var(--green)"></span><div>Prompt injection<small>Fast CPU check</small></div><span class="tag t-pass">pass</span></div>
+        <div class="row"><span class="dt" style="background:var(--amber)"></span><div>Customer identifiers<small>PII detector</small></div><span class="tag t-red">redact</span></div>
+        <div class="row"><span class="dt" style="background:var(--red)"></span><div>Card numbers<small>Built-in financial detector</small></div><span class="tag t-block">block</span></div>
+        <div class="row"><span class="dt" style="background:var(--red)"></span><div>"Never share unreleased pricing"<small>Custom policy, Finance team</small></div><span class="tag t-block">block</span></div>
+        <div class="verdict"><b>Blocked</b> by the Finance team policy. Logged with user, device and policy for your SIEM.</div>
+      </div>
     </div>
-    <div class="surfaces">
-      <div class="surface s-end"><i></i><b>Browsers</b><span>ChatGPT, Claude, Gemini, Copilot on the web</span></div>
-      <div class="surface s-end"><i></i><b>Desktop AI apps</b><span>Prompts and uploads, Windows and Mac</span></div>
-      <div class="surface s-end"><i></i><b>Coding agents</b><span>Claude Code, Codex, GitHub Copilot</span></div>
-      <div class="surface s-apps"><i></i><b>Your AI apps</b><span>API, OpenAI-compatible proxy, gateways</span></div>
-      <div class="surface s-agents"><i></i><b>Agents and MCP</b><span>Tools, identities, approvals</span></div>
-      <div class="surface s-agents"><i></i><b>Infrastructure</b><span>Sandboxes, Kubernetes, egress</span></div>
-    </div>
-  </div>
-</section>
-
-<nav class="pnav" aria-label="Product areas"><div class="wrap">
-  <a href="#apps"><span class="dot" style="background:var(--apps)"></span>Protect your AI apps</a>
-  <a href="#agents"><span class="dot" style="background:var(--agents)"></span>Control agents and MCP</a>
-  <a href="#endpoints"><span class="dot" style="background:var(--end)"></span>Secure employee AI use</a>
-  <a href="#govern"><span class="dot" style="background:var(--gov)"></span>Govern and prove</a>
-  <a href="#deploy">Deploy</a>
-  <a href="#start">Start here</a>
-</div></nav>
-
-<section class="pillar" id="apps"><div class="wrap">
-  <div class="phead">
-    <div>
-      <div class="kicker">01 &middot; Protect your AI apps</div>
-      <h2>Check every prompt and every answer, without rewriting your app.</h2>
-      <p>Shield sits between your application and the model. Fast CPU checks run first; model-based checks run only when needed. Point your OpenAI SDK, LiteLLM or gateway at it and keep your code.</p>
-    </div>
-    <div class="flow"><span>Your app</span><em>&rarr;</em><span class="shield">Shield input checks</span><em>&rarr;</em><span>Any LLM</span><em>&rarr;</em><span class="shield">Shield output checks</span><em>&rarr;</em><span>User</span></div>
-  </div>
-  <div class="grid">
-    <div class="card"><h3>Input guardrails</h3><div class="tags"><span>PII</span><span>Prompt injection</span><span>Jailbreaks</span><span>Topics</span><span>Keywords and regex</span></div><p>Block, warn or redact before the model sees it. Built-in financial detectors and source code protection included.</p><a data-doc="/guardrails/" href="https://docs.shield.votal.ai/guardrails/">Guardrails catalog &rarr;</a></div>
-    <div class="card"><h3>Output guardrails</h3><div class="tags"><span>Role redaction</span><span>Made-up links</span><span>Grounding</span><span>Tone</span></div><p>Inspect the model's reply, redact by the reader's clearance, and catch answers your brand should never send.</p><a data-doc="/ai-reply-inspection.html" href="https://docs.shield.votal.ai/ai-reply-inspection.html">AI reply inspection &rarr;</a></div>
-    <div class="card"><h3>Policies in plain language</h3><div class="tags"><span>Custom policies</span><span>Sigma rules</span><span>Multi-turn</span></div><p>Write a rule in a sentence, or import Sigma. Conversation memory catches a request split across several turns.</p><a data-doc="/sigma-policies/" href="https://docs.shield.votal.ai/sigma-policies/">Sigma policies &rarr;</a></div>
-    <div class="card"><h3>Files and images</h3><div class="tags"><span>Uploads</span><span>OCR</span><span>ID documents</span></div><p>Your text policies apply to text inside images and files, and identity-document photos can be blocked outright.</p><a data-doc="/image-text-policies/" href="https://docs.shield.votal.ai/image-text-policies/">Text in images &rarr;</a></div>
-    <div class="card"><h3>Drop-in integration</h3><div class="tags"><span>OpenAI-compatible</span><span>LiteLLM</span><span>Portkey</span><span>Kong</span><span>LangChain</span></div><p>Config-only LiteLLM guardrail, an OpenAI-compatible proxy, or SDKs for LangChain, CrewAI and the OpenAI SDK.</p><a data-doc="/ai-gateway-interoperability/" href="https://docs.shield.votal.ai/ai-gateway-interoperability/">AI gateway interoperability &rarr;</a></div>
-    <div class="card"><h3>Model routing and failover</h3><div class="tags"><span>Per-tenant routes</span><span>Failover</span></div><p>Route each tenant to its own models through Shield's proxy, and fail over when a provider is down.</p><a data-doc="/enterprise-features/" href="https://docs.shield.votal.ai/enterprise-features/">Enterprise features &rarr;</a></div>
   </div>
 </div></section>
 
-<section class="pillar alt" id="agents"><div class="wrap">
-  <div class="phead">
-    <div>
-      <div class="kicker">02 &middot; Control agents and MCP</div>
-      <h2>Decide what an agent may do, one action at a time.</h2>
-      <p>Your identity provider says who the person is. Shield governs what their agents can actually do: which tools, which data, how often, and with whose approval. Every decision is logged.</p>
-    </div>
-    <div class="flow"><span>Agent</span><em>&rarr;</em><span class="shield">Identity + capability</span><em>&rarr;</em><span class="shield">MCP gateway</span><em>&rarr;</em><span>Tool or API</span></div>
-  </div>
-  <div class="grid">
-    <div class="card"><h3>MCP gateway and registry</h3><div class="tags"><span>Allowlists</span><span>OAuth brokering</span><span>Small-team edition</span></div><p>One governed entry point for every MCP server, enforced at runtime rather than trusted to the client. Google Workspace and hosted upstreams included.</p><a data-doc="/mcp-gateway/" href="https://docs.shield.votal.ai/mcp-gateway/">MCP gateway &rarr;</a></div>
-    <div class="card"><h3>MCP server scanner</h3><div class="tags"><span>CLI</span><span>Before onboarding</span></div><p>Scan a server's tools and descriptions for risky behaviour before anyone connects to it.</p><a data-doc="/mcp-scanner/" href="https://docs.shield.votal.ai/mcp-scanner/">MCP scanner &rarr;</a></div>
-    <div class="card"><h3>Tool policies and RBAC</h3><div class="tags"><span>Roles</span><span>Data policies</span><span>Rate limits</span></div><p>Per-role tool access, clearance levels, data taint tracking across tool chains, and goal-drift detection.</p><a data-doc="/tool-data-policies/" href="https://docs.shield.votal.ai/tool-data-policies/">Tool data policies &rarr;</a></div>
-    <div class="card"><h3>Agent identity</h3><div class="tags"><span>Certificates</span><span>SPIRE</span><span>Non-human identity</span><span>Auto-revoke</span></div><p>Short-lived agent tokens and per-action capabilities, workload identity, and revocation the moment a person leaves.</p><a data-doc="/agent-identity-architecture/" href="https://docs.shield.votal.ai/agent-identity-architecture/">Agent identity architecture &rarr;</a></div>
-    <div class="card"><h3>Approvals and flow control</h3><div class="tags"><span>Human in the loop</span><span>Cross-app flows</span></div><p>Ask a person before a payment or a delete, and stop agents moving data from Drive to public GitHub or from CRM to outside mail.</p><a data-doc="/cross-app-flow-control/" href="https://docs.shield.votal.ai/cross-app-flow-control/">Cross-app flow control &rarr;</a></div>
-    <div class="card"><h3>Where agents run</h3><div class="tags"><span>OpenShell</span><span>Kubernetes</span><span>Cilium</span><span>Squid</span><span>Robots</span></div><p>One runtime profile becomes sandbox, network and egress policy. Embodied Guard extends the same checks to robots and drones.</p><a data-doc="/infra-guardrails/" href="https://docs.shield.votal.ai/infra-guardrails/">Infrastructure guardrails &rarr;</a></div>
+<div class="surf"><div class="wrap">
+  <p>One policy, every surface</p>
+  <div class="chips"><span>ChatGPT</span><span>Claude</span><span>Gemini</span><span>Copilot</span><span>Perplexity</span><span>Desktop AI apps</span><span>Claude Code</span><span>Codex</span><span>Your AI apps</span><span>MCP servers</span><span>Kubernetes</span></div>
+</div></div>
+
+<section class="block" id="product"><div class="wrap">
+  <span class="eyebrow" style="color:var(--violet)">The platform</span>
+  <h2>Four jobs. One engine. One audit trail.</h2>
+  <p class="lead">Each surface gets the same checks and the same policy, so a rule you write once applies to an API call, an agent's tool call and an employee's prompt.</p>
+  <div class="bento">
+    <div class="b w4 glow-v"><span class="k">01 &middot; Your AI apps</span><h3>Check every prompt and every answer.</h3><p>Point your OpenAI SDK, LiteLLM or gateway at Shield and keep your code. Fast checks first, model checks only when needed.</p>
+      <div class="viz"><div class="flow"><span>Your app</span><em>&rarr;</em><span class="s">Input checks</span><em>&rarr;</em><span>Any LLM</span><em>&rarr;</em><span class="s">Output checks</span><em>&rarr;</em><span>User</span></div></div>
+      <a class="more" data-doc="/guardrails/" href="https://docs.shield.votal.ai/guardrails/">Guardrails catalog</a></div>
+    <div class="b w2 glow-c"><span class="k">02 &middot; Agents and MCP</span><h3>One action at a time.</h3><p>Which tools, which data, how often, and with whose approval.</p>
+      <div class="viz tools"><div>drive.read_file<span class="tag t-pass">allow</span></div><div>payments.transfer<span class="tag t-red">approval</span></div><div>github.push_public<span class="tag t-block">deny</span></div></div>
+      <a class="more" data-doc="/mcp-gateway/" href="https://docs.shield.votal.ai/mcp-gateway/">MCP gateway</a></div>
+    <div class="b w3 glow-g"><span class="k">03 &middot; Employee AI use</span><h3>Every laptop, every AI app.</h3><p>A device agent, a browser extension and coding-agent hooks, with a clear reason and a way to ask for an exception.</p>
+      <div class="viz" style="display:grid;gap:10px"><div class="note"><i>&#10003;</i><div><b>Exception approved</b><span>Standing approval for the Legal team</span></div></div></div>
+      <a class="more" data-doc="/device-dlp-agent/" href="https://docs.shield.votal.ai/device-dlp-agent/">Device DLP agent</a></div>
+    <div class="b w3 glow-a"><span class="k">04 &middot; Govern and prove</span><h3>Roll out without breaking work.</h3><p>See what a policy would block in shadow mode, then enforce one team at a time.</p>
+      <div class="viz"><div class="steps"><div><b>Discover</b><span>Inventory</span></div><div><b>Monitor</b><span>Shadow mode</span></div><div><b>Enforce</b><span>Team by team</span></div><div><b>Prove</b><span>Audit, SIEM</span></div></div></div>
+      <a class="more" data-doc="/shadow-mode/" href="https://docs.shield.votal.ai/shadow-mode/">Shadow mode</a></div>
   </div>
 </div></section>
 
-<section class="pillar" id="endpoints"><div class="wrap">
-  <div class="phead">
-    <div>
-      <div class="kicker">03 &middot; Secure employee AI use</div>
-      <h2>See and control what staff send to AI, on every laptop.</h2>
-      <p>A device agent, a browser extension and coding-agent hooks apply the same company policy to ChatGPT, Claude, Gemini, Copilot, Perplexity, Grok and DeepSeek, on the web and in desktop apps. People get a clear reason and a way to ask for an exception.</p>
-    </div>
-    <div class="flow"><span>Employee</span><em>&rarr;</em><span class="shield">Agent / extension / hook</span><em>&rarr;</em><span class="shield">Shield policy</span><em>&rarr;</em><span>AI service</span></div>
-  </div>
-  <div class="grid">
-    <div class="card"><h3>Device DLP agent</h3><div class="tags"><span>Windows</span><span>macOS</span><span>Prompts</span><span>Uploads</span></div><p>Screens what people type and upload to AI sites and desktop apps, with a desktop notice when something is blocked.</p><a data-doc="/device-dlp-agent/" href="https://docs.shield.votal.ai/device-dlp-agent/">Device DLP agent &rarr;</a></div>
-    <div class="card"><h3>Browser extension</h3><div class="tags"><span>Chrome</span><span>Edge</span><span>Firefox</span><span>MSI and MDM</span></div><p>Managed install through Intune, Kaseya or Jamf, with settings users cannot switch off.</p><a data-doc="/browser-extension-secops-install/" href="https://docs.shield.votal.ai/browser-extension-secops-install/">Extension install for SecOps &rarr;</a></div>
-    <div class="card"><h3>Coding agents</h3><div class="tags"><span>Claude Code</span><span>Codex</span><span>GitHub Copilot</span></div><p>Stop agents reading credentials, encrypting files or writing outside the project, with the same tool policies on every laptop.</p><a data-doc="/claude-code-runtime-guardrails/" href="https://docs.shield.votal.ai/claude-code-runtime-guardrails/">Coding agent guardrails &rarr;</a></div>
-    <div class="card"><h3>AI discovery</h3><div class="tags"><span>Devices</span><span>Okta</span><span>Entra</span><span>GitHub</span></div><p>An inventory of the AI apps, MCP servers and grants in use, who uses them and on which device.</p><a data-doc="/discovery-identity-providers/" href="https://docs.shield.votal.ai/discovery-identity-providers/">Find AI apps through your IdP &rarr;</a></div>
-    <div class="card"><h3>Data controls</h3><div class="tags"><span>Copy and paste</span><span>Downloads</span><span>Unknown AI sites</span><span>Company GitHub only</span></div><p>Control pasting into AI, files coming back out, AI sites nobody has reviewed, and personal GitHub accounts.</p><a data-doc="/copy-paste-controls.html" href="https://docs.shield.votal.ai/copy-paste-controls.html">Copy and paste controls &rarr;</a></div>
-    <div class="card"><h3>Exceptions people can request</h3><div class="tags"><span>One-time</span><span>Standing</span><span>Second opinion</span></div><p>A blocked user asks for an exception in one click; an admin approves once or every time.</p><a data-doc="/endpoint-secops-runbook/" href="https://docs.shield.votal.ai/endpoint-secops-runbook/">Endpoint runbook &rarr;</a></div>
+<section class="block" id="features"><div class="wrap">
+  <span class="eyebrow" style="color:var(--cyan)">Everything included</span>
+  <h2>Every feature, with a guide.</h2>
+  <p class="lead">Each item links to its documentation.</p>
+  <div class="index">
+    <div class="col"><h4><i style="background:var(--violet)"></i>AI apps</h4><a data-doc="/guardrails/" href="https://docs.shield.votal.ai/guardrails/">Input guardrails</a><a data-doc="/ai-reply-inspection.html" href="https://docs.shield.votal.ai/ai-reply-inspection.html">AI reply inspection</a><a data-doc="/sigma-policies/" href="https://docs.shield.votal.ai/sigma-policies/">Plain-language and Sigma policies</a><a data-doc="/image-text-policies/" href="https://docs.shield.votal.ai/image-text-policies/">Text in images and files</a><a data-doc="/ai-gateway-interoperability/" href="https://docs.shield.votal.ai/ai-gateway-interoperability/">LiteLLM, Portkey, Kong, LangChain</a><a data-doc="/enterprise-features/" href="https://docs.shield.votal.ai/enterprise-features/">Model routing and failover</a></div>
+    <div class="col"><h4><i style="background:var(--cyan)"></i>Agents and MCP</h4><a data-doc="/mcp-gateway/" href="https://docs.shield.votal.ai/mcp-gateway/">MCP gateway and registry</a><a data-doc="/mcp-scanner/" href="https://docs.shield.votal.ai/mcp-scanner/">MCP server scanner</a><a data-doc="/tool-data-policies/" href="https://docs.shield.votal.ai/tool-data-policies/">Tool policies and RBAC</a><a data-doc="/agent-identity-architecture/" href="https://docs.shield.votal.ai/agent-identity-architecture/">Agent identity</a><a data-doc="/cross-app-flow-control/" href="https://docs.shield.votal.ai/cross-app-flow-control/">Approvals and cross-app flows</a><a data-doc="/infra-guardrails/" href="https://docs.shield.votal.ai/infra-guardrails/">Sandboxes, Kubernetes, robots</a></div>
+    <div class="col"><h4><i style="background:var(--green)"></i>Employees</h4><a data-doc="/device-dlp-agent/" href="https://docs.shield.votal.ai/device-dlp-agent/">Device DLP agent</a><a data-doc="/browser-extension-secops-install/" href="https://docs.shield.votal.ai/browser-extension-secops-install/">Browser extension, MSI and MDM</a><a data-doc="/claude-code-runtime-guardrails/" href="https://docs.shield.votal.ai/claude-code-runtime-guardrails/">Claude Code, Codex, Copilot</a><a data-doc="/discovery-identity-providers/" href="https://docs.shield.votal.ai/discovery-identity-providers/">AI discovery via Okta and Entra</a><a data-doc="/copy-paste-controls.html" href="https://docs.shield.votal.ai/copy-paste-controls.html">Copy, paste and download controls</a><a data-doc="/endpoint-secops-runbook/" href="https://docs.shield.votal.ai/endpoint-secops-runbook/">Exception requests</a></div>
+    <div class="col"><h4><i style="background:var(--amber)"></i>Governance</h4><a data-doc="/shadow-mode/" href="https://docs.shield.votal.ai/shadow-mode/">Shadow mode and report</a><a data-doc="/team-policies/" href="https://docs.shield.votal.ai/team-policies/">Team policies</a><a data-doc="/tamper-evident-audit/" href="https://docs.shield.votal.ai/tamper-evident-audit/">Tamper-evident audit</a><a data-doc="/clickhouse-telemetry/" href="https://docs.shield.votal.ai/clickhouse-telemetry/">ClickHouse, Sentinel, Splunk</a><a data-doc="/compliance-mapping/" href="https://docs.shield.votal.ai/compliance-mapping/">Compliance mapping</a><a data-doc="/aibom/" href="https://docs.shield.votal.ai/aibom/">AI bill of materials</a></div>
   </div>
 </div></section>
 
-<section class="pillar alt" id="govern"><div class="wrap">
-  <div class="phead">
-    <div>
-      <div class="kicker">04 &middot; Govern and prove</div>
-      <h2>Roll out without breaking work, and show auditors the evidence.</h2>
-      <p>Every tenant, team and policy change is tracked. Start in shadow mode, see what would have been blocked, then switch to enforce one team at a time.</p>
-    </div>
-    <div></div>
-  </div>
-  <div class="life">
-    <div><b>Step 1</b><h3>Discover</h3><p>Inventory AI apps, agents and MCP servers across devices and your IdP.</p></div>
-    <div><b>Step 2</b><h3>Monitor</h3><p>Shadow mode and the shadow report show what a policy would have blocked.</p></div>
-    <div><b>Step 3</b><h3>Enforce</h3><p>Global policy as the floor, stricter team policies on top, version history to compare and restore.</p></div>
-    <div><b>Step 4</b><h3>Prove</h3><p>Tamper-evident audit, telemetry to ClickHouse or your SIEM, AIBOM and control mappings.</p></div>
-  </div>
-  <div class="grid" style="margin-top:14px">
-    <div class="card"><h3>Multi-tenant by design</h3><div class="tags"><span>Tenants</span><span>Team policies</span><span>Quotas</span></div><p>Per-tenant policies, keys, rate limits and audit. Team policies tighten the global one and never loosen it.</p><a data-doc="/team-policies/" href="https://docs.shield.votal.ai/team-policies/">Team policies &rarr;</a></div>
-    <div class="card"><h3>Telemetry and SIEM</h3><div class="tags"><span>ClickHouse</span><span>Sigma</span><span>ASIM</span></div><p>Every decision with the user, device and policy that made it, ready for Sentinel, Splunk or Elastic.</p><a data-doc="/clickhouse-telemetry/" href="https://docs.shield.votal.ai/clickhouse-telemetry/">ClickHouse telemetry &rarr;</a></div>
-    <div class="card"><h3>Compliance mapping</h3><div class="tags"><span>NIST AI RMF</span><span>OWASP LLM Top 10</span><span>ISO 42001</span></div><p>Controls mapped to the frameworks your auditors use, plus an AI bill of materials.</p><a data-doc="/compliance-mapping/" href="https://docs.shield.votal.ai/compliance-mapping/">Compliance mapping &rarr;</a></div>
+<section class="block" id="deploy"><div class="wrap">
+  <span class="eyebrow" style="color:var(--green)">Deploy</span>
+  <h2>Runs where your data has to stay.</h2>
+  <p class="lead">The same APIs, guardrails and policies in every model.</p>
+  <div class="deploy">
+    <div class="d"><b>Managed cloud</b><p>Votal-hosted guardrail server and portal. Start in minutes.</p><a data-doc="/quickstart/" href="https://docs.shield.votal.ai/quickstart/">Quickstart</a></div>
+    <div class="d"><b>Your VPC</b><p>Your Kubernetes or VMs, your model or a cloud model.</p><a data-doc="/installation-guide/" href="https://docs.shield.votal.ai/installation-guide/">Installation guide</a></div>
+    <div class="d"><b>On-premises, air-gapped</b><p>RHEL with NVIDIA GPUs, Kubernetes or OpenShift, signed release bundle.</p><a data-doc="/on-premises-deployment-guide/" href="https://docs.shield.votal.ai/on-premises-deployment-guide/">On-premises deployment</a></div>
   </div>
 </div></section>
 
-<section class="pillar" id="deploy"><div class="wrap">
-  <div class="phead"><div><div class="kicker">Deploy</div><h2>Runs where your data has to stay.</h2><p>The same APIs, guardrails and policies in every model. Nothing is locked to a hosted control plane.</p></div><div></div></div>
-  <table>
-    <tr><th>Model</th><th>Runs on</th><th>Guide</th></tr>
-    <tr><td><b>Managed cloud</b></td><td>Votal-hosted guardrail server and portal</td><td><a data-doc="/quickstart/" href="https://docs.shield.votal.ai/quickstart/">Quickstart</a></td></tr>
-    <tr><td><b>Your VPC</b></td><td>Your Kubernetes or VMs, your model or a cloud model</td><td><a data-doc="/installation-guide/" href="https://docs.shield.votal.ai/installation-guide/">Installation guide</a></td></tr>
-    <tr><td><b>On-premises, air-gapped</b></td><td>RHEL with NVIDIA GPUs, Docker Compose, Kubernetes or OpenShift with a signed release bundle</td><td><a data-doc="/on-premises-deployment-guide/" href="https://docs.shield.votal.ai/on-premises-deployment-guide/">On-premises deployment</a></td></tr>
-  </table>
+<section class="final"><div class="wrap">
+  <h2>Start in shadow mode today.</h2>
+  <p>Connect one laptop or one app and see what your policy would block, before it blocks anything.</p>
+  <div class="ctas"><a class="btn white lg js-trial hidden" href="/tenant#signup">Start free trial</a><a class="btn lg" href="/tenant">Sign in</a></div>
 </div></section>
 
-<section class="pillar alt" id="start"><div class="wrap">
-  <div class="phead"><div><div class="kicker">Start here</div><h2>Pick your path.</h2></div><div></div></div>
-  <div class="two">
-    <div class="role"><h3>Security and SecOps</h3><ul><li><a data-doc="/endpoint-secops-runbook/" href="https://docs.shield.votal.ai/endpoint-secops-runbook/">Endpoint runbook for SecOps</a></li><li><a data-doc="/shadow-mode/" href="https://docs.shield.votal.ai/shadow-mode/">Shadow mode and the shadow report</a></li><li><a data-doc="/secops-quickstart/" href="https://docs.shield.votal.ai/secops-quickstart/">Security Operations quickstart</a></li></ul></div>
-    <div class="role"><h3>Platform engineering</h3><ul><li><a data-doc="/installation-guide/" href="https://docs.shield.votal.ai/installation-guide/">Installation guide</a></li><li><a data-doc="/on-premises-deployment-guide/" href="https://docs.shield.votal.ai/on-premises-deployment-guide/">On-premises deployment</a></li><li><a data-doc="/multi-tenant-architecture/" href="https://docs.shield.votal.ai/multi-tenant-architecture/">Multi-tenant architecture</a></li></ul></div>
-    <div class="role"><h3>Developers</h3><ul><li><a data-doc="/quickstart/" href="https://docs.shield.votal.ai/quickstart/">Quickstart</a> and <a data-doc="/api-reference/" href="https://docs.shield.votal.ai/api-reference/">API reference</a></li><li><a data-doc="/litellm-generic-guardrail/" href="https://docs.shield.votal.ai/litellm-generic-guardrail/">LiteLLM guardrail, config only</a></li><li><a data-doc="/langchain-quickstart/" href="https://docs.shield.votal.ai/langchain-quickstart/">A guarded LangChain agent</a></li></ul></div>
-    <div class="role"><h3>Risk and compliance</h3><ul><li><a data-doc="/compliance-mapping/" href="https://docs.shield.votal.ai/compliance-mapping/">Compliance mapping</a></li><li><a data-doc="/tamper-evident-audit/" href="https://docs.shield.votal.ai/tamper-evident-audit/">Tamper-evident audit</a></li><li><a data-doc="/security-evaluation/" href="https://docs.shield.votal.ai/security-evaluation/">Security and compliance evaluation</a></li></ul></div>
-  </div>
-</div></section>
-
-<section class="band"><div class="wrap">
-  <div><h2>Start in shadow mode today.</h2><p>Create a workspace, connect one laptop or one app, and see what your policy would block before it blocks anything.</p></div>
-  <div class="cta"><a class="btn js-trial hidden" href="/tenant#signup">Start free trial</a><a class="btn out" href="/tenant">Sign in</a></div>
-</div></section>
 </main>
 
 <footer><div class="wrap foot">
-  <div><a class="brand" href="#top"><span class="mark">V</span>Votal Shield</a><p style="margin:10px 0 0;max-width:320px">AI guardrails for apps, agents and employees. Cloud, your VPC or on-premises.</p></div>
-  <div><b>Product</b><a href="#apps">AI apps</a><a href="#agents">Agents and MCP</a><a href="#endpoints">Employees</a><a href="#govern">Governance</a></div>
+  <div><a class="brand" href="#top"><span class="mark">V</span>Votal Shield</a><p style="max-width:300px">AI guardrails for apps, agents and employees. Cloud, your VPC or on-premises.</p></div>
+  <div><b>Product</b><a href="#product">Platform</a><a href="#features">Features</a><a href="#deploy">Deploy</a></div>
   <div><b>Resources</b><a data-doc="/" href="https://docs.shield.votal.ai/">Docs</a><a data-doc="/api-reference/" href="https://docs.shield.votal.ai/api-reference/">API reference</a><a data-doc="/endpoint-secops-runbook/" href="https://docs.shield.votal.ai/endpoint-secops-runbook/">Endpoint runbook</a><a data-doc="/faq/" href="https://docs.shield.votal.ai/faq/">FAQ</a></div>
   <div><b>Account</b><a href="/tenant">Sign in</a><a class="js-trial hidden" href="/tenant#signup">Start free trial</a></div>
 </div></footer>

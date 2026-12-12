@@ -52,7 +52,7 @@ def test_on_serves_the_page(client, monkeypatch, value):
     monkeypatch.setenv("SHIELD_LANDING_PAGE", value)
     r = client.get("/", follow_redirects=False)
     assert r.status_code == 200
-    assert "Guardrails for every place AI touches your data." in r.text
+    assert "<title>Votal Shield: AI guardrails for apps, agents and employees</title>" in r.text
     assert r.headers["content-type"].startswith("text/html")
     assert r.headers.get("cache-control") == "no-cache"
 
@@ -134,9 +134,9 @@ def test_an_unsafe_url_is_logged_once(client, monkeypatch, caplog):
 
 
 def test_sign_in_and_trial_links():
-    top = PAGE[PAGE.index('<header class="top">'):PAGE.index("</header>")]
-    assert '<a class="signin" href="/tenant">Sign in</a>' in top
-    assert 'class="btn dark sm js-trial hidden" href="/tenant#signup">Start free trial</a>' in top
+    top = PAGE[PAGE.index('<header class="nav"'):PAGE.index("</header>")]
+    assert '<a class="ghost" href="/tenant">Sign in</a>' in top
+    assert '<a class="btn white js-trial hidden" href="/tenant#signup">Start free trial</a>' in top
     # Every trial button starts hidden; the script shows it only when sign-up is open.
     trials = re.findall(r'<a [^>]*js-trial[^>]*>', PAGE)
     assert len(trials) == 4 and all("hidden" in t for t in trials)

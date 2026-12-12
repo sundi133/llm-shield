@@ -2898,11 +2898,15 @@
     --c-link: #1f6dd8;
     --c-scrim: rgba(0, 0, 0, 0.32);
     --c-knob: #ffffff;
-    --c-login-panel: #0a0a0a;
-    --c-login-panel-fg: #fafafa;
-    --c-login-panel-muted: #a3a3a3;
-    --c-login-panel-line: #2a2a2a;
-    --c-login-glow: rgba(99, 102, 241, 0.32);
+    --c-login-panel: #07080c;
+    --c-login-panel-fg: #f4f5f8;
+    --c-login-panel-muted: #a9afbf;
+    --c-login-panel-line: rgba(255, 255, 255, 0.10);
+    --c-login-glow: rgba(139, 124, 255, 0.30);
+    --c-login-glow-2: rgba(58, 209, 230, 0.16);
+    --c-login-accent: #c9c3ff;
+    --c-login-accent-2: #7ee7f3;
+    --c-login-card: rgba(255, 255, 255, 0.03);
     --c-on-color: #ffffff;
     --c-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236a6a6a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     /* Status: text / tint / hairline */
@@ -3197,13 +3201,18 @@
      920px it is hidden and the card stands alone, as before. */
   .login-wrap.login-split { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); align-items: stretch; padding: 0; }
   .login-side { position: relative; overflow: hidden; display: flex; flex-direction: column; padding: 2.5rem 3.5rem; background: var(--c-login-panel); color: var(--c-login-panel-fg); }
-  .login-side::after { content: ""; position: absolute; right: -20%; bottom: -40%; width: 40rem; height: 40rem; border-radius: 50%; background: radial-gradient(closest-side, var(--c-login-glow), transparent); pointer-events: none; }
+  .login-side::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(55% 45% at 30% 75%, var(--c-login-glow), transparent 70%), radial-gradient(35% 30% at 80% 20%, var(--c-login-glow-2), transparent 70%); }
+  .login-side::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.6;
+    background-image: linear-gradient(var(--c-login-panel-line) 1px, transparent 1px), linear-gradient(90deg, var(--c-login-panel-line) 1px, transparent 1px);
+    background-size: 56px 56px; -webkit-mask-image: radial-gradient(70% 60% at 40% 50%, black, transparent); mask-image: radial-gradient(70% 60% at 40% 50%, black, transparent); }
   .login-brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 700; font-size: var(--t-base); color: var(--c-login-panel-fg); position: relative; z-index: 1; }
-  .login-brand .logo-icon { background: var(--c-login-panel-fg); color: var(--c-login-panel); }
-  .login-side-title { font-size: 2.5rem; font-weight: 700; line-height: 1.1; letter-spacing: -0.025em; margin: auto 0 1rem; max-width: 32rem; position: relative; z-index: 1; }
+  .login-brand .logo-icon { background: linear-gradient(135deg, var(--c-login-panel-fg), var(--c-login-accent)); color: var(--c-login-panel); box-shadow: 0 0 24px var(--c-login-glow); }
+  .login-side-title { font-size: 2.75rem; font-weight: 800; line-height: 1.05; letter-spacing: -0.04em; margin: auto 0 1rem; max-width: 32rem; position: relative; z-index: 1; }
+  .login-side-title .grad { background: linear-gradient(100deg, var(--c-login-panel-fg) 10%, var(--c-login-accent) 45%, var(--c-login-accent-2) 90%); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .login-side-lede { color: var(--c-login-panel-muted); font-size: var(--t-lg); line-height: 1.6; max-width: 31rem; margin: 0 0 1.75rem; position: relative; z-index: 1; }
   .login-points { display: grid; gap: 0.9rem; max-width: 32rem; margin: 0 0 auto; position: relative; z-index: 1; }
-  .login-point { padding-left: 0.9rem; border-left: 2px solid var(--c-login-panel-line); }
+  .login-point { padding: 0.85rem 1rem; border: 1px solid var(--c-login-panel-line); border-radius: var(--r-lg); background: var(--c-login-card); }
   .login-point b { display: block; font-size: var(--t-base); }
   .login-point span { font-size: var(--t-sm); color: var(--c-login-panel-muted); }
   .login-side-foot { margin-top: 2rem; font-size: var(--t-sm); color: var(--c-login-panel-muted); position: relative; z-index: 1; }
@@ -3241,11 +3250,15 @@
     --c-link: #5ba5f6;
     --c-scrim: rgba(0, 0, 0, 0.6);
     --c-knob: #f5f5f5;
-    --c-login-panel: #050505;
-    --c-login-panel-fg: #fafafa;
-    --c-login-panel-muted: #a3a3a3;
-    --c-login-panel-line: #222222;
-    --c-login-glow: rgba(99, 102, 241, 0.22);
+    --c-login-panel: #050609;
+    --c-login-panel-fg: #f4f5f8;
+    --c-login-panel-muted: #a9afbf;
+    --c-login-panel-line: rgba(255, 255, 255, 0.08);
+    --c-login-glow: rgba(139, 124, 255, 0.26);
+    --c-login-glow-2: rgba(58, 209, 230, 0.12);
+    --c-login-accent: #c9c3ff;
+    --c-login-accent-2: #7ee7f3;
+    --c-login-card: rgba(255, 255, 255, 0.03);
     --c-on-color: #ffffff;
     --c-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23868686' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     --c-red: #f86a6b;    --c-red-bg: rgba(240, 85, 91, 0.13);    --c-red-border: rgba(240, 85, 91, 0.34);
@@ -3309,7 +3322,7 @@
        only reload this screen. -->
   <section class="login-side" aria-label="About Votal Shield">
     <div class="login-brand"><div class="logo-icon">V</div>Votal Shield</div>
-    <div class="login-side-title">Guardrails for every place AI touches your data.</div>
+    <div class="login-side-title">Guardrails for <span class="grad">every place AI touches</span> your data.</div>
     <p class="login-side-lede">Your apps, your agents and MCP tools, and the AI your employees use on their laptops, under one policy.</p>
     <div class="login-points">
       <div class="login-point"><b>Watch before you block</b><span>Shadow mode shows what a policy would stop, team by team.</span></div>
