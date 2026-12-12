@@ -107,7 +107,11 @@ test("manifest: Google AI Mode is wired in without widening the other sites", ()
   assert.ok(!cs.matches.includes("https://www.google.com/*")); // never the home page, Maps, etc.
   assert.ok(cs.js.indexOf("ai_mode.js") >= 0 && cs.js.indexOf("ai_mode.js") < cs.js.indexOf("content.js"));
   const war = manifest.web_accessible_resources || [];
-  assert.deepStrictEqual(war, [{ resources: ["ai_mode_check.html"], matches: ["https://www.google.com/*"] }]);
+  assert.deepStrictEqual(war[0], { resources: ["ai_mode_check.html"], matches: ["https://www.google.com/*"] });
+  // The approved-AI block page (docs/specs/ai-access-allowlist.md) is the only
+  // other one, reachable only from the sites the extension already runs on.
+  assert.deepStrictEqual(war.slice(1).map((w) => w.resources), [["blocked.html"]]);
+  assert.ok(war[1].matches.every((m) => manifest.host_permissions.includes(m)));
 });
 
 test("background, check page and content script load ai_mode.js", () => {

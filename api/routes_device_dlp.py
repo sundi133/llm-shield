@@ -5,7 +5,9 @@ runs on /guardrails/*, cap/mint or tools/call. Agents poll the bundle with
 ETag/304; the decision itself runs on the laptop.
 
   /v1/tenant/me/dlp-policy            GET, PUT; POST /validate
+  /v1/tenant/me/dlp-policy/ai-access/preview?fleet=   GET (stored), POST (draft)
   /v1/edge/dlp-bundle?fleet=          signed bundle (data plane only)
+  /v1/edge/ai-access?fleet=           approved/denied AI hosts for the extension (data plane only)
 
 The tenant always comes from the authenticated key. Writes go through the
 registry write gate (SHIELD_REGISTRY_WRITE_SCOPE): a device's own key must not
@@ -79,6 +81,41 @@ async def validate_dlp_policy(request: Request, policy: dict = Body(...)):
     return {"valid": True, "errors": [], "policy": normalized, "hash": policy_hash(normalized)}
 
 
+def _ai_access_preview(tenant_id: str, policy: dict, fleet: str) -> dict:
+    from core.dlp import ai_access
+    from core.discovery import catalog
+    if not valid_fleet(fleet):
+        raise HTTPException(status_code=400, detail="fleet: lowercase letters, digits, . _ - "
+                                                    "(1-64 characters)")
+    out = ai_access.preview(policy, fleet, catalog.entries(tenant_id),
+                            ai_hosts=policy.get("ai_hosts"))
+    return {"tenant_id": tenant_id, "fleet": fleet, **out}
+
+
+@router.get("/ai-access/preview")
+async def preview_ai_access(request: Request, fleet: str = Query("default")):
+    """What one fleet's laptops would allow and refuse under the stored policy
+    (docs/specs/ai-access-allowlist.md): approved hosts, denied hosts, and what
+    was dropped and why. Read only."""
+    tenant_id = get_tenant_from_request(request)
+    policy, _meta = _load(tenant_id)
+    return _ai_access_preview(tenant_id, policy, fleet)
+
+
+@router.post("/ai-access/preview")
+async def preview_ai_access_draft(request: Request, policy: dict = Body(...),
+                                  fleet: str = Query("default")):
+    """The same for an unsaved policy, so the portal can show the result
+    before Save. Nothing is stored."""
+    tenant_id = get_tenant_from_request(request)
+    try:
+        normalized = validate_policy(policy)
+    except PolicyError as e:
+        raise HTTPException(status_code=422, detail={"message": "invalid DLP policy",
+                                                     "errors": e.errors})
+    return _ai_access_preview(tenant_id, normalized, fleet)
+
+
 @router.get("/signing-key")
 async def dlp_signing_key(request: Request):
     """The public key laptops pin, for the MDM settings profile (PinnedPublicKey).
@@ -138,6 +175,20 @@ def bundle_policy(tenant_id: str, fleet: str) -> dict:
     from core import prompt_exceptions
     if prompt_exceptions.get_settings(tenant_id)["enabled"]:
         out["exception_requests"] = True
+    # Approved AI services only (docs/specs/ai-access-allowlist.md): the
+    # fleet's resolved hosts. Absent when the tenant never set ai_access.
+    if policy.get("ai_access"):
+        from core.dlp import ai_access
+        from core.discovery import catalog as _catalog
+        resolved = ai_access.resolve(policy, fleet, _catalog.entries(tenant_id),
+                                     ai_hosts=policy.get("ai_hosts"))
+        if resolved is not None:
+            out["ai_access"] = resolved
+    from core.dlp import ai_access as _ai_access
+    if _ai_access.blocked_fail_open():
+        # Escape hatch: blocked and denied hosts keep the PAC's DIRECT
+        # fallback under fail_mode allow, as before.
+        out["blocked_fail_open"] = True
     if (policy.get("discovery") or {}).get("enabled"):
         # What the agent's collector matches against, locally
         # (docs/specs/ai-discovery.md, task 2). Only when discovery is on.
@@ -161,6 +212,36 @@ def bundle_policy(tenant_id: str, fleet: str) -> dict:
     if rep:
         out["ai_reply"] = {"enabled": True, "max_chars": rep["max_chars"]}
     return out
+
+
+@edge_router.get("/ai-access")
+async def edge_ai_access(request: Request, fleet: str = Query("default")):
+    """Approved AI services only, for a browser extension with no device agent
+    (docs/specs/ai-access-allowlist.md, task 4): the fleet's resolved approved
+    and denied hosts plus the AI inventory's explicit blocks. Host lists only,
+    nothing secret. A device key gets its own fleet's, whatever it asks for."""
+    from core.dlp import ai_access
+    from core.dlp import devices as dv
+    from core.discovery import catalog
+    try:
+        device = dv.caller_device(request)
+    except dv.DeviceError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    tenant_id = device[0] if device else get_tenant_from_request(request)
+    if device:
+        fleet = device[2].get("fleet") or fleet
+    if not valid_fleet(fleet):
+        raise HTTPException(status_code=400, detail="fleet: lowercase letters, digits, . _ - "
+                                                    "(1-64 characters)")
+    policy, _meta = _load(tenant_id)
+    resolved = ai_access.resolve(policy, fleet, catalog.entries(tenant_id),
+                                 ai_hosts=policy.get("ai_hosts")) or {"mode": "open"}
+    blocked = list((policy.get("discovery") or {}).get("blocked_hosts") or [])
+    body = {"ai_access": {**resolved, "blocked": blocked}, "fleet": fleet}
+    etag = '"' + hashlib.sha256(policy_hash(body).encode()).hexdigest()[:32] + '"'
+    if (request.headers.get("if-none-match") or "").strip() == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    return JSONResponse(body, headers={"ETag": etag, "Cache-Control": "private, max-age=300"})
 
 
 @edge_router.get("/dlp-bundle")

@@ -245,6 +245,7 @@ class Engine:
         # set by the agent; None in tests that do not care. exception_base is
         # the loopback address the block message links to.
         self.exceptions = None
+        self.access_base = ""
         self.exception_base = ""
         # One line per Shield decision for the agent's log (host, app, state,
         # length; never text). Set by the agent; None in tests that do not care.
@@ -312,6 +313,22 @@ class Engine:
             # task 5): routed to the proxy by the PAC file and refused there.
             self.blocked_hosts = tuple(h.lower() for h in
                                        (p.get("discovery") or {}).get("blocked_hosts") or ())
+            # Approved AI services only (docs/specs/ai-access-allowlist.md): the
+            # server resolved this fleet's approved and denied hosts. Absent or
+            # "open": nothing is denied beyond blocked_hosts.
+            acc = p.get("ai_access") if isinstance(p.get("ai_access"), dict) else {}
+            allow = acc.get("mode") == "allowlist"
+            self.ai_access_mode = "allowlist" if allow else "open"
+            self.approved_hosts = tuple(h.lower() for h in acc.get("approved") or ()) if allow else ()
+            self.denied_hosts = tuple(h.lower() for h in acc.get("denied") or ()) if allow else ()
+            self.approved_names = tuple(str(n) for n in acc.get("approved_names") or ()) if allow else ()
+            self.request_access = allow and acc.get("request_access", True) is not False
+            # Blocked and denied hosts fail closed in the PAC unless Shield's
+            # escape hatch (SHIELD_BLOCKED_HOSTS_FAIL_OPEN) marked the bundle.
+            self.blocked_fail_open = p.get("blocked_fail_open") is True
+            # Turn off the AI built into Chrome and Edge (task 5). Carried in
+            # open mode too: it is its own switch.
+            self.block_embedded_ai = acc.get("block_embedded_ai") is True
 
     def is_ai_host(self, host: str) -> bool:
         h = _host(host)
@@ -347,8 +364,49 @@ class Engine:
         return self.google_ai_mode and _host(host) == GOOGLE_AI_MODE_HOST
 
     def is_blocked_host(self, host: str) -> bool:
+        return self.block_reason(host) is not None
+
+    def block_reason(self, host: str) -> Optional[str]:
+        """Why this host is refused, or None. An explicit block from the AI
+        inventory always wins ("blocked"); then, in allow-list mode, an
+        approved host passes even under a denied parent (auth.openai.com for
+        ChatGPT while openai.com is denied), and a denied host is refused
+        ("not_approved")."""
         h = _host(host)
-        return bool(h) and any(h == e or h.endswith("." + e) for e in self.blocked_hosts)
+        if not h:
+            return None
+        if any(h == e or h.endswith("." + e) for e in self.blocked_hosts):
+            return "blocked"
+        if self.is_approved_host(h):
+            return None
+        if any(h == e or h.endswith("." + e) for e in getattr(self, "denied_hosts", ())):
+            return "not_approved"
+        return None
+
+    def is_approved_host(self, host: str) -> bool:
+        h = _host(host)
+        return bool(h) and any(h == e or h.endswith("." + e)
+                               for e in getattr(self, "approved_hosts", ()))
+
+    def ai_mode_not_approved(self) -> bool:
+        """Google AI Mode is a Gemini product: in allow-list mode it is refused
+        unless Gemini is approved."""
+        return (getattr(self, "ai_access_mode", "open") == "allowlist"
+                and not self.is_approved_host("gemini.google.com"))
+
+    def not_approved_notice(self, host: str) -> str:
+        names = list(getattr(self, "approved_names", ()))
+        use = (" Use " + (", ".join(names[:-1]) + " or " + names[-1] if len(names) > 1
+                          else names[0]) + " instead.") if names else ""
+        return (f"{_host(host) or host} is not an approved AI service at your company.{use}")
+
+    def access_link(self, host: str) -> str:
+        """The local page to ask for a refused AI service, or "" when this
+        company takes no requests (docs/specs/ai-access-allowlist.md, task 6)."""
+        if not (self.access_base and self.request_access and self.block_reason(host) == "not_approved"):
+            return ""
+        from urllib.parse import quote
+        return f"{self.access_base}/access?h={quote(_host(host) or host, safe='')}"
 
     def pinned_action(self, host: str) -> str:
         """allow_and_log or block, for an app that refuses the device CA (spec §3.1)."""

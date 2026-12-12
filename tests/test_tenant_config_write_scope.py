@@ -460,6 +460,7 @@ OPEN_BY_DESIGN = {
         ("POST", "/v1/tenant/me/agentic/checkpoints"), ("POST", "/v1/tenant/me/aibom/ingest"),
         ("POST", "/v1/tenant/me/aibom/snapshots"), ("POST", "/v1/shield/exceptions"),
         ("POST", "/v1/shield/exceptions/file"),   # a blocked upload, asked about (docs/specs/prompt-exception-always.md)
+        ("POST", "/v1/shield/exceptions/site"),   # a refused AI service, asked for (docs/specs/ai-access-allowlist.md)
         ("POST", "/v1/shield/discovery/batch"),   # sightings only; never marks anything governed
     },
     "validators, simulators and generators (change nothing)": {
@@ -468,6 +469,7 @@ OPEN_BY_DESIGN = {
         ("POST", "/v1/data-policies/exact-match/hash"), ("POST", "/v1/data-policies/preview-sanitization"),
         ("POST", "/v1/data-policies/try"), ("POST", "/v1/data-policies/validate"),
         ("POST", "/v1/tenant/me/dlp-policy/validate"), ("POST", "/v1/tenant/me/embodied-profiles/validate"),
+        ("POST", "/v1/tenant/me/dlp-policy/ai-access/preview"),   # resolves a draft, stores nothing
         ("POST", "/v1/tenant/me/embodied-profiles/{name}/simulate"), ("POST", "/v1/tenant/me/flow-control/simulate"),
         ("POST", "/v1/tenant/me/flow-control/validate"), ("POST", "/v1/tenant/me/runtime-profiles/validate"),
         ("POST", "/v1/tenant/me/agent-identity/test"), ("POST", "/v1/shield/policies/test"),

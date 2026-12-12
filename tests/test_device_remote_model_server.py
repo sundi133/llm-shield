@@ -37,6 +37,7 @@ def test_device_paths_are_exactly_these():
         # docs/specs/prompt-exception-always.md, tasks 3 and 5
         ("POST", "/v1/shield/exceptions"),
         ("POST", "/v1/shield/exceptions/file"),
+        ("POST", "/v1/shield/exceptions/site"),     # docs/specs/ai-access-allowlist.md, task 6
         # docs/specs/device-fleet-reassign.md, task 1
         ("GET", "/v1/devices/fleet-assignment"),
     }

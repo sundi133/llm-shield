@@ -21,19 +21,59 @@ OBSERVE_REST = r'''(isPlainHostName(host) || shExpMatch(host, "*.local") ||
     ? "DIRECT" : "PROXY 127.0.0.1:{port}; DIRECT"'''
 
 
-def render(ai_hosts, proxy_port: int, *, fail_open: bool, observe: bool = False) -> str:
+def render(ai_hosts, proxy_port: int, *, fail_open: bool, blocked=(), approved=(),
+           denied=(), blocked_fail_open: bool = False, observe: bool = False) -> str:
     """fail_open (fail_mode allow): if the agent's proxy is down, AI traffic goes
     DIRECT, uninspected. Otherwise AI hosts are unreachable until it is back.
+
+    Blocked and denied hosts (docs/specs/ai-access-allowlist.md) go to the
+    proxy, which refuses them, with no DIRECT fallback whatever fail_mode says:
+    there is nothing to inspect, and a fallback would open them whenever the
+    proxy is down. blocked_fail_open (Shield's escape hatch) restores it.
+    Order: explicit blocks, then approved hosts (so an approved host under a
+    denied parent is never caught by it), then denied, then AI hosts.
 
     observe (unknown AI discovery, docs/specs/unknown-ai-sites.md task 4):
     every other https site goes to the agent too, which only tunnels it and
     counts its name; always with "; DIRECT" after it, so a stopped agent never
     breaks ordinary browsing. Plain host names, private addresses and plain
     http stay DIRECT."""
+    port = int(proxy_port)
     fallback = "; DIRECT" if fail_open else ""
+    block_fallback = fallback if blocked_fail_open else ""
     note = ("fail_mode allow: if the agent is down, AI traffic continues uninspected."
             if fail_open else
             "fail_mode block: if the agent is down, AI hosts are unreachable.")
+    branches = ""
+    if blocked:
+        branches += f"""  // Blocked from the AI inventory: refused by the proxy.
+  if (
+{_match_expr(tuple(sorted(blocked)))}
+  ) {{
+    return "PROXY 127.0.0.1:{port}{block_fallback}";
+  }}
+"""
+    if approved and denied:
+        branches += f"""  // Approved AI services: inspected like any AI host, never refused.
+  if (
+{_match_expr(tuple(sorted(approved)))}
+  ) {{
+    if (
+{_match_expr(tuple(sorted(ai_hosts)), indent="        ")}
+    ) {{
+      return "PROXY 127.0.0.1:{port}{fallback}";
+    }}
+    return "DIRECT";
+  }}
+"""
+    if denied:
+        branches += f"""  // Not an approved AI service: refused by the proxy.
+  if (
+{_match_expr(tuple(sorted(denied)))}
+  ) {{
+    return "PROXY 127.0.0.1:{port}{block_fallback}";
+  }}
+"""
     if observe:
         note += " Observe mode: other https sites are tunnelled (never decrypted) and counted."
     rest = '"DIRECT"'
@@ -43,10 +83,10 @@ def render(ai_hosts, proxy_port: int, *, fail_open: bool, observe: bool = False)
 // {note}
 function FindProxyForURL(url, host) {{
   host = host.toLowerCase();
-  if (
+{branches}  if (
 {_match_expr(tuple(sorted(ai_hosts)))}
   ) {{
-    return "PROXY 127.0.0.1:{int(proxy_port)}{fallback}";
+    return "PROXY 127.0.0.1:{port}{fallback}";
   }}
   return {rest};
 }}

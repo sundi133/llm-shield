@@ -169,6 +169,8 @@ class Agent:
         from votal_device_agent.exceptions import Exceptions
         self.exceptions = Exceptions(self.shield, policy=lambda: self.engine.policy)
         self.engine.exceptions = self.exceptions
+        # Where a refused person asks for an AI service (local_api /access).
+        self.engine.access_base = f"http://127.0.0.1:{cfg.local_port}"
         self.revoked = False
         # Set by the installed service: run after a new bundle loads.
         self.on_policy_loaded = None
@@ -256,10 +258,29 @@ class Agent:
         if self.proxy is not None and self.engine.ai_hosts != before:
             self._ensure_ca(restart=True)
         self.apply_hooks()
+        self.apply_embedded_ai()
         try:
             self.refresh_identity()      # the switch may have changed with this bundle
         except Exception:
             pass
+
+    def apply_embedded_ai(self, os_name: Optional[str] = None, reg=None) -> Optional[dict]:
+        """Windows: make Chrome's and Edge's built-in AI policies match the
+        portal's switch (docs/specs/ai-access-allowlist.md, task 5). The
+        service runs as SYSTEM, so it can write HKLM policies. From a trusted
+        bundle only, like apply_hooks: a broken bundle leaves the last state.
+        macOS takes these from the MDM profile, not from the agent."""
+        from votal_device_agent import platform as plat
+        if (os_name or plat.system()) != "windows":
+            return None
+        if self.engine.trust.status not in ("verified", "grace"):
+            return None
+        try:
+            from votal_device_agent.platform import machine_policies
+            return machine_policies.apply_embedded_ai(
+                bool(getattr(self.engine, "block_embedded_ai", False)), self.cfg.state_dir, reg)
+        except Exception:
+            return None
 
     def apply_hooks(self) -> None:
         """Make Claude Code's hook match the fleet, from a bundle this agent
@@ -599,10 +620,16 @@ class Agent:
         if self.proxy_port is None:
             return None
         from votal_device_agent.pac import render
-        # Blocked hosts go to the proxy too, which refuses them. AI hosts only
-        # when the CA covers them (covered_ai_hosts).
-        return render(self.covered_ai_hosts() + tuple(getattr(self.engine, "blocked_hosts", ())), self.proxy_port,
-                      fail_open=self.engine.policy.get("fail_mode") != "block",
+        # Blocked and denied hosts go to the proxy too, which refuses them
+        # (no CA needed: the tunnel is refused before TLS). AI hosts only when
+        # the CA covers them (covered_ai_hosts).
+        e = self.engine
+        return render(self.covered_ai_hosts(), self.proxy_port,
+                      fail_open=e.policy.get("fail_mode") != "block",
+                      blocked=tuple(getattr(e, "blocked_hosts", ())),
+                      approved=tuple(getattr(e, "approved_hosts", ())),
+                      denied=tuple(getattr(e, "denied_hosts", ())),
+                      blocked_fail_open=getattr(e, "blocked_fail_open", False) is True,
                       observe=Agent.observe_tally(self) is not None)
 
     # ── observe mode (docs/specs/unknown-ai-sites.md, task 4) ──────────

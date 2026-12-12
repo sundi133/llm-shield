@@ -305,6 +305,15 @@
   // The block banner, with what the user can do next about this prompt, or
   // about this upload when `file` is given (docs/specs/extension-upload-exception.md).
   function blockBanner(text, v, file) {
+    if (v.access) {
+      // Not an approved AI service (docs/specs/ai-access-allowlist.md): the
+      // site, not this prompt, is the problem, so no prompt exception.
+      // Request access (task 6) opens the extension's own page for this site.
+      const actions = v.request_access ? [{ label: "Request access", primary: true,
+        onClick: () => excSend({ type: "shield-open-access", host: location.hostname }) }] : [];
+      return banner("block", { title: "Not an approved AI service.", detail: sentence(v.reason || "") },
+                    { sticky: true, actions });
+    }
     const title = "Blocked by Shield.";
     const why = file
       ? "Attachment '" + file.name + "': " + sentence(v.reason || "policy violation")

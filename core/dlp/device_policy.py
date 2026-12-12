@@ -402,7 +402,7 @@ def validate_policy(raw: Any) -> dict:
     _unknown(raw, {*DEFAULT_POLICY, "agent_hooks", "agent_os_events", "discovery",
                    "builtin_detectors", "capture", "alerts", "google_ai_mode",
                    "file_screening", "file_screening_apps", "block_notifications",
-                   "m365_copilot"}, "", errors)
+                   "m365_copilot", "ai_access"}, "", errors)
     p = {**default_policy(), **copy.deepcopy(raw)}
     if "agent_hooks" in p:
         from core.dlp import agent_hooks
@@ -413,6 +413,12 @@ def validate_policy(raw: Any) -> dict:
         from core.dlp import agent_os_events
         p["agent_os_events"] = agent_os_events.validate(
             p["agent_os_events"], errors, valid_fleet=valid_fleet, max_fleets=MAX_FLEETS)
+
+    if "ai_access" in p:
+        # Optional, stored only when set (docs/specs/ai-access-allowlist.md).
+        from core.dlp import ai_access
+        p["ai_access"] = ai_access.validate(p["ai_access"], errors, valid_fleet=valid_fleet,
+                                            max_fleets=MAX_FLEETS)
 
     if "capture" in p:
         # Optional, stored only when set (docs/specs/device-agent-vpn-validation.md).
@@ -662,10 +668,11 @@ def for_fleet(policy: dict, fleet: str) -> dict:
     """The policy as one fleet's devices enforce it: `mode` resolved from
     fleet_modes, the per-fleet maps themselves left out (a device needs only
     its own). agent_hooks, when set, becomes this fleet's
-    {"agents", "mode", "on_unreachable"}."""
+    {"agents", "mode", "on_unreachable"}. ai_access is resolved against the
+    catalog by the bundle builder (core/dlp/ai_access.resolve), never shipped raw."""
     from core.dlp import agent_hooks, agent_os_events
     out = {k: v for k, v in policy.items()
-           if k not in ("fleet_modes", "agent_hooks", "agent_os_events")}
+           if k not in ("fleet_modes", "agent_hooks", "agent_os_events", "ai_access")}
     out["mode"] = policy.get("fleet_modes", {}).get(fleet, policy["mode"])
     if isinstance(out.get("model"), dict) and "moved_from" in out["model"]:
         # A portal note only; laptops never see it.

@@ -7328,6 +7328,28 @@ if __name__ == "__main__":
         </div>
       </div>
       <div id="ai-inv-summary" class="stats-grid"></div>
+      <!-- Approved AI services only (docs/specs/ai-access-allowlist.md) -->
+      <div id="ai-access-card" class="card" style="margin:0.75rem 0;padding:0.9rem 1rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:600;">Approved AI only</div>
+            <div class="muted" style="font-size:0.85rem;">When on, laptops with the device agent (0.13.0 or later) and the browser extension (1.10.0 or later) refuse every AI service in the catalog except the approved ones. Approve services from the list below.</div>
+          </div>
+          <label style="display:flex;gap:0.4rem;align-items:center;white-space:nowrap;">
+            <input type="checkbox" id="ai-access-on" onchange="aiAccessPreview()"> On for every fleet
+          </label>
+        </div>
+        <div id="ai-access-body" class="muted" style="margin-top:0.6rem;font-size:0.9rem;">Loading…</div>
+        <div style="display:flex;gap:1rem;flex-wrap:wrap;margin-top:0.6rem;font-size:0.9rem;">
+          <label><input type="checkbox" id="ai-access-request" onchange="aiAccessPreview()" checked> People can request access to a blocked service</label>
+          <label><input type="checkbox" id="ai-access-embedded" onchange="aiAccessPreview()"> Also turn off AI built into Chrome and Edge</label>
+        </div>
+        <div class="muted" style="font-size:0.8rem;margin-top:0.2rem;">Gemini in Chrome and Copilot in Edge. Windows laptops with the agent follow this within minutes; Macs get it from a rollout kit's profile made after you save.</div>
+        <div style="margin-top:0.6rem;display:flex;gap:0.5rem;align-items:center;">
+          <button class="small" id="ai-access-save" onclick="aiAccessSave()">Save</button>
+          <span id="ai-access-msg" class="muted"></span>
+        </div>
+      </div>
       <!-- Identity providers (docs/specs/discovery-idp-source.md): read-only Okta and Entra sources
            for AI apps granted access, set up for single sign-on, or registered as agents. -->
       <div class="card" id="ai-inv-idp" style="margin-bottom:0.75rem;">
@@ -14043,6 +14065,11 @@ async function aiInvDetail(entryId, btn) {
 function aiInvActions(e) {
   const id = pfpEsc(e.id), btns = [];
   const hasHosts = ['ai_service', 'app'].includes(e.kind) || ((e.signals || {}).domains || []).length;
+  if (hasHosts && ['ai_service', 'app', 'agent'].includes(e.kind)) {
+    btns.push(e.approved
+      ? `<button class="small secondary" data-entry="${id}" onclick="aiInvAct(this.dataset.entry, 'unapprove')">Remove approval</button>`
+      : `<button class="small" data-entry="${id}" onclick="aiInvAct(this.dataset.entry, 'approve')">Approve</button>`);
+  }
   if (hasHosts) {
     btns.push(`<button class="small" data-entry="${id}" onclick="aiInvAct(this.dataset.entry, 'inspect')">Inspect with Shield</button>`);
     btns.push(e.blocked
@@ -14051,7 +14078,7 @@ function aiInvActions(e) {
   }
   if (e.kind === 'mcp_server') btns.push(`<button class="small" data-entry="${id}" onclick="aiInvAct(this.dataset.entry, 'route_through_gateway')">Route through the MCP gateway</button>`);
   if (e.kind === 'agent') btns.push(`<button class="small" data-entry="${id}" onclick="aiInvAct(this.dataset.entry, 'register')">Register agent</button>`);
-  const flags = [e.inspected ? 'inspected by laptops and the proxy' : '', e.blocked ? 'blocked' : ''].filter(Boolean);
+  const flags = [e.approved ? 'approved' : '', e.inspected ? 'inspected by laptops and the proxy' : '', e.blocked ? 'blocked' : ''].filter(Boolean);
   return `<div style="margin-top:0.5rem;display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">${btns.join('')}${
     flags.length ? `<span class="muted">${pfpEsc(flags.join(', '))}</span>` : ''}</div>`;
 }
@@ -14059,6 +14086,8 @@ const AI_INV_CONFIRM = {
   inspect: 'Add its hosts to the device policy? Laptops and the proxy will decrypt and inspect them.',
   block: 'Block its hosts on every laptop with the device agent and on the proxy?',
   unblock: 'Remove its hosts from the blocked list?',
+  approve: 'Approve this AI service? When Approved AI only is on, laptops allow it (with guardrails) and refuse the rest.',
+  unapprove: 'Remove its approval? When Approved AI only is on, laptops will refuse it.',
 };
 async function aiInvAct(entryId, action) {
   if (AI_INV_CONFIRM[action] && !confirm(AI_INV_CONFIRM[action])) return;
@@ -14090,8 +14119,72 @@ async function aiInvAct(entryId, action) {
     return;
   }
   const hosts = (out.added || []).length ? out.added : (out.removed || []);
-  showToast(`${action === 'inspect' ? 'Inspecting' : action === 'block' ? 'Blocked' : 'Unblocked'} ${hosts.join(', ') || 'no new hosts'}`, 'success');
+  const verb = {inspect: 'Inspecting', block: 'Blocked', unblock: 'Unblocked', approve: 'Approved',
+                unapprove: 'Removed approval for'}[action] || 'Done:';
+  showToast(`${verb} ${hosts.join(', ') || 'no new hosts'}`, 'success');
   aiInvLoad();
+  if (action === 'approve' || action === 'unapprove') aiAccessLoad();
+}
+
+// ── Approved AI only (docs/specs/ai-access-allowlist.md) ─────────────
+// The tenant switch for the device policy's ai_access section. The preview is
+// the server's own resolution, so what is shown is what laptops get.
+let AI_ACCESS_POLICY = null;
+function aiAccessDraft() {
+  const p = JSON.parse(JSON.stringify(AI_ACCESS_POLICY || {}));
+  const cur = p.ai_access || {default: {mode: 'open', approved: []}, fleets: {}};
+  cur.default = {...(cur.default || {approved: []}),
+                 mode: document.getElementById('ai-access-on').checked ? 'allowlist' : 'open'};
+  cur.request_access = document.getElementById('ai-access-request').checked;
+  cur.block_embedded_ai = document.getElementById('ai-access-embedded').checked;
+  p.ai_access = cur;
+  return p;
+}
+async function aiAccessLoad() {
+  const body = document.getElementById('ai-access-body');
+  if (!body) return;
+  try {
+    const d = await apiCall('/v1/tenant/me/dlp-policy');
+    AI_ACCESS_POLICY = d.policy;
+    const a = d.policy.ai_access || {};
+    document.getElementById('ai-access-on').checked = ((a.default || {}).mode === 'allowlist');
+    document.getElementById('ai-access-request').checked = a.request_access !== false;
+    document.getElementById('ai-access-embedded').checked = a.block_embedded_ai === true;
+    const ro = (typeof canWriteRegistry === 'function') && !canWriteRegistry();
+    ['ai-access-on', 'ai-access-request', 'ai-access-embedded', 'ai-access-save']
+      .forEach(id => { document.getElementById(id).disabled = ro; });
+    await aiAccessPreview();
+  } catch (e) { body.textContent = e.message; }
+}
+async function aiAccessPreview() {
+  const body = document.getElementById('ai-access-body');
+  try {
+    const r = await apiCall('/v1/tenant/me/dlp-policy/ai-access/preview', {method: 'POST', body: JSON.stringify(aiAccessDraft())});
+    if (r.mode !== 'allowlist') {
+      body.innerHTML = 'Off: laptops screen prompts to every AI service in the device policy, as today.';
+      return;
+    }
+    const names = r.approved_names.length ? r.approved_names.map(pfpEsc).join(', ') : '<b>nothing yet: every AI service will be refused</b>';
+    const fleets = Object.keys(((AI_ACCESS_POLICY || {}).ai_access || {}).fleets || {});
+    body.innerHTML = `Approved: ${names}. Refused: <b>${r.denied.length}</b> AI hosts`
+      + `${r.truncated ? ' (list capped)' : ''}. `
+      + `<details style="display:inline"><summary style="display:inline;cursor:pointer">Show</summary>`
+      + `<div style="max-height:10rem;overflow:auto;font-family:monospace;font-size:0.8rem;margin-top:0.3rem">${r.denied.map(pfpEsc).join('<br>')}</div></details>`
+      + (r.dropped.length ? `<div style="margin-top:0.3rem">Not refused: ${r.dropped.map(x => `${pfpEsc(x.host)} (${pfpEsc(x.why)})`).join('; ')}</div>` : '')
+      + (fleets.length ? `<div style="margin-top:0.3rem">Fleets with their own setting: ${fleets.map(pfpEsc).join(', ')}</div>` : '')
+      + `<div style="margin-top:0.3rem">AI sites not in the catalog are not refused; block them at your web gateway.</div>`;
+  } catch (e) { body.textContent = e.message; }
+}
+async function aiAccessSave() {
+  const msg = document.getElementById('ai-access-msg');
+  const draft = aiAccessDraft();
+  if (draft.ai_access.default.mode === 'allowlist' && !(draft.ai_access.default.approved || []).length
+      && !confirm('Nothing is approved: every AI service will be refused on laptops. Save anyway?')) return;
+  try {
+    await apiCall('/v1/tenant/me/dlp-policy', {method: 'PUT', body: JSON.stringify(draft)});
+    msg.textContent = 'Saved. Laptops pick it up within 5 minutes.';
+    aiAccessLoad();
+  } catch (e) { msg.textContent = e.message; }
 }
 
 // ── Suggested policy (docs/specs/policy-from-purpose.md) ─────────────
@@ -20798,7 +20891,7 @@ document.addEventListener('click', (e) => {
     if (tab === 'guardrail-metrics') { loadGuardrailDashboard(); loadGuardrailMetrics(); }
     if (tab === 'board-report') { loadBoardReport(); loadShadowReport(); }
     if (tab === 'aibom') loadAibom();
-    if (tab === 'ai-inventory') { aiInvLoad(); uaLoad(); }
+    if (tab === 'ai-inventory') { aiInvLoad(); uaLoad(); aiAccessLoad(); }
     if (tab === 'model-routing') mrLoad();
     if (tab === 'mcp-gateway') loadMcpGateway();
     if (tab === 'agents') loadAgentData();
@@ -25786,7 +25879,7 @@ function exRow(rec) {
   return `<tr class="ex-row" data-id="${rec.request_id}" onclick="exToggle('${rec.request_id}')" style="cursor:pointer;border-top:1px solid var(--border);">
       <td style="${DD_TD}width:28px;">${pick}</td>
       <td style="${DD_TD}"><b>${xfEsc(rec.device_name || rec.user_id)}</b>${rec.device_name ? `<div class="muted">${xfEsc(rec.user_id)}</div>` : ''}</td>
-      <td style="${DD_TD}">${xfEsc(rec.destination)}${rec.kind === 'file' ? ' <span class="badge">File</span>' : ''}</td>
+      <td style="${DD_TD}">${xfEsc(rec.destination)}${rec.kind === 'file' ? ' <span class="badge">File</span>' : rec.kind === 'site' ? ' <span class="badge">Access</span>' : ''}</td>
       <td style="${DD_TD}">${xfEsc(policies)}</td>
       <td style="${DD_TD}white-space:nowrap;" class="muted">${ddAgo(rec.created_at)}</td>
       <td style="${DD_TD}max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${xfEsc(first)}</td>
@@ -25794,7 +25887,45 @@ function exRow(rec) {
     </tr>
     <tr class="ex-detail" id="ex-d-${rec.request_id}" style="display:none;"><td></td><td colspan="6" style="${DD_TD}">${exDetail(rec)}</td></tr>`;
 }
+// A request for an AI service that is not approved
+// (docs/specs/ai-access-allowlist.md, task 6): approving adds the service to
+// the approved list for the requester's fleet or the whole company.
+function exSiteDetail(rec) {
+  const s = rec.site || {};
+  const d = rec.decision;
+  const decided = d ? `<div class="muted" style="margin-top:0.5rem;">${rec.status === 'denied' ? 'Denied' : 'Approved'} by ${xfEsc(exWho(d.approver))} ${ddAgo(rec.decided_at)}${d.reason ? ': ' + xfEsc(d.reason.replace(/[.\s]+$/, '')) : ''}.</div>` : '';
+  const actions = rec.status !== 'pending' ? '' : `
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-top:0.6rem;">
+      <input id="ex-r-${rec.request_id}" type="text" maxlength="500" placeholder="Reason (needed to deny)" style="flex:1;min-width:220px;">
+      <label>Approve <b>${xfEsc(s.name || s.host)}</b> for <select id="ex-site-${rec.request_id}">
+        <option value="fleet" selected>fleet ${xfEsc(s.fleet || 'default')}</option>
+        <option value="company">everyone in the company</option>
+      </select></label>
+      <button class="primary small" onclick="exSiteDecide('${rec.request_id}', true)">Approve</button>
+      <button class="small danger" onclick="exSiteDecide('${rec.request_id}', false)">Deny</button>
+    </div>
+    <div class="muted" style="margin-top:0.3rem;">Approving changes the device policy. Laptops pick it up within a few minutes.</div>
+    <div id="ex-e-${rec.request_id}" style="margin-top:0.4rem;"></div>`;
+  return `<div style="margin-top:0.4rem;"><span class="muted">Asks for</span> <b>${xfEsc(s.name || s.host)}</b> <span class="muted">(${xfEsc(s.host)}${xfEsc(s.entry_id ? '' : ', not in the AI catalog')}), fleet ${xfEsc(s.fleet || 'default')}</span></div>
+    <div style="margin-top:0.5rem;"><span class="muted">Their reason</span><div style="white-space:pre-wrap;">${xfEsc(rec.reason)}</div></div>
+    ${decided}${actions}`;
+}
+async function exSiteDecide(id, approve) {
+  const reason = document.getElementById('ex-r-' + id).value.trim();
+  if (!approve && !reason) { xfMsg('ex-e-' + id, 'Tell the user why it is denied.', 'error'); return; }
+  const scope = document.getElementById('ex-site-' + id).value;
+  if (approve && scope === 'company' && !confirm('Approve this AI service for everyone in the company?')) return;
+  try {
+    await ddApi('/exceptions/' + encodeURIComponent(id) + '/' + (approve ? 'approve' : 'deny'), { method: 'POST',
+      body: JSON.stringify(approve ? { reason, site_scope: scope } : { reason }) });
+    exCounts(); exList(true);
+  } catch (e) {
+    xfMsg('ex-e-' + id, xfErrors(e), 'error');
+    if (/already/i.test(e.message || '')) setTimeout(() => exList(true), 1500);
+  }
+}
 function exDetail(rec) {
+  if (rec.kind === 'site') return exSiteDetail(rec);
   const d = rec.decision;
   // A file request (docs/specs/prompt-exception-always.md §1a): its identity is
   // the file's bytes, and the text shown is what Shield read from it.

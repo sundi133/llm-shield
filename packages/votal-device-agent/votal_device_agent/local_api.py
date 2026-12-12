@@ -22,11 +22,19 @@
                                    GitHub Copilot's hook input -> its answer
                           (asked of Shield with the device key; agent_hooks.py)
   GET  /v1/local/status                                         -> agent state
+  GET, POST /v1/local/policy                                    -> {ai_access}: the approved
+                          and denied AI hosts from the trusted bundle, for the extension
+                          (docs/specs/ai-access-allowlist.md)
   GET  /proxy.pac                                               -> the PAC file (no secret)
   GET, POST /justify/{token}                                    -> the reason page (no secret)
   GET  /blocked                                                 -> what Shield blocked here, last hour
   GET, POST /exception/{token}                                  -> ask for an exception (no secret)
                           (docs/specs/prompt-exception-always.md, task 4)
+  POST /v1/local/access-request {host, reason}                  -> ask for an AI service that is
+                          not approved, under the laptop's identity and fleet
+  GET, POST /access?h={host}                                    -> the same as a page (no secret),
+                          for browsers without the extension
+                          (docs/specs/ai-access-allowlist.md, task 6)
 
 Bound to 127.0.0.1 only. Every request needs the per-install secret in
 X-Votal-Local-Secret (the extension reads it through native messaging, task 5).
@@ -102,6 +110,26 @@ textarea{{width:100%;min-height:90px;font:inherit}}button{{font:inherit;padding:
 .muted{{color:#6b7280;font-size:13px}}table{{border-collapse:collapse;width:100%}}
 td{{padding:.35rem .4rem;border-top:1px solid #e5e7eb;vertical-align:top;font-size:14px}}
 pre{{white-space:pre-wrap;word-break:break-word;background:#f3f4f6;padding:.6rem;border-radius:6px;font-size:13px}}</style></head><body>{body}</body></html>"""
+
+
+
+def ai_access_policy(engine) -> dict:
+    """What the browser extension enforces for approved AI services only: the
+    trusted bundle's resolved lists, or mode "open" when there are none."""
+    mode = getattr(engine, "ai_access_mode", "open")
+    if mode != "allowlist":
+        return {"ai_access": {"mode": "open"}}
+    return {"ai_access": {"mode": "allowlist",
+                          "approved": list(getattr(engine, "approved_hosts", ())),
+                          "approved_names": list(getattr(engine, "approved_names", ())),
+                          "denied": list(getattr(engine, "denied_hosts", ())),
+                          "blocked": list(getattr(engine, "blocked_hosts", ())),
+                          "request_access": bool(getattr(engine, "request_access", False))}}
+
+def _access_host(path: str) -> str:
+    """The h= of /access?h=..., lowercased; "" when absent."""
+    q = parse_qs(path.split("?", 1)[1] if "?" in path else "")
+    return (q.get("h") or [""])[0].strip().lower()[:253]
 
 
 class LocalApi:
@@ -212,10 +240,16 @@ class LocalApi:
                     if not self._host_ok():
                         return
                     return self._exception_page(self.path[len("/exception/"):])
+                if self.path.startswith("/access?"):
+                    if not self._host_ok():
+                        return
+                    return self._access_page(_access_host(self.path))
                 if not self._allowed():
                     return
                 if self.path == "/v1/local/status":
                     return self._send(200, api.agent.status())
+                if self.path == "/v1/local/policy":
+                    return self._send(200, ai_access_policy(api.agent.engine))
                 self._send(404, {"error": "not found"})
 
             def _justify_page(self, token: str) -> None:
@@ -327,6 +361,54 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                 ok, why = exc.submit(token, reason)
                 return self._exception_page(token, "" if ok else why, 200 if ok else 409)
 
+            # ── request access (docs/specs/ai-access-allowlist.md, task 6) ──
+
+            def _access_asks(self, host: str) -> bool:
+                e = api.agent.engine
+                return bool(host) and getattr(e, "request_access", False) and \
+                    getattr(e, "block_reason", lambda h: None)(host) == "not_approved"
+
+            def _access_page(self, host: str, note: str = "", status: int = 200) -> None:
+                if not self._access_asks(host):
+                    return self._page(404, "<h2>Nothing to ask for</h2><p>This site is not "
+                                           "refused as an unapproved AI service, or your company "
+                                           "does not take requests.</p>")
+                h = html.escape(host)
+                msg = f'<p class="muted">{html.escape(note)}</p>' if note else ""
+                self._page(status, f"""<h2>Ask for {h}</h2>
+<p>{html.escape(api.agent.engine.not_approved_notice(host))}</p>{msg}
+<p>If you need it for your work, say why. Your security team reviews the request.</p>
+<form method="post"><textarea name="reason" required minlength="3" maxlength="500"
+placeholder="e.g. our vendor shares designs in this tool"></textarea>
+<br><button type="submit">Request access</button></form>""")
+
+            def _access_submit(self, host: str) -> None:
+                origin = (self.headers.get("Origin") or "").lower()
+                if origin and origin not in (f"http://127.0.0.1:{self._port()}",
+                                             f"http://localhost:{self._port()}"):
+                    return self._page(403, "<h2>Refused</h2><p>Requests are only accepted from "
+                                           "this page.</p>")
+                if not self._access_asks(host):
+                    return self._access_page(host)
+                try:
+                    n = min(int(self.headers.get("Content-Length") or 0), 8192)
+                except ValueError:
+                    n = 0
+                reason = (parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
+                          .get("reason") or [""])[0]
+                status, out = self._request_site(host, reason)
+                if status == 200:
+                    return self._page(200, f"<h2>Request sent</h2><p>Your security team will review "
+                                           f"access to <b>{html.escape(host)}</b>. If it is approved, "
+                                           f"the site opens within a few minutes.</p>")
+                return self._access_page(host, out.get("message", ""), status)
+
+            def _request_site(self, host: str, reason: str) -> tuple[int, dict]:
+                exc = getattr(api.agent.engine, "exceptions", None)
+                if exc is None:
+                    return 409, {"message": "This laptop is not enrolled with your company's Shield."}
+                return exc.request_site(host, reason)
+
             def _justify_submit(self, token: str) -> None:
                 origin = (self.headers.get("Origin") or "").lower()
                 if origin and origin not in (f"http://127.0.0.1:{self._port()}",
@@ -354,6 +436,10 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                     if not self._host_ok():
                         return
                     return self._exception_submit(self.path[len("/exception/"):])
+                if self.path.startswith("/access?"):
+                    if not self._host_ok():
+                        return
+                    return self._access_submit(_access_host(self.path))
                 if not self._allowed():
                     return
                 path, _, query = self.path.partition("?")
@@ -378,6 +464,15 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                     return self._send(200, d.public())
                 if self.path == "/v1/local/exception":
                     return self._local_exception(body)
+                if self.path == "/v1/local/access-request":
+                    host = str(body.get("host") or "").strip().lower()
+                    if not self._access_asks(host):
+                        return self._send(409, {"message": "This site is not refused as an "
+                                                           "unapproved AI service here."})
+                    status, out = self._request_site(host, str(body.get("reason") or ""))
+                    return self._send(status, out)
+                if self.path == "/v1/local/policy":           # the extension POSTs (agent_client.js)
+                    return self._send(200, ai_access_policy(api.agent.engine))
                 if self.path == "/v1/local/copy":
                     text, dest = body.get("text"), body.get("destination")
                     if not isinstance(text, str) or not isinstance(dest, str) or not dest:

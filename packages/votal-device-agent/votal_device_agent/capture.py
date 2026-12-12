@@ -269,6 +269,18 @@ def screen_url(engine: Engine, *, method: str, host: str, path: str, app: str = 
     prompt = ai_mode_prompt(path)
     if not prompt:
         return Outcome("pass", reason="not an AI Mode prompt")
+    if getattr(engine, "ai_mode_not_approved", lambda: False)():
+        # Approved AI services only (docs/specs/ai-access-allowlist.md): AI
+        # Mode is a Gemini product, refused unless Gemini is approved. The
+        # prompt is not sent to Shield: there is nothing to decide.
+        engine.note(host, "block", "Google AI Mode is not an approved AI service")
+        notice = engine.not_approved_notice("gemini.google.com").replace(
+            "gemini.google.com", "Google AI Mode", 1)
+        if urlsplit(path).path == AI_MODE_PAGE:
+            status, hdrs, out = _block_page(notice, None)
+        else:
+            status, hdrs, out = block_response(host, notice, justify_url=None)
+        return Outcome("block", None, status, hdrs, out, reason="not an approved AI service")
     if len(prompt) > MAX_URL_PROMPT:
         engine._count("url_prompt_truncated")
         prompt = prompt[:MAX_URL_PROMPT]

@@ -4,6 +4,7 @@
     "shieldUrl":  { "type": "string", "description": "Shield data-plane base URL (policy-pushed; overrides local)." },
     "tenantKey":  { "type": "string", "description": "Tenant X-API-Key (policy-pushed; overrides local)." },
     "proxyToken": { "type": "string", "description": "Optional Authorization bearer for a fronting proxy/gateway (policy-pushed; overrides local)." },
+    "fleet":      { "type": "string", "description": "Device fleet whose approved AI services apply when this browser has no Votal device agent (default: the tenant default). With an agent, the agent's own fleet applies." },
     "deviceId":   { "type": "string", "description": "Device / asset identifier injected by MDM policy, e.g. ${machine_name} or an asset tag." },
     "userId":     { "type": "string", "description": "User identifier injected by MDM policy (employee id, AD account, or email, the org's choice). Drives the Telemetry agent column." },
     "mode":       { "type": "string", "enum": ["monitor", "enforce"], "description": "Screening mode (policy-pushed; overrides local). monitor = screen but never block; enforce = block on a block verdict. A legacy or unknown value is read as monitor." },

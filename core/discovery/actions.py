@@ -10,6 +10,9 @@ works through a path Shield already has.
                           device agent and Squid deny them)
   route_through_gateway   an MCP server: the gateway registration, prefilled
   register                an agent: the Agent Registry form, prefilled
+  approve / unapprove     add or remove it in the device policy's ai_access
+                          approved list (docs/specs/ai-access-allowlist.md); approve
+                          also unblocks it and marks it sanctioned
   sanction / unsanction / ignore   review status only
 """
 
@@ -23,9 +26,9 @@ from core.discovery import catalog as cat
 from core.discovery import inventory
 
 ACTIONS = ("inspect", "block", "unblock", "route_through_gateway", "register",
-           "sanction", "unsanction", "ignore")
+           "sanction", "unsanction", "ignore", "approve", "unapprove")
 #: Actions that change the device policy (and through it, every laptop and proxy).
-POLICY_ACTIONS = ("inspect", "block", "unblock")
+POLICY_ACTIONS = ("inspect", "block", "unblock", "approve", "unapprove")
 HOSTS_PER_ENTRY = 20
 _HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 
@@ -114,10 +117,55 @@ def apply(tenant_id: str, entry_id: str, action: str, *, actor: str = "") -> dic
         return _route(entry)
     if action == "register":
         return _register(tenant_id, entry)
+    if action in ("approve", "unapprove"):
+        out = _approve(tenant_id, entry, action == "approve", actor)
+        sync_sanctioned(tenant_id)          # approving also marks it sanctioned
+        return out
     out = _policy(tenant_id, entry, action, actor)
     if action == "block":
         sync_sanctioned(tenant_id)          # blocking also unsanctions it
     return out
+
+
+def _approve(tenant_id: str, entry: dict, approve: bool, actor: str) -> dict:
+    """Approved AI services only (docs/specs/ai-access-allowlist.md): put the
+    entry in (or take it out of) ai_access.default.approved, by catalog id when
+    it has one, else by its hosts. Approving also lifts an explicit block on its
+    hosts (a block would win on the laptop) and marks it sanctioned. The mode is
+    not changed here: "Approved AI only" is a tenant switch in the portal."""
+    from core.dlp import ai_access, device_store
+    from core.dlp.device_policy import PolicyError
+    catalog_id = entry.get("catalog_id") or ""
+    hosts = hosts_for(entry, cat.by_id(tenant_id).get(catalog_id))
+    names = [catalog_id] if catalog_id else hosts
+    if not names:
+        raise ActionError(f"'{entry['name']}' has no catalog entry or hostname to approve")
+    policy = device_store.get_policy(tenant_id)
+    for n in names:
+        policy = ai_access.approve_entry(policy, n, approve=approve)
+    removed = []
+    if approve and policy.get("discovery"):
+        blocked = list(policy["discovery"].get("blocked_hosts") or [])
+        removed = [h for h in hosts if h in blocked]
+        policy["discovery"] = {**policy["discovery"],
+                               "blocked_hosts": [h for h in blocked if h not in hosts]}
+    try:
+        device_store.save_policy(tenant_id, policy, actor=actor)
+    except PolicyError as e:
+        raise ActionError("; ".join(e.errors), 422)
+    entry["approved"] = approve
+    if approve:
+        entry["blocked"] = False
+        if entry.get("status") in ("unreviewed", "unsanctioned"):
+            entry["status"] = "sanctioned"
+    entry["actioned_by"], entry["actioned_at"] = actor, int(time.time())
+    inventory._put(tenant_id, entry)
+    action = "approve" if approve else "unapprove"
+    inventory._event(tenant_id, {"type": "action", "action": action, "entry_id": entry["id"],
+                                 "name": entry["name"], "hosts": hosts, "by": actor,
+                                 "at": int(time.time())})
+    return {"action": action, "entry": entry, "hosts": hosts,
+            "added": names if approve else [], "removed": removed if approve else names}
 
 
 def _policy(tenant_id: str, entry: dict, action: str, actor: str) -> dict:

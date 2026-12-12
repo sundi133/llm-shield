@@ -127,6 +127,16 @@ navigations through `ai_mode_check.html` first (spec:
   (Chrome or Edge policy, the Windows MSI, MDM profiles) accept this without
   asking. A copy the user installed by hand is turned off by Chrome until
   the user accepts the new permissions from the extensions menu.
+- **Approved AI services only** (1.10.0, docs/approved-ai-services-guide.md):
+  with **Approved AI only** on in the portal, page loads to an AI service
+  that is not approved are blocked or sent to a Votal page, and sends on
+  them are refused without screening. The lists come from the device agent
+  when it is installed (0.13.0 or later), else from Shield's
+  `/v1/edge/ai-access`, cached and refreshed every 5 minutes. The blocked
+  page offers **Request access**, which goes to the exceptions queue.
+
+  **Release note:** 1.10.0 adds the `alarms` permission, which Chrome shows
+  no warning for, so no copy is turned off by the update.
 - **Downloads from AI sites** (1.9.0, NDML RFP AG-26): with **Downloads
   from AI sites** turned on in the portal, a file downloaded from ChatGPT,
   Claude, Gemini, Copilot, Perplexity, Grok or DeepSeek (by its referrer, a
@@ -291,6 +301,7 @@ inject the device identifier. Cross-platform: same code on Chrome/Edge for
 | `reply_watch.js` | AI replies: finds finished replies on ChatGPT and Claude, sends them through the background, masks or hides what Shield names |
 | `download_kind.js` | download types (program, script, archive, document), the same table as the server's `core/ai_download.py` |
 | `download_watch.js` | downloads from AI sites: where they came from, pause, block, Keep or Discard, script check, hand-off to the device agent |
+| `access_policy.js` | Approved AI services only: which AI sites are refused, from the agent or Shield, and the navigation and send blocks |
 | `download_prompt.js/html` | on AI sites: reads a `blob:` file for the check and shows the Keep or Discard banner; the window used when no AI page is open |
 | `verdict_text.js` | turns a verdict into the policy name and reason the banner shows |
 | `exception_client.js` | exception requests: ask, poll, and attach an approval's grant to the resend |

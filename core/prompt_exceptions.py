@@ -443,6 +443,15 @@ def find_pending(tenant_id: str, user_id: str, sha: str, destination: str) -> Op
     return None
 
 
+def find_pending_site(tenant_id: str, user_id: str, sha: str) -> Optional[dict]:
+    """This person's open request for one AI service, whichever of its hosts
+    they were refused on (docs/specs/ai-access-allowlist.md, task 6)."""
+    for rec in _open_for_user(tenant_id, user_id, time.time()):
+        if rec.get("kind") == "site" and rec["prompt_sha256"] == sha:
+            return rec
+    return None
+
+
 def check_limit(tenant_id: str, user_id: str, settings: dict) -> None:
     if len(_open_for_user(tenant_id, user_id, time.time())) >= settings["max_pending_per_user"]:
         raise ExceptionError(429, "too_many_pending",
@@ -453,7 +462,7 @@ def check_limit(tenant_id: str, user_id: str, settings: dict) -> None:
 def create(tenant_id: str, *, user_id: str, device_id: str, destination: str, prompt: str,
            reason: str, blocked_by: list[dict], settings: dict, device_name: str = "",
            kind: str = "prompt", file_name: str = "", file_size: int = 0,
-           sha: Optional[str] = None) -> dict:
+           sha: Optional[str] = None, site: Optional[dict] = None) -> dict:
     """Store a new pending request. The caller has already established that
     the prompt is blocked, by what, and that the user is under the limit."""
     from storage.tenant_store import kv_get, kv_set
@@ -482,6 +491,12 @@ def create(tenant_id: str, *, user_id: str, device_id: str, destination: str, pr
         # docs/specs/prompt-exception-always.md §1a: prompt_sha256 is the hash
         # of the file's bytes, prompt the text extracted from it.
         rec.update(kind="file", file_name=file_name[:255], file_size=int(file_size))
+    elif kind == "site":
+        # docs/specs/ai-access-allowlist.md, task 6: access to an AI service
+        # that is not approved. prompt_sha256 is ai_access.site_sha; approving
+        # adds the service to the approved list, and no grant is minted.
+        rec.update(kind="site", site={k: str((site or {}).get(k) or "")[:255]
+                                      for k in ("host", "entry_id", "name", "fleet")})
     _save(rec)
     _index_add(tenant_id, rec["request_id"], now)
     try:
@@ -658,6 +673,7 @@ def for_requester(rec: dict) -> dict:
         "prompt_sha256": rec["prompt_sha256"], "blocked_by": rec["blocked_by"],
         **({"kind": "file", "file_name": rec.get("file_name", "")}
            if rec.get("kind") == "file" else {}),
+        **({"kind": "site", "site": rec.get("site") or {}} if rec.get("kind") == "site" else {}),
         "decision": {"reason": decision.get("reason", ""),
                      "approver": decision.get("approver", ""),
                      **({"always": True} if decision.get("always") else {})}
