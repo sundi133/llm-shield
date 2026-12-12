@@ -111,6 +111,16 @@ def system_uptime_s() -> Optional[int]:
         return None
     return None
 
+_NOT_SENT = object()
+
+
+def _console_key(payload: dict) -> Optional[str]:
+    """The console user's key a heartbeat payload names (None: nobody, or not sent)."""
+    users = payload.get("users")
+    console = users.get("console") if isinstance(users, dict) else None
+    return console.get("key") if isinstance(console, dict) else None
+
+
 class Agent:
     def __init__(self, cfg: sync.AgentConfig, *, http: sync.Http = sync._urllib, credentials=None,
                  hook_paths: Optional[HookPaths] = None, hook_http: Optional[sync.Http] = None,
@@ -189,6 +199,12 @@ class Agent:
         # Shield can tell a stopped agent from a laptop that slept.
         self._push_soon = threading.Event()
         self._push_lock = threading.Lock()
+        # Identity policies (docs/specs/identity-policy-layers.md, task 6):
+        # Shield picks a laptop's policy by the user its last heartbeat named,
+        # so a user switch is reported within REFRESH_S, not at the next sync.
+        self._beat_lock = threading.Lock()
+        self._beat_user = _NOT_SENT       # console key in the last heartbeat Shield took
+        self._user_beat_at = 0.0
         self._t0_wall, self._t0_mono = time.time(), time.monotonic()
         self.engine.on_record = self._on_decision
         # Called with the CA certificate path when a new CA is issued; the
@@ -628,30 +644,41 @@ class Agent:
             self._ensure_tenant_ca(restart=self.local_api is not None)
         with self._push_lock:
             out["audit"] = sync.push_audit(self.cfg, self.creds, self.audit, http=self.http)
-        payload = self.heartbeat_payload()
         hints: dict = {}
-        out["heartbeat"] = sync.heartbeat(self.cfg, self.creds, payload, self.store,
-                                          http=self.http, hints=hints)
-        if out["heartbeat"] == 400 and not self._capture_legacy \
-                and payload["capture"] != capture_check.legacy(payload["capture"]):
-            # A Shield before 0.5.3 refuses the whole heartbeat over `idle` or
-            # `last_intercept_at`: send the older shape from now on.
-            self._capture_legacy = True
-            payload = {**payload, "capture": capture_check.legacy(payload["capture"])}
-            out["heartbeat"] = sync.heartbeat(self.cfg, self.creds, payload, self.store,
-                                              http=self.http, hints=hints)
-        if out["heartbeat"] != 204 and payload.get("domains_seen") \
-                and getattr(self.engine, "observe_tally", None) is not None:
-            self.engine.observe_tally.put_back(payload["domains_seen"])
-        if out["heartbeat"] == 204 and "ai_inventory" in payload:
-            # Only now is the inventory known to have reached Shield.
-            self._disc_sent = (self._disc_pending, time.time())
+        out["heartbeat"] = self.send_heartbeat(hints)
         if hints.get("fleet") and hints["fleet"] != self.store.fleet:
             out["fleet_move"] = self.follow_fleet_move()
         self.revoked = (out["bundle"] == "revoked" or out["audit"] == -1
                         or out["heartbeat"] == 401)
         self.last = {**out, "at": int(time.time())}
         return out
+
+    def send_heartbeat(self, hints: Optional[dict] = None) -> int:
+        """One heartbeat, now. Returns the status (0 when it did not reach Shield).
+        `hints`, when given, gets what Shield hinted (the portal's fleet for this
+        laptop, docs/specs/device-fleet-reassign.md); the caller acts on it."""
+        with self._beat_lock:
+            payload = self.heartbeat_payload()
+            status = sync.heartbeat(self.cfg, self.creds, payload, self.store,
+                                    http=self.http, hints=hints)
+            if status == 400 and not self._capture_legacy \
+                    and payload["capture"] != capture_check.legacy(payload["capture"]):
+                # A Shield before 0.5.3 refuses the whole heartbeat over `idle` or
+                # `last_intercept_at`: send the older shape from now on.
+                self._capture_legacy = True
+                payload = {**payload, "capture": capture_check.legacy(payload["capture"])}
+                status = sync.heartbeat(self.cfg, self.creds, payload, self.store,
+                                        http=self.http, hints=hints)
+            if status != 204 and payload.get("domains_seen") \
+                    and getattr(self.engine, "observe_tally", None) is not None:
+                # Not delivered: keep the visited domains for the next heartbeat.
+                self.engine.observe_tally.put_back(payload["domains_seen"])
+            if status == 204:
+                if "ai_inventory" in payload:
+                    # Only now is the inventory known to have reached Shield.
+                    self._disc_sent = (self._disc_pending, time.time())
+                self._beat_user = _console_key(payload)
+            return status
 
     ASSIGN_LOG_EVERY_S = 3600
 
@@ -849,13 +876,35 @@ class Agent:
                     and self.engine.trust.status in ("verified", "grace")
                     and (self.engine.policy.get("privacy") or {}).get("capture_user"))
 
+    USER_BEAT_MIN_S = 10.0
+
     def refresh_identity(self) -> None:
         if self.identity is None:
             return
-        if self.capture_user():
-            self.identity.refresh()
-        else:
+        if not self.capture_user():
             self.identity.clear()
+            return
+        self.identity.refresh()
+        self.beat_if_user_changed()
+
+    def beat_if_user_changed(self, now: Optional[float] = None) -> bool:
+        """Send a heartbeat when the console user differs from the one Shield
+        last heard about. At most one per USER_BEAT_MIN_S; a skipped or failed
+        one is retried on the next refresh, since the difference stays. Before
+        the first heartbeat there is nothing to correct: the sync sends it."""
+        if self.creds is None or self._beat_user is _NOT_SENT or self.revoked:
+            return False
+        c = self.identity.current() if self.identity is not None else None
+        if (c or {}).get("key") == self._beat_user:
+            return False
+        now = time.monotonic() if now is None else now
+        if now - self._user_beat_at < self.USER_BEAT_MIN_S:
+            return False
+        self._user_beat_at = now
+        try:
+            return self.send_heartbeat() == 204
+        except Exception:               # offline: the next refresh tries again
+            return False
 
     def current_user(self) -> Optional[dict]:
         """The console user for an event, or None (switched off, no one there)."""

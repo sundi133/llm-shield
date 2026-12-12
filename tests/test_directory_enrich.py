@@ -196,6 +196,7 @@ def test_a_users_page_lists_the_laptops_that_reported_them(shield, lap):
 def test_only_read_routes_and_the_admin_plane_import_the_directory():
     root = Path(__file__).resolve().parent.parent
     allowed = {"api/routes_directory.py", "api/routes_tenant_self.py", "api/routes_devices.py",
+               "api/routes_policy_scopes.py",       # identity assignments + effective view (3b)
                "admin_app.py", "core/app.py"}
     found = set()
     for base in ("api", "core", "storage", "guardrails", "admin_app.py"):

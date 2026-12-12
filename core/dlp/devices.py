@@ -195,6 +195,10 @@ def _hgetall(key: str) -> dict[str, dict]:
     return out
 
 
+def _mem_field(key: str, field: str) -> Optional[str]:
+    return _mem_hash.get(key, {}).get(field)
+
+
 def _hget(key: str, field: str) -> Optional[dict]:
     r = _redis()
     v = _mem_hash.get(key, {}).get(field) if r is None else r.hget(key, field)
@@ -1048,6 +1052,9 @@ def heartbeat(tenant_id: str, device_id: str, body: dict, record: Optional[dict]
         logging.getLogger("votal.devices").warning("device health check skipped", exc_info=True)
     users_changed = _note_users(tenant_id, device_id, body.get("users"), prev, seen,
                                 capture_user_on(policy))
+    if (record or {}).get("fleet"):
+        # Identity policy layers read users and fleet from this one record.
+        seen["fleet"] = record["fleet"]
     _hset(_seen_key(tenant_id), device_id, seen)
     device_index.note_heartbeat(tenant_id, device_id, record, device_state(prev), state, seen["at"])
     if users_changed is not None:
@@ -1325,3 +1332,7 @@ def revoke(tenant_id: str, device_id: str) -> Optional[dict]:
     if recent:
         device_index.note_users(tenant_id, device_id, recent, [])
     return {k: v for k, v in record.items() if k != "key_hash"}
+
+
+from core import identity_guard as _identity_guard  # noqa: E402
+_identity_guard.register_memory_reader("device_seen", _mem_field)

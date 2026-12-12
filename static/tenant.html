@@ -276,6 +276,10 @@
   .ps-chips .ps-chip.primary .ps-chip-hint { color: var(--c-primary-fg); }
   .ps-chips .ps-chip-sep { width: 1px; height: 20px; background: var(--border); margin: 0 0.2rem; }
   .ps-chips .ps-chip-new { border-style: dashed; color: var(--accent); background: transparent; }
+  .ps-id-picks { position: absolute; z-index: 20; left: 0; right: 0; top: 100%; max-height: 240px; overflow-y: auto;
+    background: var(--c-card); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--sh-lg); }
+  .ps-id-picks button { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; background: none; padding: 0.4rem 0.6rem; font-size: 13px; }
+  .ps-id-picks button:hover { background: var(--bg-hover); }
   .ps-panel { margin-top: 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); }
   .ps-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; }
   .ps-hint { font-size: var(--t-xs); color: var(--text-muted); margin-top: 0.35rem; line-height: 1.45; }
@@ -4080,6 +4084,13 @@
         <datalist id="ps-header-list"></datalist>
         <div id="ps-new" class="hidden ps-panel">
           <div style="font-size:13px;font-weight:600;margin-bottom:0.75rem;">New team rule</div>
+          <div style="margin-bottom:0.75rem;">
+            <label for="ps-new-kind">Who gets it</label>
+            <select id="ps-new-kind" onchange="psNewCheck()" style="width:auto;">
+              <option value="header">Requests carrying a header value</option>
+              <option value="people">People, groups, departments or fleets (assigned below)</option>
+            </select>
+          </div>
           <div class="ps-grid">
             <div>
               <label for="ps-new-name">Team name</label>
@@ -4087,14 +4098,14 @@
                      onkeydown="if(event.key==='Enter')psNewCreate();if(event.key==='Escape')psNewCancel();">
               <div class="ps-hint">A label for you. <span id="ps-new-id"></span></div>
             </div>
-            <div>
+            <div class="ps-new-header-only">
               <label for="ps-new-header">When header</label>
               <input type="text" id="ps-new-header" list="ps-header-list" placeholder="e.g. x-tf-organization-id" maxlength="64"
                      oninput="psNewCheck()"
                      onkeydown="if(event.key==='Enter')psNewCreate();if(event.key==='Escape')psNewCancel();">
               <div class="ps-hint">The header name your callers or gateway send.</div>
             </div>
-            <div>
+            <div class="ps-new-header-only">
               <label for="ps-new-values">is</label>
               <input type="text" id="ps-new-values" placeholder="e.g. 7w2lnkp"
                      oninput="this.dataset.touched='1';psNewCheck()"
@@ -4157,6 +4168,9 @@
               <button data-config-write class="small" id="ps-delete-rule" onclick="psDeleteRule()" style="color:var(--danger);">Delete team rule</button>
             </div>
           </div>
+          <div id="ps-assigned-note" class="hidden ps-hint" style="font-size:13px;">
+            Laptop users get this policy through assignments in <b>People and groups</b> below. No request header picks it.
+          </div>
           <div id="ps-match">
             <div class="ps-grid">
               <div>
@@ -4206,6 +4220,65 @@
           <div id="ps-team-custom-output"></div>
           <div id="ps-team-output" class="policy-grid"></div>
         </div>
+      </div>
+
+      <!-- Policies by user, group, department and fleet.
+           docs/specs/identity-policy-layers.md, task 4. -->
+      <div id="ps-id-card" class="card hidden">
+        <div class="card-header">
+          <div>
+            <div class="card-title">People and groups <span id="ps-id-status" class="badge" style="margin-left:0.4rem;vertical-align:middle;"></span></div>
+            <div class="card-subtitle">Give a team rule to a user, a group, a department or a fleet. Laptops apply the signed-in person's rules: user first, then group, then department, then fleet. Nobody gets less than the global policy.</div>
+          </div>
+          <button class="small" onclick="psIdLoad()">Refresh</button>
+        </div>
+        <div id="ps-id-warnings" class="hidden" style="margin-bottom:0.75rem;font-size:12px;color:var(--warn);"></div>
+        <div class="ps-live-row" style="margin-top:0;">
+          <label class="switch"><input type="checkbox" id="ps-id-enabled" data-config-write onchange="psIdDirty()"><span class="slider"></span></label>
+          <div>
+            <div style="font-size:13px;font-weight:500;">Apply these assignments to laptops</div>
+            <div class="ps-hint" style="margin-top:0.1rem;">Needs Record the signed-in user in the DLP policy. Turn off to go back to the global and header policies at once.</div>
+          </div>
+        </div>
+        <div id="ps-id-list" style="margin-top:0.75rem;font-size:var(--t-sm);"></div>
+        <div class="ps-panel" style="margin-top:0.75rem;">
+          <div style="font-size:13px;font-weight:600;margin-bottom:0.5rem;">Add an assignment</div>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:flex-end;">
+            <div><label for="ps-id-type">Who</label>
+              <select id="ps-id-type" onchange="psIdTypeChanged()" style="width:auto;">
+                <option value="dept">Department</option><option value="group">Group</option>
+                <option value="user">User</option><option value="fleet">Fleet</option>
+              </select></div>
+            <div style="flex:1;min-width:200px;position:relative;"><label for="ps-id-q">Name</label>
+              <input type="text" id="ps-id-q" autocomplete="off" placeholder="Start typing" oninput="psIdSearchSoon()" list="ps-id-fleets">
+              <datalist id="ps-id-fleets"></datalist>
+              <div id="ps-id-picks" class="ps-id-picks hidden"></div></div>
+            <div><label for="ps-id-rule">Team rule</label><select id="ps-id-rule" style="width:auto;min-width:140px;"></select></div>
+            <div><label for="ps-id-prio">Priority</label>
+              <input type="number" id="ps-id-prio" min="0" max="1000" value="0" style="width:5.5rem;"
+                     title="Only breaks ties between two groups: the higher number wins. Equal: the stricter setting wins."></div>
+            <button data-config-write class="small" onclick="psIdAdd()">Add</button>
+          </div>
+          <div class="ps-hint" id="ps-id-hint" style="margin-top:0.4rem;"></div>
+        </div>
+        <div style="margin-top:0.75rem;display:flex;justify-content:flex-end;gap:0.5rem;">
+          <span id="ps-id-dirty" class="hidden" style="font-size:12px;color:var(--warn);align-self:center;">Unsaved changes</span>
+          <button data-config-write class="primary small" onclick="psIdSave()">Save assignments</button>
+        </div>
+        <details id="ps-eff" style="margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border);" ontoggle="if(this.open)psIdLoadFleets()">
+          <summary style="cursor:pointer;font-size:13px;font-weight:500;">Effective policy for a person</summary>
+          <div class="ps-hint" style="margin:0.4rem 0;">What a person gets on a laptop, and which layer set each guardrail. Reflects saved assignments at once.</div>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:flex-end;">
+            <div style="flex:1;min-width:200px;position:relative;"><label for="ps-eff-q">Person</label>
+              <input type="text" id="ps-eff-q" autocomplete="off" placeholder="Name or email" oninput="psEffSearchSoon()">
+              <div id="ps-eff-picks" class="ps-id-picks hidden"></div></div>
+            <div><label for="ps-eff-fleet">On a laptop in fleet</label>
+              <input type="text" id="ps-eff-fleet" list="ps-id-fleets" placeholder="optional" style="width:10rem;"></div>
+            <button class="small" onclick="psEff()">Show</button>
+          </div>
+          <div id="ps-eff-result" style="margin-top:0.75rem;font-size:var(--t-sm);"></div>
+        </details>
+        <div id="ps-id-msg" class="hidden"></div>
       </div>
 
       <div id="ps-discovered-card" class="card hidden">
@@ -10580,6 +10653,7 @@ async function loadPolicyScopes() {
     (sample.exact || [])[0] ? `e.g. ${(sample.exact || [])[0]}` : 'a header value';
   psRenderChips();
   if (configured) { psLoadDiscovered(); psLoadKeys(); }
+  psIdLoad();
   if (PS_VIEW !== 'global' && !PS_NEW_RULE && !psRule(PS_VIEW) && PS_VIEW !== 'unmatched') psSelect('global', true);
 }
 
@@ -10594,6 +10668,7 @@ function psRenderChips() {
             onclick="psSelect(this.dataset.psView)">${label}${extra || ''}</button>`;
   const hint = text => text ? `<span class="ps-chip-hint">${text}</span>` : '';
   const rules = (s.rules || []).map(r => {
+    if (r.assigned_only) return chip(r.id, psEsc(r.id), hint('people'));
     const m = r.match || {};
     const values = [...(m.exact || []), ...(m.glob || [])];
     // The rule name usually is its one value; repeating it adds nothing.
@@ -10613,7 +10688,11 @@ function psRenderChips() {
   const sub = document.getElementById('ps-bar-sub');
   const status = document.getElementById('ps-status');
   const headers = (s.selectors || []).map(x => x.header);
-  if (!headers.length) {
+  if (!headers.length && (s.rules || []).some(r => r.assigned_only)) {
+    status.className = 'badge badge-basic';
+    status.textContent = 'People only';
+    sub.textContent = 'These team rules reach laptops through People and groups below. To also pick a team by a request header, click + New team rule.';
+  } else if (!headers.length) {
     status.className = 'badge badge-basic';
     status.textContent = 'Not set up';
     sub.textContent = 'To give a team its own policy, click + New team rule and enter the team, the header your requests carry, and its value.';
@@ -10683,6 +10762,7 @@ function psSelect(view, force) {
   if (team && !PS_NEW_RULE) {
     const src = view === 'unmatched' ? (PS.policy_scopes.unmatched || {}) : (psRule(view) || {});
     PS_DRAFT = JSON.parse(JSON.stringify({
+      assigned_only: !!src.assigned_only,
       match: src.match || { exact: [], glob: [] },
       input_guardrails: src.input_guardrails || {},
       output_guardrails: src.output_guardrails || {},
@@ -10773,6 +10853,21 @@ function psNewNameInput() {
 function psNewCheck() {
   const raw = document.getElementById('ps-new-name').value.trim();
   const id = psSlug(raw);
+  const people = document.getElementById('ps-new-kind').value === 'people';
+  document.querySelectorAll('.ps-new-header-only').forEach(el => el.classList.toggle('hidden', people));
+  if (people) {
+    let pmsg = '';
+    if (raw && !id) pmsg = 'Use letters or digits in the team name.';
+    else if (id === 'global' || id === 'unmatched') pmsg = `"${id}" is reserved. Pick another name.`;
+    else if (id && psRule(id)) pmsg = `A team rule named "${id}" already exists. Pick it above to edit it.`;
+    const perr = document.getElementById('ps-new-error');
+    perr.textContent = pmsg;
+    perr.style.color = 'var(--danger)';
+    perr.classList.toggle('hidden', !pmsg);
+    document.getElementById('ps-new-id').textContent = id && id !== raw ? `Saved as "${id}".` : '';
+    document.getElementById('ps-new-create').disabled = !id || !!pmsg;
+    return pmsg ? null : { id, people: true };
+  }
   const header = document.getElementById('ps-new-header').value.trim();
   const values = psSplit(document.getElementById('ps-new-values').value);
   const err = document.getElementById('ps-new-error');
@@ -10794,11 +10889,13 @@ function psNewCheck() {
 
 function psNewCreate() {
   const ok = psNewCheck();
-  if (!ok || !ok.id || !ok.header || !ok.values.length) return;
+  if (!ok || !ok.id || (!ok.people && (!ok.header || !ok.values.length))) return;
   if (PS_DIRTY && !confirm('Discard unsaved changes to this team policy?')) return;
   if (POLICIES_DIRTY && PS_VIEW === 'global' && !confirm('Discard unsaved changes to the global policy?')) return;
   psNewCancel();
-  PS_DRAFT = { match: { header: ok.header, exact: ok.values, glob: [] }, input_guardrails: {}, output_guardrails: {} };
+  PS_DRAFT = ok.people
+    ? { assigned_only: true, match: {}, input_guardrails: {}, output_guardrails: {} }
+    : { match: { header: ok.header, exact: ok.values, glob: [] }, input_guardrails: {}, output_guardrails: {} };
   PS_NEW_RULE = true;
   psSelect(ok.id, true);
   psMarkDirty();
@@ -10836,6 +10933,11 @@ function psShowMatchCheck() {
     el.classList.add('hidden');
     return;
   }
+  if (PS_DRAFT.assigned_only) {
+    PS_MATCH_ERROR = '';
+    el.classList.add('hidden');
+    return;
+  }
   const m = PS_DRAFT.match || {};
   const check = psCheckMatch(m.header, m.exact || [], m.glob || []);
   PS_MATCH_ERROR = check.error || '';
@@ -10849,18 +10951,21 @@ function psRenderTeam() {
   const header = ((PS && PS.policy_scopes.selectors) || []).map(x => x.header).join(' or ') || 'team';
   // Rules saved before the header was recorded per rule: show the first team
   // header, which is the one that decides for them anyway.
-  if (!unmatched && PS_DRAFT.match && !PS_DRAFT.match.header) {
+  const assigned = !unmatched && !!PS_DRAFT.assigned_only;
+  if (!unmatched && !assigned && PS_DRAFT.match && !PS_DRAFT.match.header) {
     PS_DRAFT.match.header = psKnownHeaders()[0] || '';
   }
   document.getElementById('ps-team-title').textContent = unmatched ? 'Other values' : `Team rule: ${PS_VIEW}`;
   document.getElementById('ps-team-sub').textContent = unmatched
     ? `Applies to any ${header} value no team rule matches, including values you have never seen. Requests with no header get the global policy.`
+    : assigned ? 'The people, groups, departments and fleets you assign it to get the global policy plus the changes below.'
     : 'Requests carrying this header value get the global policy plus the additions you make below.';
-  document.getElementById('ps-match').classList.toggle('hidden', unmatched);
+  document.getElementById('ps-match').classList.toggle('hidden', unmatched || assigned);
+  document.getElementById('ps-assigned-note').classList.toggle('hidden', !assigned);
   document.getElementById('ps-delete-rule').classList.toggle('hidden', PS_NEW_RULE);
   document.getElementById('ps-delete-rule').textContent = unmatched ? 'Clear policy for other values' : 'Delete team rule';
   const editing = ['ps-match-header', 'ps-match-exact', 'ps-match-glob'].includes(document.activeElement?.id);
-  if (!unmatched && !editing) {
+  if (!unmatched && !assigned && !editing) {
     psFillHeaderList();
     document.getElementById('ps-match-header').value = PS_DRAFT.match.header || '';
     document.getElementById('ps-match-exact').value = (PS_DRAFT.match.exact || []).join(', ');
@@ -11195,6 +11300,20 @@ function psApplyJson(stage, name) {
   psMarkDirty();
 }
 
+// A team rule that only assignments pick (docs/specs/identity-policy-layers.md):
+// no header, so team-header settings are left alone.
+async function psSaveAssignedRule(version) {
+  return psApi(`/rules/${encodeURIComponent(PS_VIEW)}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      match: {}, assigned_only: true,
+      input_guardrails: PS_DRAFT.input_guardrails || {},
+      output_guardrails: PS_DRAFT.output_guardrails || {},
+      expected_version: version,
+    }),
+  });
+}
+
 async function psSaveTeam() {
   const s = PS.policy_scopes;
   let note = '';
@@ -11209,6 +11328,9 @@ async function psSaveTeam() {
           expected_version: s.version,
         }),
       });
+    } else if (PS_DRAFT.assigned_only) {
+      await psSaveAssignedRule(s.version);
+      note = ' Assign it to people, groups, departments or fleets under People and groups.';
     } else {
       const match = { ...(PS_DRAFT.match || {}) };
       // A value typed under Patterns without a wildcard is a plain value.
@@ -11255,7 +11377,8 @@ async function psSaveTeam() {
     PS_NEW_RULE = false;
     PS_DIRTY = false;
     document.getElementById('edit-banner').classList.add('hidden');
-    psShow((PS.policy_scopes.enabled
+    const assignedSave = !!(PS_DRAFT && PS_DRAFT.assigned_only);
+    psShow((assignedSave ? 'Team policy saved.' : PS.policy_scopes.enabled
       ? 'Team policy saved and live. Live traffic picks it up within a minute; Try it shows it now.'
       : 'Team policy saved. Team policies are switched off in Advanced settings, so only Try it uses it.') + note, true);
     await loadPolicyScopes();
@@ -11281,6 +11404,281 @@ async function psDeleteRule() {
     await loadPolicyScopes();
     psSelect('global', true);
   } catch (e) { psShowError(e); }
+}
+
+// ── People and groups (docs/specs/identity-policy-layers.md, task 4) ──
+// Assignments give a team rule to a user, group, department or fleet. The
+// server checks every one (422 with reasons) and works out the effective
+// policy; the page only edits the list and shows what the server says.
+let PS_ID = null;             // GET /identity
+let PS_ID_DRAFT = null;       // { enabled, assignments }
+let PS_ID_DIRTY = false;
+let PS_ID_PICK = null;        // { id, label } chosen in the Name box
+let PS_ID_TIMER = null, PS_ID_SEQ = 0;
+let PS_EFF_TIMER = null, PS_EFF_SEQ = 0, PS_EFF_PICK = null;
+const PS_ID_LAYERS = { user: 'User', group: 'Group', dept: 'Department', fleet: 'Fleet' };
+const PS_ID_ORDER = ['user', 'group', 'dept', 'fleet'];
+
+async function psIdApi(path, options) {
+  return psApi(path, options);
+}
+
+function psIdMsg(msg, ok) {
+  const el = document.getElementById('ps-id-msg');
+  el.className = 'toast ' + (ok ? 'success' : 'error');
+  el.style.marginTop = '0.75rem';
+  el.innerHTML = msg;
+  el.classList.remove('hidden');
+  if (ok) setTimeout(() => el.classList.add('hidden'), 3000);
+}
+
+async function psIdLoad() {
+  const card = document.getElementById('ps-id-card');
+  try {
+    PS_ID = await psIdApi('/identity');
+  } catch (e) {
+    card.classList.add('hidden');      // an older server: nothing to show
+    return;
+  }
+  card.classList.remove('hidden');
+  PS_ID_DRAFT = JSON.parse(JSON.stringify(PS_ID.identity || { enabled: false, assignments: [] }));
+  PS_ID_DIRTY = false;
+  psIdRender();
+}
+
+function psIdLabel(a) {
+  const t = (a.target || {}).type, id = (a.target || {}).id;
+  return (PS_ID && PS_ID.names && PS_ID.names[`${t}:${id}`]) || id;
+}
+
+function psIdRender() {
+  const d = PS_ID_DRAFT, info = PS_ID || {};
+  const status = document.getElementById('ps-id-status');
+  const live = d.enabled && info.server_flag && info.capture_user;
+  status.className = 'badge ' + (live ? 'badge-success' : d.enabled ? 'badge-warn' : 'badge-basic');
+  status.textContent = live ? 'Live' : d.enabled ? 'Not live' : 'Off';
+  document.getElementById('ps-id-enabled').checked = !!d.enabled;
+  const warn = [...(info.warnings || [])];
+  const w = document.getElementById('ps-id-warnings');
+  w.innerHTML = warn.map(x => `<div>${psEsc(x)}</div>`).join('');
+  w.classList.toggle('hidden', !warn.length);
+  document.getElementById('ps-id-dirty').classList.toggle('hidden', !PS_ID_DIRTY);
+  const rules = (info.rules || []).map(r => r.id);
+  document.getElementById('ps-id-rule').innerHTML = rules.length
+    ? rules.map(r => `<option value="${psEsc(r)}">${psEsc(r)}</option>`).join('')
+    : '<option value="">No team rules yet</option>';
+  document.getElementById('ps-id-fleets').innerHTML =
+    (info.fleets || []).map(f => `<option value="${psEsc(f)}"></option>`).join('');
+  const rows = (d.assignments || []).map((a, i) => ({ a, i }))
+    .sort((x, y) => PS_ID_ORDER.indexOf(x.a.target.type) - PS_ID_ORDER.indexOf(y.a.target.type)
+      || String(psIdLabel(x.a)).localeCompare(String(psIdLabel(y.a))));
+  const chains = info.chains || {};
+  const meta = chains.at ? `<div class="muted" style="margin-top:0.4rem;">Per-person layers last worked out ${psEsc(typeof ddAgo === 'function' ? ddAgo(chains.at) : new Date(chains.at * 1000).toLocaleString())} for ${psEsc(chains.users)} people (${psEsc(chains.stored)} with an assignment).</div>` : '';
+  document.getElementById('ps-id-list').innerHTML = !rows.length
+    ? '<div class="muted">No assignments yet. Add one below.</div>' + meta
+    : `<table style="width:100%;border-collapse:collapse;"><thead><tr style="text-align:left;color:var(--text-dim);">
+        <th style="padding:0.3rem 0.5rem;">Who</th><th style="padding:0.3rem 0.5rem;">Gets team rule</th>
+        <th style="padding:0.3rem 0.5rem;">Priority</th><th></th></tr></thead><tbody>${rows.map(({ a, i }) => `<tr style="border-top:1px solid var(--border);">
+        <td style="padding:0.3rem 0.5rem;"><span class="badge badge-basic">${psEsc(PS_ID_LAYERS[a.target.type] || a.target.type)}</span> ${psEsc(psIdLabel(a))}</td>
+        <td style="padding:0.3rem 0.5rem;"><select data-i="${i}" onchange="psIdSetRule(+this.dataset.i, this.value)"${psW()}>${rules.map(r =>
+          `<option value="${psEsc(r)}"${r === a.rule ? ' selected' : ''}>${psEsc(r)}</option>`).join('')}${rules.includes(a.rule) ? '' : `<option selected value="${psEsc(a.rule)}">${psEsc(a.rule)} (deleted)</option>`}</select></td>
+        <td style="padding:0.3rem 0.5rem;">${a.target.type === 'group'
+          ? `<input type="number" min="0" max="1000" value="${psEsc(a.priority || 0)}" data-i="${i}" style="width:5rem;" onchange="psIdSetPrio(+this.dataset.i, this.value)"${psW()}>`
+          : '<span class="muted">n/a</span>'}</td>
+        <td style="padding:0.3rem 0.5rem;text-align:right;"><button data-config-write class="small" data-i="${i}" onclick="psIdRemove(+this.dataset.i)"${psW()}>Remove</button></td></tr>`).join('')}</tbody></table>` + meta;
+  psIdTypeChanged(true);
+}
+
+function psIdDirty() {
+  PS_ID_DRAFT.enabled = document.getElementById('ps-id-enabled').checked;
+  PS_ID_DIRTY = true;
+  psIdRender();
+}
+
+function psIdSetRule(i, rule) { PS_ID_DRAFT.assignments[i].rule = rule; PS_ID_DIRTY = true; psIdRender(); }
+function psIdSetPrio(i, v) {
+  const n = Math.max(0, Math.min(1000, parseInt(v, 10) || 0));
+  if (n) PS_ID_DRAFT.assignments[i].priority = n; else delete PS_ID_DRAFT.assignments[i].priority;
+  PS_ID_DIRTY = true;
+  psIdRender();
+}
+function psIdRemove(i) { PS_ID_DRAFT.assignments.splice(i, 1); PS_ID_DIRTY = true; psIdRender(); }
+
+function psIdTypeChanged(keep) {
+  const type = document.getElementById('ps-id-type').value;
+  const q = document.getElementById('ps-id-q');
+  if (!keep) { q.value = ''; PS_ID_PICK = null; }
+  q.setAttribute('list', type === 'fleet' ? 'ps-id-fleets' : '');
+  q.placeholder = { dept: 'e.g. Finance', group: 'Start typing a group name', user: 'Name or email',
+                    fleet: 'A fleet name' }[type];
+  document.getElementById('ps-id-prio').disabled = type !== 'group';
+  const hint = { dept: 'Everyone whose directory department is this.',
+                 group: 'Everyone in this group, including through nested groups. Priority only breaks ties between groups.',
+                 user: 'One person. Overrides their groups and department.',
+                 fleet: 'Every laptop in this fleet, whoever is signed in. The least specific layer.' }[type];
+  document.getElementById('ps-id-hint').textContent = hint;
+  if (!keep) document.getElementById('ps-id-picks').classList.add('hidden');
+}
+
+function psIdSearchSoon() {
+  PS_ID_PICK = null;
+  clearTimeout(PS_ID_TIMER);
+  PS_ID_TIMER = setTimeout(psIdSearch, 250);
+}
+
+async function psIdSearch() {
+  const type = document.getElementById('ps-id-type').value;
+  const q = document.getElementById('ps-id-q').value.trim();
+  const box = document.getElementById('ps-id-picks');
+  if (type === 'fleet' || !q || !(PS_ID && PS_ID.directory)) { box.classList.add('hidden'); return; }
+  const seq = ++PS_ID_SEQ;
+  let rows = [];
+  try {
+    if (type === 'user') {
+      rows = ((await apiCall(`/v1/tenant/me/directory/users?limit=10&q=${encodeURIComponent(q)}`)).users || [])
+        .map(u => ({ id: u.id, label: u.display || u.upn || u.id, sub: [u.mail || u.upn, u.department].filter(Boolean).join(' · ') }));
+    } else if (type === 'group') {
+      rows = ((await apiCall(`/v1/tenant/me/directory/groups?limit=10&q=${encodeURIComponent(q)}`)).groups || [])
+        .map(g => ({ id: g.id, label: g.name, sub: g.members_n != null ? `${g.members_n} members` : '' }));
+    } else {
+      const ql = q.toLowerCase();
+      rows = ((await apiCall('/v1/tenant/me/directory/departments')).departments || [])
+        .filter(d => String(d.name).toLowerCase().includes(ql)).slice(0, 10)
+        .map(d => ({ id: d.name, label: d.name, sub: `${d.users} people` }));
+    }
+  } catch (e) { rows = []; }
+  if (seq !== PS_ID_SEQ) return;
+  box.innerHTML = rows.length ? rows.map(r => `<button type="button" data-id="${psEsc(r.id)}" data-label="${psEsc(r.label)}"
+      onclick="psIdPick(this.dataset.id, this.dataset.label)">${psEsc(r.label)}${r.sub ? ` <span class="muted">${psEsc(r.sub)}</span>` : ''}</button>`).join('')
+    : '<div class="muted" style="padding:0.4rem 0.6rem;">No match in the directory.</div>';
+  box.classList.remove('hidden');
+}
+
+function psIdPick(id, label) {
+  PS_ID_PICK = { id, label };
+  document.getElementById('ps-id-q').value = label;
+  document.getElementById('ps-id-picks').classList.add('hidden');
+}
+
+function psIdAdd() {
+  const type = document.getElementById('ps-id-type').value;
+  const typed = document.getElementById('ps-id-q').value.trim();
+  const rule = document.getElementById('ps-id-rule').value;
+  // Fleets and departments can be typed; users and groups must be picked.
+  const pick = PS_ID_PICK || ((type === 'fleet' || type === 'dept') && typed ? { id: typed, label: typed } : null);
+  if (!pick) return psIdMsg(psEsc(type === 'user' || type === 'group'
+    ? `Pick the ${PS_ID_LAYERS[type].toLowerCase()} from the list that appears as you type.` : 'Enter a name.'), false);
+  if (!rule) return psIdMsg('Create a team rule first (+ New team rule, Who gets it: People).', false);
+  const key = type === 'dept' ? pick.id.toLowerCase() : pick.id;
+  if ((PS_ID_DRAFT.assignments || []).some(a => a.target.type === type
+      && (type === 'dept' ? String(a.target.id).toLowerCase() : a.target.id) === key)) {
+    return psIdMsg(psEsc(`${pick.label} already has an assignment. Change its team rule in the list.`), false);
+  }
+  const a = { target: { type, id: pick.id }, rule };
+  const prio = parseInt(document.getElementById('ps-id-prio').value, 10) || 0;
+  if (type === 'group' && prio) a.priority = Math.min(1000, Math.max(0, prio));
+  PS_ID_DRAFT.assignments = [...(PS_ID_DRAFT.assignments || []), a];
+  PS_ID.names = { ...(PS_ID.names || {}), [`${type}:${pick.id}`]: pick.label };
+  PS_ID_DIRTY = true;
+  document.getElementById('ps-id-q').value = '';
+  PS_ID_PICK = null;
+  psIdRender();
+}
+
+async function psIdSave() {
+  try {
+    await psIdApi('/identity', { method: 'PUT', body: JSON.stringify({
+      enabled: !!PS_ID_DRAFT.enabled, assignments: PS_ID_DRAFT.assignments || [],
+      expected_version: PS_ID.version }) });
+    await psIdLoad();
+    if (PS) PS.policy_scopes.version = PS_ID.version;
+    psIdMsg('Assignments saved. Laptops pick them up within about a minute.', true);
+  } catch (e) {
+    if (e.status === 409) e.message = 'Someone else changed team policies since you loaded them. Refresh, then add your changes again.';
+    const list = (e.errors || []).map(x => `<li>${psEsc(x)}</li>`).join('');
+    psIdMsg(list ? `These assignments can't be saved:<ul style="margin:0.4rem 0 0 1rem;">${list}</ul>` : psEsc(e.message), false);
+  }
+}
+
+function psIdLoadFleets() {
+  if (!PS_ID) psIdLoad();
+}
+
+function psEffSearchSoon() {
+  PS_EFF_PICK = null;
+  clearTimeout(PS_EFF_TIMER);
+  PS_EFF_TIMER = setTimeout(psEffSearch, 250);
+}
+
+async function psEffSearch() {
+  const q = document.getElementById('ps-eff-q').value.trim();
+  const box = document.getElementById('ps-eff-picks');
+  if (!q || !(PS_ID && PS_ID.directory)) { box.classList.add('hidden'); return; }
+  const seq = ++PS_EFF_SEQ;
+  let users = [];
+  try { users = (await apiCall(`/v1/tenant/me/directory/users?limit=10&q=${encodeURIComponent(q)}`)).users || []; }
+  catch (e) { users = []; }
+  if (seq !== PS_EFF_SEQ) return;
+  box.innerHTML = users.length ? users.map(u => `<button type="button" data-id="${psEsc(u.id)}" data-label="${psEsc(u.display || u.upn || u.id)}"
+      onclick="psEffPick(this.dataset.id, this.dataset.label)">${psEsc(u.display || u.upn || u.id)} <span class="muted">${psEsc([u.mail || u.upn, u.department].filter(Boolean).join(' · '))}</span></button>`).join('')
+    : '<div class="muted" style="padding:0.4rem 0.6rem;">No match in the directory.</div>';
+  box.classList.remove('hidden');
+}
+
+function psEffPick(id, label) {
+  PS_EFF_PICK = id;
+  document.getElementById('ps-eff-q').value = label;
+  document.getElementById('ps-eff-picks').classList.add('hidden');
+  psEff();
+}
+
+async function psEff() {
+  const typed = document.getElementById('ps-eff-q').value.trim();
+  const user = PS_EFF_PICK || (/^(sid|local):/.test(typed) ? typed : '');
+  const fleet = document.getElementById('ps-eff-fleet').value.trim();
+  const out = document.getElementById('ps-eff-result');
+  if (typed && !user) { out.innerHTML = '<div class="muted">Pick the person from the list that appears as you type.</div>'; return; }
+  try {
+    const p = new URLSearchParams();
+    if (user) p.set('user', user);
+    if (fleet) p.set('fleet', fleet);
+    out.innerHTML = psEffRender(await psIdApi(`/effective?${p}`));
+  } catch (e) { out.innerHTML = `<div style="color:var(--danger);">${psEsc(e.message)}</div>`; }
+}
+
+function psEffFrom(from) {
+  if (!from || from === 'global') return '<span class="muted">Global</span>';
+  const [layer, ...rest] = String(from).split(':');
+  return `<span class="badge badge-basic">${psEsc(PS_ID_LAYERS[layer] || layer)}</span> ${psEsc(rest.join(':'))}`;
+}
+
+function psEffRender(r) {
+  const u = r.user;
+  const who = u ? `<b>${psEsc(u.display || u.key || u.id || '')}</b>${u.email ? ` <span class="muted">${psEsc(u.email)}</span>` : ''}${u.department ? ` &middot; ${psEsc(u.department)}` : ''}${u.enabled === false ? ' <span class="badge badge-warn">disabled</span>' : ''}`
+                : '<b>Nobody signed in</b>';
+  const chain = (r.chain || []).length
+    ? r.chain.map(c => `${psEsc(PS_ID_LAYERS[c.layer] || c.layer)}: ${psEsc(c.rule)}${c.priority ? ` (priority ${psEsc(c.priority)})` : ''}`).join(' &rarr; ')
+    : 'No assignments apply: the global policy.';
+  const notes = [];
+  if (!r.identity_enabled) notes.push('Assignments are off for laptops (the switch above), so live traffic does not use this yet.');
+  else if (!r.server_flag) notes.push('Identity policies are off on this server (SHIELD_IDENTITY_SCOPES), so live traffic does not use this yet.');
+  if (r.reason) notes.push(r.reason);
+  if (r.pending_recompute) notes.push('Laptops get this within a minute or two, once Shield has worked out everyone\'s layers again.');
+  const rows = ['input_guardrails', 'output_guardrails'].flatMap(stage =>
+    Object.entries((r.stages || {})[stage] || {}).map(([name, g]) => `<tr style="border-top:1px solid var(--border);">
+      <td style="padding:0.3rem 0.5rem;">${stage === 'input_guardrails' ? 'Input' : 'Output'}</td>
+      <td style="padding:0.3rem 0.5rem;"><code>${psEsc(name)}</code></td>
+      <td style="padding:0.3rem 0.5rem;">${g.enabled === false ? '<span class="muted">off</span>' : psEsc(g.action || '')}</td>
+      <td style="padding:0.3rem 0.5rem;">${psEffFrom(g.from)}</td></tr>`)).join('');
+  const raised = (r.floor_raised || []).map(f =>
+    `<li><code>${psEsc(f.guardrail)}</code>: ${psEffFrom(f.by)} asks for ${psEsc(f.asked)}; the global policy keeps ${psEsc(f.kept)}.</li>`).join('');
+  return `<div>${who}</div>
+    <div class="muted" style="margin:0.3rem 0;">${chain}</div>
+    ${notes.map(n => `<div style="color:var(--warn);font-size:12px;">${psEsc(n)}</div>`).join('')}
+    <table style="width:100%;border-collapse:collapse;margin-top:0.5rem;"><thead><tr style="text-align:left;color:var(--text-dim);">
+      <th style="padding:0.3rem 0.5rem;">Stage</th><th style="padding:0.3rem 0.5rem;">Guardrail</th>
+      <th style="padding:0.3rem 0.5rem;">Action</th><th style="padding:0.3rem 0.5rem;">Set by</th></tr></thead><tbody>${rows || '<tr><td colspan="4" class="muted" style="padding:0.3rem 0.5rem;">No guardrails.</td></tr>'}</tbody></table>
+    ${raised ? `<div style="margin-top:0.5rem;font-size:12px;">Held at the global policy:<ul style="margin:0.3rem 0 0 1rem;">${raised}</ul></div>` : ''}`;
 }
 
 async function psLoadDiscovered() {

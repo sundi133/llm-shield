@@ -756,6 +756,121 @@ longer has. **Disconnect** deletes the connection, the secret and the whole
 copy at once. `SHIELD_DIRECTORY=off` on both planes turns the feature off
 without deleting anything.
 
+## Policies by person, group, department and fleet
+
+A laptop's prompts and uploads can run the team rule assigned to the person
+signed in, their AD or Entra groups, their department or the laptop's fleet.
+Finance can be stricter than Operations, and one named person can be allowed
+what their group is not. Nobody ever gets less than the global policy. The
+customer guide is "Policies by person (laptops)" in `docs/team-policies.md`.
+
+**What it needs.**
+
+| Requirement | Where |
+|---|---|
+| Agent 0.11.0 or later (0.12.0 to apply a user switch within 10 seconds) | `votal-device-agent version` |
+| **Record the signed-in user** on | Device DLP > DLP policy (see "See who is signed in" above) |
+| A connected directory, for user, group and department assignments | Endpoint DLP > Directory (see "Directory sync" above). Fleet assignments work without one. |
+| `SHIELD_IDENTITY_SCOPES=on` | The data plane (guardrail server) environment. Off by default. Read live, no restart. |
+
+**Set it up.**
+
+1. On the data plane, set `SHIELD_IDENTITY_SCOPES=on`.
+2. Input & Output Guardrails > **+ New team rule**. Under **Who gets it**,
+   choose **People, groups, departments or fleets**, name the rule, set its
+   guardrails and save. The chip says "people"; no request header selects it.
+   An existing header rule can be assigned too.
+3. In the **People and groups** card, tick **Apply these assignments to
+   laptops**. Add an assignment: choose Department, Group, User or Fleet, pick
+   the name from the directory, choose the team rule, then **Save
+   assignments**.
+4. Under **Effective policy for a person**, pick someone. It lists their
+   layers and, for each guardrail, the layer that set it, or "global".
+
+**Which rule wins.**
+
+- Precedence is user, then group, then department, then fleet, all on top
+  of the global policy.
+- A more specific layer **replaces** a less specific one's setting for the
+  same guardrail; it is not added to it. If the fleet rule blocks the word
+  `alpha` and the Finance rule blocks `perplexity` in the same keyword
+  blocklist, a Finance user's blocklist is global's words plus `perplexity`
+  only. Repeat a word in every rule that should keep it.
+- Two groups at the same level: the higher **Priority** wins outright. Equal
+  priorities combine the strict way: the stronger action, both denylists,
+  only what both allowlists allow.
+- The global policy is applied last as a floor: a guardrail global has on
+  stays on at an action no weaker, global's keywords and patterns stay, and
+  allowlists can only narrow. The effective view lists every place this
+  happened under "Held at the global policy".
+
+Worked example: global warns on Perplexity prompts; rule `finance` blocks
+them; rule `cfo-override` warns. Department Finance gets `finance`, user CFO
+gets `cfo-override`. A Finance analyst is blocked, the CFO is warned, and
+everyone else is warned by global.
+
+**Who is matched.**
+
+- The user is the one the laptop's own heartbeat reported: the console user,
+  or the only active session when nobody is at the console. A user named on
+  a request but not reported by that laptop is ignored for policy.
+- Matching uses the account's SID only. Mac local accounts, and anyone the
+  directory matched only by UPN, get the fleet layer only: the effective view
+  says so.
+- A Windows machine with two or more active sessions and nobody at the
+  console (a Remote Desktop server) gets the fleet layer only.
+
+**How fast changes apply.**
+
+| Change | Live on laptops |
+|---|---|
+| Saving assignments, or a directory sync that moves someone to another department or group | After the next recompute (the directory sync thread, every 30 seconds) plus up to 60 seconds of guard-path cache. `POST /v1/tenant/me/policy-scopes/identity/recompute` queues one by hand |
+| Editing the team rule itself | Within a minute, like any team rule |
+| A laptop moved to another fleet | At its next heartbeat |
+| Another user signs in at the laptop | Within 10 seconds on agent 0.12.0; at the next heartbeat (up to 5 minutes) on 0.11.0. Until then the previous user's layers apply, never less than global |
+
+**Check it works.**
+
+1. The effective view for a Finance user lists the Department layer, and the
+   Finance rule's guardrails show "Department finance" as their source.
+2. From that user's laptop, send a prompt the Finance rule blocks. It is
+   blocked. The audit row's `policy_scope` is `{"rule": "identity", "value":
+   "fleet:sales>dept:finance", "header": "X-Shield-User"}`: the value lists the
+   layers that applied. The response header `X-Shield-Policy-Scope` says
+   `identity`.
+3. Move the user to another department in the directory, **Sync now**, wait a
+   minute: the same prompt follows the new department's rule.
+4. Switch users at the laptop (agent 0.12.0). Within about 10 seconds the
+   new user's rule applies.
+
+**It does not apply.**
+
+| Check | What it means |
+|---|---|
+| The card says identity policies are off on this server | `SHIELD_IDENTITY_SCOPES` is not `on` on the data plane. Live traffic gets the global and header policies. |
+| Saving is refused: "Turn on Record the signed-in user" | Turn that switch on in the DLP policy first. |
+| The effective view says "only fleet assignments apply" | The laptop user is not in the directory, or matched only by UPN. See "People are missing" under Directory sync. |
+| The effective view says "Laptops get this within a minute or two" | The stored layers have not been rebuilt since the last change. Wait for the next sync tick (30 seconds), or queue a recompute with the API above. If it stays, check the admin plane log for `votal.directory.chains`. |
+| An assignment shows "(deleted)" | Its team rule was deleted. Assign another rule or remove the assignment. |
+| A guardrail is not as loose as the rule says | The global floor kept it. The effective view lists it under "Held at the global policy". |
+| `policy_scope` names a header team, not `identity` | The call did not come from a device key (an app, a gateway, the browser extension). Only the device agent's calls use identity policies. |
+
+**Trust.** A local administrator on a laptop can change what the agent
+reports, so they could claim another person's layers. That can loosen a
+person's policy only as far as the global floor. Keep anything that must
+hold for everyone in the global policy, not only in a department or group
+rule.
+
+**Turn it off.** Untick **Apply these assignments to laptops** and save:
+laptops go back to the global and header policies within a minute, and the
+stored layers are deleted at the next recompute. `SHIELD_IDENTITY_SCOPES=off` on the data plane does the
+same for every tenant without changing their settings.
+
+**Migration.** Nothing changes for existing tenants: both switches are off by
+default, and header team rules behave exactly as before. To adopt: upgrade
+laptops to agent 0.12.0, set `SHIELD_IDENTITY_SCOPES=on` on the data plane,
+turn on Record the signed-in user, then the card's switch.
+
 ## Move a laptop to another fleet (agent 0.10.0)
 
 Install everyone with one kit, then put each laptop in the fleet whose policy it

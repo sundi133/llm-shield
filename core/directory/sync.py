@@ -16,7 +16,7 @@ import threading
 import time
 from typing import Callable, Optional
 
-from core.directory import graph as gr, store as st
+from core.directory import chains, graph as gr, store as st
 
 log = logging.getLogger("votal.directory")
 
@@ -84,6 +84,7 @@ def run_tenant(tenant_id: str, *, now: Optional[int] = None, force: Optional[boo
                           next_sync_at=now + interval,
                           **({"last_full": now} if res["phase"] == "full" else {"last_delta": now}))
             st.purge_removed(tenant_id, now)
+            chains.request(tenant_id)            # identity policy layers follow the directory
         else:
             fields.update(status="syncing", resume=True, next_sync_at=now)
         fields.update(st.counts(tenant_id), dup_keys=stats["dup_keys"],
@@ -121,6 +122,7 @@ def tick(now: Optional[int] = None) -> int:
                 n += 1
         except Exception:
             log.warning("directory sync: tenant %s skipped", t, exc_info=True)
+    chains.drain(now)
     return n
 
 
