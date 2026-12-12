@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Votal Shield: AI guardrails for apps, agents and employees</title>
+<meta name="description" content="One policy engine for the AI apps you build, the agents and MCP tools they call, and the AI your employees use. Shadow mode first, then enforce, with an audit trail.">
+<link rel="icon" href="/favicon.png">
+<script>
+  // Signed-in people go straight to the portal (docs/specs/product-landing-signin.md).
+  // A session cookie is handled by the server; an API-key sign-in lives only
+  // in this browser, so it is checked here, before anything paints. Only the
+  // key's presence is read, never its value.
+  (function () {
+    try { if (localStorage.getItem('votal_tenant_key')) window.location.replace('/tenant'); } catch (e) { /* show the page */ }
+  })();
+</script>
+<script>
+  // Light unless dark was chosen here or in the portal (same setting).
+  (function () {
+    try { if (localStorage.getItem('shield.portal.theme') === 'dark') document.documentElement.setAttribute('data-theme', 'dark'); } catch (e) { /* light */ }
+  })();
+  function landingToggleTheme() {
+    var dark = document.documentElement.getAttribute('data-theme') !== 'dark';
+    if (dark) document.documentElement.setAttribute('data-theme', 'dark'); else document.documentElement.removeAttribute('data-theme');
+    try { localStorage.setItem('shield.portal.theme', dark ? 'dark' : 'light'); } catch (e) { /* not saved */ }
+  }
+</script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  /* Light by default; dark when chosen (shared with the portal's theme switch). */
+  :root {
+    --bg: #ffffff; --bg-2: #fafafa; --card: #f2f2f2; --line: #eaeaea; --line-2: #dedede;
+    --fg: #171717; --fg-2: #5f5f5f; --fg-3: #8f8f8f; --primary-hover: #383838;
+    --nav-bg: rgba(255,255,255,.8);
+    --violet: #171717; --cyan: #171717; --green: #16a34a; --amber: #b7791f; --red: #e5484d;
+    --hl-r-bg: rgba(229,72,77,.10); --hl-r-fg: #c62a2f; --hl-a-bg: rgba(183,121,31,.12); --hl-a-fg: #8a5a12;
+    --block-border: rgba(229,72,77,.35);
+    color-scheme: light;
+  }
+  html[data-theme="dark"] {
+    --bg: #000000; --bg-2: #0a0a0a; --card: #111111; --line: #262626; --line-2: #333333;
+    --fg: #ededed; --fg-2: #a1a1a1; --fg-3: #737373; --primary-hover: #cccccc;
+    --nav-bg: rgba(0,0,0,.75);
+    --violet: #ededed; --cyan: #ededed; --green: #45d483; --amber: #e5b453; --red: #ff6166;
+    --hl-r-bg: rgba(255,97,102,.12); --hl-r-fg: #ff9da0; --hl-a-bg: rgba(229,180,83,.1); --hl-a-fg: #f0d08a;
+    --block-border: rgba(255,97,102,.35);
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  .hidden { display: none !important; }
+  html { scroll-padding-top: 72px; }
+  body { margin: 0; font-family: Inter, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.6; -webkit-font-smoothing: antialiased; }
+  a { color: inherit; text-decoration: none; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 32px; }
+  .mono, .eyebrow, .b .k, .trace h4, .surf p, .who, .wbar { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+
+  /* nav */
+  .nav { position: sticky; top: 0; z-index: 20; background: var(--nav-bg); backdrop-filter: saturate(180%) blur(12px); border-bottom: 1px solid var(--line); }
+  .nav .wrap { display: flex; align-items: center; height: 64px; gap: 40px; max-width: 1144px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; letter-spacing: -.01em; }
+  .mark { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 11px; background: var(--fg); color: var(--bg); }
+  .links { display: flex; gap: 6px; font-size: 14px; color: var(--fg-2); flex: 1; }
+  .links a { padding: 6px 10px; border-radius: 999px; }
+  .links a:hover { color: var(--fg); background: var(--card); }
+  .auth { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+  .ghost { color: var(--fg); height: 32px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line-2); }
+  .ghost:hover { background: var(--card); }
+  .theme { width: 32px; height: 32px; display: inline-grid; place-items: center; border-radius: 999px; border: 1px solid var(--line-2); background: transparent; color: var(--fg-2); cursor: pointer; padding: 0; }
+  .theme:hover { color: var(--fg); background: var(--card); }
+  .theme svg { width: 15px; height: 15px; }
+  .theme .sun, html[data-theme="dark"] .theme .moon { display: none; }
+  html[data-theme="dark"] .theme .sun { display: block; }
+  .btn { display: inline-flex; align-items: center; height: 32px; padding: 0 14px; border-radius: 999px; font-weight: 500; font-size: 14px; border: 1px solid var(--line-2); color: var(--fg); background: transparent; transition: background .15s; }
+  .btn:hover { background: var(--card); }
+  .btn.white { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .btn.white:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+  .btn.lg { height: 48px; padding: 0 24px; font-size: 15px; }
+
+  /* framed sections: thin rails left and right, hairlines between */
+  main > section, main > .surf { border-bottom: 1px solid var(--line); }
+  main > section > .wrap, main > .surf > .wrap { border-left: 1px solid var(--line); border-right: 1px solid var(--line); position: relative; }
+  main > section > .wrap::before, main > section > .wrap::after { content: "+"; position: absolute; top: -13px; color: var(--fg-3); font: 300 18px/1 ui-monospace, Menlo, monospace; }
+  main > section > .wrap::before { left: -6px; } main > section > .wrap::after { right: -6px; }
+
+  /* hero */
+  .hero .wrap { padding-top: 112px; padding-bottom: 80px; text-align: center;
+    background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: 72px 72px; background-position: center -1px;
+    -webkit-mask-image: linear-gradient(#000 0, #000 100%); }
+  .hero .wrap > * { position: relative; }
+  .hero h1, .hero .sub, .hero .ctas, .hero .pill { background: var(--bg); box-shadow: 0 0 0 12px var(--bg); }
+  .hero .ctas { display: inline-flex; border-radius: 999px; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg-2); border: 1px solid var(--line-2); border-radius: 999px; padding: 4px 12px 4px 10px; box-shadow: none !important; }
+  .pill b { font-weight: 500; color: var(--fg); }
+  .pill b::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--green); margin-right: 8px; vertical-align: 2px; }
+  h1 { font-size: clamp(40px, 6.4vw, 72px); line-height: 1.02; letter-spacing: -.055em; margin: 28px auto 22px; max-width: 840px; font-weight: 600; display: inline-block; }
+  h1 .grad { color: var(--fg-3); }
+  .sub { font-size: 18px; color: var(--fg-2); max-width: 580px; margin: 0 auto 32px; }
+  .ctas { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+
+  /* product window */
+  .window { margin: 72px auto 0; max-width: 940px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--bg); text-align: left; overflow: hidden; }
+  .wbar { display: flex; align-items: center; gap: 6px; padding: 11px 16px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--fg-3); background: var(--bg-2); }
+  .wbar i { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--line-2); }
+  .wbar span { margin-left: 10px; }
+  .wbody { display: grid; grid-template-columns: 1.2fr 1fr; }
+  .chat { padding: 28px; border-right: 1px solid var(--line); }
+  .who { font-size: 12px; color: var(--fg-3); margin-bottom: 10px; }
+  .bubble { background: var(--bg-2); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; font-size: 15px; }
+  .hl { border-radius: 4px; padding: 0 4px; }
+  .hl.r { background: var(--hl-r-bg); color: var(--hl-r-fg); } .hl.a { background: var(--hl-a-bg); color: var(--hl-a-fg); }
+  .toast { margin-top: 12px; display: flex; gap: 12px; align-items: flex-start; border-radius: 8px; padding: 14px 16px; border: 1px solid var(--line); }
+  .toast .ic { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--red); display: grid; place-items: center; flex: none; color: var(--red); font-size: 11px; font-weight: 700; }
+  .toast b { display: block; font-size: 14px; font-weight: 500; } .toast span { font-size: 13px; color: var(--fg-2); }
+  .toast .fl { display: inline-block; margin-top: 6px; font-size: 13px; color: var(--fg); text-decoration: underline; text-decoration-color: var(--fg-3); text-underline-offset: 3px; }
+  .trace { padding: 24px 26px; }
+  .trace h4 { margin: 0 0 6px; font-size: 12px; color: var(--fg-3); font-weight: 400; text-transform: uppercase; letter-spacing: .04em; }
+  .row { display: grid; grid-template-columns: 12px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .row .dt { width: 6px; height: 6px; border-radius: 50%; }
+  .row small { display: block; color: var(--fg-3); font-size: 12px; }
+  .tag { font: 500 12px/1 ui-monospace, Menlo, monospace; padding: 4px 8px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--fg-2); }
+  .t-block { color: var(--red); border-color: var(--block-border); }
+  .verdict { margin-top: 14px; font-size: 13px; color: var(--fg-2); } .verdict b { color: var(--fg); font-weight: 500; }
+
+  /* surfaces */
+  .surf .wrap { padding: 40px 32px; text-align: center; }
+  .surf p { color: var(--fg-3); font-size: 12px; margin: 0 0 16px; text-transform: uppercase; letter-spacing: .06em; }
+  .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 32px; }
+  .chips span { font-size: 15px; color: var(--fg-2); }
+
+  /* sections */
+  section.block .wrap { padding: 96px 32px; }
+  .eyebrow { font-size: 12px; font-weight: 400; color: var(--fg-3) !important; text-transform: uppercase; letter-spacing: .06em; }
+  h2 { font-size: clamp(30px, 3.6vw, 44px); letter-spacing: -.045em; line-height: 1.08; margin: 12px 0 14px; max-width: 700px; font-weight: 600; }
+  .lead { color: var(--fg-2); font-size: 17px; max-width: 580px; margin: 0 0 48px; }
+
+  /* cells that share borders */
+  .bento, .index, .deploy { display: grid; gap: 0; border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+  .bento > *, .index > *, .deploy > * { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .bento { grid-template-columns: repeat(6, 1fr); }
+  .b { padding: 32px; transition: background .15s; }
+  .b:hover { background: var(--bg-2); }
+  .b h3 { margin: 0 0 6px; font-size: 18px; font-weight: 600; letter-spacing: -.02em; }
+  .b p { margin: 0; color: var(--fg-2); font-size: 15px; max-width: 440px; }
+  .b .k { font-size: 12px; color: var(--fg-3); margin-bottom: 16px; display: block; text-transform: uppercase; letter-spacing: .04em; }
+  .b .more { display: inline-block; margin-top: 20px; font-size: 14px; color: var(--fg); }
+  .b .more::after { content: " \2192"; color: var(--fg-3); }
+  .w3 { grid-column: span 3; } .w2 { grid-column: span 2; } .w4 { grid-column: span 4; }
+  .viz { margin-top: 24px; font-size: 13px; }
+  .flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--fg-2); }
+  .flow span { padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line-2); }
+  .flow .s { color: var(--bg); background: var(--fg); border-color: var(--fg); font-weight: 500; }
+  .flow em { font-style: normal; color: var(--fg-3); }
+  .tools div { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; color: var(--fg-2); }
+  .tools div:last-child { border-bottom: 0; }
+  .note { display: flex; gap: 10px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .note i { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--green); color: var(--green); display: grid; place-items: center; font-style: normal; font-size: 11px; font-weight: 700; flex: none; }
+  .note b { display: block; font-size: 13px; font-weight: 500; } .note span { font-size: 12px; color: var(--fg-3); }
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 8px; }
+  .steps div { padding: 10px 12px; border-right: 1px solid var(--line); } .steps div:last-child { border-right: 0; }
+  .steps b { display: block; font-size: 13px; font-weight: 500; } .steps span { color: var(--fg-3); font-size: 12px; }
+
+  .index { grid-template-columns: repeat(4, 1fr); }
+  .col { padding: 28px; }
+  .col h4 { margin: 0 0 12px; font-size: 14px; font-weight: 600; } .col h4 i { display: none; }
+  .col a { display: block; color: var(--fg-2); font-size: 14px; padding: 4px 0; } .col a:hover { color: var(--fg); }
+
+  .deploy { grid-template-columns: repeat(3, 1fr); }
+  .d { padding: 32px; transition: background .15s; } .d:hover { background: var(--bg-2); }
+  .d b { font-size: 17px; font-weight: 600; letter-spacing: -.01em; } .d p { color: var(--fg-2); font-size: 14px; margin: 8px 0 20px; }
+  .d a { font-size: 14px; } .d a::after { content: " \2192"; color: var(--fg-3); }
+
+  /* cta */
+  .final .wrap { padding: 112px 32px; text-align: center; }
+  .final h2 { margin: 0 auto 12px; } .final p { color: var(--fg-2); margin: 0 auto 28px; max-width: 520px; font-size: 17px; }
+  footer { padding: 48px 0 64px; color: var(--fg-3); font-size: 14px; }
+  .foot { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 28px; }
+  .foot b { color: var(--fg); display: block; margin-bottom: 10px; font-size: 14px; font-weight: 500; }
+  .foot a { display: block; padding: 4px 0; } .foot a:hover { color: var(--fg); }
+
+  @media (max-width: 920px) {
+    .links { display: none; } .wbody { grid-template-columns: 1fr; } .chat { border-right: 0; border-bottom: 1px solid var(--line); }
+    .bento, .index { grid-template-columns: 1fr; } .w2, .w3, .w4 { grid-column: auto; }
+    .deploy, .foot { grid-template-columns: 1fr; } .steps { grid-template-columns: 1fr 1fr; }
+    .auth .white { display: none; } .wrap { padding: 0 20px; } .hero .wrap { padding-top: 64px; }
+    section.block .wrap, .final .wrap { padding: 64px 20px; } .b, .d, .col { padding: 24px; }
+  }
+</style>
+</head>
+<body>
+<header class="nav" id="top"><div class="wrap">
+  <a class="brand" href="#top"><span class="mark">V</span>Votal Shield</a>
+  <nav class="links" aria-label="Sections"><a href="#product">Product</a><a href="#features">Features</a><a href="#deploy">Deploy</a><a data-doc="/" href="https://docs.shield.votal.ai/">Docs</a></nav>
+  <div class="auth"><button type="button" class="theme" onclick="landingToggleTheme()" aria-label="Switch light or dark mode"><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button><a class="ghost" href="/tenant">Sign in</a><a class="btn white js-trial hidden" href="/tenant#signup">Start free trial</a></div>
+</div></header>
+
+<main>
+<section class="hero"><div class="wrap">
+  <span class="pill"><b>Shadow mode</b> Watch first. Enforce when you are ready.</span>
+  <h1>Guardrails for <span class="grad">every place AI touches</span> your data.</h1>
+  <p class="sub">One policy engine for the apps you build, the agents and MCP tools they call, and the AI your employees use every day.</p>
+  <div class="ctas"><a class="btn white lg js-trial hidden" href="/tenant#signup">Start free trial</a><a class="btn lg" href="/tenant">Sign in</a></div>
+
+  <div class="window" aria-label="Example: Shield stops a prompt">
+    <div class="wbar"><i></i><i></i><i></i><span>chatgpt.com, screened by the Votal Shield device agent</span></div>
+    <div class="wbody">
+      <div class="chat">
+        <div class="who">priya.n &middot; Finance &middot; MacBook</div>
+        <div class="bubble">Summarise this for the board: Q3 accruals for <span class="hl a">customer 4417-22</span>, card <span class="hl r">4111 1111 1111 1111</span>, and the unreleased <span class="hl r">pricing model v7</span>.</div>
+        <div class="toast"><div class="ic">!</div><div><b>Not sent to ChatGPT</b><span>Card numbers and unreleased pricing are not allowed in AI tools.</span><br><span class="fl">Request an exception</span></div></div>
+      </div>
+      <div class="trace">
+        <h4>Decision trace</h4>
+        <div class="row"><span class="dt" style="background:var(--green)"></span><div>Prompt injection<small>Fast CPU check</small></div><span class="tag t-pass">pass</span></div>
+        <div class="row"><span class="dt" style="background:var(--amber)"></span><div>Customer identifiers<small>PII detector</small></div><span class="tag t-red">redact</span></div>
+        <div class="row"><span class="dt" style="background:var(--red)"></span><div>Card numbers<small>Built-in financial detector</small></div><span class="tag t-block">block</span></div>
+        <div class="row"><span class="dt" style="background:var(--red)"></span><div>"Never share unreleased pricing"<small>Custom policy, Finance team</small></div><span class="tag t-block">block</span></div>
+        <div class="verdict"><b>Blocked</b> by the Finance team policy. Logged with user, device and policy for your SIEM.</div>
+      </div>
+    </div>
+  </div>
+</div></section>
+
+<div class="surf"><div class="wrap">
+  <p>One policy, every surface</p>
+  <div class="chips"><span>ChatGPT</span><span>Claude</span><span>Gemini</span><span>Copilot</span><span>Perplexity</span><span>Desktop AI apps</span><span>Claude Code</span><span>Codex</span><span>Your AI apps</span><span>MCP servers</span><span>Kubernetes</span></div>
+</div></div>
+
+<section class="block" id="product"><div class="wrap">
+  <span class="eyebrow" style="color:var(--violet)">The platform</span>
+  <h2>Four jobs. One engine. One audit trail.</h2>
+  <p class="lead">Each surface gets the same checks and the same policy, so a rule you write once applies to an API call, an agent's tool call and an employee's prompt.</p>
+  <div class="bento">
+    <div class="b w4 glow-v"><span class="k">01 &middot; Your AI apps</span><h3>Check every prompt and every answer.</h3><p>Point your OpenAI SDK, LiteLLM or gateway at Shield and keep your code. Fast checks first, model checks only when needed.</p>
+      <div class="viz"><div class="flow"><span>Your app</span><em>&rarr;</em><span class="s">Input checks</span><em>&rarr;</em><span>Any LLM</span><em>&rarr;</em><span class="s">Output checks</span><em>&rarr;</em><span>User</span></div></div>
+      <a class="more" data-doc="/guardrails/" href="https://docs.shield.votal.ai/guardrails/">Guardrails catalog</a></div>
+    <div class="b w2 glow-c"><span class="k">02 &middot; Agents and MCP</span><h3>One action at a time.</h3><p>Which tools, which data, how often, and with whose approval.</p>
+      <div class="viz tools"><div>drive.read_file<span class="tag t-pass">allow</span></div><div>payments.transfer<span class="tag t-red">approval</span></div><div>github.push_public<span class="tag t-block">deny</span></div></div>
+      <a class="more" data-doc="/mcp-gateway/" href="https://docs.shield.votal.ai/mcp-gateway/">MCP gateway</a></div>
+    <div class="b w3 glow-g"><span class="k">03 &middot; Employee AI use</span><h3>Every laptop, every AI app.</h3><p>A device agent, a browser extension and coding-agent hooks, with a clear reason and a way to ask for an exception.</p>
+      <div class="viz" style="display:grid;gap:10px"><div class="note"><i>&#10003;</i><div><b>Exception approved</b><span>Standing approval for the Legal team</span></div></div></div>
+      <a class="more" data-doc="/device-dlp-agent/" href="https://docs.shield.votal.ai/device-dlp-agent/">Device DLP agent</a></div>
+    <div class="b w3 glow-a"><span class="k">04 &middot; Govern and prove</span><h3>Roll out without breaking work.</h3><p>See what a policy would block in shadow mode, then enforce one team at a time.</p>
+      <div class="viz"><div class="steps"><div><b>Discover</b><span>Inventory</span></div><div><b>Monitor</b><span>Shadow mode</span></div><div><b>Enforce</b><span>Team by team</span></div><div><b>Prove</b><span>Audit, SIEM</span></div></div></div>
+      <a class="more" data-doc="/shadow-mode/" href="https://docs.shield.votal.ai/shadow-mode/">Shadow mode</a></div>
+  </div>
+</div></section>
+
+<section class="block" id="features"><div class="wrap">
+  <span class="eyebrow" style="color:var(--cyan)">Everything included</span>
+  <h2>Every feature, with a guide.</h2>
+  <p class="lead">Each item links to its documentation.</p>
+  <div class="index">
+    <div class="col"><h4><i style="background:var(--violet)"></i>AI apps</h4><a data-doc="/guardrails/" href="https://docs.shield.votal.ai/guardrails/">Input guardrails</a><a data-doc="/ai-reply-inspection.html" href="https://docs.shield.votal.ai/ai-reply-inspection.html">AI reply inspection</a><a data-doc="/sigma-policies/" href="https://docs.shield.votal.ai/sigma-policies/">Plain-language and Sigma policies</a><a data-doc="/image-text-policies/" href="https://docs.shield.votal.ai/image-text-policies/">Text in images and files</a><a data-doc="/ai-gateway-interoperability/" href="https://docs.shield.votal.ai/ai-gateway-interoperability/">LiteLLM, Portkey, Kong, LangChain</a><a data-doc="/enterprise-features/" href="https://docs.shield.votal.ai/enterprise-features/">Model routing and failover</a></div>
+    <div class="col"><h4><i style="background:var(--cyan)"></i>Agents and MCP</h4><a data-doc="/mcp-gateway/" href="https://docs.shield.votal.ai/mcp-gateway/">MCP gateway and registry</a><a data-doc="/mcp-scanner/" href="https://docs.shield.votal.ai/mcp-scanner/">MCP server scanner</a><a data-doc="/tool-data-policies/" href="https://docs.shield.votal.ai/tool-data-policies/">Tool policies and RBAC</a><a data-doc="/agent-identity-architecture/" href="https://docs.shield.votal.ai/agent-identity-architecture/">Agent identity</a><a data-doc="/cross-app-flow-control/" href="https://docs.shield.votal.ai/cross-app-flow-control/">Approvals and cross-app flows</a><a data-doc="/infra-guardrails/" href="https://docs.shield.votal.ai/infra-guardrails/">Sandboxes, Kubernetes, robots</a></div>
+    <div class="col"><h4><i style="background:var(--green)"></i>Employees</h4><a data-doc="/device-dlp-agent/" href="https://docs.shield.votal.ai/device-dlp-agent/">Device DLP agent</a><a data-doc="/browser-extension-secops-install/" href="https://docs.shield.votal.ai/browser-extension-secops-install/">Browser extension, MSI and MDM</a><a data-doc="/claude-code-runtime-guardrails/" href="https://docs.shield.votal.ai/claude-code-runtime-guardrails/">Claude Code, Codex, Copilot</a><a data-doc="/discovery-identity-providers/" href="https://docs.shield.votal.ai/discovery-identity-providers/">AI discovery via Okta and Entra</a><a data-doc="/copy-paste-controls.html" href="https://docs.shield.votal.ai/copy-paste-controls.html">Copy, paste and download controls</a><a data-doc="/endpoint-secops-runbook/" href="https://docs.shield.votal.ai/endpoint-secops-runbook/">Exception requests</a></div>
+    <div class="col"><h4><i style="background:var(--amber)"></i>Governance</h4><a data-doc="/shadow-mode/" href="https://docs.shield.votal.ai/shadow-mode/">Shadow mode and report</a><a data-doc="/team-policies/" href="https://docs.shield.votal.ai/team-policies/">Team policies</a><a data-doc="/tamper-evident-audit/" href="https://docs.shield.votal.ai/tamper-evident-audit/">Tamper-evident audit</a><a data-doc="/clickhouse-telemetry/" href="https://docs.shield.votal.ai/clickhouse-telemetry/">ClickHouse, Sentinel, Splunk</a><a data-doc="/compliance-mapping/" href="https://docs.shield.votal.ai/compliance-mapping/">Compliance mapping</a><a data-doc="/aibom/" href="https://docs.shield.votal.ai/aibom/">AI bill of materials</a></div>
+  </div>
+</div></section>
+
+<section class="block" id="deploy"><div class="wrap">
+  <span class="eyebrow" style="color:var(--green)">Deploy</span>
+  <h2>Runs where your data has to stay.</h2>
+  <p class="lead">The same APIs, guardrails and policies in every model.</p>
+  <div class="deploy">
+    <div class="d"><b>Managed cloud</b><p>Votal-hosted guardrail server and portal. Start in minutes.</p><a data-doc="/quickstart/" href="https://docs.shield.votal.ai/quickstart/">Quickstart</a></div>
+    <div class="d"><b>Your VPC</b><p>Your Kubernetes or VMs, your model or a cloud model.</p><a data-doc="/installation-guide/" href="https://docs.shield.votal.ai/installation-guide/">Installation guide</a></div>
+    <div class="d"><b>On-premises, air-gapped</b><p>RHEL with NVIDIA GPUs, Kubernetes or OpenShift, signed release bundle.</p><a data-doc="/on-premises-deployment-guide/" href="https://docs.shield.votal.ai/on-premises-deployment-guide/">On-premises deployment</a></div>
+  </div>
+</div></section>
+
+<section class="final"><div class="wrap">
+  <h2>Start in shadow mode today.</h2>
+  <p>Connect one laptop or one app and see what your policy would block, before it blocks anything.</p>
+  <div class="ctas"><a class="btn white lg js-trial hidden" href="/tenant#signup">Start free trial</a><a class="btn lg" href="/tenant">Sign in</a></div>
+</div></section>
+
+</main>
+
+<footer><div class="wrap foot">
+  <div><a class="brand" href="#top"><span class="mark">V</span>Votal Shield</a><p style="max-width:300px">AI guardrails for apps, agents and employees. Cloud, your VPC or on-premises.</p></div>
+  <div><b>Product</b><a href="#product">Platform</a><a href="#features">Features</a><a href="#deploy">Deploy</a></div>
+  <div><b>Resources</b><a data-doc="/" href="https://docs.shield.votal.ai/">Docs</a><a data-doc="/api-reference/" href="https://docs.shield.votal.ai/api-reference/">API reference</a><a data-doc="/endpoint-secops-runbook/" href="https://docs.shield.votal.ai/endpoint-secops-runbook/">Endpoint runbook</a><a data-doc="/faq/" href="https://docs.shield.votal.ai/faq/">FAQ</a></div>
+  <div><b>Account</b><a href="/tenant">Sign in</a><a class="js-trial hidden" href="/tenant#signup">Start free trial</a></div>
+</div></footer>
+
+<script>
+  // docs/specs/product-landing-signin.md, task 2. Start free trial shows only
+  // when self-serve sign-up is open (/v1/signup/config). When it is closed
+  // the same buttons become Contact us if the operator set a contact URL
+  // (/landing-config), and stay hidden otherwise. Sign in always shows.
+  // Values from the server are only ever assigned to href, never to HTML.
+  var LANDING_DOCS_DEFAULT = 'https://docs.shield.votal.ai';
+
+  function landingSafeUrl(v, allowMailto) {
+    if (typeof v !== 'string' || !v) return '';
+    if (/^https:\/\/[^\s"'<>]+$/i.test(v)) return v;
+    if (allowMailto && /^mailto:[^\s"'<>]+$/i.test(v)) return v;
+    return '';
+  }
+
+  function landingApply(signup, cfg) {
+    var trial = !!(signup && signup.available === true);
+    var contact = landingSafeUrl(cfg && cfg.contact_url, true);
+    var docs = landingSafeUrl(cfg && cfg.docs_url, false).replace(/\/+$/, '');
+    var buttons = document.querySelectorAll('.js-trial');
+    for (var i = 0; i < buttons.length; i++) {
+      var b = buttons[i];
+      if (trial) {
+        b.setAttribute('href', '/tenant#signup');
+        b.textContent = 'Start free trial';
+        b.classList.remove('hidden');
+      } else if (contact) {
+        b.setAttribute('href', contact);
+        b.textContent = 'Contact us';
+        b.classList.remove('hidden');
+      } else {
+        b.classList.add('hidden');
+      }
+    }
+    if (docs && docs !== LANDING_DOCS_DEFAULT) {
+      var links = document.querySelectorAll('a[data-doc]');
+      for (var j = 0; j < links.length; j++) links[j].setAttribute('href', docs + links[j].getAttribute('data-doc'));
+    }
+  }
+
+  function landingFetch(path) {
+    return fetch(path, { credentials: 'omit' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; });
+  }
+
+  function landingInit() {
+    return Promise.all([landingFetch('/v1/signup/config'), landingFetch('/landing-config')])
+      .then(function (res) { landingApply(res[0], res[1]); });
+  }
+
+  landingInit();
+</script>
+</body>
+</html>

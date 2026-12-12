@@ -109,6 +109,34 @@ Optional defaults, all overridable in the console: `SHIELD_SIGNUP_TRIAL_DAYS`,
 `SHIELD_SIGNUP_DAILY_CAP` (new workspaces a day, default 100) and
 `SHIELD_SIGNUP_TRIAL_MODE` (`enforce`, the default, or `monitor`).
 
+## For operators: the product landing page
+
+The admin service can show a product page at `/` with **Sign in** and
+**Start free trial**. It is off by default, so `/` goes straight to the sign-in
+screen, as before. On-premises and partner installs should leave it off.
+
+| Variable | Value |
+|---|---|
+| `SHIELD_LANDING_PAGE` | `on` to show the page at `/`. Anything else, or unset, keeps the redirect to `/tenant` |
+| `SHIELD_LANDING_CONTACT_URL` | Optional. An `https://` or `mailto:` link. When sign-up is closed, the trial buttons become **Contact us** with this link; without it they are hidden |
+| `SHIELD_DOCS_URL` | Optional. Where the page's docs links point. Default `https://docs.shield.votal.ai` |
+
+How it behaves:
+
+- **Start free trial** shows only when `/v1/signup/config` says
+  `"available": true`. It opens the sign-up form at `/tenant#signup`.
+  **Sign in** always shows.
+- Someone who is already signed in never sees the page: `/` sends them to
+  the portal.
+- A link with a query string, such as `/?signup=done`, still goes to
+  `/tenant` with its query.
+- The setting is read on every request, so turning it off restores the
+  redirect at once, with no restart.
+- The page loads nothing from other sites except Google Fonts, and falls back
+  to system fonts where those are blocked.
+
+Check with `curl -s https://shield.votal.ai/landing-config`: `"landing": true`.
+
 ## For operators: running it
 
 In the admin console (`/admin`), **Sign-ups**:
