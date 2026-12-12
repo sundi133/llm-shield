@@ -236,6 +236,34 @@ except Exception:
     pass
 
 
+
+# ── Product landing page (docs/specs/product-landing-signin.md) ──────
+# Off by default so on-premises and partner installs keep / -> /tenant.
+# Read per request: turning it off restores the redirect at once.
+_LANDING_WARNED: set = set()
+
+
+def _landing_page_on() -> bool:
+    return (os.environ.get("SHIELD_LANDING_PAGE", "off") or "off").strip().lower() in ("on", "1", "true", "yes")
+
+
+def _landing_url(env: str, *, allow_mailto: bool) -> str:
+    raw = (os.environ.get(env) or "").strip()
+    if not raw:
+        return ""
+    import re as _re
+    ok = _re.fullmatch(r"https://[^\s\"'<>]+", raw, _re.I) or \
+        (allow_mailto and _re.fullmatch(r"mailto:[^\s\"'<>]+", raw, _re.I))
+    if ok:
+        return raw
+    if env not in _LANDING_WARNED:
+        _LANDING_WARNED.add(env)
+        import logging as _logging
+        _logging.getLogger("admin_app").warning("%s ignored: only https:// %sURLs are allowed",
+                                            env, "or mailto: " if allow_mailto else "")
+    return ""
+
+
 def _load_agent_registry(tenant_id: str | None) -> dict:
     """Load the agent registry from Redis for this tenant."""
     if not tenant_id:
@@ -1263,8 +1291,24 @@ def create_admin_app() -> FastAPI:
     async def root(request: Request):
         # The tenant sign-in is the home page; operators go to /admin directly.
         # The query is kept so a link that lands on / still carries it.
+        # With SHIELD_LANDING_PAGE=on (docs/specs/product-landing-signin.md) a
+        # visitor who is not signed in gets the product page instead. Only the
+        # session cookie's presence is checked, never looked up: a stale one
+        # lands on /tenant, which checks it as it always has.
         q = request.url.query
+        if _landing_page_on() and not q and not request.cookies.get("shield_portal_session"):
+            return FileResponse(os.path.join(static_dir, "landing.html"),
+                                headers={"Cache-Control": "no-cache"})
         return RedirectResponse("/tenant" + (f"?{q}" if q else ""), status_code=302)
+
+    @app.get("/landing-config")
+    async def landing_config():
+        # Public and tenant-free: whether / is the landing page, and the two
+        # operator-set links it uses. Unsafe URLs are dropped.
+        return {"landing": _landing_page_on(),
+                "contact_url": _landing_url("SHIELD_LANDING_CONTACT_URL", allow_mailto=True),
+                "docs_url": _landing_url("SHIELD_DOCS_URL", allow_mailto=False)
+                            or "https://docs.shield.votal.ai"}
 
     @app.get("/favicon.png")
     @app.get("/favicon.ico")
