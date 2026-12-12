@@ -70,11 +70,18 @@ from api.routes_agentic_control_plane import router as agentic_control_plane_rou
 from api.routes_identity_config import router as identity_config_router
 from api.routes_agent_policy_draft import router as agent_policy_draft_router
 from api.routes_discovery import router as discovery_router
+from api.routes_discovery_sources import router as discovery_sources_router
+from api.routes_unknown_ai import router as unknown_ai_router
 from api.routes_llm_gateway_admin import router as llm_gateway_admin_router
 from api.routes_flow_control import router as flow_control_router
 from api.routes_runtime_policy import router as runtime_profiles_router, edge_router as runtime_bundle_router
 from api.routes_embodied import router as embodied_profiles_router, edge_router as embodied_bundle_router
 from api.routes_device_dlp import router as device_dlp_router
+from api.routes_ai_reply_settings import router as ai_reply_settings_router
+from api.routes_conversation_memory_settings import router as conversation_memory_settings_router
+from api.routes_copy_controls import router as copy_controls_router
+from api.routes_copy_controls import download_router as download_controls_router
+from api.routes_policy_history import router as policy_history_router
 from api.routes_exception_review import tenant_router as exceptions_tenant_router
 from api.routes_hooks_portal import router as hooks_portal_router
 from api.routes_devices import tenant_router as devices_router
@@ -147,6 +154,7 @@ _admin_auth_router = None
 _mcp_signin_router = None
 _mcp_connect_router = None
 _principals_router = None
+_agent_platforms_router = None
 _service_accounts_router = None
 _a2a_router = None
 
@@ -199,6 +207,11 @@ except Exception as _e:      # noqa: BLE001
     import logging as _logging
     _logging.getLogger("votal.admin").warning("principals routes not mounted: %s", _e)
 try:
+    from api.routes_wips import router as _agent_platforms_router
+except Exception as _e:      # noqa: BLE001
+    import logging as _logging
+    _logging.getLogger("votal.admin").warning("agent platform routes not mounted: %s", _e)
+try:
     from api.routes_a2a import router as _a2a_router
 except Exception:
     pass
@@ -222,6 +235,34 @@ try:
     from api.routes_config import router as _config_router
 except Exception:
     pass
+
+
+
+# ── Product landing page (docs/specs/product-landing-signin.md) ──────
+# Off by default so on-premises and partner installs keep / -> /tenant.
+# Read per request: turning it off restores the redirect at once.
+_LANDING_WARNED: set = set()
+
+
+def _landing_page_on() -> bool:
+    return (os.environ.get("SHIELD_LANDING_PAGE", "off") or "off").strip().lower() in ("on", "1", "true", "yes")
+
+
+def _landing_url(env: str, *, allow_mailto: bool) -> str:
+    raw = (os.environ.get(env) or "").strip()
+    if not raw:
+        return ""
+    import re as _re
+    ok = _re.fullmatch(r"https://[^\s\"'<>]+", raw, _re.I) or \
+        (allow_mailto and _re.fullmatch(r"mailto:[^\s\"'<>]+", raw, _re.I))
+    if ok:
+        return raw
+    if env not in _LANDING_WARNED:
+        _LANDING_WARNED.add(env)
+        import logging as _logging
+        _logging.getLogger("admin_app").warning("%s ignored: only https:// %sURLs are allowed",
+                                            env, "or mailto: " if allow_mailto else "")
+    return ""
 
 
 def _load_agent_registry(tenant_id: str | None) -> dict:
@@ -1121,6 +1162,11 @@ def create_admin_app() -> FastAPI:
     app.include_router(embodied_profiles_router)      # /v1/tenant/me/embodied-profiles/*
     app.include_router(embodied_bundle_router)        # /v1/edge/embodied-bundle
     app.include_router(device_dlp_router)             # /v1/tenant/me/dlp-policy
+    app.include_router(ai_reply_settings_router)      # /v1/tenant/me/ai-reply-inspection
+    app.include_router(conversation_memory_settings_router)  # /v1/tenant/me/conversation-memory
+    app.include_router(copy_controls_router)          # /v1/tenant/me/copy-controls
+    app.include_router(download_controls_router)      # /v1/tenant/me/download-controls
+    app.include_router(policy_history_router)         # /v1/tenant/me/policy-history (ADM-07)
     app.include_router(exceptions_tenant_router)      # /v1/tenant/me/exceptions
     app.include_router(hooks_portal_router)           # /v1/tenant/me/hooks/claude-code
     app.include_router(devices_router)                # /v1/tenant/me/devices/*
@@ -1129,7 +1175,10 @@ def create_admin_app() -> FastAPI:
     app.include_router(tool_catalog_router)           # /v1/tenant/me/tool-catalog (portal only)
     app.include_router(identity_config_router)   # /v1/tenant/me/identity/role-binding
     app.include_router(agent_policy_draft_router)  # /v1/tenant/me/agents/{id}/policy/* (suggested policy)
+    # Before discovery_router: its /inventory/{entry_id:path} must not shadow these.
+    app.include_router(unknown_ai_router)  # /v1/tenant/me/discovery/unknown-ai* (spec 4)
     app.include_router(discovery_router)  # /v1/tenant/me/discovery/* (AI inventory)
+    app.include_router(discovery_sources_router)  # /v1/tenant/me/discovery/sources|grants (Okta, Entra)
     app.include_router(llm_gateway_admin_router)  # /v1/tenant/me/gateway/* (model routing)
     app.include_router(guardrail_metrics_router)       # /v1/tenant/me/guardrails/metrics
     app.include_router(siem_router)                    # /v1/tenant/me/siem
@@ -1193,6 +1242,8 @@ def create_admin_app() -> FastAPI:
         app.include_router(_principals_router)         # /v1/tenant/me/principals
     if _service_accounts_router:
         app.include_router(_service_accounts_router)   # /v1/tenant/me/service-accounts
+    if _agent_platforms_router:
+        app.include_router(_agent_platforms_router)    # /v1/tenant/me/agent-platforms (WAG)
     if _a2a_router:
         app.include_router(_a2a_router)                # /.well-known/agent.json, /a2a/*
 
@@ -1242,8 +1293,24 @@ def create_admin_app() -> FastAPI:
     async def root(request: Request):
         # The tenant sign-in is the home page; operators go to /admin directly.
         # The query is kept so a link that lands on / still carries it.
+        # With SHIELD_LANDING_PAGE=on (docs/specs/product-landing-signin.md) a
+        # visitor who is not signed in gets the product page instead. Only the
+        # session cookie's presence is checked, never looked up: a stale one
+        # lands on /tenant, which checks it as it always has.
         q = request.url.query
+        if _landing_page_on() and not q and not request.cookies.get("shield_portal_session"):
+            return FileResponse(os.path.join(static_dir, "landing.html"),
+                                headers={"Cache-Control": "no-cache"})
         return RedirectResponse("/tenant" + (f"?{q}" if q else ""), status_code=302)
+
+    @app.get("/landing-config")
+    async def landing_config():
+        # Public and tenant-free: whether / is the landing page, and the two
+        # operator-set links it uses. Unsafe URLs are dropped.
+        return {"landing": _landing_page_on(),
+                "contact_url": _landing_url("SHIELD_LANDING_CONTACT_URL", allow_mailto=True),
+                "docs_url": _landing_url("SHIELD_DOCS_URL", allow_mailto=False)
+                            or "https://docs.shield.votal.ai"}
 
     @app.get("/favicon.png")
     @app.get("/favicon.ico")
@@ -1380,6 +1447,23 @@ def create_admin_app() -> FastAPI:
 
         if not messages:
             return JSONResponse(status_code=400, content={"error": "messages required"})
+
+        # Both URLs come from the request and are dialled with the caller's
+        # bearer token, so check them first (core/url_safety.validate_caller_url).
+        # The operator's own playground settings are trusted as they are.
+        from core.url_safety import UnsafeURLError, validate_caller_url
+        try:
+            if llm_base_url:
+                llm_base_url = await asyncio.to_thread(
+                    validate_caller_url, llm_base_url, kind="llm", purpose="chat-agent-llm",
+                    trusted=(os.environ.get("PLAYGROUND_LLM_BASE_URL", ""),))
+            if shield_endpoint:
+                shield_endpoint = await asyncio.to_thread(
+                    validate_caller_url, shield_endpoint, kind="shield", purpose="chat-agent-shield",
+                    trusted=(os.environ.get("PLAYGROUND_SHIELD_ENDPOINT", ""),
+                             os.environ.get("SHIELD_LLM_URL", "")))
+        except UnsafeURLError as e:
+            return JSONResponse(status_code=400, content={"error": "URL rejected", "detail": str(e)})
 
         # Strip RBAC block/allow messages from history so the LLM doesn't
         # learn to avoid tools that were previously blocked.
@@ -1955,7 +2039,7 @@ def create_admin_app() -> FastAPI:
         """
         import logging as _logging
         import uuid as _uuid
-        from core.url_safety import UnsafeURLError, validate_outbound_url
+        from core.url_safety import UnsafeURLError, same_origin_join, validate_outbound_url
 
         target_url_raw = request.headers.get("X-Playground-Target", "").rstrip("/")
         if not target_url_raw:
@@ -1963,6 +2047,9 @@ def create_admin_app() -> FastAPI:
 
         try:
             target_url = validate_outbound_url(target_url_raw, purpose="playground-proxy")
+            # The path is the caller's too: the joined URL must stay on the
+            # validated target's scheme, host and port.
+            upstream_url = same_origin_join(target_url, path)
         except UnsafeURLError as e:
             return JSONResponse(
                 {"error": "target URL rejected", "detail": str(e)},
@@ -1988,13 +2075,13 @@ def create_admin_app() -> FastAPI:
             try:
                 if request.method == "GET":
                     resp = await client.get(
-                        f"{target_url}/{path}",
+                        upstream_url,
                         headers=forward_headers,
                     )
                 else:
                     body = await request.body()
                     resp = await client.post(
-                        f"{target_url}/{path}",
+                        upstream_url,
                         content=body,
                         headers=forward_headers,
                     )
@@ -2139,6 +2226,13 @@ def create_admin_app() -> FastAPI:
         try:
             from core.directory import sync as directory_sync
             directory_sync.start()
+        except Exception:
+            pass
+        # AI inventory from identity providers (docs/specs/discovery-idp-
+        # source.md): polls connected Okta and Entra sources when due.
+        try:
+            from core.discovery import idp_poller
+            idp_poller.start()
         except Exception:
             pass
 

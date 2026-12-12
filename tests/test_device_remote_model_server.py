@@ -28,12 +28,17 @@ def test_device_paths_are_exactly_these():
         ("POST", "/v1/devices/ca"),
         ("POST", "/v1/shield/runtime/events"),
         ("POST", "/v1/shield/hooks/claude-code"),
+        # docs/specs/rmm-kit-codex-hooks.md, docs/specs/copilot-agent-hooks.md
+        ("POST", "/v1/shield/hooks/codex"),
+        ("POST", "/v1/shield/hooks/copilot"),
         ("POST", "/guardrails/input"),
         # docs/specs/device-agent-file-screening.md, task 1
         ("POST", "/guardrails/file"),
         # docs/specs/prompt-exception-always.md, tasks 3 and 5
         ("POST", "/v1/shield/exceptions"),
         ("POST", "/v1/shield/exceptions/file"),
+        # docs/specs/device-fleet-reassign.md, task 1
+        ("GET", "/v1/devices/fleet-assignment"),
     }
     from core.dlp.devices import DEVICE_PATH_PATTERNS
     assert [(m, rx.pattern) for m, rx in DEVICE_PATH_PATTERNS] == [

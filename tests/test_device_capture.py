@@ -224,7 +224,12 @@ def test_the_reason_page(local_api):
     s, h, page = _http(port, "GET", f"/justify/{token}")
     assert s == 200 and b"claude.ai" in page and b'method="post"' in page
     assert h["X-Frame-Options"] == "DENY" and "frame-ancestors 'none'" in h["Content-Security-Policy"]
+    # The page's own form must post with its origin, not "null" (no-referrer
+    # made every reason "Refused" in a real browser, 0.8.3 and earlier).
+    assert h["Referrer-Policy"] == "same-origin"
     form = {"Content-Type": "application/x-www-form-urlencoded"}
+    assert _http(port, "POST", f"/justify/{token}", b"reason=from+sandbox",
+                 {**form, "Origin": "null"})[0] == 403
     # A web page that learned the token cannot submit for the user.
     s, _, _ = _http(port, "POST", f"/justify/{token}", b"reason=from+evil+page",
                     {**form, "Origin": "https://chatgpt.com"})

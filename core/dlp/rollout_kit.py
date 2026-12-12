@@ -391,7 +391,15 @@ def mac_profile(req: KitRequest, login_item: bool = True) -> bytes:
         # replaces the app bundle and would delete that file.
         content.append(payload("org.mozilla.firefox", "firefox", {
             "_display": "Firefox: AI services through the device agent", **firefox_policy(req)}))
-    if req.extension_ids:
+    # The Chrome and Edge force-install only in the MDM profile. Both browsers
+    # honour an extension from outside their store (our update.xml) only on a
+    # Mac enrolled in MDM; from a hand-installed profile Chrome shows the entry
+    # as [BLOCKED] and installs nothing. Worse, the blocked entry still claims
+    # the extension's id, which an unpacked copy has had since extension 1.6.8
+    # (manifest "key"), so Chrome stops loading that copy at its next start and
+    # the test Mac is left with no extension at all. On the test Mac the
+    # extension is loaded unpacked (examples/browser-extension/README.md).
+    if req.extension_ids and login_item:
         forcelist = [f"{i};{req.extension_update_url}" for i in req.extension_ids]
         content.append(payload("com.google.Chrome", "chrome", {
             "_display": "Chrome: Votal extension", "ExtensionInstallForcelist": forcelist}))
@@ -424,7 +432,7 @@ def mac_profile(req: KitRequest, login_item: bool = True) -> bytes:
                                "login item and block notifications for the Votal device agent. "
                                "From rollout kit "
                                f"{req.kit_id}." if login_item else
-                               "Settings, root certificate, AI proxy and browser extension "
+                               "Settings, root certificate and AI proxy "
                                "for trying the Votal device agent on one Mac without MDM. "
                                f"From rollout kit {req.kit_id}."),
         "PayloadOrganization": "Votal AI", "PayloadRemovalDisallowed": True,

@@ -7,6 +7,11 @@ GET  /v1/tenant/me/hooks/coverage          every laptop's last call, which are m
 POST /v1/tenant/me/hooks/claude-code/kit   rollout files for laptops WITHOUT the
                                            Votal agent (managed settings,
                                            .mobileconfig, install script, hook)
+GET  /v1/tenant/me/hooks/copilot           GitHub Copilot: tools Shield does not
+                                           check, Copilot's own session tools
+POST /v1/tenant/me/hooks/copilot/kit       Copilot rollout files for laptops WITHOUT
+                                           the Votal agent (plugin, managed settings,
+                                           install script)
 POST /v1/tenant/me/hooks/enable            profile + agent binding + coverage, once
 GET  /v1/tenant/me/hooks/fleets            each fleet's mode, laptops and hook states
 PUT  /v1/tenant/me/hooks/fleets            set the modes (device policy agent_hooks,
@@ -16,7 +21,8 @@ GET  /v1/tenant/me/hooks/os-events         what agents did: outside-profile even
 
 Specs: docs/specs/agent-hook-adapter.md task 3, and
 docs/specs/claude-code-fleet-rollout.md task 2, and
-docs/specs/hooks-plugin-production.md task 3. Not on any guard path: the
+docs/specs/hooks-plugin-production.md task 3, and
+docs/specs/copilot-agent-hooks.md task 4. Not on any guard path: the
 hook route itself is api/routes_hooks.py (data plane only). The hook key
 posted to /kit builds the files and is never stored or logged.
 """
@@ -30,11 +36,14 @@ from typing import Optional
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from core.auth import get_tenant_from_request, require_registry_write
-from core.runtime_policy import hook_kit, hook_seen
+from core.runtime_policy import hook_kit, hook_seen, hook_unchecked
 
 router = APIRouter(prefix="/v1/tenant/me/hooks", tags=["runtime"])
 
 TEMPLATE = "coding-agent-baseline"
+#: The Agent Registry name /enable gives an agent it creates.
+_AGENT_NAMES = {"claude_code": "Claude Code (laptops)", "codex": "Codex (laptops)",
+                "copilot": "GitHub Copilot (laptops)"}
 
 
 def _hooks_block(tenant_id: str):
@@ -137,6 +146,51 @@ async def claude_code_kit(request: Request, body: dict = Body(...)):
     if key_errors:
         raise HTTPException(status_code=422, detail={"message": "The files could not be built.",
                                                      "errors": key_errors})
+    return {"files": files, "warnings": warnings}
+
+
+@router.get("/copilot")
+async def copilot_overview(request: Request):
+    """What only the GitHub Copilot card shows; status, fleets and laptops are
+    shared with Claude Code and Codex (GET /claude-code, /fleets, /coverage)."""
+    from core.runtime_policy.agent_formats import SESSION_TOOLS
+    tenant_id = get_tenant_from_request(request)
+    url, source = hook_kit.public_url_and_source(str(request.base_url))
+    try:
+        unchecked = hook_unchecked.list_tools(tenant_id)
+    except Exception:       # noqa: BLE001 - store down: say so, show the rest
+        unchecked = None
+    return {"shield_url": url, "shield_url_source": source,
+            "status": _status(tenant_id).get("copilot", {}),
+            "unchecked": unchecked, "session_tools": sorted(SESSION_TOOLS),
+            "variants": list(hook_kit.VARIANTS), "oses": list(hook_kit.OSES)}
+
+
+@router.post("/copilot/kit")
+async def copilot_kit(request: Request, body: dict = Body(...)):
+    """GitHub Copilot (VS Code agent mode, Copilot CLI) on laptops without the
+    Votal device agent (docs/specs/copilot-agent-hooks.md section 4.4).
+    Body: {variant: http (default) | command, os: macos|linux|windows, tier:
+    standard|regulated, shield_url, hook_key, agent (default copilot)}.
+    Returns {files: {name: {content, path, mime}}, warnings: [...]}."""
+    tenant_id = get_tenant_from_request(request)
+    key = str(body.get("hook_key") or "").strip()
+    agent = str(body.get("agent") or "copilot").strip()
+    key_errors, warnings = _hook_key_problems(tenant_id, key, agent)
+    try:
+        files = hook_kit.build_copilot(
+            str(body.get("variant") or "http"), str(body.get("os") or ""),
+            shield_url=str(body.get("shield_url") or "").strip(),
+            key=key, agent=agent, tier=str(body.get("tier") or "standard"))
+    except hook_kit.KitError as e:
+        raise HTTPException(status_code=422, detail={"message": "The files could not be built.",
+                                                     "errors": e.errors + key_errors})
+    if key_errors:
+        raise HTTPException(status_code=422, detail={"message": "The files could not be built.",
+                                                     "errors": key_errors})
+    if str(body.get("variant") or "http") == "http":
+        warnings.append("The HTTP hook puts the key in the plugin's hooks.json, which every "
+                        "user on the laptop can read: use a runtime key bound to the agent")
     return {"files": files, "warnings": warnings}
 
 
@@ -270,7 +324,7 @@ async def enable(request: Request, body: dict = Body(default={})):
     if agent_created:
         _validate_new_agent_id(agent_id, tenant_id)
         agents[agent_id] = new_agent_record(request, tenant_id, agent_id, {
-            "name": "Claude Code (laptops)" if coding_agent == "claude_code" else agent_id,
+            "name": _AGENT_NAMES.get(coding_agent, agent_id),
             "description": "Checked by Votal Shield's coding-agent hook",
             "runtime_profile": profile})
     if agents[agent_id].get("runtime_profile") != profile:

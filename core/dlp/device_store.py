@@ -35,11 +35,27 @@ def get_policy(tenant_id: str) -> dict:
     return rec["policy"] if rec else default_policy()
 
 
-def save_policy(tenant_id: str, policy: dict, actor: str = "") -> dict:
+def _stored_policy(tenant_id: str):
+    """The policy as stored, unvalidated, for version history: a stored policy
+    that no longer validates must not stop the save that fixes it."""
+    try:
+        from storage.tenant_store import kv_get
+        rec = kv_get(_key(tenant_id))
+        return rec.get("policy") if isinstance(rec, dict) else default_policy()
+    except Exception:
+        return None
+
+
+def save_policy(tenant_id: str, policy: dict, actor: str = "", *,
+                history_reason: str = "save", restored_from: Optional[int] = None) -> dict:
     from storage.tenant_store import kv_set
     normalized = validate_policy(policy)
+    before = _stored_policy(tenant_id)
     kv_set(_key(tenant_id), {"policy": normalized, "updated_at": int(time.time()),
                              "updated_by": actor[:200]})
+    from storage import policy_history       # version history (ADM-07); never raises
+    policy_history.record(tenant_id, "device_policy", "tenant", normalized, actor=actor,
+                          reason=history_reason, restored_from=restored_from, before=before)
     from core.dlp import agent_hooks, agent_os_events, device_watch
     agent_hooks.invalidate(tenant_id)
     agent_os_events.invalidate(tenant_id)

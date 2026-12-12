@@ -33,6 +33,11 @@ credentials" is the first question of an access review.
 | Access review | reviewer taken from the request body | the authenticated reviewer |
 | Credential | one key, shared, in browser storage | a session per person, revocable |
 
+On the sign-in screen, **Continue with SSO** comes first, then email and
+password where passwords are on, then the emailed sign-in link and the API key.
+Each shows only where it works. `/tenant#key` opens the API key form directly,
+for automation and break-glass access.
+
 **Entirely opt-in, per tenant.** A tenant with no OIDC provider sees the same
 login screen and the same behaviour as before. API keys keep working on every
 route they work on today, including for tenants that enable SSO - turning it on

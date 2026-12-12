@@ -128,8 +128,11 @@ def _list(scenario: str) -> dict:
         " : { devices: [ROW], summary: SUMMARY, next_cursor: 'c1' }; };",
         "let controls = []; const ddRenderControls = s => controls.push(s);",
         "const ddCapture = () => ''; const ddPosture = () => '';",
+        # The fleet move's row selection (docs/specs/device-fleet-reassign.md).
+        "const ddSel = new Set(); const ddMoveBar = () => {}; const ddSelectNone = () => ddSel.clear();",
     ])
-    return _node(["ddSearchBy", "ddSetFilter", "ddQuery", "ddDevices", "ddUser", "ddWhen", "ddAgo"],
+    return _node(["ddSearchBy", "ddSetFilter", "ddQuery", "ddDevices", "ddUser", "ddWhen", "ddAgo",
+                  "ddFleetState"],
                  scenario, extra)
 
 

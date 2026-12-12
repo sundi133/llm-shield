@@ -134,7 +134,7 @@ async def update_tenant_config(tenant_id: str, body: TenantUpdateRequest, reques
     before = copy.deepcopy(before)
 
     updates = body.model_dump(exclude_none=True)
-    config = update_tenant(tenant_id, updates)
+    config = update_tenant(tenant_id, updates, actor=_actor_from_request(request))
 
     log_admin_action(
         action="update_tenant",
