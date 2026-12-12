@@ -26,6 +26,10 @@ a trial except a small "Create an account" link, and no route to the docs.
    - **New:** the hashes `#signup`, `#link` and `#key` open that form directly, so the
      landing page's buttons land on the right card.
 
+3. **Signed-in people never see the landing page.** Someone who is already signed
+   in and opens `/` goes straight to the portal. The landing page is only for
+   visitors who are not signed in, and nothing inside the portal links to it.
+
 **Success.**
 - A first-time visitor to shield.votal.ai can read what the product does, then reach
   sign-in or sign-up in one click.
@@ -62,7 +66,8 @@ for everyone and reads nothing tenant-scoped.
 | Route | Plane | Behaviour |
 |---|---|---|
 | `GET /` with `SHIELD_LANDING_PAGE` off (default) | admin | Unchanged: `302` to `/tenant`, query kept |
-| `GET /` with `SHIELD_LANDING_PAGE=on`, no query string | admin | `200`, `static/landing.html` |
+| `GET /` with `SHIELD_LANDING_PAGE=on` and a `shield_portal_session` cookie | admin | `302` to `/tenant`. Someone who signed in with SSO, a password or an email link goes straight to the portal |
+| `GET /` with `SHIELD_LANDING_PAGE=on`, no cookie, no query string | admin | `200`, `static/landing.html`. Its first inline script, before anything renders, sends someone who signed in with an API key (the portal keeps it in `localStorage` as `votal_tenant_key`) to `/tenant` with `location.replace`, so the landing page never flashes |
 | `GET /` with `SHIELD_LANDING_PAGE=on` and a query string | admin | Unchanged: `302` to `/tenant?<query>`. Links that carry state, such as `/?signup=done`, keep working |
 | `GET /tenant` | both | Same file, new layout. No server change |
 
@@ -70,9 +75,26 @@ for everyone and reads nothing tenant-scoped.
 - **The only call it makes:** `GET /v1/signup/config`, which is public (`api/routes_signup.py:215`). It decides the main button:
   - `available: true` shows **Start free trial**, linking to `/tenant#signup`;
   - otherwise, the button links to `SHIELD_LANDING_CONTACT_URL` (**Contact us**), or is hidden when that is unset. **Sign in** always shows.
-- **Configuration reaches the page** through a small JSON endpoint rather than server-side templating, so the file stays static: `GET /landing-config` (admin plane, public) returns `{"contact_url": "..."}`. The URL is validated as `https://` or `mailto:` at startup; anything else is ignored.
+- **Configuration reaches the page** through a small JSON endpoint rather than server-side templating, so the file stays static: `GET /landing-config` (admin plane, public) returns `{"landing": true|false, "contact_url": "...", "docs_url": "..."}`. The URL is validated as `https://` or `mailto:` at startup; anything else is ignored.
   - *Alternative:* read it from `/v1/signup/config`. Rejected, because sign-up config should not carry marketing fields.
 - **Docs links** point to `SHIELD_DOCS_URL`, default `https://docs.shield.votal.ai`, returned by the same `/landing-config` endpoint.
+
+**How "signed in" is detected.**
+- **Server.** `GET /` checks only that the `shield_portal_session` cookie
+  (`api/routes_portal_auth.py:47`) is present. It does not look the session up:
+  that would add a Redis read to every landing page view.
+  - The cookie is HttpOnly, path `/`, SameSite Lax, so a top-level visit to `/` carries it.
+  - A stale or revoked cookie lands on `/tenant`, which checks the session as it
+    does today and shows the sign-in card. That is the same place a signed-out
+    person ends up from the Sign in button, so a stale cookie costs nothing.
+- **Browser.** API-key sign-ins are invisible to the server, hence the
+  `localStorage` check above. It reads only whether the key exists, never its value.
+- **Inside the portal.** The portal's logo and Sign out keep going to `/tenant`, as
+  today. Sign out clears the cookie and the stored key, so the next visit to `/`
+  shows the landing page again.
+- **Back link.** The sign-in screen's "Back to Votal Shield" link shows only when
+  `/landing-config` says the landing page is on. With it off, `/` would only reload
+  the sign-in screen.
 
 ## 5. Security & backward compatibility
 
@@ -130,6 +152,10 @@ for everyone and reads nothing tenant-scoped.
 |---|---|
 | `/v1/signup/config` fails or is slow on the landing page | Sign in shows at once. Start free trial stays hidden until the config answers; on an error it stays hidden. No spinner blocks the page |
 | `SHIELD_LANDING_CONTACT_URL` is unsafe (`javascript:`, `http:`) | Ignored at startup, with one warning log line. The Contact us button stays hidden |
+| Signed in with SSO, password or email link, opens `/` | `302` to `/tenant`, straight into the portal |
+| Signed in with an API key, opens `/` | The landing page's first script replaces the location with `/tenant` before anything paints |
+| Stale or revoked session cookie, opens `/` | `302` to `/tenant`, which shows the sign-in card as it does today |
+| `localStorage` blocked (private window, policy) | The check is wrapped in try/catch; the landing page shows |
 | `/?anything=...` with the landing page on | `302` to `/tenant?anything=...`, as today |
 | `/tenant#signup` when sign-up is off | Sign-in card, no error |
 | `/tenant#key` | The API key block opens, as clicking "Use an API key instead" does today |
@@ -144,6 +170,13 @@ for everyone and reads nothing tenant-scoped.
 - flag off: `GET /` gives `302` to `/tenant` and keeps the query;
 - flag on: `GET /` gives `200` with the landing HTML;
 - flag on with a query: `302` to `/tenant?query`;
+- flag on with a `shield_portal_session` cookie (any value): `302` to `/tenant`, and no
+  session store read (spy on `portal_sessions.get_session`);
+- the landing page's first script runs under node with `votal_tenant_key` set (it
+  calls `location.replace('/tenant')`), unset (it does nothing), and with
+  `localStorage` throwing (it does nothing);
+- the sign-in screen shows "Back to Votal Shield" only when `/landing-config` says
+  `landing: true`;
 - the flag is read per request (toggle without restarting);
 - `/landing-config` returns validated URLs. `javascript:`, `http:` and data URLs are dropped.
 
