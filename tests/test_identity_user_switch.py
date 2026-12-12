@@ -21,8 +21,8 @@ def beats(monkeypatch):
     got: list = []
     real = vsync.heartbeat
 
-    def spy(cfg, creds, payload, store, http=None):
-        status = real(cfg, creds, payload, store, http=http)
+    def spy(cfg, creds, payload, store, http=None, hints=None):
+        status = real(cfg, creds, payload, store, http=http, hints=hints)
         got.append(((payload.get("users") or {}).get("console") or {}).get("key"))
         return status
     monkeypatch.setattr(vsync, "heartbeat", spy)
@@ -124,7 +124,7 @@ def test_before_the_first_heartbeat_the_sync_sends_it(tmp_path):
     a = Agent.__new__(Agent)
     a.creds, a.revoked, a._beat_user, a._user_beat_at = object(), False, agent_mod._NOT_SENT, 0.0
     a.identity = None
-    a.send_heartbeat = lambda: pytest.fail("no early heartbeat before the first one")
+    a.send_heartbeat = lambda *_: pytest.fail("no early heartbeat before the first one")
     assert a.beat_if_user_changed(now=1e9) is False
 
 
