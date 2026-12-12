@@ -6372,6 +6372,15 @@ if __name__ == "__main__":
           <label title="No heartbeat within the stale window, oldest first"><input type="checkbox" id="dd-f-stale" onchange="ddSetFilter({stale: this.checked})"> Stale only</label>
           <button class="small" onclick="ddClearFilters()">Clear filters</button>
         </div>
+        <div id="dd-move-bar" style="display:none;gap:0.5rem;align-items:center;flex-wrap:wrap;margin-bottom:0.5rem;font-size:13px;"
+             title="The laptop switches to the new fleet's policy at its next heartbeat; nothing is reinstalled. Needs agent 0.10.0 or later.">
+          <span id="dd-move-count"></span>
+          <input id="dd-move-fleet" type="text" list="dd-fleet-names" maxlength="64" placeholder="fleet, e.g. finance" style="width:180px;">
+          <datalist id="dd-fleet-names"></datalist>
+          <button class="small primary" onclick="ddMoveSelected()">Move to fleet</button>
+          <button class="small" onclick="ddSelectNone()">Clear selection</button>
+        </div>
+        <div id="dd-move-msg"></div>
         <div id="dd-list" style="font-size:13px;overflow-x:auto;">Loading...</div>
         <div id="dd-pager" style="display:flex;gap:0.5rem;align-items:center;margin-top:0.6rem;font-size:13px;"></div>
       </div>
@@ -6380,7 +6389,8 @@ if __name__ == "__main__":
       <div id="dd-sub-enrollment" class="dd-subtab-pane" style="display:none;">
       <div class="card">
         <div class="card-header"><div><div class="card-title">Rollout kits</div>
-          <div class="card-desc">One download per fleet and MDM with everything filled in: upload its files to Jamf, Kandji or Intune, or run its installer from Kaseya or another RMM tool, and scope them to a group. The zip contains a new enrollment token and is its only copy; treat it like a password and delete it once uploaded.</div></div></div>
+          <div class="card-desc">One download per fleet and MDM with everything filled in: upload its files to Jamf, Kandji or Intune, or run its installer from Kaseya or another RMM tool, and scope them to a group. The zip contains a new enrollment token and is its only copy; treat it like a password and delete it once uploaded.</div>
+          <div class="card-desc" style="margin-top:0.3rem;">Install everyone with one kit and move laptops between fleets under Devices (agent 0.10.0 or later). A moved laptop keeps its fleet when reinstalled with this kit.</div></div></div>
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
           <input id="dk-fleet" type="text" placeholder="fleet, e.g. sales" style="flex:1;min-width:140px;">
           <select id="dk-mdm" onchange="dkPlatforms()">
@@ -24427,7 +24437,69 @@ let ddSeq = 0;
 let ddQTimer = null;
 function ddSetFilter(change) {
   Object.assign(ddView, change, { cursors: [''], page: 0 });
+  ddSelectNone(true);
   ddDevices();
+}
+// Moving laptops between fleets (docs/specs/device-fleet-reassign.md, task 3).
+// The selection is ids on the page shown; a filter change clears it.
+const ddSel = new Set();
+function ddSelectNone(quiet) {
+  ddSel.clear();
+  document.querySelectorAll('#dd-list input.dd-sel').forEach(cb => { cb.checked = false; });
+  const all = document.getElementById('dd-sel-all');
+  if (all) all.checked = false;
+  ddMoveBar();
+  if (!quiet) xfMsg('dd-move-msg', '');
+}
+function ddToggle(id, on) {
+  if (on) ddSel.add(id); else ddSel.delete(id);
+  ddMoveBar();
+}
+function ddToggleAll(on) {
+  document.querySelectorAll('#dd-list input.dd-sel').forEach(cb => { cb.checked = on; ddToggle(cb.dataset.id, on); });
+}
+function ddMoveBar() {
+  const bar = document.getElementById('dd-move-bar');
+  if (!bar) return;
+  bar.style.display = ddSel.size ? 'flex' : 'none';
+  document.getElementById('dd-move-count').textContent =
+    `${ddSel.size} selected:`;
+}
+function ddFleetState(r) {
+  if (r.fleet_state !== 'moving') return '';
+  const tip = `Moved from ${r.previous_fleet || '?'}. The laptop still enforces `
+    + `${r.reported_fleet || 'its previous fleet'} and switches at its next heartbeat. `
+    + 'If this stays for hours, the laptop is offline or could not verify the move.';
+  return ` <span class="badge badge-warn" title="${xfEsc(tip)}">Moving</span>`;
+}
+function ddMoveSummary(r) {
+  const parts = [];
+  if (r.moved.length) parts.push(`Moved ${r.moved.length} to <b>${xfEsc(r.fleet)}</b>. Each switches at its next heartbeat.`);
+  const why = { agent_too_old: 'agent older than 0.10.0, update it first', busy: 'being changed, try again' };
+  if (r.skipped.length) parts.push(`Not moved: ${r.skipped.map(s =>
+    `<code>${xfEsc(s.device_id)}</code> (${xfEsc(why[s.why] || s.why)})`).join(', ')}.`);
+  return parts.join(' ');
+}
+async function ddMoveSelected() {
+  const fleet = document.getElementById('dd-move-fleet').value.trim();
+  if (!fleet) return xfMsg('dd-move-msg', 'Enter the fleet to move them to.', 'error');
+  const ids = [...ddSel];
+  if (!confirm(`Move ${ids.length} laptop(s) to fleet "${fleet}"? They switch to that fleet's policy at their next heartbeat.`)) return;
+  try {
+    const r = await ddApi('/devices/move', { method: 'POST', body: JSON.stringify({ device_ids: ids, fleet }) });
+    xfMsg('dd-move-msg', ddMoveSummary(r), r.skipped.length ? 'error' : 'ok');
+    ddSelectNone(true);
+    ddDevices();
+  } catch (e) { xfMsg('dd-move-msg', xfErrors(e), 'error'); }
+}
+async function ddMoveOne(id, host, from) {
+  const fleet = (prompt(`Move ${host} from fleet "${from}" to which fleet?`, '') || '').trim();
+  if (!fleet || fleet === from) return;
+  try {
+    await ddApi(`/devices/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ fleet }) });
+    xfMsg('dd-move-msg', `Moved <b>${xfEsc(host)}</b> to <b>${xfEsc(fleet)}</b>. It switches at its next heartbeat.`, 'ok');
+    ddDevices();
+  } catch (e) { xfMsg('dd-move-msg', xfErrors(e), 'error'); }
 }
 function ddClearFilters() {
   document.getElementById('dd-q').value = '';
@@ -24507,6 +24579,8 @@ function ddRenderControls(s) {
   fleetSel.innerHTML = '<option value="">All fleets</option>'
     + fleets.map(f => `<option value="${xfEsc(f)}">${xfEsc(f)}</option>`).join('');
   fleetSel.value = ddView.fleet;
+  const names = document.getElementById('dd-fleet-names');
+  if (names) names.innerHTML = fleets.map(f => `<option value="${xfEsc(f)}"></option>`).join('');
   document.getElementById('dd-f-state').value = ddView.state;
   document.getElementById('dd-f-capture').value = ddView.capture || '';
   document.getElementById('dd-f-stale').checked = ddView.stale;
@@ -24530,10 +24604,11 @@ async function ddDevices() {
     ? `<div class="muted">${!s.devices ? 'No devices yet. Create an enrollment token under Enrollment and add it to your MDM install profile.'
         : any ? (d.next_cursor ? 'No matching devices on this page; try Next.' : 'No devices match these filters.') : 'No devices on this page.'}</div>`
     : `<table style="width:100%;border-collapse:collapse;"><thead><tr style="text-align:left;color:var(--text-dim);">
-        <th style="${DD_TD}">Device</th><th style="${DD_TD}">Fleet</th><th style="${DD_TD}">OS</th><th style="${DD_TD}">Agent</th><th style="${DD_TD}">Last seen</th><th style="${DD_TD}">State</th><th style="${DD_TD}" title="Whether the laptop's proxy setting still points at the agent">Capture</th><th style="${DD_TD}" title="Disk encryption, firewall, OS protection, app control and antivirus, as the agent reports them">Posture</th><th style="${DD_TD}">Mode</th><th style="${DD_TD}">Model</th><th style="${DD_TD}"></th></tr></thead>
+        <th style="${DD_TD}"><input type="checkbox" id="dd-sel-all" title="Select every device on this page" onchange="ddToggleAll(this.checked)"></th><th style="${DD_TD}">Device</th><th style="${DD_TD}">Fleet</th><th style="${DD_TD}">OS</th><th style="${DD_TD}">Agent</th><th style="${DD_TD}">Last seen</th><th style="${DD_TD}">State</th><th style="${DD_TD}" title="Whether the laptop's proxy setting still points at the agent">Capture</th><th style="${DD_TD}" title="Disk encryption, firewall, OS protection, app control and antivirus, as the agent reports them">Posture</th><th style="${DD_TD}">Mode</th><th style="${DD_TD}">Model</th><th style="${DD_TD}"></th></tr></thead>
       <tbody>${d.devices.map(r => `<tr>
+        <td style="${DD_TD}"><input type="checkbox" class="dd-sel" data-id="${xfEsc(r.device_id)}" ${ddSel.has(r.device_id) ? 'checked' : ''} onchange="ddToggle(this.dataset.id, this.checked)"></td>
         <td style="${DD_TD}"><b>${xfEsc(r.hostname)}</b><div class="muted" style="font-size:var(--t-xs);"><code>${xfEsc(r.device_id)}</code></div></td>
-        <td style="${DD_TD}">${xfEsc(r.fleet)}</td>
+        <td style="${DD_TD}white-space:nowrap;">${xfEsc(r.fleet)}${ddFleetState(r)}</td>
         <td style="${DD_TD}">${xfEsc(r.os)} ${xfEsc(r.os_version)}</td>
         <td style="${DD_TD}">${xfEsc(r.agent_version)}${r.detectors_schema == null && r.last_seen ? '<div class="muted" style="font-size:var(--t-xs);" title="This agent build does not run the built-in financial detectors. Upgrade the agent.">no built-in detectors</div>' : ''}</td>
         <td style="${DD_TD}">${r.stale ? '<span class="badge badge-danger">stale</span> ' : ''}${xfEsc(ddAgo(r.last_seen))}</td>
@@ -24542,7 +24617,8 @@ async function ddDevices() {
         <td style="${DD_TD}">${ddPosture(r.posture)}</td>
         <td style="${DD_TD}">${xfEsc(r.mode || '-')}</td>
         <td style="${DD_TD}">${r.model_ok === null ? '-' : r.model_ok ? 'as pinned' : '<span class="badge badge-danger">digest differs</span>'}</td>
-        <td style="${DD_TD}white-space:nowrap;"><button class="small secondary" data-device="${xfEsc(r.hostname || r.device_id)}" onclick="aiInvByDevice(this.dataset.device)" title="AI apps, agents and MCP servers seen or running on this laptop">AI tools</button> <button class="small danger" data-id="${xfEsc(r.device_id)}" data-host="${xfEsc(r.hostname)}" onclick="ddRevoke(this.dataset.id, this.dataset.host)">Revoke</button></td></tr>`).join('')}</tbody></table>`;
+        <td style="${DD_TD}white-space:nowrap;"><button class="small secondary" data-device="${xfEsc(r.hostname || r.device_id)}" onclick="aiInvByDevice(this.dataset.device)" title="AI apps, agents and MCP servers seen or running on this laptop">AI tools</button> <button class="small secondary" data-id="${xfEsc(r.device_id)}" data-host="${xfEsc(r.hostname)}" data-fleet="${xfEsc(r.fleet)}" onclick="ddMoveOne(this.dataset.id, this.dataset.host, this.dataset.fleet)" title="Put this laptop in another fleet. Needs agent 0.10.0 or later; nothing is reinstalled.">Move</button> <button class="small danger" data-id="${xfEsc(r.device_id)}" data-host="${xfEsc(r.hostname)}" onclick="ddRevoke(this.dataset.id, this.dataset.host)">Revoke</button></td></tr>`).join('')}</tbody></table>`;
+  ddMoveBar();
   const prev = ddView.page > 0, next = !!d.next_cursor;
   const short = d.devices.length < DD_PAGE && next;
   document.getElementById('dd-pager').innerHTML = (prev || next) ? `

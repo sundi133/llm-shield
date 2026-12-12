@@ -108,3 +108,69 @@ def test_a_hostname_never_lands_in_a_script_string():
     assert "onclick=\"ddRevoke(this.dataset.id, this.dataset.host)\"" in devices
     assert "ddRevoke('${" not in SCRIPT
     assert "${r.hostname}" not in devices                       # always through xfEsc
+
+
+# ── moving laptops between fleets (docs/specs/device-fleet-reassign.md, task 3) ──
+
+
+def test_the_move_controls_are_wired_to_routes_that_exist():
+    from api.routes_devices import tenant_router
+
+    served = {(m, r.path) for r in tenant_router.routes for m in r.methods}
+    assert ("PATCH", "/v1/tenant/me/devices/{device_id}") in served
+    assert ("POST", "/v1/tenant/me/devices/move") in served
+    assert "ddApi('/devices/move', { method: 'POST', body: JSON.stringify({ device_ids: ids, fleet }) })" \
+        in _fn("ddMoveSelected")
+    assert "ddApi(`/devices/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ fleet }) })" \
+        in _fn("ddMoveOne")
+    script = "".join(_fn(n) for n in ("ddMoveSelected", "ddMoveOne", "ddMoveBar", "ddSelectNone",
+                                      "ddRenderControls"))
+    ids = set(re.findall(r"getElementById\('(dd-[a-z-]+)'\)", script))
+    assert ids >= {"dd-move-bar", "dd-move-count", "dd-move-fleet", "dd-sel-all", "dd-fleet-names"}
+    assert "xfMsg('dd-move-msg'" in script and 'id="dd-move-msg"' in PANE
+    for el in ids - {"dd-sel-all"}:                  # dd-sel-all is drawn with the table
+        assert f'id="{el}"' in PANE, el
+    assert 'id="dd-sel-all"' in _fn("ddDevices")
+    assert "ddSelectNone(true);" in _fn("ddSetFilter")          # a filter change drops the selection
+
+
+def test_a_hostname_or_fleet_never_lands_in_a_move_script_string():
+    devices = _fn("ddDevices")
+    assert 'onclick="ddMoveOne(this.dataset.id, this.dataset.host, this.dataset.fleet)"' in devices
+    assert 'onchange="ddToggle(this.dataset.id, this.checked)"' in devices
+    assert "ddMoveOne('${" not in SCRIPT and "ddToggle('${" not in SCRIPT
+    assert "${r.fleet}" not in devices and "${r.previous_fleet}" not in SCRIPT
+
+
+def test_the_moving_badge_and_the_summary_escape_what_they_show():
+    import json
+    import subprocess
+
+    helpers = HTML[HTML.index("function xfEsc("):]
+    helpers = helpers[:re.search(r"^}", helpers, re.M).end()]
+    js = helpers + _fn("ddFleetState") + _fn("ddMoveSummary") + """
+const evil = '<img src=x onerror=alert(1)>"\\'';
+console.log(JSON.stringify([
+  ddFleetState({fleet_state: 'applied'}),
+  ddFleetState({fleet_state: 'moving', previous_fleet: evil, reported_fleet: evil}),
+  ddMoveSummary({fleet: evil, moved: [{}], skipped: [{device_id: evil, why: 'agent_too_old'},
+                                                  {device_id: 'dev_1', why: evil}]}),
+]));"""
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=10)
+    applied, moving, summary = json.loads(out.stdout)
+    assert applied == ""
+    assert ">Moving</span>" in moving and "<img" not in moving
+    assert "<img" not in summary and "agent older than 0.10.0" in summary
+    assert "Moved 1 to <b>&lt;img" in summary
+
+
+def test_the_device_dlp_script_still_parses():
+    import subprocess
+
+    out = subprocess.run(["node", "-e", "new (require('vm').Script)(require('fs').readFileSync(0, 'utf8'))"],
+                         input=SCRIPT, capture_output=True, text=True, timeout=20)
+    assert out.returncode == 0, out.stderr[-800:]
+
+
+def test_the_kit_page_says_one_kit_is_enough():
+    assert "Install everyone with one kit and move laptops between fleets under Devices" in PANE

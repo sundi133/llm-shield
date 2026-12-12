@@ -519,6 +519,32 @@ def note_heartbeat(tenant_id: str, device_id: str, record: Optional[dict],
         logger.exception("could not index heartbeat of %s for %s", device_id, tenant_id)
 
 
+def note_moved(tenant_id: str, device_id: str, before: dict, after: dict) -> None:
+    """After a fleet move rewrote the device record
+    (docs/specs/device-fleet-reassign.md). The serial entry and the per-fleet
+    names follow the record; the old serial entry is removed only while it
+    still names this device."""
+    try:
+        if not enabled():
+            _delete(_version_key(tenant_id))
+            return
+        old, new = before.get("fleet", ""), after.get("fleet", "")
+        serial = after.get("serial_hash")
+        if serial:
+            if old and _hget_raw(_serial_key(tenant_id), _field(old, serial)) == device_id:
+                dv._hdel(_serial_key(tenant_id), _field(old, serial))
+            if new:
+                _hset_raw(_serial_key(tenant_id), _field(new, serial), device_id)
+        m = member(after, device_id)
+        if old:
+            _zrem(_names_key(tenant_id, old), [member(before, device_id)])
+        if new:
+            _zadd(_names_key(tenant_id, new), {m: 0})
+            _sadd(_fleets_key(tenant_id), [new])
+    except Exception:
+        logger.exception("could not reindex moved device %s for %s", device_id, tenant_id)
+
+
 def note_revoked(tenant_id: str, record: dict, device_id: str) -> None:
     """After a revoke removed the device record. The serial entry is removed
     only while it still names this device: it may already name a later install."""
