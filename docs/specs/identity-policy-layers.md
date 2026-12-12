@@ -210,8 +210,9 @@ user change, so a fast user switch is verified in seconds rather than at the nex
     and is read live. With it off, the guard path never reads identity data, and the
     portal shows "identity policies are off on this server".
   - With either off, every request is handled exactly as today.
-  - Migration note: set `SHIELD_IDENTITY_SCOPES=on` on the data plane, then turn on
-    the tenant setting.
+  - Migration note: set `SHIELD_IDENTITY_SCOPES=on` on the data plane (it applies the
+    layers) and on the admin plane (the portal reads it only for its warning), then
+    turn on the tenant setting.
 - **The floor.**
   - Every effective config passes through `merge_config(global, ...)`, so no
     assignment, spoofed header or bug goes below global.
@@ -277,6 +278,7 @@ user change, so a fast user switch is verified in seconds rather than at the nex
 | Two admin replicas | The recompute takes the 2b per-tenant lock |
 | Header scopes and identity both on | Device calls use identity, every other caller uses headers |
 | `SHIELD_IDENTITY_SCOPES` off on the data plane, on in the portal | The portal warns. Requests run as today |
+| `SHIELD_IDENTITY_SCOPES` on on the data plane, off on the admin plane | The portal warns although the layers apply. Set it on both planes |
 
 ## 8. Test plan (Definition of Done)
 
