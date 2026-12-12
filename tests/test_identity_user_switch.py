@@ -36,10 +36,13 @@ def _seen(shield, agent) -> dict:
     return json.loads(raw) if raw else {}
 
 
-def test_the_version_is_0_12_0():
+def test_the_version_is_0_12_0_or_later():
+    """The early heartbeat on a user switch ships from 0.12.0; kits pin the
+    agent's own version."""
     from core.dlp import kits
     from votal_device_agent._version import __version__
-    assert __version__ == "0.12.0" == kits.DEFAULT_AGENT_VERSION
+    assert tuple(int(x) for x in __version__.split(".")) >= (0, 12, 0)
+    assert __version__ == kits.DEFAULT_AGENT_VERSION
 
 
 def test_a_switch_sends_a_heartbeat_with_the_new_user(tmp_path, shield, scripted, beats):

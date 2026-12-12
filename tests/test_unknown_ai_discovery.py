@@ -586,6 +586,6 @@ def test_the_admin_plane_mounts_it_before_the_inventory_routes():
 def test_the_portal_card():
     html = (ROOT / "static" / "tenant.html").read_text()
     assert 'id="ua-card"' in html and "Find AI sites that are not in the catalog" in html
-    assert "if (tab === 'ai-inventory') { aiInvLoad(); uaLoad(); }" in html
+    assert "if (tab === 'ai-inventory') { aiInvLoad(); uaLoad(); aiAccessLoad(); }" in html
     assert "never full addresses or page content" in html
     assert 'value="unknown_ai_detected"' in html
