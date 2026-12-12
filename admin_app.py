@@ -85,6 +85,7 @@ from api.routes_policy_history import router as policy_history_router
 from api.routes_exception_review import tenant_router as exceptions_tenant_router
 from api.routes_hooks_portal import router as hooks_portal_router
 from api.routes_devices import tenant_router as devices_router
+from api.routes_directory import router as directory_router
 from api.routes_agent_cert_identity import router as agent_cert_identity_router
 from api.routes_tool_catalog import router as tool_catalog_router
 from api.routes_guardrail_metrics import router as guardrail_metrics_router
@@ -1169,6 +1170,7 @@ def create_admin_app() -> FastAPI:
     app.include_router(exceptions_tenant_router)      # /v1/tenant/me/exceptions
     app.include_router(hooks_portal_router)           # /v1/tenant/me/hooks/claude-code
     app.include_router(devices_router)                # /v1/tenant/me/devices/*
+    app.include_router(directory_router)              # /v1/tenant/me/directory/*
     app.include_router(agent_cert_identity_router)    # /v1/tenant/me/agent-identity/*
     app.include_router(tool_catalog_router)           # /v1/tenant/me/tool-catalog (portal only)
     app.include_router(identity_config_router)   # /v1/tenant/me/identity/role-binding
@@ -2217,6 +2219,13 @@ def create_admin_app() -> FastAPI:
         try:
             from core.dlp import device_watch
             device_watch.start()
+        except Exception:
+            pass
+        # The tenant directory from Entra ID (docs/specs/directory-ad-sync.md):
+        # due tenants every 30 s, one replica per tenant.
+        try:
+            from core.directory import sync as directory_sync
+            directory_sync.start()
         except Exception:
             pass
         # AI inventory from identity providers (docs/specs/discovery-idp-

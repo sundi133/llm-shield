@@ -426,14 +426,27 @@ async def list_devices(request: Request):
         if any(k in params for k in _PAGE_PARAMS):
             raise HTTPException(status_code=400,
                                 detail="limit is required with cursor, fleet, state, stale or q")
-        return {"tenant_id": tenant_id, **dv.list_devices(tenant_id, expected_digest=expected)}
+        out = dv.list_devices(tenant_id, expected_digest=expected)
+        _directory(tenant_id, out.get("devices") or [])
+        return {"tenant_id": tenant_id, **out}
     from core.dlp import device_index
     try:
         out = device_index.page(tenant_id, **device_index.parse_page_params(params),
                                 expected_digest=expected)
     except dv.DeviceError as e:
         raise _http(e)
+    _directory(tenant_id, out.get("devices") or [])
     return {"tenant_id": tenant_id, **out}
+
+
+def _directory(tenant_id: str, rows: list) -> None:
+    """Email and department from the tenant's directory on each row's users
+    (docs/specs/directory-ad-sync.md). Nothing for a tenant without one."""
+    try:
+        from core.directory import enrich
+        enrich.device_rows(tenant_id, rows)
+    except Exception:       # noqa: BLE001 - an image without the module, or a store error
+        pass
 
 
 @tenant_router.get("/by-user")
@@ -452,6 +465,7 @@ async def devices_by_user(request: Request, q: str = "", limit: int = 50):
         rows = device_index.by_user(tenant_id, q, limit, expected_digest=expected)
     except dv.DeviceError as e:
         raise _http(e)
+    _directory(tenant_id, rows)
     return {"tenant_id": tenant_id, "q": q.strip().lower()[:device_index.Q_MAX], "devices": rows}
 
 

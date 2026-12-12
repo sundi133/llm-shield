@@ -704,6 +704,58 @@ employees and check it with your privacy or works-council process before
 turning it on (see Privacy in `docs/device-dlp-agent.md` for exactly what is
 stored).
 
+## Directory sync (email, department, groups)
+
+With a directory connected, Devices and Telemetry show each laptop user's
+work email, display name and department, Telemetry gets a Department filter,
+and Endpoint DLP > Directory lists people and groups. Setup, the two Graph
+permissions, the AD CSV export and what is stored are in
+`docs/directory-sync.md`.
+
+**Check it works.**
+
+1. Endpoint DLP > Directory shows status **OK**, a last sync time and user and
+   group counts.
+2. Search a person you know by name or email. Their groups and the laptops
+   that reported them in the last 30 days are listed.
+3. A blocked prompt from a Windows laptop shows "John Doe on LAPTOP-1" in
+   Telemetry, with email and department under it.
+4. Choose that department in the Telemetry Department filter. Only that
+   department's device rows remain.
+
+**Errors** (status line on the Directory page).
+
+| Error | Cause | Fix |
+|---|---|---|
+| `token` | Entra refused the sign-in: wrong tenant id or client id, the Secret ID pasted instead of the Value, or the secret expired. The detail shows Entra's `AADSTS` code | Check both ids on the app's Overview page; create a new secret, type it in the Directory page, Save |
+| `permission` | `User.Read.All` or `GroupMember.Read.All` is missing or admin consent was not granted | API permissions in the app registration: add both as Application permissions, Grant admin consent |
+| `unreachable` | Shield's admin plane cannot reach `login.microsoftonline.com` or `graph.microsoft.com` | Allow both hosts on the admin plane's egress (HTTPS) |
+| `rate_limited` | Graph throttled the sync | Nothing; the next run continues. Raise the interval if it persists |
+| `config` | No secret is saved, or Graph refused the request itself (the detail shows the HTTP status) | Save the connection again with the secret; if it persists, report the detail |
+| `internal` | A Shield bug | Check the admin plane log for `votal.directory` and report it |
+
+A failed sync keeps the last good copy: names, departments and filters keep
+working while you fix the error.
+
+**People are missing or show "Not in directory".**
+
+| Check | What it means |
+|---|---|
+| The person is listed under "Laptop users not in the directory" | The laptop's account matched no directory user. A local Windows or Mac account has no SID in the directory; give the laptop a UPN (sign in to Office) or add the user's UPN to the CSV. |
+| An AD account on a CSV import | The `sid` column is empty or wrong for that row. The import result lists rows it could not read. |
+| An Entra user synced from on-premises AD | Entra Connect fills `onPremisesSecurityIdentifier`; if it does not, the user matches only by UPN. |
+| Just added in Entra | The next delta sync (default every 15 minutes) brings them in; **Sync now** does it at once. |
+| Department is empty | The directory has no department for that user. Fix it in AD or Entra; the next sync shows it on old rows too. |
+
+**Removed people.** A user deleted in Entra, or missing from a new CSV, is
+marked removed and still names old Telemetry rows for 30 days, then is
+deleted. Disabled accounts stay and show "Account disabled".
+
+**Start over.** **Full sync** reads everything again and removes what Entra no
+longer has. **Disconnect** deletes the connection, the secret and the whole
+copy at once. `SHIELD_DIRECTORY=off` on both planes turns the feature off
+without deleting anything.
+
 ## Move a laptop to another fleet (agent 0.10.0)
 
 Install everyone with one kit, then put each laptop in the fleet whose policy it
