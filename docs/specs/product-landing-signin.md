@@ -1,6 +1,6 @@
 # Spec: product landing page and redesigned sign-in
 
-Status: draft, awaiting approval. Branch `spec/product-landing-signin`.
+Status: approved 2026-12-11 (D1, D2, D3 as recommended). Branch `spec/product-landing-signin`.
 Mockups (local, untracked): `artifacts/landing-designs/landing.html` and
 `artifacts/landing-designs/signin.html`.
 
@@ -216,7 +216,7 @@ for everyone and reads nothing tenant-scoped.
    - the operator flags in `docs/installation-guide.md` and `docs/self-serve-signup.md`;
    - a line in `docs/portal-sso.md` on the new layout.
 
-## 10. Decisions for approval
+## 10. Decisions (approved 2026-12-11: D1 off by default and on for shield.votal.ai, D2 SSO first, D3 Contact us or hidden)
 
 - **D1. Landing page default.** Recommended: off, turned on for shield.votal.ai
   only. Alternative: on everywhere, with `SHIELD_LANDING_PAGE=off` for on-prem.
