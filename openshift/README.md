@@ -231,6 +231,21 @@ Shield, set the public addresses to your Routes:
 oc set env deploy/shield-guardrail deploy/shield-admin SHIELD_PUBLIC_BASE_URL=$GW SHIELD_OAUTH_ISSUER_URL=$GW SHIELD_PORTAL_BASE_URL=$ADM
 ```
 
+## Agent platforms (optional)
+
+To let agent platforms (Claude Managed Agents, Claude Tag, Defakto, Okta) get
+a token per agent with a Workload Authorization Grant, set the public URLs
+above, then turn it on in both deployments:
+
+```bash
+oc set env deploy/shield-guardrail deploy/shield-admin SHIELD_WAG_ENABLED=on
+```
+
+If the platform runs inside your network and publishes its keys on a private
+address, also set `SHIELD_WAG_ALLOW_PRIVATE_JWKS=on` on both. Then trust the
+platform in the portal (MCP Gateway, Agent platforms). See
+`docs/agent-platforms-runbook.md`.
+
 ## Scale
 
 More guardrail capacity without more GPUs:

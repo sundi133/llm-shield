@@ -179,9 +179,9 @@ Request access (task 6) reuses the prompt-exception store with a new resource ki
   policy routes, which `admin_app.py` imports, so it goes in `Dockerfile.admin`. This is
   enforced by `tests/test_admin_dockerfile_imports.py`.
 - No new pip dependencies.
-- Agent 0.9.0 and extension 1.7.0 (no MSI change: the service applies the browser policies). Older agents ignore `ai_access` (unknown
+- Agent 0.13.0 and extension 1.10.0 (no MSI change: the service applies the browser policies). Older agents ignore `ai_access` (unknown
   bundle keys are ignored), so they keep enforcing only `blocked_hosts`. The portal says
-  "needs agent 0.9.0".
+  "needs agent 0.13.0".
 
 ## 7. Failure modes & edge cases
 
@@ -246,11 +246,11 @@ Request access (task 6) reuses the prompt-exception store with a new resource ki
    - Chrome and Edge policy names for built-in AI on current stable;
    - a force-installed extension gaining `declarativeNetRequest` without a prompt.
 1. `ai_access` schema, resolver, preview route, bundle field and escape hatch (server).
-2. Agent 0.9.0: approved-first matching, fail-closed PAC lines, block page names the
+2. Agent 0.13.0: approved-first matching, fail-closed PAC lines, block page names the
    approved services, `/v1/local/policy`.
 3. AI Inventory approve and unapprove, plus the portal "Approved AI only" card with the
    preview.
-4. Extension 1.7.0: DNR navigation block, send block on non-approved sites, policy
+4. Extension 1.10.0: DNR navigation block, send block on non-approved sites, policy
    fetch and cache.
 5. `block_embedded_ai` browser policies: Windows agent from the bundle, macOS kit profile.
 6. Request access: block page and extension banner button, `site:` exception requests,

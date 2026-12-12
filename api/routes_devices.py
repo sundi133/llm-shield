@@ -3,6 +3,7 @@
   POST   /v1/devices/enroll                                   data plane, enrollment token
   POST   /v1/devices/heartbeat                                data plane, device key
   POST   /v1/devices/ca                                       data plane, device key: CSR -> 7-day CA
+  GET    /v1/devices/fleet-assignment                         data plane, device key: its fleet, signed
   GET    /v1/tenant/me/devices/root-ca[.mobileconfig]         both planes: the tenant root, MDM profile
   POST   /v1/tenant/me/devices/root-ca/reissue                both planes: cover new AI hosts
   GET    /v1/tenant/me/devices/rollout-kits                   both planes: kits, never a token
@@ -10,7 +11,12 @@
   DELETE /v1/tenant/me/devices/rollout-kits/{kit_id}          both planes: revoke its token
   GET, PUT, DELETE /v1/tenant/me/devices/inventory            both planes: opt-in serial allow list
   GET    /v1/tenant/me/devices                                both planes, fleet view
+  GET    /v1/tenant/me/devices/by-user?q=                     both planes: laptops by recent user
+                                                              (docs/specs/device-user-identity.md)
   DELETE /v1/tenant/me/devices/{device_id}                    both planes, revoke
+  PATCH  /v1/tenant/me/devices/{device_id}                    both planes: {fleet}, move it
+  POST   /v1/tenant/me/devices/move                           both planes: {device_ids, fleet}
+                                                              (docs/specs/device-fleet-reassign.md)
   POST   /v1/tenant/me/devices/enrollment-tokens              both planes
   GET    /v1/tenant/me/devices/enrollment-tokens              both planes
   DELETE /v1/tenant/me/devices/enrollment-tokens/{token_id}   both planes
@@ -125,6 +131,12 @@ async def device_heartbeat(request: Request, body: dict = Body(...)):
         from core.dlp import device_alerts
         asyncio.get_running_loop().create_task(
             device_alerts.deliver(tenant_id, device_alerts.EVENT_HEALTH, seen["_alerts"]))
+    if isinstance(body.get("domains_seen"), list) and body["domains_seen"]:
+        # Unknown AI discovery (docs/specs/unknown-ai-sites.md): recorded in a
+        # worker thread, never awaited; a failure loses this hour's report only.
+        import asyncio
+        asyncio.get_running_loop().run_in_executor(
+            None, _domains_seen, tenant_id, device_id, body["domains_seen"])
     events = _ai_inventory(tenant_id, device_id, record, body.get("ai_inventory"))
     if events:
         try:
@@ -132,7 +144,27 @@ async def device_heartbeat(request: Request, body: dict = Body(...)):
             await notify.dispatch(tenant_id, events)
         except Exception:
             pass
-    return Response(status_code=204)
+    # The fleet the portal has this device in (docs/specs/device-fleet-reassign.md
+    # §4.2). A hint only: the agent acts on the signed assignment, never on this.
+    return Response(status_code=204, headers={"X-Votal-Fleet": str(record.get("fleet") or "")})
+
+
+@router.get("/fleet-assignment")
+async def fleet_assignment(request: Request):
+    """This device's fleet, signed with the bundle key the laptop pinned at
+    install, for its own device id (docs/specs/device-fleet-reassign.md §4.3)."""
+    try:
+        caller = dv.caller_device(request)
+        if caller is None:
+            raise dv.DeviceError("a fleet assignment is for a device key", status=403)
+    except dv.DeviceError as e:
+        raise _http(e)
+    tenant_id, device_id, record = caller
+    signed = dv.signed_assignment(tenant_id, device_id, record)
+    if signed is None:
+        raise HTTPException(status_code=503, detail="bundle signing is not configured on this "
+                                                    "Shield (SHIELD_RUNTIME_BUNDLE_PRIVATE_KEY)")
+    return signed
 
 
 def _ai_inventory(tenant_id: str, device_id: str, record, observations) -> list:
@@ -152,6 +184,18 @@ def _ai_inventory(tenant_id: str, device_id: str, record, observations) -> list:
         logging.getLogger("votal.discovery").warning("device %s: AI inventory not recorded", device_id,
                                                      exc_info=True)
         return []
+
+
+def _domains_seen(tenant_id: str, device_id: str, seen: list) -> dict:
+    """Domains a laptop in observe mode saw that are not catalog AI hosts."""
+    try:
+        from core.discovery import unknown_ai
+        return unknown_ai.record(tenant_id, "device_agent", seen, device_id=device_id)
+    except Exception:
+        import logging
+        logging.getLogger("votal.discovery").warning("device %s: domains_seen not recorded", device_id,
+                                                     exc_info=True)
+        return {}
 
 
 def _policy_hosts(tenant_id: str) -> list:
@@ -382,14 +426,47 @@ async def list_devices(request: Request):
         if any(k in params for k in _PAGE_PARAMS):
             raise HTTPException(status_code=400,
                                 detail="limit is required with cursor, fleet, state, stale or q")
-        return {"tenant_id": tenant_id, **dv.list_devices(tenant_id, expected_digest=expected)}
+        out = dv.list_devices(tenant_id, expected_digest=expected)
+        _directory(tenant_id, out.get("devices") or [])
+        return {"tenant_id": tenant_id, **out}
     from core.dlp import device_index
     try:
         out = device_index.page(tenant_id, **device_index.parse_page_params(params),
                                 expected_digest=expected)
     except dv.DeviceError as e:
         raise _http(e)
+    _directory(tenant_id, out.get("devices") or [])
     return {"tenant_id": tenant_id, **out}
+
+
+def _directory(tenant_id: str, rows: list) -> None:
+    """Email and department from the tenant's directory on each row's users
+    (docs/specs/directory-ad-sync.md). Nothing for a tenant without one."""
+    try:
+        from core.directory import enrich
+        enrich.device_rows(tenant_id, rows)
+    except Exception:       # noqa: BLE001 - an image without the module, or a store error
+        pass
+
+
+@tenant_router.get("/by-user")
+async def devices_by_user(request: Request, q: str = "", limit: int = 50):
+    """Laptops whose recent users match `q` (the start of an account name,
+    with or without its domain, or a UPN), most recently used first.
+    Spec: docs/specs/device-user-identity.md §4."""
+    tenant_id = get_tenant_from_request(request)
+    try:
+        from core.dlp import device_store
+        expected = device_store.get_policy(tenant_id)["model"].get("digest", "")
+    except Exception:
+        expected = ""
+    from core.dlp import device_index
+    try:
+        rows = device_index.by_user(tenant_id, q, limit, expected_digest=expected)
+    except dv.DeviceError as e:
+        raise _http(e)
+    _directory(tenant_id, rows)
+    return {"tenant_id": tenant_id, "q": q.strip().lower()[:device_index.Q_MAX], "devices": rows}
 
 
 @tenant_router.post("/reindex")
@@ -445,6 +522,65 @@ async def revoke_enrollment_token(token_id: str, request: Request):
     _audit(request, "tenant_revoke_device_enrollment_token", tenant_id,
            _actor(request, tenant_id), {"token_id": token_id})
     return {"tenant_id": tenant_id, "token_id": token_id, "revoked": True}
+
+
+# ── moving devices between fleets (docs/specs/device-fleet-reassign.md) ──
+
+MOVE_MAX = 500
+
+
+def _move_one(request: Request, tenant_id: str, device_id: str, fleet: str, actor: str) -> dict:
+    out = dv.move(tenant_id, device_id, fleet, actor)
+    rec = out["record"]
+    if out["changed"]:
+        _audit(request, "tenant_move_device", tenant_id, actor,
+               {"device_id": device_id, "hostname": rec.get("hostname", ""),
+                "from": out["previous_fleet"], "to": fleet})
+    return {"device_id": device_id, "fleet": rec.get("fleet"),
+            "previous_fleet": out["previous_fleet"], "changed": out["changed"],
+            "fleet_state": "moving" if out["changed"] else "applied"}
+
+
+@tenant_router.post("/move")
+async def move_devices(request: Request, body: dict = Body(...)):
+    """Move up to MOVE_MAX devices to one fleet. Each is moved exactly as the
+    PATCH would; a device that cannot be moved is listed with the reason."""
+    tenant_id = get_tenant_from_request(request)
+    require_registry_write(request, tenant_id, "move devices to another fleet")
+    ids, fleet = body.get("device_ids"), body.get("fleet")
+    if not isinstance(ids, list) or not 1 <= len(ids) <= MOVE_MAX \
+            or not all(isinstance(i, str) for i in ids):
+        raise HTTPException(status_code=400, detail=f"device_ids: 1 to {MOVE_MAX} device ids")
+    from core.dlp.device_policy import valid_fleet
+    if not isinstance(fleet, str) or not valid_fleet(fleet):
+        raise HTTPException(status_code=400,
+                            detail="fleet: lowercase letters, digits, . _ - (1-64 characters)")
+    actor = _actor(request, tenant_id)
+    moved, skipped = [], []
+    for did in dict.fromkeys(ids):
+        try:
+            moved.append(_move_one(request, tenant_id, did, fleet, actor))
+        except dv.DeviceError as e:
+            why = str(e).split(":", 1)[0] if str(e).startswith(("agent_too_old", "busy")) else str(e)
+            skipped.append({"device_id": did, "why": why, "message": str(e), "status": e.status})
+    return {"tenant_id": tenant_id, "fleet": fleet, "moved": moved, "skipped": skipped}
+
+
+@tenant_router.patch("/{device_id}")
+async def move_device(device_id: str, request: Request, body: dict = Body(...)):
+    """{fleet}: put this device in another fleet. The laptop enforces the new
+    fleet's signed bundle after its next heartbeat; nothing is reinstalled."""
+    tenant_id = get_tenant_from_request(request)
+    require_registry_write(request, tenant_id, "move a device to another fleet")
+    extra = set(body) - {"fleet"}
+    if extra:
+        raise HTTPException(status_code=400, detail=f"unknown field(s): {', '.join(sorted(extra))}")
+    try:
+        return {"tenant_id": tenant_id,
+                **_move_one(request, tenant_id, device_id, body.get("fleet"),
+                            _actor(request, tenant_id))}
+    except dv.DeviceError as e:
+        raise _http(e)
 
 
 @tenant_router.delete("/{device_id}")

@@ -5,6 +5,7 @@ is checked here the way Chrome checks it: magic, version, the RSA proof over
 the signed header and the archive, and the id derived from the key.
 """
 
+import base64
 import hashlib
 import importlib.util
 import io
@@ -250,3 +251,21 @@ def test_firefox_leaves_the_key_out_and_a_wrong_key_is_refused(tmp_path):
     shutil.copytree(SRC, src, ignore=shutil.ignore_patterns("test", "node_modules"))
     with pytest.raises(SystemExit, match="not k.pem's public key"):
         _run(tmp_path, "--src", str(src))
+
+
+def test_zip_for_load_unpacked_is_the_signed_archive(tmp_path):
+    """A machine that cannot force-install (a Mac without MDM, a Windows PC
+    that is not domain-joined) loads the extension unpacked. Explorer and
+    Finder cannot open a .crx, so the pack also writes the same archive as a
+    plain .zip, and its manifest keeps "key" so the copy gets the signed id."""
+    out = _run(tmp_path)
+    crx = next(out.glob("*.crx"))
+    plain = out / crx.name.replace(".crx", ".zip")
+    data = crx.read_bytes()
+    header_len = struct.unpack("<I", data[8:12])[0]
+    assert plain.read_bytes() == data[12 + header_len:]
+    z = zipfile.ZipFile(plain)
+    manifest = json.loads(z.read("manifest.json"))
+    key = serialization.load_pem_private_key((tmp_path / "k.pem").read_bytes(), None)
+    assert pe.extension_id(base64.b64decode(manifest["key"])) == \
+        pe.extension_id(pe.public_der(key))

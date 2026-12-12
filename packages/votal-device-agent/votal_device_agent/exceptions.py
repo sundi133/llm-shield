@@ -154,6 +154,40 @@ class Exceptions:
             return g[0]
         return None
 
+    def approved_inside(self, turn: str, destination: str) -> Optional[tuple[str, str]]:
+        """(approved prompt, the rest of the turn) when `turn` is a prompt
+        approved here plus more typed text, else None.
+
+        A desktop app that resends after a block puts the retry in the same user
+        turn as the blocked prompt (Claude's desktop app and Claude Code send
+        "<blocked prompt>\\n<try now>" as one turn), so the turn no longer has the
+        approved prompt's identity and the approval never applied. The approved
+        prompt is then checked on its own, where its approval applies, and the
+        rest is checked as usual. Whole lines only: an approved prompt is never
+        found inside a longer line. Only approvals still usable here: an "every
+        time" approval, or a once-grant not yet spent or expired."""
+        norm = unicodedata.normalize("NFC", turn or "")
+        now = self.clock()
+        with self._lock:
+            cands = []
+            for b in self._blocks.values():
+                if b.kind != "prompt" or b.destination != destination or not b.text \
+                        or b.status != "approved":
+                    continue
+                g = self._grants.get((b.sha, destination))
+                if b.always or (g and g[1] > now):
+                    cands.append(b.text)
+        for text in sorted(cands, key=len, reverse=True):
+            approved = unicodedata.normalize("NFC", text).strip()
+            i = norm.find(approved) if approved else -1
+            end = i + len(approved)
+            if i < 0 or (i > 0 and norm[i - 1] != "\n") or (end < len(norm) and norm[end] != "\n"):
+                continue
+            rest = (norm[:i] + norm[end:]).strip()
+            if rest:
+                return approved, rest
+        return None
+
     # ── Shield ───────────────────────────────────────────────────────
 
     def _headers(self, key: str, extra: Optional[dict] = None) -> dict:

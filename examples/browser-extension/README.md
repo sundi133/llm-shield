@@ -70,6 +70,11 @@ navigations through `ai_mode_check.html` first (spec:
   set `failOpen: true` by policy to keep that. Attachments over **10 MB**
   are not screened (banner notes it); size cap is `SHIELD_FILE_MAX_BYTES`
   server-side.
+- **Archives** (zip, jar, tar, tar.gz) are opened by Shield and their file
+  list, git remotes and readable files screened. An archive over 10 MB is not
+  read or sent (1.6.11): Shield gets its name and size only, so a tenant with
+  the **Source Code Protection** guardrail on can block a repository archive
+  it could not screen; without it the archive goes unscreened as before.
 - **If the page loses contact with the extension** (the extension was updated,
   reloaded or replaced while the AI tab stayed open, so the tab's old script
   can no longer reach it): the same rule. In **enforce** mode the prompt or
@@ -77,10 +82,100 @@ navigations through `ai_mode_check.html` first (spec:
   Guardrails extension" and asks the user to reload the page; with
   `failOpen: true` or in **monitor** mode it is sent with a "Not screened"
   note. Before 1.6.10 such a tab sent everything unscreened, with no banner.
+- **AI replies** (1.7.0, ChatGPT and Claude): when the tenant turns on
+  **AI replies on public AI sites** in the portal (Input & Output Guardrails),
+  each finished reply is sent to Shield `/guardrails/output` with
+  `context.source = "ai_reply"`. Shield answers with the tenant's action and
+  the character ranges that matched, never the matched values:
+  **mask** covers those characters in the page, **hide** blurs the whole reply
+  with a note, **flag** changes nothing on the page and is recorded in
+  Telemetry. A match the page cannot place hides the reply instead of
+  masking part of it. Replies under 40 characters are not sent; replies over
+  32,000 characters send their first 24,000 and last 8,000. Each reply is
+  checked once per text (a regenerated reply is checked again). If Shield is
+  slow or down the reply is shown unchanged. A tenant that has not turned
+  this on answers "off", and the extension stops asking for 10 minutes.
+  Other AI sites and "blur until checked" come in a later release.
+- **Copy and paste** (1.8.0, when the tenant turns on **Copy and paste** in
+  the portal): text copied out of an AI reply (selection, cut, or the site's
+  own Copy button, seen by `copy_hook.js` in the page) goes to Shield
+  `/guardrails/output` as `ai_copy`, checked for risky scripts and the
+  tenant's sensitive-data checks. Block: the clipboard keeps what it had and
+  a banner says why (the copy waits at most 1.5 s, then `failOpen` decides).
+  Warn: the copy goes ahead with a banner. Log: silent. Text pasted into an
+  AI composer (40 characters or more) is checked at paste time and a banner
+  says if it would be blocked when sent; the paste is never delayed and the
+  send-time check still applies. Nothing else on the clipboard is read.
+- **Guardrails set to warn** (1.8.2, AG-40): when Shield answers
+  `action: "warn"` (a guardrail whose action is warn failed, nothing
+  blocks), the prompt or attachment is sent and an amber banner says it was
+  flagged and why. Before 1.8.2 a warn was silent outside monitor mode. With
+  the device agent 0.9.1 the agent's warned decisions show the same banner.
+- **Pasting AI text into work apps** (1.8.1): on Outlook on the web, Teams,
+  Gmail, SharePoint and OneDrive, Slack, and Jira and Confluence, a paste
+  whose text was copied out of an AI site in the last hour (the tenant sets
+  the window) is logged, warned about or refused, as the tenant chose for
+  each app it listed. The decision is made in the browser at once, from
+  fingerprints (hashes) of recent copies kept in memory only; the text is
+  never stored and nothing waits on the network. A paste of a whole reply,
+  of one long paragraph of it, or of its first 2,000 characters matches;
+  reworded text does not. Copies in another browser or profile are not
+  known. Telemetry gets a row with the app, the AI site and the length.
+
+  **Release note (new permissions):** 1.8.1 adds the work-app sites above to
+  the extension's site access. Browsers that force-install the extension
+  (Chrome or Edge policy, the Windows MSI, MDM profiles) accept this without
+  asking. A copy the user installed by hand is turned off by Chrome until
+  the user accepts the new permissions from the extensions menu.
+- **Approved AI services only** (1.10.0, docs/approved-ai-services-guide.md):
+  with **Approved AI only** on in the portal, page loads to an AI service
+  that is not approved are blocked or sent to a Votal page, and sends on
+  them are refused without screening. The lists come from the device agent
+  when it is installed (0.13.0 or later), else from Shield's
+  `/v1/edge/ai-access`, cached and refreshed every 5 minutes. The blocked
+  page offers **Request access**, which goes to the exceptions queue.
+
+  **Release note:** 1.10.0 adds the `alarms` permission, which Chrome shows
+  no warning for, so no copy is turned off by the update.
+- **Downloads from AI sites** (1.9.0, NDML RFP AG-26): with **Downloads
+  from AI sites** turned on in the portal, a file downloaded from ChatGPT,
+  Claude, Gemini, Copilot, Perplexity, Grok or DeepSeek (by its referrer, a
+  `blob:` address the site made, the ChatGPT or Claude file servers, or the
+  active tab when the download says nothing) is paused at once and sorted
+  as a program, script, archive or document. The tenant's choice for that
+  type applies: allow, log, warn (a banner on the site, or a small window,
+  asks Keep or Discard) or block (cancelled and removed). Scripts up to
+  1 MB are read and checked by Shield for risky commands (downloading and
+  running code, turning off protections, persistence, credential access);
+  a risky script is warned at least, with what it does. Reading and
+  checking get 1.5 s; after that the extension's fail-open setting decides
+  (open: the type's choice stands; closed: the user is asked). With the
+  device agent (0.9.4 or later) and the EDR hand-off on, the agent hashes
+  the finished file, has Microsoft Defender scan it on Windows and writes
+  the Telemetry row; without the agent the extension writes it (no hash).
+  The row has the file's name, never where it was saved. Downloads from
+  other sites are not looked at.
+
+  **Release note (new permissions):** 1.9.0 adds the `downloads`
+  permission and the ChatGPT and Claude file servers
+  (`*.oaiusercontent.com`, `*.claudeusercontent.com`) to the extension's
+  site access. Browsers that force-install the extension (Chrome or Edge
+  policy, the Windows MSI, MDM profiles) accept this without asking. A copy
+  the user installed by hand is turned off by Chrome until the user accepts
+  the new permissions from the extensions menu.
+- **Conversation memory** (1.7.1): each prompt carries the chat it belongs
+  to, read from the page URL (ChatGPT `/c/<id>`, Claude and Grok
+  `/chat/<id>`, Gemini `/app/<id>`), as `context.conversation_key`. A new
+  chat with no id yet uses a random key for the page and hands its turns to
+  the real id once it appears. A tenant with **Conversation memory** on
+  checks the prompt together with that chat's earlier prompts, so a value
+  split across messages is caught. Tenants without it see no change.
 
 ## Install (Load unpacked)
 1. Chrome → `chrome://extensions` → toggle **Developer mode** (top right).
 2. **Load unpacked** → select this `examples/browser-extension/` folder.
+   Without the source: download `votalai-guardrails-<version>.zip` from the
+   `extension-v<version>` GitHub release, unzip it and select that folder.
    From 1.6.8 the copy gets the signed extension's id,
    `gcbcablddjeicimnfipalnckffoiihnb` (manifest `key`), so on a laptop with
    the device agent it reaches the agent with no extra setup, also after agent
@@ -185,7 +280,10 @@ The config schema is in `managed_schema.json`; admins push values under
 > `host_permissions` in `manifest.json` (one line) and repackaging.
 
 Managed values **override** local config, so users can't change the endpoint or
-disable enforcement. `${machine_name}` (and other policy variables) let the OS
+disable enforcement. From 1.6.12 the Settings page and popup show each
+policy-set value greyed out ("Set by your organisation"); push `failOpen` and
+`timeoutMs` too (the MSI and ready-made MDM files do), or a user can still
+change those two. `${machine_name}` (and other policy variables) let the OS
 inject the device identifier. Cross-platform: same code on Chrome/Edge for
 **Windows, macOS, Linux, ChromeOS**.
 
@@ -193,11 +291,22 @@ inject the device identifier. Cross-platform: same code on Chrome/Edge for
 | File | Role |
 |---|---|
 | `manifest.json` | MV3 manifest, permissions, content-script + background wiring |
-| `background.js` | calls Shield `/guardrails/input` with headers; verdict logic |
+| `background.js` | calls Shield `/guardrails/input` (prompts), `/guardrails/output` (AI replies, copies) and `/v1/shield/extension-settings`, with headers; verdict logic |
 | `content.js` | intercepts send on the AI sites; banner UI; exception request form; approved-replay |
+| `provenance.js` | fingerprints of text copied out of AI sites, and matching a paste against them |
+| `paste_watch.js` | work apps: notices a paste of recent AI text and logs, warns or refuses it |
+| `copy_watch.js` | copy out of AI replies and paste into AI composers: asks Shield, applies block, warn or log |
+| `copy_hook.js` | runs in the AI page itself (world MAIN): wraps `navigator.clipboard` so the sites' Copy buttons are checked |
+| `conversation_key.js` | which chat a prompt belongs to, from the page URL (conversation memory) |
+| `reply_watch.js` | AI replies: finds finished replies on ChatGPT and Claude, sends them through the background, masks or hides what Shield names |
+| `download_kind.js` | download types (program, script, archive, document), the same table as the server's `core/ai_download.py` |
+| `download_watch.js` | downloads from AI sites: where they came from, pause, block, Keep or Discard, script check, hand-off to the device agent |
+| `access_policy.js` | Approved AI services only: which AI sites are refused, from the agent or Shield, and the navigation and send blocks |
+| `download_prompt.js/html` | on AI sites: reads a `blob:` file for the check and shows the Keep or Discard banner; the window used when no AI page is open |
 | `verdict_text.js` | turns a verdict into the policy name and reason the banner shows |
 | `exception_client.js` | exception requests: ask, poll, and attach an approval's grant to the resend |
 | `options.html/js` | config (URL, keys, mode) |
+| `policy_lock.js` | shows the settings set by managed policy as locked on the Settings page and popup |
 | `popup.html/js` | mode toggle + Test connection; names AI sites the extension has lost access to |
 | `fail_policy.js` | what happens when Shield gives no verdict (held in enforce mode) |
 | `site_access.js` | which AI sites and Shield host the extension can still reach |

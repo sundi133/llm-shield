@@ -3,7 +3,7 @@
 Allow your people to use only the AI services you approve (for example, ChatGPT only),
 refuse every other AI site, and let people ask for access when they need something else.
 
-Needs device agent 0.9.0 or later, browser extension 1.7.0 or later, or both.
+Needs device agent 0.13.0 or later, browser extension 1.10.0 or later, or both.
 
 ## 1. Turn it on
 
@@ -93,7 +93,7 @@ switch.
 
 - **Laptops without the agent or the extension.** Enforcement runs on the laptop. Use your
   firewall or secure web gateway for unmanaged devices.
-- **Older agents.** Agents before 0.9.0 ignore the approved list and keep enforcing only
+- **Older agents.** Agents before 0.13.0 ignore the approved list and keep enforcing only
   explicit blocks. The Devices page shows each laptop's agent version.
 - **AI services not in the catalog** until you add them as extra hosts (section 8). The AI
   Inventory shows what your laptops use, which is how new ones are usually found.

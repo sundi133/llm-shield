@@ -126,6 +126,30 @@ exception from the laptop:
   reason box for each. Notifications cannot hold a link, so the person types
   the address into a browser.
 
+Before agent 0.8.4, sending the form on that page answered "Refused. Requests
+are only accepted from this page." in every browser, and so did the reason
+page (`/justify/...`). Upgrade to 0.8.4. Requests made with the extension's
+**Request exception** button were not affected.
+
+Before agent 0.8.5, an approved prompt could still be blocked in Claude's
+desktop app and Claude Code. When the person sends again after a block (for
+example "try now"), the app puts the new text in the same message as the
+blocked prompt, so the agent saw a new prompt that the approval did not cover.
+From 0.8.5 the agent finds the approved prompt inside that message, lets the
+approval apply to it, and checks the new text on its own as usual. Upgrade to
+0.8.5.
+
+Before agent 0.8.6, Claude (claude.ai and the desktop app) could answer and
+then show "Can't connect. Retrying" for ever. The browser's Network tab shows
+every `StreamTimeline` request answered 403 with `blocked_by_votal_dlp`. That
+call carries the reply stream, not a prompt, but the agent read its binary body
+as text; a redact rule in the policy (for example an email mask) matched it,
+and a binary body cannot be redacted, so it was blocked. From 0.8.6 the agent
+screens only the prompt the person typed in Claude and passes Claude's other
+calls. Upgrade to 0.8.6. Until then, setting the fleet to monitor stops the
+blocks. To screen those calls again on one laptop, set the environment
+variable `VOTAL_SCREEN_CLAUDE_RPC=on` for the agent.
+
 Requests arrive on the Exception Requests page with the laptop's name
 (`device:dev_...`, and its hostname). When you approve, choose:
 
@@ -196,6 +220,29 @@ Laptops keep enforcing without Shield:
 
 After an outage, devices may show as stale until their next heartbeat, a few
 minutes after Shield returns. No action is needed.
+
+### A new laptop cannot reach Shield to enroll
+
+The agent keeps running and tries again every 5 minutes (agent 0.8.3). Its
+log (`%ProgramData%\Votal\DeviceAgent\logs\agent.log` on Windows) and
+`votal-device-agent status` say `Shield could not be reached at <host>`. The
+usual cause is the laptop's network: a firewall or proxy refusing
+`<host>:443`. Allow it, and the laptop enrolls at the next try.
+
+Agents before 0.8.3 crashed instead: on Windows the service stopped at every
+start with `WIN32_EXIT_CODE 1066` and service-specific error `0x20000001`,
+and the log ended in `service crashed: URLError(...)`. Upgrade to 0.8.3; the
+network still has to allow Shield.
+
+On Windows, the service runs as SYSTEM, so a proxy set only for the
+signed-in user does not apply to it. To check what the service sees, run in
+an administrator Command Prompt:
+
+```
+curl.exe -sS -o NUL -w "%{http_code}\n" https://api.guardrails.votal.ai/health
+netsh winhttp show proxy
+reg query "HKU\S-1-5-18\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyServer
+```
 
 ## Many laptops cannot use the model
 
@@ -544,7 +591,18 @@ What to know:
   minute from each laptop's key (over that it answers 429). A file over
   either limit is not checked and `fail_mode` decides. An image with both image guardrails on takes a few
   seconds to check.
-- **Over 10 MB** a file is sent and noted, never blocked for its size.
+- **Over 10 MB** a file is sent and noted, never blocked for its size. From
+  agent 0.8.7 an archive over 10 MB (zip, jar, tar, tgz, gz) is the exception:
+  its name and size go to Shield without its content. If the tenant's
+  `source_code_protection` guardrail is on, Shield treats it as an archive it
+  could not open and applies that guardrail's action (block, warn or log) for
+  an AI site not marked sanctioned in Discovery. With the guardrail off it is
+  sent and noted as before. No exception request is offered for it.
+- **Which apps.** Under the checkbox, one box per app. ChatGPT and Claude
+  are ticked by default; Perplexity, Microsoft Copilot, Gemini, Grok, DeepSeek
+  and "any other upload" show as not available yet until the agent supports
+  them (docs/specs/device-agent-more-app-uploads.md). Agents 0.8.7 and earlier
+  screen ChatGPT and Claude whatever is ticked.
 - **`fail_mode: block`** blocks every upload while Shield is unreachable.
 - **One laptop off:** `VOTAL_FILE_SCREENING=off` in the agent's environment,
   then restart the agent.
@@ -592,6 +650,280 @@ prompt prints `"api_ok": true`.
 One laptop: `VOTAL_BLOCK_NOTIFICATIONS=off` in the agent's environment, then
 restart the agent.
 
+## See who is signed in (`capture_user`)
+
+From agent 0.11.0 the agent can report who is signed in at each laptop, so
+Devices and Telemetry name a person, not only a hostname. It is off until you
+turn it on: Device DLP > DLP policy > **Record the signed-in user**, then
+Save. Laptops pick it up on their next policy sync.
+
+**What it records.**
+
+| Where | What you see |
+|---|---|
+| Devices, User column | Who is signed in at the console now (Windows: `DOMAIN\account` or `AzureAD\account`, and the UPN when Windows has it; Mac: the local account). Hover for the account's SID or key, other sessions on the laptop, and every user of the last 30 days. |
+| Devices, Search by: user | Laptops one of whose users of the last 30 days starts with what you type: the account (`jdoe`), `DOMAIN\jdoe` or the UPN (`jdoe@example.com`). Most recent use first. |
+| Telemetry, device rows | "jdoe on LAPTOP-1", with **Verified** when that laptop's own heartbeat reported this user, **Not verified** when only the check named them. No badge means Shield could not look it up just then. Telemetry search also matches the user's name. |
+| The agent's own decisions | Each runtime event carries the user's key and name. |
+
+**What Verified means.** The laptop reported this user. The agent runs as
+LocalSystem (Windows) or root (Mac), so the person at the keyboard cannot
+change what it sends, but it is not a directory sign-in proof. A renamed
+account shows its new name on old rows, because rows keep the SID and the
+name is looked up when Telemetry is read.
+
+**Check one laptop.**
+
+1. Upgrade it to agent 0.11.0 (`votal-device-agent version`), turn the
+   switch on and save.
+2. Wait for a heartbeat (up to 5 minutes; Devices shows Last seen). The User
+   column shows the signed-in account.
+3. Type a prompt your policy blocks. The Telemetry row says "you on
+   LAPTOP-1", Verified.
+4. Switch to another user (Windows: sign in as B; Mac: fast user switching).
+   Within 10 seconds new rows name B.
+5. Sign out with no one else signed in: new rows name no one.
+
+**The User column stays empty.**
+
+| Check | What it means |
+|---|---|
+| Agent version below 0.11.0 | It does not read the user. Upgrade. |
+| `votal-device-agent status` shows `"capture_user": false` | The laptop has not loaded the policy with the switch yet, or its bundle failed verification. Check State is `ok`. |
+| `"capture_user": true`, `"user": null` | No one is signed in, or (Mac) only the login window is up. On a Windows machine with two or more people signed in at once (a Remote Desktop server, Citrix), no one is named: hover the column for Sessions. One person over Remote Desktop with no one at the console is named. |
+| The UPN is missing | Windows did not have it in the places the agent reads (the Entra identity cache, or Office's signed-in account). The account and SID are still recorded. |
+
+**Turn it off.** Untick the switch and save. Laptops stop reading and
+sending the user on their next policy sync. Users already stored age out of
+the device record after 30 days; revoking a device deletes them at once.
+Rows already in Telemetry keep the name until telemetry retention removes
+them.
+
+**Privacy.** This makes laptop records into records about people. Tell
+employees and check it with your privacy or works-council process before
+turning it on (see Privacy in `docs/device-dlp-agent.md` for exactly what is
+stored).
+
+## Directory sync (email, department, groups)
+
+With a directory connected, Devices and Telemetry show each laptop user's
+work email, display name and department, Telemetry gets a Department filter,
+and Endpoint DLP > Directory lists people and groups. Setup, the two Graph
+permissions, the AD CSV export and what is stored are in
+`docs/directory-sync.md`.
+
+**Check it works.**
+
+1. Endpoint DLP > Directory shows status **OK**, a last sync time and user and
+   group counts.
+2. Search a person you know by name or email. Their groups and the laptops
+   that reported them in the last 30 days are listed.
+3. A blocked prompt from a Windows laptop shows "John Doe on LAPTOP-1" in
+   Telemetry, with email and department under it.
+4. Choose that department in the Telemetry Department filter. Only that
+   department's device rows remain.
+
+**Errors** (status line on the Directory page).
+
+| Error | Cause | Fix |
+|---|---|---|
+| `token` | Entra refused the sign-in: wrong tenant id or client id, the Secret ID pasted instead of the Value, or the secret expired. The detail shows Entra's `AADSTS` code | Check both ids on the app's Overview page; create a new secret, type it in the Directory page, Save |
+| `permission` | `User.Read.All` or `GroupMember.Read.All` is missing or admin consent was not granted | API permissions in the app registration: add both as Application permissions, Grant admin consent |
+| `unreachable` | Shield's admin plane cannot reach `login.microsoftonline.com` or `graph.microsoft.com` | Allow both hosts on the admin plane's egress (HTTPS) |
+| `rate_limited` | Graph throttled the sync | Nothing; the next run continues. Raise the interval if it persists |
+| `config` | No secret is saved, or Graph refused the request itself (the detail shows the HTTP status) | Save the connection again with the secret; if it persists, report the detail |
+| `internal` | A Shield bug | Check the admin plane log for `votal.directory` and report it |
+
+A failed sync keeps the last good copy: names, departments and filters keep
+working while you fix the error.
+
+**People are missing or show "Not in directory".**
+
+| Check | What it means |
+|---|---|
+| The person is listed under "Laptop users not in the directory" | The laptop's account matched no directory user. A local Windows or Mac account has no SID in the directory; give the laptop a UPN (sign in to Office) or add the user's UPN to the CSV. |
+| An AD account on a CSV import | The `sid` column is empty or wrong for that row. The import result lists rows it could not read. |
+| An Entra user synced from on-premises AD | Entra Connect fills `onPremisesSecurityIdentifier`; if it does not, the user matches only by UPN. |
+| Just added in Entra | The next delta sync (default every 15 minutes) brings them in; **Sync now** does it at once. |
+| Department is empty | The directory has no department for that user. Fix it in AD or Entra; the next sync shows it on old rows too. |
+
+**Removed people.** A user deleted in Entra, or missing from a new CSV, is
+marked removed and still names old Telemetry rows for 30 days, then is
+deleted. Disabled accounts stay and show "Account disabled".
+
+**Start over.** **Full sync** reads everything again and removes what Entra no
+longer has. **Disconnect** deletes the connection, the secret and the whole
+copy at once. `SHIELD_DIRECTORY=off` on both planes turns the feature off
+without deleting anything.
+
+## Policies by person, group, department and fleet
+
+A laptop's prompts and uploads can run the team rule assigned to the person
+signed in, their AD or Entra groups, their department or the laptop's fleet.
+Finance can be stricter than Operations, and one named person can be allowed
+what their group is not. Nobody ever gets less than the global policy. The
+customer guide is "Policies by person (laptops)" in `docs/team-policies.md`.
+
+**What it needs.**
+
+| Requirement | Where |
+|---|---|
+| Agent 0.11.0 or later (0.12.0 to apply a user switch within 10 seconds) | `votal-device-agent version` |
+| **Record the signed-in user** on | Device DLP > DLP policy (see "See who is signed in" above) |
+| A connected directory, for user, group and department assignments | Endpoint DLP > Directory (see "Directory sync" above). Fleet assignments work without one. |
+| `SHIELD_IDENTITY_SCOPES=on` | The data plane (guardrail server) environment. Off by default. Read live, no restart. |
+
+**Set it up.**
+
+1. On the data plane, set `SHIELD_IDENTITY_SCOPES=on`.
+2. Input & Output Guardrails > **+ New team rule**. Under **Who gets it**,
+   choose **People, groups, departments or fleets**, name the rule, set its
+   guardrails and save. The chip says "people"; no request header selects it.
+   An existing header rule can be assigned too.
+3. In the **People and groups** card, tick **Apply these assignments to
+   laptops**. Add an assignment: choose Department, Group, User or Fleet, pick
+   the name from the directory, choose the team rule, then **Save
+   assignments**.
+4. Under **Effective policy for a person**, pick someone. It lists their
+   layers and, for each guardrail, the layer that set it, or "global".
+
+**Which rule wins.**
+
+- Precedence is user, then group, then department, then fleet, all on top
+  of the global policy.
+- A more specific layer **replaces** a less specific one's setting for the
+  same guardrail; it is not added to it. If the fleet rule blocks the word
+  `alpha` and the Finance rule blocks `perplexity` in the same keyword
+  blocklist, a Finance user's blocklist is global's words plus `perplexity`
+  only. Repeat a word in every rule that should keep it.
+- Two groups at the same level: the higher **Priority** wins outright. Equal
+  priorities combine the strict way: the stronger action, both denylists,
+  only what both allowlists allow.
+- The global policy is applied last as a floor: a guardrail global has on
+  stays on at an action no weaker, global's keywords and patterns stay, and
+  allowlists can only narrow. The effective view lists every place this
+  happened under "Held at the global policy".
+
+Worked example: global warns on Perplexity prompts; rule `finance` blocks
+them; rule `cfo-override` warns. Department Finance gets `finance`, user CFO
+gets `cfo-override`. A Finance analyst is blocked, the CFO is warned, and
+everyone else is warned by global.
+
+**Who is matched.**
+
+- The user is the one the laptop's own heartbeat reported: the console user,
+  or the only active session when nobody is at the console. A user named on
+  a request but not reported by that laptop is ignored for policy.
+- Matching uses the account's SID only. Mac local accounts, and anyone the
+  directory matched only by UPN, get the fleet layer only: the effective view
+  says so.
+- A Windows machine with two or more active sessions and nobody at the
+  console (a Remote Desktop server) gets the fleet layer only.
+
+**How fast changes apply.**
+
+| Change | Live on laptops |
+|---|---|
+| Saving assignments, or a directory sync that moves someone to another department or group | After the next recompute (the directory sync thread, every 30 seconds) plus up to 60 seconds of guard-path cache. `POST /v1/tenant/me/policy-scopes/identity/recompute` queues one by hand |
+| Editing the team rule itself | Within a minute, like any team rule |
+| A laptop moved to another fleet | At its next heartbeat |
+| Another user signs in at the laptop | Within 10 seconds on agent 0.12.0; at the next heartbeat (up to 5 minutes) on 0.11.0. Until then the previous user's layers apply, never less than global |
+
+**Check it works.**
+
+1. The effective view for a Finance user lists the Department layer, and the
+   Finance rule's guardrails show "Department finance" as their source.
+2. From that user's laptop, send a prompt the Finance rule blocks. It is
+   blocked. The audit row's `policy_scope` is `{"rule": "identity", "value":
+   "fleet:sales>dept:finance", "header": "X-Shield-User"}`: the value lists the
+   layers that applied. The response header `X-Shield-Policy-Scope` says
+   `identity`.
+3. Move the user to another department in the directory, **Sync now**, wait a
+   minute: the same prompt follows the new department's rule.
+4. Switch users at the laptop (agent 0.12.0). Within about 10 seconds the
+   new user's rule applies.
+
+**It does not apply.**
+
+| Check | What it means |
+|---|---|
+| The card says identity policies are off on this server | `SHIELD_IDENTITY_SCOPES` is not `on` on the data plane. Live traffic gets the global and header policies. |
+| Saving is refused: "Turn on Record the signed-in user" | Turn that switch on in the DLP policy first. |
+| The effective view says "only fleet assignments apply" | The laptop user is not in the directory, or matched only by UPN. See "People are missing" under Directory sync. |
+| The effective view says "Laptops get this within a minute or two" | The stored layers have not been rebuilt since the last change. Wait for the next sync tick (30 seconds), or queue a recompute with the API above. If it stays, check the admin plane log for `votal.directory.chains`. |
+| An assignment shows "(deleted)" | Its team rule was deleted. Assign another rule or remove the assignment. |
+| A guardrail is not as loose as the rule says | The global floor kept it. The effective view lists it under "Held at the global policy". |
+| `policy_scope` names a header team, not `identity` | The call did not come from a device key (an app, a gateway, the browser extension). Only the device agent's calls use identity policies. |
+
+**Trust.** A local administrator on a laptop can change what the agent
+reports, so they could claim another person's layers. That can loosen a
+person's policy only as far as the global floor. Keep anything that must
+hold for everyone in the global policy, not only in a department or group
+rule.
+
+**Turn it off.** Untick **Apply these assignments to laptops** and save:
+laptops go back to the global and header policies within a minute, and the
+stored layers are deleted at the next recompute. `SHIELD_IDENTITY_SCOPES=off` on the data plane does the
+same for every tenant without changing their settings.
+
+**Migration.** Nothing changes for existing tenants: both switches are off by
+default, and header team rules behave exactly as before. To adopt: upgrade
+laptops to agent 0.12.0, set `SHIELD_IDENTITY_SCOPES=on` on the data plane,
+turn on Record the signed-in user, then the card's switch.
+
+## Move a laptop to another fleet (agent 0.10.0)
+
+Install everyone with one kit, then put each laptop in the fleet whose policy it
+should follow. A move needs no reinstall and no new kit.
+
+**Move one laptop.** In **Endpoint DLP > Devices**, click **Move** on its row and
+enter the fleet.
+
+**Move many.** Tick the laptops, or the box in the header for the whole page,
+enter the fleet in the bar above the list and click **Move to fleet**. Up to 500
+at a time. Laptops that could not be moved are listed with the reason.
+
+A fleet name is lowercase letters, digits, `.`, `_` and `-`. A fleet with no
+settings of its own follows the tenant defaults, like any fleet.
+
+**What happens.**
+
+1. Shield records the move at once and serves the laptop only the new fleet's
+   policy from then on. The audit log records it as `tenant_move_device`, with
+   the old and new fleet.
+2. At its next heartbeat (within 5 minutes while it is online) the agent fetches
+   the move, signed with the key your MDM pinned, checks that it names this laptop,
+   and downloads the new fleet's policy.
+3. Until that policy verifies, the laptop keeps enforcing the old fleet's policy.
+   A move never leaves a laptop unprotected.
+4. The row shows **Moving** until the laptop reports the new fleet.
+
+**Check one laptop.** `votal-device-agent status` (see Reference) shows:
+- `fleet`: the fleet whose policy it enforces now;
+- `assigned_fleet`: the fleet it was moved to;
+- `initial_fleet`: the fleet of the kit it was installed with.
+
+**Still Moving after an hour.**
+
+| Cause | What to do |
+|---|---|
+| The laptop is off or offline | Nothing. It finishes the move when it is back. |
+| The agent log says `fleet assignment refused: ...` | The move did not verify (Shield's signing key differs from the pinned one, or the answer was tampered with on the way). The laptop stays on its old fleet. Check the key under "Rotate Shield's keys". |
+| The agent log says `fleet ... -> ...` but the row still shows Moving | The new fleet's policy did not download yet; see "A laptop stopped reporting". |
+
+**Agents before 0.10.0 cannot be moved.** **Move** answers "agent_too_old", and
+the bulk move skips them. Upgrade the agent first (see "Upgrade the agent"), or
+reinstall the laptop with the other fleet's kit.
+
+**Reinstalling a moved laptop.** It keeps its new fleet, even when it is
+reinstalled with its original kit, because Shield recognises it by its serial
+number. A laptop whose serial number the agent cannot read lands in the kit's
+fleet and shows as a new device. With an agent older than 0.10.0, the reinstall
+is refused with "this laptop was moved to fleet ..." and no token use is taken:
+install 0.10.0, or use that fleet's kit.
+
+**Undo.** Move the laptop back. This also applies to later reinstalls.
+
 ## Remove the agent from a fleet
 
 1. **Uninstall through the MDM:**
@@ -624,6 +956,8 @@ gate is enforced)
 | One page of devices (what the portal uses) | `GET /v1/tenant/me/devices?limit=50`, with optional `fleet`, `state`, `stale=true`, `q` (hostname prefix) and the previous page's `next_cursor` as `cursor` |
 | Rebuild the device indexes | `POST /v1/tenant/me/devices/reindex` |
 | Revoke a device | `DELETE /v1/tenant/me/devices/{device_id}` |
+| Move a device to another fleet | `PATCH /v1/tenant/me/devices/{device_id}` with `{"fleet": "finance"}` |
+| Move up to 500 devices | `POST /v1/tenant/me/devices/move` with `{"device_ids": [...], "fleet": "finance"}`; the answer lists `moved` and `skipped` (with `why`) |
 | Kits | `GET`, `POST /v1/tenant/me/devices/rollout-kits`; `DELETE .../{kit_id}` |
 | Company inventory | `GET`, `PUT`, `DELETE /v1/tenant/me/devices/inventory` |
 | Mac root certificate | `GET /v1/tenant/me/devices/root-ca`; `POST .../root-ca/reissue` |

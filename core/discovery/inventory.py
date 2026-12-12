@@ -14,14 +14,18 @@ from Shield's own evidence).
   discovery_device:{tenant}:{sha16(device)}
                                         HASH entry_id -> last seen or running on that device
   discovery_device_index:{tenant}       "1" once the device index backfill ran
+  discovery_grants:{tenant}:{entry_id}  HASH "{source_id}:{app_id}" -> JSON grant an identity
+                                        provider holds for the app (50; 90 days)
 
 The pairs and the device index: docs/specs/discovery-user-on-device.md.
+Grants: docs/specs/discovery-idp-source.md.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 import time
 from typing import Any, Optional
@@ -39,7 +43,14 @@ SOURCES = ("shield", "device_agent", "proxy", "dns_log", "repo_scan", "idp", "cu
 SUBJECT_TYPES = ("device", "user", "service", "repo")
 STATUSES = ("unreviewed", "sanctioned", "unsanctioned", "ignored")
 OBS_KINDS = ("domain", "app", "extension", "binary", "port", "package", "mcp_server", "agent", "catalog",
-             "process")
+             "process", "idp_app")
+#: An `idp_app` observation: an app an identity provider knows about, with the
+#: access it was granted and who uses it (docs/specs/discovery-idp-source.md).
+IDPS = ("entra", "okta", "github")
+GRANTS_MAX = 50
+SCOPES_MAX = 50
+SIGNIN_WINDOW_S = 30 * 86400
+_IDP_APP_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 #: A `process` observation: a catalog tool seen running today
 #: (docs/specs/discovery-running-mcp-graph-posture.md, task 1).
 RUNNING_WINDOW_S = 86400
@@ -131,6 +142,10 @@ def _pairs_key(t: str, eid: str) -> str:
 def _device_key(t: str, device: str) -> str:
     # Hashed so an odd hostname cannot shape the key.
     return f"discovery_device:{t}:{hashlib.sha256(device.encode()).hexdigest()[:16]}"
+
+
+def _grants_key(t: str, eid: str) -> str:
+    return f"discovery_grants:{t}:{eid}"
 
 
 def _device_marker(t: str) -> str:
@@ -416,6 +431,8 @@ def resolve(o: dict, catalog: list, by_id: dict) -> tuple:
         if e:
             return f"catalog:{e['id']}", e["kind"], e["name"], e, {}
         return None, None, None, None, None
+    if kind == "idp_app":
+        return _resolve_idp_app(o, catalog)
     if kind == "agent":
         agent = str(o.get("name") or "").strip()[:128]
         if not agent:
@@ -493,6 +510,9 @@ def record(tenant_id: str, source: str, observations: list, *, now: Optional[int
             if subj.startswith("device:"):
                 dk = (subj[len("device:"):], eid)
                 on_device[dk] = max(on_device.get(dk, 0), seen_at)
+        if o.get("kind") == "idp_app":
+            _record_idp(tenant_id, eid, o, seen_at, hash_users, now)
+            sig["idp"] = _idp_summary(tenant_id, eid, now)
         if o.get("kind") == "process":
             _record_running(tenant_id, eid, subj, o.get("users"), seen_at, hash_users)
             entry["last_running"] = max(int(entry.get("last_running") or 0), seen_at)
@@ -551,6 +571,197 @@ def _record_running(tenant_id: str, eid: str, device_subj: Optional[str], users:
         pk = _pairs_key(tenant_id, eid)
         for s in user_subs:
             _set_newer(pk, f"{s[len('user:'):]}@{device}", seen_at, SUBJECTS_MAX)
+
+
+# ── identity providers (docs/specs/discovery-idp-source.md) ───────────
+
+
+def _idp_app_id(o: dict) -> tuple[str, str]:
+    idp = str(o.get("idp") or "").strip().lower()
+    app_id = str(o.get("app_id") or "").strip()
+    if idp not in IDPS or not _IDP_APP_ID.match(app_id):
+        return "", ""
+    return idp, app_id
+
+
+def _resolve_idp_app(o: dict, catalog: list) -> tuple:
+    """An identity-provider app is an entry only when the catalog knows it (by
+    `idp_app_ids`, then by any of its hosts) or the IdP itself calls it an
+    agent. An unmatched host never becomes a `domain:` entry: every SaaS app in
+    a directory has hosts, and most are not AI."""
+    none = (None, None, None, None, None)
+    idp, app_id = _idp_app_id(o)
+    if not idp:
+        return none
+    name = str(o.get("name") or "").strip()[:100]
+    keys = {f"{idp}:{app_id}".lower()}
+    oin = str(o.get("oin_name") or "").strip().lower()[:100]
+    if oin:
+        keys.add(f"{idp}:{oin}")
+    for e in catalog:
+        if keys & {str(x).lower() for x in e.get("idp_app_ids") or []}:
+            return f"catalog:{e['id']}", e["kind"], e["name"], e, {}
+    best, best_len = None, -1
+    for h in (o.get("hosts") or [])[:20]:
+        host = cat.normalize_host(str(h or "")[:200])
+        e = cat.match_domain(host, catalog) if host else None
+        if e:
+            score = max((len(d.replace("*", "")) for d in e.get("domains") or []
+                         if cat._domain_matches(d, host)), default=0)
+            if score > best_len:
+                best, best_len = e, score
+    if best:
+        return f"catalog:{best['id']}", best["kind"], best["name"], best, {}
+    if o.get("agent") is True:
+        return f"idp_agent:{idp}:{app_id}", "agent", name or app_id, None, {}
+    return none
+
+
+def _hset_many(key: str, mapping: dict, ttl: Optional[int] = None) -> None:
+    """Several fields in one round trip (a pipeline on either Redis client)."""
+    if not mapping:
+        return
+    r = _r()
+    if not r:
+        _fb().setdefault(key, {}).update(mapping)
+        return
+    from storage.tenant_store import run_pipeline
+    pipe = r.pipeline()
+    for f, v in mapping.items():
+        pipe.hset(key, f, v)
+    if ttl:
+        pipe.expire(key, ttl)
+    run_pipeline(pipe)
+
+
+def _login_subjects(raw: Any, hash_users: bool, tenant_id: str, at: int) -> dict:
+    """{"user:<login>": seen_at} from a list of logins or a {login: epoch} map.
+    A time in the future is read as `at`."""
+    if isinstance(raw, dict):
+        items = list(raw.items())
+    elif isinstance(raw, list):
+        items = [(u, at) for u in raw]
+    else:
+        return {}
+    out: dict = {}
+    for u, t in items[:SUBJECTS_MAX]:
+        if not isinstance(u, str) or not u.strip():
+            continue
+        s = _subject({"type": "user", "id": u.strip().lower()[:200]}, hash_users, tenant_id)
+        try:
+            t = int(t)
+        except (TypeError, ValueError):
+            t = at
+        t = min(t, at) if t > 0 else at
+        if s and t > out.get(s, 0):
+            out[s] = t
+    return out
+
+
+def _record_idp(tenant_id: str, eid: str, o: dict, seen_at: int, hash_users: bool, now: int) -> None:
+    """The grant an identity provider holds for this app, and its users as
+    subjects (consented, assigned or signed in). Bad fields are dropped."""
+    idp, app_id = _idp_app_id(o)
+    source_id = str(o.get("source_id") or "").strip()[:40]
+    if not idp or not source_id:
+        return
+    users = _login_subjects(o.get("users"), hash_users, tenant_id, seen_at)
+    signins = _login_subjects(o.get("signins"), hash_users, tenant_id, now)
+    for sub, t in signins.items():
+        users[sub] = max(users.get(sub, 0), t)
+    if users:
+        sk = _seen_key(tenant_id, eid)
+        have = _hgetall(sk)
+        room = SUBJECTS_MAX - len(have)
+        upd = {}
+        for sub, t in sorted(users.items(), key=lambda kv: -kv[1]):
+            prev = have.get(sub)
+            if prev is None:
+                if room <= 0:
+                    continue
+                room -= 1
+            else:
+                try:
+                    if int(prev) >= t:
+                        continue
+                except (TypeError, ValueError):
+                    pass
+            upd[sub] = t
+        _hset_many(sk, upd, ttl=SEEN_TTL_S)
+    g = o.get("grant") if isinstance(o.get("grant"), dict) else {}
+    field = f"{source_id}:{app_id}"
+    gk = _grants_key(tenant_id, eid)
+    prev_raw = _hget(gk, field)
+    if prev_raw is None and _hlen(gk) >= GRANTS_MAX:
+        return
+    try:
+        prev = json.loads(prev_raw) if prev_raw else {}
+    except (TypeError, ValueError):
+        prev = {}
+    scopes = sorted({str(x).strip()[:100] for x in (g.get("scopes") or []) if str(x).strip()})[:SCOPES_MAX]
+    seen_in = dict(prev.get("signin_users") or {})
+    for sub, t in signins.items():
+        seen_in[sub] = max(int(seen_in.get(sub) or 0), t)
+    seen_in = dict(sorted(((k, int(v)) for k, v in seen_in.items() if int(v) >= now - SIGNIN_WINDOW_S),
+                          key=lambda kv: -kv[1])[:SUBJECTS_MAX])
+    consent = g.get("consent") if g.get("consent") in ("admin", "user", "none") else "none"
+
+    def count(k: str) -> int:
+        try:
+            return max(0, int(g.get(k) or 0))
+        except (TypeError, ValueError):
+            return 0
+    grant = {
+        "idp": idp, "source_id": source_id, "app_id": app_id,
+        "app_name": str(o.get("name") or "").strip()[:100],
+        "publisher": str(o.get("publisher") or "").strip()[:100],
+        "verified_publisher": o.get("verified_publisher") is True,
+        "sso": g.get("sso") is True, "agent": o.get("agent") is True,
+        "consent": consent, "scopes": scopes,
+        "resource_hints": graph.scope_hints(scopes), "writes": graph.scopes_write(scopes),
+        # GitHub: an installation reaches every repository or a chosen few.
+        "repositories": g.get("repositories") if g.get("repositories") in ("all", "selected") else "",
+        "users_consented": count("users_consented"), "users_assigned": count("users_assigned"),
+        "signin_users": seen_in,
+        "first_seen": int(prev.get("first_seen") or seen_at), "last_seen": seen_at,
+        "last_sign_in": max([int(prev.get("last_sign_in") or 0)] + list(signins.values())),
+    }
+    _hset(gk, field, json.dumps(grant), ttl=SEEN_TTL_S)
+
+
+def _public_grant(g: dict, now: int) -> dict:
+    out = {k: v for k, v in g.items() if k != "signin_users"}
+    out["users_signed_in_30d"] = sum(1 for t in (g.get("signin_users") or {}).values()
+                                     if int(t or 0) >= now - SIGNIN_WINDOW_S)
+    return out
+
+
+def grants(tenant_id: str, entry_id: str, now: Optional[int] = None) -> list[dict]:
+    """The access identity providers granted to this app, seen in the last 90
+    days: admin consents first, then by users."""
+    now = int(now or time.time())
+    out = []
+    for v in _hgetall(_grants_key(tenant_id, entry_id)).values():
+        try:
+            g = json.loads(v)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(g, dict) and int(g.get("last_seen") or 0) >= now - SEEN_TTL_S:
+            out.append(_public_grant(g, now))
+    out.sort(key=lambda g: (g.get("consent") != "admin",
+                            -(g.get("users_consented", 0) + g.get("users_assigned", 0)
+                              + g.get("users_signed_in_30d", 0)),
+                            g.get("idp", ""), g.get("app_name", "")))
+    return out
+
+
+def _idp_summary(tenant_id: str, eid: str, now: int) -> dict:
+    """What the entry row carries about its grants (the detail is `grants()`)."""
+    gs = grants(tenant_id, eid, now)
+    hints = sorted({h for g in gs for h in g.get("resource_hints") or []})[:graph.HINTS_MAX]
+    return {"idps": sorted({g["idp"] for g in gs}), "grants": len(gs),
+            "admin_consent": any(g.get("consent") == "admin" for g in gs),
+            "writes": any(g.get("writes") for g in gs), "resource_hints": hints}
 
 
 def _second_sighting(tenant_id: str, eid: str, subj: Optional[str], source: str) -> bool:

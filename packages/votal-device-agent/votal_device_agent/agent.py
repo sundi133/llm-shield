@@ -29,7 +29,7 @@ from typing import Optional
 
 from votal_device_agent import capture_check, notify, tls, upstream_trust
 from votal_device_agent import model as model_mod
-from votal_device_agent._deps import DETECTORS_SCHEMA
+from votal_device_agent._deps import DETECTORS_SCHEMA, BundleError
 from votal_device_agent import sync
 from votal_device_agent.platform import proxy_settings
 from votal_device_agent.platform import system as os_system
@@ -111,10 +111,20 @@ def system_uptime_s() -> Optional[int]:
         return None
     return None
 
+_NOT_SENT = object()
+
+
+def _console_key(payload: dict) -> Optional[str]:
+    """The console user's key a heartbeat payload names (None: nobody, or not sent)."""
+    users = payload.get("users")
+    console = users.get("console") if isinstance(users, dict) else None
+    return console.get("key") if isinstance(console, dict) else None
+
+
 class Agent:
     def __init__(self, cfg: sync.AgentConfig, *, http: sync.Http = sync._urllib, credentials=None,
                  hook_paths: Optional[HookPaths] = None, hook_http: Optional[sync.Http] = None,
-                 shield_http: Optional[model_mod.Http] = None):
+                 shield_http: Optional[model_mod.Http] = None, identity=None):
         self.cfg, self.http = cfg, http
         # Coding-agent hooks (agent_hooks.py). Hook calls go to Shield with a
         # short timeout, so the agent answers before the hook script gives up.
@@ -129,6 +139,11 @@ class Agent:
         # The keychain or DPAPI in an installed agent (platform/credentials.py).
         self.credentials = credentials or sync.CredentialStore(cfg.state_dir)
         self.creds = self.credentials.load()
+        # A laptop moved in the portal takes its new fleet's bundles from the
+        # start (docs/specs/device-fleet-reassign.md §4.5).
+        if self.creds is not None:
+            self.store.restore_assignment(self.creds.device_id)
+        self._assign_logged = (0.0, "")
         self.audit = AuditLog(Path(cfg.state_dir) / "audit",
                               device_id=self.creds.device_id if self.creds else "")
         try:
@@ -137,10 +152,16 @@ class Agent:
             pass
         # Shield's model, the only one from 0.5.3 (docs/specs/device-agent-no-
         # local-model.md): asked with this device's own key.
+        # Who is signed in (docs/specs/device-user-identity.md): read only when
+        # the tenant turned on privacy.capture_user, in the identity loop.
+        from votal_device_agent import identity as identity_mod
+        self.identity = identity_mod.default_reader(os_name) if identity is None else identity
         self.shield = model_mod.ShieldModel(
             cfg.shield_url, key=lambda: self.creds.api_key if self.creds else None,
             device_id=lambda: self.creds.device_id if self.creds else "",
+            user=self.current_user,
             **({"http": shield_http} if shield_http else {}))
+        self.audit.user = self.current_user
         self.engine = Engine(self.store.load(), audit=self.audit, shield=self.shield)
         self.engine.log = lambda line: print(f"votal-device-agent: {line}", flush=True)
         # Exception requests for blocks Shield decided, offered only when the
@@ -180,6 +201,12 @@ class Agent:
         # Shield can tell a stopped agent from a laptop that slept.
         self._push_soon = threading.Event()
         self._push_lock = threading.Lock()
+        # Identity policies (docs/specs/identity-policy-layers.md, task 6):
+        # Shield picks a laptop's policy by the user its last heartbeat named,
+        # so a user switch is reported within REFRESH_S, not at the next sync.
+        self._beat_lock = threading.Lock()
+        self._beat_user = _NOT_SENT       # console key in the last heartbeat Shield took
+        self._user_beat_at = 0.0
         self._t0_wall, self._t0_mono = time.time(), time.monotonic()
         self.engine.on_record = self._on_decision
         # Called with the CA certificate path when a new CA is issued; the
@@ -189,6 +216,8 @@ class Agent:
     # ── lifecycle ──────────────────────────────────────────────────────
 
     ENROLL_RETRY_S = 3600
+    #: Shield did not answer at all (0.8.3): try again sooner than a refusal.
+    ENROLL_RETRY_UNREACHABLE_S = 300
 
     def enroll_if_needed(self, token: str = "", info: Optional[dict] = None) -> sync.Credentials:
         if self.creds is None:
@@ -200,11 +229,13 @@ class Agent:
             self._enroll_tried = time.time()
             try:
                 self.creds = sync.enroll(self.cfg, token, info or device_info(), http=self.http,
-                                         store=self.credentials)
+                                         store=self.credentials, trust=self.store)
             except sync.SyncError as e:
                 self.enroll_error = str(e)[:300]
+                self._enroll_unreachable = isinstance(e, sync.ShieldUnreachable)
                 raise
             self.enroll_error = ""
+            self._enroll_unreachable = False
             self.audit.device_id = self.creds.device_id
         return self.creds
 
@@ -212,7 +243,9 @@ class Agent:
         token = getattr(self, "_enroll_token", "")
         if self.creds is not None or not token:
             return
-        if time.time() - getattr(self, "_enroll_tried", 0) < self.ENROLL_RETRY_S:
+        wait = (self.ENROLL_RETRY_UNREACHABLE_S if getattr(self, "_enroll_unreachable", False)
+                else self.ENROLL_RETRY_S)
+        if time.time() - getattr(self, "_enroll_tried", 0) < wait:
             return
         try:
             self.enroll_if_needed(token, getattr(self, "_enroll_info", None))
@@ -226,6 +259,10 @@ class Agent:
             self._ensure_ca(restart=True)
         self.apply_hooks()
         self.apply_embedded_ai()
+        try:
+            self.refresh_identity()      # the switch may have changed with this bundle
+        except Exception:
+            pass
 
     def apply_embedded_ai(self, os_name: Optional[str] = None, reg=None) -> Optional[dict]:
         """Windows: make Chrome's and Edge's built-in AI policies match the
@@ -256,14 +293,50 @@ class Agent:
         except Exception:
             pass
 
-    # ── coding-agent hook calls (local_api: POST /v1/local/{claude-code,codex}/hook) ──
+    # ── coding-agent hook calls (local_api: POST /v1/local/{claude-code,codex,copilot}/hook) ──
 
     def _hook_setting(self) -> dict:
         s = self.engine.policy.get("agent_hooks") or {}
         return s if isinstance(s, dict) else {}
 
     #: The coding agent -> Shield's hook route for it.
-    HOOK_ROUTES = {"claude_code": "claude-code", "codex": "codex"}
+    HOOK_ROUTES = {"claude_code": "claude-code", "codex": "codex", "copilot": "copilot"}
+    #: Copilot's camelCase events and their alias -> the canonical name.
+    COPILOT_EVENTS = {"preToolUse": "PreToolUse", "postToolUse": "PostToolUse",
+                      "userPromptSubmitted": "UserPromptSubmit", "PreToolUse": "PreToolUse",
+                      "PostToolUse": "PostToolUse", "UserPromptSubmit": "UserPromptSubmit"}
+
+    @staticmethod
+    def _copilot_event(body, query_event: str = "") -> str:
+        """The URL's ?event= first (Copilot's camelCase input names no event),
+        then the alias's hook_event_name, then the input's shape: the same
+        order as Shield's route (core/runtime_policy/agent_formats.event_of)."""
+        ev = Agent.COPILOT_EVENTS
+        if query_event in ev:
+            return ev[query_event]
+        b = body if isinstance(body, dict) else {}
+        named = b.get("hook_event_name") or b.get("hookEventName")
+        if isinstance(named, str) and named in ev:
+            return ev[named]
+        if "toolResult" in b or "tool_result" in b:
+            return "PostToolUse"
+        if "prompt" in b and "toolName" not in b and "tool_name" not in b:
+            return "UserPromptSubmit"
+        return "PreToolUse"
+
+    @staticmethod
+    def _copilot_answer_ok(event: str, answer) -> bool:
+        """Copilot reads top-level fields only (copilot-agent-hooks.md 4.1)."""
+        if not isinstance(answer, dict):
+            return False
+        if answer == {}:
+            return True
+        if event == "PreToolUse":
+            return answer.get("permissionDecision") == "deny"
+        if event == "PostToolUse":
+            return isinstance(answer.get("modifiedResult"), dict) \
+                or answer.get("decision") == "block"
+        return answer.get("decision") == "block" or isinstance(answer.get("additionalContext"), str)
 
     @staticmethod
     def _hook_answer_ok(event: str, answer) -> bool:
@@ -280,27 +353,81 @@ class Agent:
     def claude_code_hook(self, body: dict, user: str = "") -> dict:
         return self.coding_agent_hook("claude_code", body, user)
 
-    def coding_agent_hook(self, coding_agent: str, body: dict, user: str = "") -> dict:
-        """Ask Shield about one Claude Code or Codex hook call (a tool call or
-        a prompt), with this device's key. No answer, or an answer that is not
-        the coding agent's format for that event, gets the fleet's
-        on_unreachable decision."""
+    # ── copies out of AI desktop apps (docs/specs/clipboard-copy-controls.md, task 5) ──
+
+    def clipboard_seen(self, platform_name: str = "") -> None:
+        """The user-session clipboard helper is running (its heartbeat)."""
+        self._clipboard_helper = {"last_seen": time.time(), "platform": str(platform_name)[:20]}
+
+    def clipboard_state(self) -> dict:
+        h = getattr(self, "_clipboard_helper", None)
+        if not h:
+            return {"state": "missing", "last_seen": None}
+        stale = time.time() - h["last_seen"] > 180
+        return {"state": "missing" if stale else "running", "last_seen": h["last_seen"],
+                "platform": h.get("platform", "")}
+
+    def check_copy(self, text: str, app: str, destination: str) -> dict:
+        """Text the helper read from an AI app's copy: Shield's answer, or
+        {"error": state} (the helper then leaves the clipboard alone)."""
+        from votal_device_agent.clipboard import APPS
+        hosts = {h for _, h in APPS.values()}
+        if destination not in hosts:
+            return {"error": "not an AI desktop app this agent checks"}
+        self.clipboard_seen(getattr(self, "_clipboard_helper", {}).get("platform", ""))
+        try:
+            ans = self.shield.judge_copy(text, destination=destination,
+                                         timeout_s=self.engine.policy.get("model_timeout_ms", 5000) / 1000.0)
+        except model_mod.ModelUnavailable as e:
+            self.engine._count("copy_" + e.state)
+            return {"error": e.state}
+        self.engine._count("copy_" + ans["copy_action"])
+        return ans
+
+    def inspect_download(self, body: dict) -> tuple[int, dict]:
+        """A finished download from an AI site, handed over by the extension
+        (docs/specs/ai-download-controls.md, task 3): the path is checked at
+        once; hash, Defender scan and the Telemetry row follow in the
+        background (downloads.py)."""
+        insp = getattr(self, "_downloads", None)
+        if insp is None:
+            from votal_device_agent import downloads
+            from votal_device_agent import platform as plat
+            insp = downloads.DownloadInspector(
+                lambda ctx: self.shield.post_download(ctx), plat.system(), count=self.engine._count)
+            self._downloads = insp
+        return insp.accept(body)
+
+    def coding_agent_hook(self, coding_agent: str, body: dict, user: str = "",
+                          event: str = "") -> dict:
+        """Ask Shield about one coding-agent hook call (a tool call, its result
+        or a prompt), with this device's key. No answer, or an answer that is
+        not the coding agent's format for that event, gets the fleet's
+        on_unreachable decision. event: Copilot's ?event= from the loopback URL."""
         s = self._hook_setting()
         route = self.HOOK_ROUTES.get(coding_agent)
         if route is None or s.get("mode") not in ("monitor", "enforce") \
                 or coding_agent not in (s.get("agents") or {}):
             return {}
-        event = body.get("hook_event_name") if isinstance(body, dict) else None
-        event = event if isinstance(event, str) and event else "PreToolUse"
+        copilot = coding_agent == "copilot"
+        if copilot:
+            event = self._copilot_event(body, event)
+            url = f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/{route}?event={event}"
+            ok = self._copilot_answer_ok
+        else:
+            event = body.get("hook_event_name") if isinstance(body, dict) else None
+            event = event if isinstance(event, str) and event else "PreToolUse"
+            url = f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/{route}"
+            ok = self._hook_answer_ok
         if self.creds is not None and not self.revoked:
             try:
                 status, _h, raw = self.hook_http(
-                    "POST", f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/{route}",
+                    "POST", url,
                     {"X-API-Key": self.creds.api_key, "Content-Type": "application/json",
                      "X-Shield-User": user[:200]}, json.dumps(body).encode())
                 if status == 200:
                     answer = json.loads(raw or b"{}")
-                    if self._hook_answer_ok(event, answer):
+                    if ok(event, answer):
                         return answer
             except (OSError, ValueError):
                 pass
@@ -310,6 +437,12 @@ class Agent:
                       "not allowed")
             if event == "UserPromptSubmit":
                 return {"decision": "block", "reason": reason}
+            if copilot and event == "PostToolUse":
+                # Withheld: the result never reaches the model unchecked.
+                return {"decision": "block", "reason": "[Shield withheld this result: Shield "
+                                                       "could not be reached]"}
+            if copilot:
+                return {"permissionDecision": "deny", "permissionDecisionReason": reason}
             return {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
                 "permissionDecisionReason": reason}}
@@ -496,7 +629,28 @@ class Agent:
                       blocked=tuple(getattr(e, "blocked_hosts", ())),
                       approved=tuple(getattr(e, "approved_hosts", ())),
                       denied=tuple(getattr(e, "denied_hosts", ())),
-                      blocked_fail_open=getattr(e, "blocked_fail_open", False) is True)
+                      blocked_fail_open=getattr(e, "blocked_fail_open", False) is True,
+                      observe=Agent.observe_tally(self) is not None)
+
+    # ── observe mode (docs/specs/unknown-ai-sites.md, task 4) ──────────
+
+    def observe_tally(self):
+        """The host counter when the trusted bundle turns observe mode on,
+        else None (and the proxy counts nothing)."""
+        from votal_device_agent import observe
+        s = observe.settings(getattr(self.engine, "policy", None))
+        trust = getattr(self.engine, "trust", None)
+        if s is None or getattr(trust, "status", "") not in ("verified", "grace"):
+            if getattr(self.engine, "observe_tally", None) is not None:
+                self.engine.observe_tally = None
+            return None
+        tally = getattr(self.engine, "observe_tally", None)
+        if tally is None:
+            tally = self.engine.observe_tally = observe.Tally(s.get("common_domains") or (),
+                                                            s.get("exclude_domains") or ())
+        else:
+            tally.update(s.get("common_domains") or (), s.get("exclude_domains") or ())
+        return tally
 
     def sync_once(self) -> dict:
         """Pull the bundle, push the audit log, send a heartbeat. Offline is fine."""
@@ -517,23 +671,84 @@ class Agent:
             self._ensure_tenant_ca(restart=self.local_api is not None)
         with self._push_lock:
             out["audit"] = sync.push_audit(self.cfg, self.creds, self.audit, http=self.http)
-        payload = self.heartbeat_payload()
-        out["heartbeat"] = sync.heartbeat(self.cfg, self.creds, payload, self.store, http=self.http)
-        if out["heartbeat"] == 400 and not self._capture_legacy \
-                and payload["capture"] != capture_check.legacy(payload["capture"]):
-            # A Shield before 0.5.3 refuses the whole heartbeat over `idle` or
-            # `last_intercept_at`: send the older shape from now on.
-            self._capture_legacy = True
-            payload = {**payload, "capture": capture_check.legacy(payload["capture"])}
-            out["heartbeat"] = sync.heartbeat(self.cfg, self.creds, payload, self.store,
-                                              http=self.http)
-        if out["heartbeat"] == 204 and "ai_inventory" in payload:
-            # Only now is the inventory known to have reached Shield.
-            self._disc_sent = (self._disc_pending, time.time())
+        hints: dict = {}
+        out["heartbeat"] = self.send_heartbeat(hints)
+        if hints.get("fleet") and hints["fleet"] != self.store.fleet:
+            out["fleet_move"] = self.follow_fleet_move()
         self.revoked = (out["bundle"] == "revoked" or out["audit"] == -1
                         or out["heartbeat"] == 401)
         self.last = {**out, "at": int(time.time())}
         return out
+
+    def send_heartbeat(self, hints: Optional[dict] = None) -> int:
+        """One heartbeat, now. Returns the status (0 when it did not reach Shield).
+        `hints`, when given, gets what Shield hinted (the portal's fleet for this
+        laptop, docs/specs/device-fleet-reassign.md); the caller acts on it."""
+        with self._beat_lock:
+            payload = self.heartbeat_payload()
+            status = sync.heartbeat(self.cfg, self.creds, payload, self.store,
+                                    http=self.http, hints=hints)
+            if status == 400 and not self._capture_legacy \
+                    and payload["capture"] != capture_check.legacy(payload["capture"]):
+                # A Shield before 0.5.3 refuses the whole heartbeat over `idle` or
+                # `last_intercept_at`: send the older shape from now on.
+                self._capture_legacy = True
+                payload = {**payload, "capture": capture_check.legacy(payload["capture"])}
+                status = sync.heartbeat(self.cfg, self.creds, payload, self.store,
+                                        http=self.http, hints=hints)
+            if status != 204 and payload.get("domains_seen") \
+                    and getattr(self.engine, "observe_tally", None) is not None:
+                # Not delivered: keep the visited domains for the next heartbeat.
+                self.engine.observe_tally.put_back(payload["domains_seen"])
+            if status == 204:
+                if "ai_inventory" in payload:
+                    # Only now is the inventory known to have reached Shield.
+                    self._disc_sent = (self._disc_pending, time.time())
+                self._beat_user = _console_key(payload)
+            return status
+
+    ASSIGN_LOG_EVERY_S = 3600
+
+    def follow_fleet_move(self) -> str:
+        """The portal has this laptop in another fleet (the heartbeat's hint).
+        Fetch the signed assignment and take it only when it verifies against
+        the pinned key for this device (docs/specs/device-fleet-reassign.md
+        §4.3); then pull the new fleet's bundle. Until that bundle verifies the
+        old one stays in force. Returns what happened, for the sync report."""
+        try:
+            signed = sync.fetch_assignment(self.cfg, self.creds, self.store, http=self.http)
+            before = self.store.apply_assignment(signed, self.creds.device_id)
+        except (sync.SyncError, BundleError, KeyError, TypeError, ValueError) as e:
+            why = f"fleet assignment refused: {str(e)[:200]}"
+            last_at, last_why = self._assign_logged
+            if why != last_why or time.time() - last_at >= self.ASSIGN_LOG_EVERY_S:
+                self._assign_logged = (time.time(), why)
+                self.engine.log(why)
+            return why
+        if before is None:
+            return "unchanged"
+        self.engine.log(f"fleet {before} -> {self.store.fleet} (moved in the portal)")
+        self.creds = sync.Credentials(**{**self.creds.__dict__, "fleet": self.store.fleet})
+        try:
+            self.credentials.save(self.creds)
+        except Exception:
+            pass                            # the store's assignment is what counts
+        result = sync.pull_bundle(self.cfg, self.creds, self.store, http=self.http)
+        self.reload()
+        if result == "updated" and self.on_policy_loaded is not None:
+            try:
+                self.on_policy_loaded()
+            except Exception:
+                pass
+        return f"moved: {before} -> {self.store.fleet}; bundle {result}"
+
+    def fleet_in_force(self) -> str:
+        """The fleet whose verified bundle is enforced; while a move waits for
+        its bundle, still the old one."""
+        t = self.engine.trust
+        if t.status in ("verified", "grace") and t.header.get("fleet_id"):
+            return str(t.header["fleet_id"])
+        return self.store.fleet
 
     PUSH_DEBOUNCE_S = 5.0
 
@@ -654,8 +869,9 @@ class Agent:
                 self._stop.wait(every)
 
         from votal_device_agent.exceptions import POLL_S
+        from votal_device_agent.identity import REFRESH_S
         for every, fn in ((sync_every_s, self.sync_once), (capture_every_s, self.check_capture),
-                          (POLL_S, self.exceptions.poll_once)):
+                          (POLL_S, self.exceptions.poll_once), (REFRESH_S, self.refresh_identity)):
             t = threading.Thread(target=loop, args=(every, fn), daemon=True)
             t.start()
             self._threads.append(t)
@@ -679,6 +895,48 @@ class Agent:
 
     # ── reporting ──────────────────────────────────────────────────────
 
+    # ── who is signed in (docs/specs/device-user-identity.md) ──────────
+
+    def capture_user(self) -> bool:
+        """Only from a bundle this agent trusts: a fallback never turns it on."""
+        return bool(self.identity is not None
+                    and self.engine.trust.status in ("verified", "grace")
+                    and (self.engine.policy.get("privacy") or {}).get("capture_user"))
+
+    USER_BEAT_MIN_S = 10.0
+
+    def refresh_identity(self) -> None:
+        if self.identity is None:
+            return
+        if not self.capture_user():
+            self.identity.clear()
+            return
+        self.identity.refresh()
+        self.beat_if_user_changed()
+
+    def beat_if_user_changed(self, now: Optional[float] = None) -> bool:
+        """Send a heartbeat when the console user differs from the one Shield
+        last heard about. At most one per USER_BEAT_MIN_S; a skipped or failed
+        one is retried on the next refresh, since the difference stays. Before
+        the first heartbeat there is nothing to correct: the sync sends it."""
+        if self.creds is None or self._beat_user is _NOT_SENT or self.revoked:
+            return False
+        c = self.identity.current() if self.identity is not None else None
+        if (c or {}).get("key") == self._beat_user:
+            return False
+        now = time.monotonic() if now is None else now
+        if now - self._user_beat_at < self.USER_BEAT_MIN_S:
+            return False
+        self._user_beat_at = now
+        try:
+            return self.send_heartbeat() == 204
+        except Exception:               # offline: the next refresh tries again
+            return False
+
+    def current_user(self) -> Optional[dict]:
+        """The console user for an event, or None (switched off, no one there)."""
+        return self.identity.current() if self.capture_user() else None
+
     def state(self) -> str:
         # No local model to be missing: Shield's state is reported on its own
         # (heartbeat "model"), so a slow network never marks the laptop broken.
@@ -691,7 +949,10 @@ class Agent:
                "counters": dict(list(self.engine.counters.items())[:20]),
                # the built-in detector schema this build runs, so the fleet view
                # can show laptops that do not run detectors yet
-               "detectors_schema": DETECTORS_SCHEMA}
+               "detectors_schema": DETECTORS_SCHEMA,
+               # the fleet in force (docs/specs/device-fleet-reassign.md):
+               # the portal shows a move as Moving until this matches
+               "fleet": self.fleet_in_force()}
         # Optional top-level key: an older server ignores it (a new `state`
         # value would be refused and break the heartbeat).
         out["capture"] = self.capture_report()
@@ -706,6 +967,14 @@ class Agent:
         posture = self.device_posture()
         if posture is not None:
             out["posture"] = posture
+        # Optional top-level key, like capture: an older server ignores it.
+        if self.capture_user():
+            out["users"] = self.identity.report()
+        tally = self.observe_tally()
+        if tally is not None and tally.due():
+            seen = tally.take()
+            if seen:
+                out["domains_seen"] = seen
         return out
 
     # ── AI inventory (docs/specs/ai-discovery.md, task 2) ──────────────
@@ -773,8 +1042,10 @@ class Agent:
         t = self.engine.trust
         return {"device_id": self.creds.device_id if self.creds else None,
                 "enroll_error": self.enroll_error,
-                "tenant_id": self.cfg.tenant_id, "fleet": self.cfg.fleet,
+                "tenant_id": self.cfg.tenant_id, "fleet": self.fleet_in_force(),
+                "initial_fleet": self.cfg.fleet, "assigned_fleet": self.store.fleet,
                 "state": self.state(), "revoked": self.revoked,
+                "capture_user": self.capture_user(), "user": self.current_user(),
                 "trust": {"status": t.status, "reason": t.reason, "bundle_version": t.bundle_version,
                           "expires_at": t.header.get("expires_at")},
                 "mode": self.engine.policy.get("mode"),
@@ -793,4 +1064,5 @@ class Agent:
                             "uncovered_hosts": self.uncovered_hosts(),
                             "self_check": self.capture.current,
                             "last_intercept_at": self.last_intercept_at()},
-                "audit": self.audit.verify().detail}
+                "audit": self.audit.verify().detail,
+                "clipboard_helper": self.clipboard_state()}

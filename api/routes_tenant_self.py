@@ -390,6 +390,7 @@ async def update_my_policies(request: Request, body: TenantSelfUpdateRequest):
         tenant_id,
         input_guardrails=updates.get("input_guardrails"),
         output_guardrails=updates.get("output_guardrails"),
+        actor=_actor(request, tenant_id),
     )
 
     log_admin_action(
@@ -505,7 +506,7 @@ async def set_my_policy_mode(request: Request, body: PolicyModeUpdate):
                             detail="The tenant store is unavailable, so the mode was not "
                                    "changed. Try again shortly.")
 
-    update_tenant(tenant_id, {"policy_mode": body.mode})
+    update_tenant(tenant_id, {"policy_mode": body.mode}, actor=_actor(request, tenant_id))
     # update_tenant rewrites the whole tenant record, so a write landing at the
     # same moment can replace ours. It also dropped this process's cache entry,
     # so this read comes from the store. It narrows, not closes, the window.
@@ -735,10 +736,24 @@ def _row_device_prompt(metadata: dict) -> Optional[dict]:
     return {k: dp.get(k) for k in _DEVICE_PROMPT_FIELDS}
 
 
+def _row_device_user(metadata: dict) -> Optional[dict]:
+    """The console user a laptop named on this row
+    (docs/specs/device-user-identity.md), or None."""
+    du = metadata.get("device_user")
+    if not isinstance(du, dict) or not isinstance(du.get("key"), str) or not du["key"]:
+        return None
+    return {"key": du["key"], "name": str(du.get("name") or "")}
+
+
 def _add_device_hostnames(tenant_id: str, rows: list[dict]) -> None:
     """Name the laptop on device-agent rows of one page: one HMGET of the
     tenant's device records, on this read route only (never the guard path).
-    A missing or revoked device keeps its id; a store error shows ids only."""
+    A missing or revoked device keeps its id; a store error shows ids only.
+
+    And its user: one HMGET of the users the laptops reported. A user the
+    laptop's heartbeat reported is `verified`, named as the laptop last
+    reported it (a renamed account shows its new name); any other keeps the
+    name on the row, `verified: false`. A store error leaves names unbadged."""
     ids = [r.get("device_id") for r in rows if r.get("device_prompt") and r.get("device_id")]
     if not ids:
         return
@@ -751,6 +766,53 @@ def _add_device_hostnames(tenant_id: str, rows: list[dict]) -> None:
         rec = records.get(r.get("device_id") or "")
         if rec and rec.get("hostname"):
             r["device_hostname"] = str(rec["hostname"])
+    pairs = [(r["device_id"], r["device_user"]["key"]) for r in rows
+             if r.get("device_user") and r.get("device_id")]
+    if not pairs:
+        return
+    try:
+        known = dv.users_for(tenant_id, pairs)
+    except Exception:       # noqa: BLE001
+        return
+    for r in rows:
+        du = r.get("device_user")
+        if not du or not r.get("device_id"):
+            continue
+        hit = known.get((r["device_id"], du["key"]))
+        if hit:
+            du.update(name=str(hit.get("name") or du["name"]), verified=True,
+                      **({"upn": hit["upn"]} if hit.get("upn") else {}))
+        else:
+            du["verified"] = False
+    # The directory's email, name and department (docs/specs/directory-ad-sync.md).
+    try:
+        from core.directory import enrich
+        enrich.telemetry_rows(tenant_id, rows)
+    except Exception:       # noqa: BLE001 - an image without the module, or a store error
+        pass
+
+
+def _directory_prefetch(tenant_id: str, entries: list[dict]) -> dict:
+    """{laptop user key: directory hit} for the device rows of a read window,
+    so the department filter and q can use the directory. {} for a tenant
+    without a directory (one cached GET)."""
+    try:
+        from core.directory import enrich
+        if not enrich.active(tenant_id):
+            return {}
+        pairs = []
+        for e in entries:
+            md = e.get("metadata") or {}
+            du = md.get("device_user")
+            if isinstance(du, dict) and du.get("key") and md.get("device_id"):
+                pairs.append((md["device_id"], du["key"]))
+        if not pairs:
+            return {}
+        from core.dlp import devices as dv
+        upns = {k: v.get("upn") for (_d, k), v in dv.users_for(tenant_id, pairs).items() if v.get("upn")}
+        return enrich.lookup(tenant_id, [{"key": k, "upn": upns.get(k)} for k in {k for _d, k in pairs}])
+    except Exception:       # noqa: BLE001
+        return {}
 
 
 def _counted_view_ok(since, agent_key, status, tool_name, q, team) -> bool:
@@ -820,6 +882,9 @@ async def get_my_telemetry(
     until: Optional[str] = Query(None, description="ISO timestamp — only return entries before this time"),
     team: Optional[str] = Query(None, description="A team rule id, 'global', 'unmatched', "
                                                   "or '(none)' for rows with no team recorded"),
+    department: Optional[str] = Query(None, max_length=128,
+                                      description="Device rows whose signed-in user is in this "
+                                                  "directory department (case ignored)"),
 ):
     """Return tenant-scoped agent activity: chat telemetry and, merged in,
     coding-agent hook decisions. docs/specs/unified-agent-telemetry.md;
@@ -842,7 +907,8 @@ async def get_my_telemetry(
     # only the newest rows. Anything else, or counts that fail their check,
     # reads the whole window exactly as before.
     window = None
-    countable = source != "coding-agent" and \
+    department = (department or "").strip().lower() or None
+    countable = source != "coding-agent" and not department and \
         _counted_view_ok(since, agent_key, status, tool_name, q, team)
     if countable:
         window = await run_read(_counted_window, tenant_id, filters, offset + limit)
@@ -858,6 +924,10 @@ async def get_my_telemetry(
             # rewrite them from it in the background for the next load.
             _schedule_count_repair(tenant_id, filters, raw_entries)
     telemetry_entries = []
+    # The directory facts of every device row's user, when a filter needs them
+    # (docs/specs/directory-ad-sync.md, task 4): two HMGETs for the window.
+    dir_hits = await run_read(_directory_prefetch, tenant_id, raw_entries) \
+        if (department or q) else {}
 
     for entry in raw_entries:
         metadata = entry.get("metadata") or {}
@@ -876,6 +946,11 @@ async def get_my_telemetry(
         tool_calls = metadata.get("tool_calls") or []
         if tool_name and not any(tc.get("tool_name") == tool_name for tc in tool_calls):
             continue
+        du_key = ((metadata.get("device_user") or {}).get("key")
+                  if isinstance(metadata.get("device_user"), dict) else None)
+        hit = dir_hits.get(du_key) if du_key else None
+        if department and (not hit or (hit.get("department") or "").lower() != department):
+            continue
 
         if q:
             haystacks = [
@@ -884,6 +959,11 @@ async def get_my_telemetry(
                 entry.get("agent_key") or "",
                 metadata.get("user_role") or "",
                 metadata.get("device_id") or "",
+                ((metadata.get("device_user") or {}).get("name") or "")
+                if isinstance(metadata.get("device_user"), dict) else "",
+                (hit or {}).get("email") or "",
+                (hit or {}).get("display") or "",
+                (hit or {}).get("department") or "",
             ]
             for tc in tool_calls:
                 haystacks.append(tc.get("tool_name") or "")
@@ -920,6 +1000,8 @@ async def get_my_telemetry(
             # SHA-256, length and capture mode of a device-agent prompt, so the
             # portal can say why the message is empty. None for other callers.
             "device_prompt": _row_device_prompt(metadata),
+            # The console user the laptop named (docs/specs/device-user-identity.md).
+            "device_user": _row_device_user(metadata) if _row_device_prompt(metadata) else None,
         })
 
     for entry in telemetry_entries:
@@ -932,7 +1014,7 @@ async def get_my_telemetry(
     # leaves them out.
     coding_rows = []
     if source != "chat" and _coding_agent_telemetry_enabled() \
-            and team in (None, TEAM_NONE):
+            and team in (None, TEAM_NONE) and not department:
         coding_rows = await run_read(_coding_agent_rows, tenant_id, agent_key=agent_key,
                                      status=status, tool_name=tool_name, q=q,
                                      since=since, until=until)
@@ -1423,7 +1505,7 @@ async def create_custom_policy(request: Request, body: CustomPolicyRequest):
         policy = save_custom_policy(
             tenant_id=tenant_id,
             policy_data=body.dict(),
-            created_by=f"tenant:{tenant_id}",
+            created_by=_actor(request, tenant_id),
             stage=body.stage
         )
 
@@ -1492,7 +1574,7 @@ async def update_custom_policy_by_id(request: Request, policy_id: str, body: Cus
             tenant_id=tenant_id,
             policy_id=policy_id,
             updates=updates,
-            updated_by=f"tenant:{tenant_id}"
+            updated_by=_actor(request, tenant_id)
         )
 
         if not updated_policy:
@@ -1531,7 +1613,7 @@ async def delete_custom_policy_by_id(request: Request, policy_id: str):
     if not existing_policy:
         raise HTTPException(status_code=404, detail="Policy not found")
 
-    success = delete_custom_policy(tenant_id, policy_id)
+    success = delete_custom_policy(tenant_id, policy_id, _actor(request, tenant_id))
     if not success:
         raise HTTPException(status_code=404, detail="Policy not found")
 
@@ -1554,7 +1636,7 @@ async def enable_custom_policy_by_id(request: Request, policy_id: str):
     tenant_id = _require_tenant(request)
     require_config_write(request, tenant_id, "enable a custom policy")
 
-    success = enable_custom_policy(tenant_id, policy_id)
+    success = enable_custom_policy(tenant_id, policy_id, _actor(request, tenant_id))
     if not success:
         raise HTTPException(status_code=404, detail="Policy not found")
 
@@ -1578,7 +1660,7 @@ async def disable_custom_policy_by_id(request: Request, policy_id: str):
     tenant_id = _require_tenant(request)
     require_config_write(request, tenant_id, "disable a custom policy")
 
-    success = disable_custom_policy(tenant_id, policy_id)
+    success = disable_custom_policy(tenant_id, policy_id, _actor(request, tenant_id))
     if not success:
         raise HTTPException(status_code=404, detail="Policy not found")
 

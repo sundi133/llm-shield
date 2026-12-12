@@ -156,15 +156,17 @@ def test_pdf_extraction_feeds_pipeline(client):
 
 
 def test_unsupported_type_screens_filename_only(client):
-    # keyword in the FILENAME of a non-extractable type must still trip policy
-    r = _upload(client, f"{BAD}_customers.zip", b"\x50\x4b\x03\x04binary")
+    # keyword in the FILENAME of a non-extractable type must still trip policy.
+    # (Archives are opened since docs/specs/github-account-restriction-and-
+    # code-uploads.md; tests/test_source_code_uploads.py covers them.)
+    r = _upload(client, f"{BAD}_customers.bin", b"\x50\x4b\x03\x04binary")
     body = r.json()
     assert body["action"] == "block"
     assert body["file"]["note"] == "content not screenable (unsupported type)"
     assert body["file"]["extracted_chars"] == 0
 
     # clean filename + unsupported type -> pass with the same note
-    r2 = _upload(client, "photo.zip", b"\x50\x4b\x03\x04binary")
+    r2 = _upload(client, "photo.bin", b"\x50\x4b\x03\x04binary")
     assert r2.json()["action"] == "pass"
     assert r2.json()["file"]["note"] == "content not screenable (unsupported type)"
 

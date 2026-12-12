@@ -14,7 +14,8 @@ from core.run_context import resolve_run_id
 from core.policy_mode import resolve_mode, apply_to_response as apply_policy_mode
 from core.policy_scopes import request_scope
 from core.tenant_pipeline import REPLACE, run_tenant_pipeline
-from guardrails.base import _request_configs
+from guardrails.base import (_request_configs, _request_destination, _request_sanctioned,
+                             _request_upload)
 from core.image_normalize import is_image
 from guardrails.input.image_document_detection import (
     merge_into_response as merge_image_outcome,
@@ -60,6 +61,8 @@ _NAME_MAP = {
     "system_prompt_leak": "system_prompt_leak",
     "sensitive-identifiers": "sensitive_identifiers",
     "sensitive_identifiers": "sensitive_identifiers",
+    "source-code-protection": "source_code_protection",
+    "source_code_protection": "source_code_protection",
     "toxicity": "toxicity",
     "toxicity-detection": "toxicity",
     "input-toxicity": "toxicity",
@@ -190,6 +193,13 @@ def _translate_settings(guardrail_name: str, raw: dict) -> dict:
             if k in src:
                 settings[k] = src[k]
 
+    elif guardrail_name == "source_code_protection":
+        src = raw.get("settings") if isinstance(raw.get("settings"), dict) else raw
+        for k in ("github_orgs", "markers", "block_any_repo_archive", "unsanctioned_only",
+                  "sanctioned_destinations"):
+            if k in src:
+                settings[k] = src[k]
+
     elif guardrail_name == "system_prompt_leak":
         if "extra_patterns" in raw:
             settings["extra_patterns"] = raw["extra_patterns"]
@@ -281,7 +291,30 @@ def _device_telemetry(request, message: str) -> Optional[dict]:
                  "input_len": len(message),
                  "capture": mode,
                  "source": (request.headers.get("x-shield-source") or "device-agent")[:40]},
+        "user": device_user(request),
     }
+
+
+#: The user keys a laptop may send (core.dlp.devices.USER_KEY; a test holds
+#: them equal). Compiled here so the guard path imports nothing more.
+_DEVICE_USER_KEY = re.compile(r"^(sid:S-1-[0-9]{1,2}(-[0-9]{1,10}){1,15}|local:[A-Za-z0-9._-]{1,64})$")
+
+
+def device_user(request) -> Optional[dict]:
+    """The console user a laptop's agent named on this call
+    (docs/specs/device-user-identity.md): X-Shield-User (its key) and
+    X-Shield-User-Name. Only for device-key calls, which the caller has already
+    established; two header reads, no I/O. Never used for policy: it is
+    written to the audit row and nothing else."""
+    key = (request.headers.get("x-shield-user") or "").strip()
+    if not _DEVICE_USER_KEY.match(key):
+        return None
+    name = (request.headers.get("x-shield-user-name") or "").strip()
+    if name.startswith("utf-8''"):
+        from urllib.parse import unquote
+        name = unquote(name[7:], errors="replace")
+    name = "".join(c for c in name if c.isprintable())[:128]
+    return {"key": key, "name": name}
 
 
 #: How much of a file's extracted text the audit row keeps, by the laptop's
@@ -415,6 +448,8 @@ async def classify(request: Request, body: dict):
     message = body.get("message")
     if not message:
         raise HTTPException(status_code=400, detail="'message' field is required")
+    _set_destination(request, getattr(request.state, "tenant_config", None)
+                     if hasattr(request, "state") else None)
 
     start = datetime.now()
     input_overrides = body.get("input")
@@ -429,12 +464,25 @@ async def classify(request: Request, body: dict):
     # Check for tenant-specific guardrail config (server-side, platform-enforced)
     tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
 
+    # Conversation memory (docs/specs/conversation-memory.md). No Redis work
+    # unless the tenant turned it on AND the request names a chat and a device.
+    _mem = await _conversation_memory_read(request, body, context, tenant_config)
+
     if tenant_config and "input_guardrails" in tenant_config:
         result = await _classify_tenant(message, tenant_config["input_guardrails"], context, start)
     elif not input_overrides:
         result = await _classify_with_defaults(message, context, start)
     else:
         result = await _classify_with_overrides(message, input_overrides, context, start)
+
+    # Findings that need this prompt AND the chat's earlier turns. Before the
+    # enforcement mode, so monitor mode applies to them too. Skipped when the
+    # prompt is already blocked or carries an exception grant.
+    if _mem is not None and _mem["earlier"] and result.get("action") != "block" \
+            and not request.headers.get("x-shield-exception-grant"):
+        from core import conversation_memory as _cm
+        result = _cm.merge(result, await _cm.joined_results(
+            message, _mem["earlier"], tenant_config, _mem["settings"]))
 
     # Apply the tenant's enforcement mode (monitor = dry-run, enforce = block).
     # No-op for requests without a tenant policy.
@@ -542,8 +590,19 @@ async def classify(request: Request, body: dict):
             "usage": {},
             "policy_scope": _policy_scope,
             **({"device_prompt": _device["meta"]} if _device is not None else {}),
+            **({"device_user": _device["user"]} if _device is not None and _device["user"] else {}),
         },
     })
+    # A block the extension asked about: a browser_blocked alert, in the
+    # background (core/browser_alerts.py, NDML RFP AG-47).
+    from core import browser_alerts as _ba
+    _ba.schedule(request, tenant_id, blocked=blocked, kind="prompt", user=agent_key,
+                 device_id=device_id, guardrails=triggered)
+
+    # A sent turn (not blocked) joins the chat's memory, after the response.
+    if _mem is not None and result.get("action") != "block":
+        from core import conversation_memory as _cm
+        _cm.append_bg(_mem["key"], message, _mem["settings"], _mem["previous_key"])
 
     # Closed-loop auto-revoke (opt-in): if a high-signal guardrail tripped on a
     # request that carries a verified agent identity, revoke that agent instance
@@ -567,6 +626,79 @@ async def classify(request: Request, body: dict):
 #
 # Fail-open by design (visibility layer): extraction problems produce a
 # filename-only screen plus a `note`, never a 500.
+
+from core.file_archives import (  # noqa: E402  (stdlib only, safe at import)
+    enabled as _archives_on, is_archive, note_for as note_for_archive, read_archive)
+
+
+async def _conversation_memory_read(request, body: dict, context, tenant_config) -> Optional[dict]:
+    """{key, previous_key, settings, earlier} when this prompt belongs to a
+    remembered chat, else None. Adds the earlier turns as conversation_history
+    for custom policies when the tenant allows it and the caller sent none."""
+    if not isinstance(context, dict) or not context.get("conversation_key"):
+        return None
+    from core import conversation_memory as cm
+    settings = cm.tenant_settings(tenant_config)
+    if settings is None:
+        return None
+    from storage.tenant_store import resolve_request_tenant_id
+    tenant_id = resolve_request_tenant_id(request)
+    device = request.headers.get("x-device-id", "") or str(body.get("device_id") or "")
+    destination = destination_host(request)
+    key = cm.chat_key(tenant_id, device, destination, str(context["conversation_key"]))
+    if key is None:
+        return None
+    previous = context.get("previous_key")
+    previous_key = cm.chat_key(tenant_id, device, destination, str(previous)) if previous else None
+    earlier = await cm.earlier_turns(key, settings)
+    if earlier == [] and previous_key:       # a new chat id: its turns are still under the tab key
+        earlier = await cm.earlier_turns(previous_key, settings)
+    earlier = earlier or []
+    if earlier and settings["custom_policies"] and "conversation_history" not in context:
+        context["conversation_history"] = cm.history_for_custom_policies(earlier)
+    return {"key": key, "previous_key": previous_key, "settings": settings, "earlier": earlier}
+
+
+def destination_host(request) -> str:
+    """The AI host named by X-Shield-Destination, normalised: lower case, no
+    scheme, path or port. The extension sends its site key (chatgpt.com), the
+    device agent and the ICAP adapter the inspected host."""
+    raw = (request.headers.get("x-shield-destination") or "").strip().lower()
+    if "://" in raw:
+        raw = raw.split("://", 1)[1]
+    raw = raw.split("/", 1)[0].split("?", 1)[0]
+    if raw.startswith("["):
+        return raw.split("]", 1)[0] + "]"
+    return raw.rsplit(":", 1)[0] if raw.count(":") == 1 else raw
+
+
+def _set_destination(request, tenant_config) -> None:
+    """Where this request's content is going, and the tenant's approved AI
+    hosts, for source_code_protection."""
+    _request_destination.set(destination_host(request))
+    _request_upload.set(None)
+    hosts = (tenant_config or {}).get("sanctioned_ai_hosts") if isinstance(tenant_config, dict) else None
+    _request_sanctioned.set(tuple(h for h in hosts if isinstance(h, str))[:200]
+                            if isinstance(hosts, list) else ())
+
+
+def _declared_size(request) -> int:
+    """X-Shield-Upload-Size: a client that does not send a file over the cap
+    (the browser extension) names its size here, with an empty body."""
+    try:
+        return max(0, int(request.headers.get("x-shield-upload-size") or 0))
+    except ValueError:
+        return 0
+
+
+def _archive_screening(filename: str, content_type: str, tenant_config) -> bool:
+    """An oversize upload is judged instead of refused when it is an archive
+    and the tenant has source code protection on."""
+    if not _archives_on() or not is_archive(filename, content_type):
+        return False
+    scp = ((tenant_config or {}).get("input_guardrails") or {}).get("source_code_protection")
+    return isinstance(scp, dict) and scp.get("enabled") is True
+
 
 def _file_max_bytes() -> int:
     return int(os.getenv("SHIELD_FILE_MAX_BYTES", str(10 * 1024 * 1024)))
@@ -620,6 +752,37 @@ _TEXTLIKE_EXTS = {
     "mkd", "mdown", "mdx", "rst", "text",
 }
 _TEXTLIKE_CONTENT_TYPES = ("application/json", "application/xml", "text/")
+
+#: Code and build files read since the source code protection work
+#: (docs/specs/github-account-restriction-and-code-uploads.md, part B). Before,
+#: they got a filename-only screen. SHIELD_FILE_MORE_CODE_TYPES=off restores
+#: the old list.
+_MORE_CODE_EXTS = {
+    "kt", "kts", "swift", "cs", "scala", "h", "hpp", "hh", "cc", "cxx", "m", "mm",
+    "tsx", "jsx", "mjs", "cjs", "vue", "svelte", "gradle", "groovy", "tf", "tfvars",
+    "hcl", "ps1", "psm1", "bat", "cmd", "pl", "pm", "lua", "r", "dart", "ex", "exs",
+    "erl", "clj", "fs", "vb", "sol", "proto", "graphql", "gql", "zsh", "bash",
+    "properties", "conf", "pem", "patch", "diff", "ipynb", "lock", "mod", "sum",
+    "dockerfile", "makefile", "cmake", "csproj", "sln", "pom", "xsd", "wsdl",
+}
+#: Files with no extension that are code all the same.
+_CODE_NAMES = {"dockerfile", "makefile", "jenkinsfile", "gemfile", "rakefile", "procfile",
+               "vagrantfile", "brewfile", "podfile", "cmakelists.txt"}
+
+
+def _more_code_types() -> bool:
+    return os.getenv("SHIELD_FILE_MORE_CODE_TYPES", "on").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _is_textlike_name(name: str) -> bool:
+    """Whether a file name (an upload's, or an archive entry's) is read as text."""
+    base = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    ext = base.rsplit(".", 1)[-1] if "." in base else ""
+    if ext in _TEXTLIKE_EXTS:
+        return True
+    if _more_code_types():
+        return ext in _MORE_CODE_EXTS or base in _CODE_NAMES or base.startswith(".git")
+    return False
 
 
 def _extract_pdf(data: bytes, max_chars: int) -> str:
@@ -715,7 +878,7 @@ def _extract_file_text(filename: str, content_type: str, data: bytes,
     ext = (filename.rsplit(".", 1)[-1] if "." in filename else "").lower()
     ctype = (content_type or "").lower()
     try:
-        if ext in _TEXTLIKE_EXTS or ctype.startswith(_TEXTLIKE_CONTENT_TYPES):
+        if _is_textlike_name(filename) or ctype.startswith(_TEXTLIKE_CONTENT_TYPES):
             return data[: max_chars * 4].decode("utf-8", errors="replace"), None
         if ext == "pdf" or ctype == "application/pdf":
             return _extract_pdf(data, max_chars), None
@@ -725,6 +888,11 @@ def _extract_file_text(filename: str, content_type: str, data: bytes,
             return _extract_xlsx(data, max_chars), None
         if ext == "pptx" or ctype == _PPTX_CONTENT_TYPE:
             return _extract_pptx(data, max_chars), None
+        # Office 97-2003: .doc, .xls, .ppt (core/legacy_office.py, NDML RFP AG-10/11).
+        from core import legacy_office
+        legacy = legacy_office.kind_for(filename, ctype)
+        if legacy:
+            return legacy_office.extract(data, legacy, max_chars)
         return "", "content not screenable (unsupported type)"
     except ImportError:
         return "", "extraction unavailable (missing library)"
@@ -774,7 +942,23 @@ async def screen_file(
 
     data = await file.read(max_bytes + 1)
     filename = file.filename or "attachment"
-    if len(data) > max_bytes:
+    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
+    _set_destination(request, tenant_config)
+    oversize_archive = None
+    upload_size = len(data)
+    if (len(data) > max_bytes or _declared_size(request) > max_bytes) \
+            and _archive_screening(filename, file.content_type or "", tenant_config):
+        # A repository archive is the likeliest bulk upload. With source code
+        # protection on, it is judged (blocked under action block) instead of
+        # refused unscreened. A client that does not send files over the cap
+        # (the browser extension) sends the name with an empty body and
+        # X-Shield-Upload-Size instead.
+        from core.file_archives import ArchiveRead
+        oversize_archive = ArchiveRead(kind="zip" if filename.lower().endswith((".zip", ".jar")) else "tar")
+        oversize_archive.stop(f"larger than {max_bytes // (1024 * 1024)} MB, not opened")
+        upload_size = max(len(data), _declared_size(request))
+        data = b""
+    elif len(data) > max_bytes or _declared_size(request) > max_bytes:
         # Audit BEFORE rejecting: an oversize attachment is the most likely
         # bulk-exfiltration shape, so it must leave a trace even though it
         # can't be screened.
@@ -808,13 +992,23 @@ async def screen_file(
     # Extraction is CPU-bound (pypdf/docx/openpyxl); run it off the event loop
     # so a pathological document can't stall concurrent guard-path requests.
     import asyncio
-    text, note = await asyncio.to_thread(
-        _extract_file_text, filename, file.content_type or "", data, max_chars)
+    archive = None
+    if oversize_archive is not None:
+        archive = oversize_archive
+        text, note = "", note_for_archive(archive)
+    elif _archives_on() and is_archive(filename, file.content_type or ""):
+        text, archive = await asyncio.to_thread(
+            read_archive, filename, file.content_type or "", data, max_chars, _is_textlike_name)
+        note = note_for_archive(archive)
+    else:
+        text, note = await asyncio.to_thread(
+            _extract_file_text, filename, file.content_type or "", data, max_chars)
+    if archive is not None:
+        _request_upload.set(archive.info())
     truncated = len(text) > max_chars
     if truncated:
         text = text[:max_chars]
 
-    tenant_config = getattr(request.state, "tenant_config", None) if hasattr(request, "state") else None
     tenant_input = (tenant_config or {}).get("input_guardrails") if tenant_config else None
 
     # Images (docs/specs/image-upload-ocr.md): the identity-document check and
@@ -888,6 +1082,7 @@ async def screen_file(
     _keep_messages = _device_mode is None or _device_mode != "hash"
     _audit_text = f"file:{filename}: {text[:_keep_chars]}" if _keep_chars else f"file:{filename}"
     _device_file_meta = None
+    _device_file_user = device_user(request) if _device_mode is not None else None
     if _device_mode is not None:
         import hashlib
         _device_file_meta = {"input_sha256": hashlib.sha256(data).hexdigest(), "input_len": len(data),
@@ -918,9 +1113,10 @@ async def screen_file(
                              if blocked else None),
             "session_id": session_id,
             **({"device_prompt": _device_file_meta} if _device_file_meta is not None else {}),
+            **({"device_user": _device_file_user} if _device_file_user else {}),
             "file": {
                 "name": filename,
-                "size": len(data),
+                "size": upload_size,
                 "content_type": file.content_type or "",
                 "extracted_chars": len(text),
                 "extraction_truncated": truncated,
@@ -934,15 +1130,19 @@ async def screen_file(
             "policy_scope": _policy_scope,
         },
     })
+    from core import browser_alerts as _ba          # AG-47, in the background
+    _ba.schedule(request, tenant_id, blocked=blocked, kind="file", user=agent_key,
+                 device_id=dev, guardrails=triggered, file_name=filename)
 
     image_file_info = result.pop("file", None) or {}  # kind / image / ocr / note from the image checks
     result["file"] = {
         "name": filename,
-        "size": len(data),
+        "size": upload_size,
         "content_type": file.content_type or "",
         "extracted_chars": len(text),
         "extraction_truncated": truncated,
         "note": note,
+        **({"archive": archive.info()} if archive is not None else {}),
         **image_file_info,
     }
     return result

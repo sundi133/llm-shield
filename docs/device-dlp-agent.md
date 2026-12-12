@@ -96,7 +96,9 @@ To try a Mac kit on one Mac without MDM, install the `.pkg` with
 `sudo installer` and double-click
 `macos/Votal-Device-Agent-test-without-MDM.mobileconfig` (from agent 0.4.1
 kits). It is the MDM profile without the managed login item, which macOS
-accepts only from an MDM server; the kit's `README.md` has the steps.
+accepts only from an MDM server, and without the Chrome and Edge extension
+install, which those browsers block on a Mac without MDM (load the extension
+unpacked there instead); the kit's `README.md` has the steps.
 
 The kit's `get-installer` script downloads the installer and checks that it is
 the release's and signed by Votal before you upload it. The Mac profile holds
@@ -196,6 +198,8 @@ to:
   - `stopped`: the agent was stopped while the machine kept running, for more
     than 15 minutes (reported when it comes back);
   - `capture_disabled`: the laptop's proxy setting no longer points at the agent;
+  - `uninstalled`: the agent was uninstalled from the laptop (agent 0.9.3 or
+    later). Sent at once, since no heartbeat follows. Upgrades do not raise it;
   - `silent`: no heartbeat for longer than you chose (off unless you set it);
   - `returned`: healthy again.
 
@@ -316,7 +320,9 @@ the app shows its own upload error. In monitor mode the file is sent and the
 verdict recorded.
 
 - **Which guardrails apply.** Text files, PDFs and Word, Excel and PowerPoint
-  files are checked by your text policies (regex patterns such as a PAN or Aadhaar number, custom
+  files (both current and the older Office 97-2003 .doc, .xls and .ppt; for
+  the older formats the visible text is read, without formatting, and a
+  password-protected file is reported as not screenable) are checked by your text policies (regex patterns such as a PAN or Aadhaar number, custom
   policies). Images need **Read Text in Images** (reads the text in an image
   so the same policies apply) and **Identity Document Images** (recognises a
   photo of an ID card) turned on in your guardrails. Without them an image of
@@ -509,6 +515,15 @@ and later).
   200 characters of its text) or `capture_full` (the first 400) is on. The
   agent's log names the AI service, the kind of file and the verdict, never
   the file name.
+- The signed-in user is recorded only with `capture_user` on (agent 0.11.0
+  or later; off by default). Then Shield stores, per laptop, the user's key
+  (the Windows SID, or the Mac account name), the account name, the UPN when
+  Windows has it, and when that user was first and last seen. A laptop's list
+  of users keeps the last 30 days; revoking a device deletes it. Each check
+  and each runtime event names the user signed in at the console when it
+  happened; nothing is recorded while no one is signed in. The user is never
+  used to decide a verdict. Turning it off stops laptops reading and sending
+  it on their next policy sync.
 - Decisions are kept on the laptop in a tamper-evident log until they are
   uploaded.
 
