@@ -207,7 +207,7 @@ laptop, their AD or Entra group, their department or the laptop's fleet. It
 needs agent 0.11.0 or later (0.12.0 to follow a user switch within 10
 seconds), **Record the signed-in user** on in the DLP policy, a connected
 directory for user, group and department assignments, and
-`SHIELD_IDENTITY_SCOPES=on` on the guardrail server.
+`SHIELD_IDENTITY_SCOPES=on` on the guardrail server and the admin portal.
 
 1. **+ New team rule**, and under **Who gets it** choose **People, groups,
    departments or fleets**. Such a rule has no header value: only assignments
@@ -285,7 +285,7 @@ Platform operators have the same routes under
 | Environment variable | Effect |
 |---|---|
 | `SHIELD_DISABLE_POLICY_SCOPES=1` | Every tenant gets its global policy only. Takes effect without a restart. |
-| `SHIELD_IDENTITY_SCOPES=on` | Guardrail server: let device calls use policies by person. Off by default; read live. |
+| `SHIELD_IDENTITY_SCOPES=on` | Set on both servers. Guardrail server: let device calls use policies by person. Admin portal: stop the "off on this server" warning. Off by default; read live. |
 | `SHIELD_POLICY_SCOPE_DISCOVERY=off` | Stop recording discovered values. |
 | `SHIELD_POLICY_SCOPE_FLUSH_SECONDS` | How often discovered values are written to Redis (default 15). |
 | `SHIELD_POLICY_SCOPE_BODY_HEADERS=off` | Don't read team headers from `request_headers` in LiteLLM guardrail calls; real headers only. Takes effect without a restart. |

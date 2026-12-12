@@ -771,11 +771,14 @@ customer guide is "Policies by person (laptops)" in `docs/team-policies.md`.
 | Agent 0.11.0 or later (0.12.0 to apply a user switch within 10 seconds) | `votal-device-agent version` |
 | **Record the signed-in user** on | Device DLP > DLP policy (see "See who is signed in" above) |
 | A connected directory, for user, group and department assignments | Endpoint DLP > Directory (see "Directory sync" above). Fleet assignments work without one. |
-| `SHIELD_IDENTITY_SCOPES=on` | The data plane (guardrail server) environment. Off by default. Read live, no restart. |
+| `SHIELD_IDENTITY_SCOPES=on` | Both planes: the guardrail server (it applies the policies) and the admin portal (it only decides whether the card warns that they are off). Off by default. Read live, no restart. |
 
 **Set it up.**
 
-1. On the data plane, set `SHIELD_IDENTITY_SCOPES=on`.
+1. Set `SHIELD_IDENTITY_SCOPES=on` on the guardrail server and on the admin
+   portal. The guardrail server is the one that applies the policies; the
+   portal reads the flag only to show its warning, so set on the guardrail
+   server alone the policies work but the card still says they are off.
 2. Input & Output Guardrails > **+ New team rule**. Under **Who gets it**,
    choose **People, groups, departments or fleets**, name the rule, set its
    guardrails and save. The chip says "people"; no request header selects it.
@@ -847,7 +850,7 @@ everyone else is warned by global.
 
 | Check | What it means |
 |---|---|
-| The card says identity policies are off on this server | `SHIELD_IDENTITY_SCOPES` is not `on` on the data plane. Live traffic gets the global and header policies. |
+| The card says identity policies are off on this server | `SHIELD_IDENTITY_SCOPES` is not `on` on the admin portal. If it is not on the guardrail server either, live traffic gets the global and header policies; if it is, the policies apply and only the warning is wrong. |
 | Saving is refused: "Turn on Record the signed-in user" | Turn that switch on in the DLP policy first. |
 | The effective view says "only fleet assignments apply" | The laptop user is not in the directory, or matched only by UPN. See "People are missing" under Directory sync. |
 | The effective view says "Laptops get this within a minute or two" | The stored layers have not been rebuilt since the last change. Wait for the next sync tick (30 seconds), or queue a recompute with the API above. If it stays, check the admin plane log for `votal.directory.chains`. |
@@ -863,13 +866,13 @@ rule.
 
 **Turn it off.** Untick **Apply these assignments to laptops** and save:
 laptops go back to the global and header policies within a minute, and the
-stored layers are deleted at the next recompute. `SHIELD_IDENTITY_SCOPES=off` on the data plane does the
+stored layers are deleted at the next recompute. `SHIELD_IDENTITY_SCOPES=off` on the guardrail server does the
 same for every tenant without changing their settings.
 
 **Migration.** Nothing changes for existing tenants: both switches are off by
 default, and header team rules behave exactly as before. To adopt: upgrade
-laptops to agent 0.12.0, set `SHIELD_IDENTITY_SCOPES=on` on the data plane,
-turn on Record the signed-in user, then the card's switch.
+laptops to agent 0.12.0, set `SHIELD_IDENTITY_SCOPES=on` on the guardrail server
+and the admin portal, turn on Record the signed-in user, then the card's switch.
 
 ## Move a laptop to another fleet (agent 0.10.0)
 
