@@ -1,6 +1,7 @@
 # Spec: Findings-first Overview
 
-Status: **DRAFT — awaiting approval.** Not implemented.
+Status: **Superseded** by [Overview redesign](/specs/overview-redesign/) (2026-12-14). The
+findings card this spec proposed shipped, and is now the "Needs attention" grid there.
 
 ## 1. Problem & outcome
 
