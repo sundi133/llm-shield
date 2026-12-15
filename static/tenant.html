@@ -199,7 +199,6 @@
   }
 
   .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; margin-bottom: 1.5rem; }
-  #overview-stats { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   #platform-features-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .stat { background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.15rem; }
   .stat-label { font-size: var(--type-label); text-transform: uppercase; letter-spacing: var(--tracking-label); color: var(--text-muted); font-weight: 600; }
@@ -1070,7 +1069,6 @@
     .sidebar { position: relative; width: 100%; height: auto; }
     .main { margin-left: 0; padding: 1.5rem; }
     .app { flex-direction: column; }
-    #overview-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     #platform-features-grid { grid-template-columns: 1fr; }
     .guardrail-row { flex-wrap: wrap; }
     .guardrail-controls { width: 100%; justify-content: flex-end; margin-top: 0.5rem; }
@@ -1114,10 +1112,6 @@
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
-  @media (max-width: 640px) {
-    #overview-stats { grid-template-columns: 1fr; }
-  }
-
   /* ===== Data Policy modal =============================================== */
   .dp-overlay {
     position: fixed; inset: 0; z-index: 1000;
@@ -3370,6 +3364,89 @@
     align-items: center; justify-content: center;
     color: var(--c-fg-subtle); font-size: var(--t-sm);
   }
+
+  /* ── Overview (docs/specs/overview-redesign.md) ─────────────────────── */
+  #tab-overview > .page-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+  .ov-head-actions { display: flex; gap: 0.5rem; align-items: center; }
+  .ov-range { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); overflow: hidden; }
+  .ov-range button { background: transparent; border: 0; border-radius: 0; box-shadow: none; padding: 0.3rem 0.7rem; font-size: var(--t-xs); color: var(--text-dim); }
+  .ov-range button + button { border-left: 1px solid var(--border); }
+  .ov-range button:hover { background: var(--bg-hover); color: var(--text); }
+  .ov-range button.active { background: var(--c-fill-active); color: var(--text); font-weight: 600; }
+  .ov-card { padding: 1rem 1.15rem; }
+  .ov-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem; }
+  .ov-card-title { font-size: var(--type-title); font-weight: 600; }
+  .ov-card-meta { font-size: var(--t-xs); color: var(--text-muted); }
+  .ov-link, .ov-link:hover { background: none; border: 0; box-shadow: none; padding: 0; font-size: var(--t-xs); color: var(--text-dim); }
+  .ov-link:hover { color: var(--text); text-decoration: underline; }
+  .ov-empty { font-size: var(--t-xs); color: var(--text-muted); padding: 0.3rem 0; }
+  .ov-note { font-size: var(--t-xs); color: var(--text-muted); margin-top: 0.6rem; }
+  .ov-banner { font-size: var(--t-sm); margin-bottom: 0.6rem; }
+  .ov-banner.is-ok { color: var(--c-green); }
+  .ov-banner.is-warn { color: var(--c-amber); }
+  .ov-attn-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
+  .ov-tile { display: flex; gap: 0.65rem; align-items: flex-start; justify-content: flex-start; width: 100%; text-align: left; padding: 0.7rem 0.8rem; background: transparent; border: 1px solid var(--border); border-radius: 8px; box-shadow: none; color: var(--text); font-weight: 400; }
+  .ov-tile:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+  .ov-tile > span { display: block; }
+  .ov-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; margin-top: 0.55rem; background: var(--text-muted); }
+  .ov-tile.sev-red .ov-dot { background: var(--c-red); }
+  .ov-tile.sev-amber .ov-dot, .ov-tile.is-error .ov-dot { background: var(--c-amber); }
+  .ov-tile.is-clean { opacity: 0.62; }
+  .ov-tile.is-clean .ov-dot { background: var(--c-green); }
+  .ov-tile-body { flex: 1; min-width: 0; }
+  .ov-tile-body > span { display: block; }
+  .ov-tile-n { font-size: 20px; line-height: 1.3; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ov-tile-label { font-size: var(--t-xs); line-height: 1.35; color: var(--text-dim); }
+  .ov-tile-go { font-size: var(--t-xs); margin-top: 0.25rem; font-weight: 500; }
+  .ov-tile-note { font-size: var(--t-xs); margin-top: 0.25rem; color: var(--c-amber); }
+  .ov-kpis { display: flex; flex-wrap: wrap; gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-bottom: 1rem; }
+  .ov-kpi { display: block; flex: 1 1 10rem; min-width: 0; text-align: left; padding: 0.85rem 1.1rem; background: var(--bg-2); border: 0; border-radius: 0; box-shadow: none; color: var(--text); font-weight: 400; }
+  .ov-kpi:hover { background: var(--bg-hover); }
+  .ov-kpi > span { display: block; }
+  .ov-kpi-label { font-size: var(--t-xs); color: var(--text-dim); }
+  .ov-kpi-value { font-size: 24px; line-height: 1.3; font-weight: 600; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
+  .ov-kpi-sub { font-size: var(--t-xs); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ov-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 0 1rem; }  /* cards carry the row gap */
+  .ov-row.is-even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ov-row > .card { min-width: 0; }
+  .ov-chart { display: flex; align-items: flex-end; gap: 4px; height: 140px; border-bottom: 1px solid var(--border); }
+  .ov-bar { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; }
+  .ov-bar i { display: block; width: 100%; max-width: 34px; min-height: 2px; border-radius: 3px 3px 0 0; background: var(--text); }
+  .ov-bar.is-zero i { background: var(--border); }
+  .ov-bar span { font-size: var(--t-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .ov-axis { display: flex; gap: 4px; padding-top: 0.3rem; }
+  .ov-axis span { flex: 1; min-width: 0; text-align: center; white-space: nowrap; font-size: var(--t-xs); color: var(--text-muted); }
+  .ov-hbar { display: grid; grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) 2.5rem; align-items: center; gap: 0.6rem; min-height: 1.8rem; }
+  .ov-hbar-name { font-family: var(--font-mono); font-size: var(--t-xs); color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ov-hbar-n { text-align: right; font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
+  .ov-track { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--bg-3); }
+  .ov-track i { display: block; height: 100%; background: var(--text); }
+  .ov-track i.is-amber { background: var(--c-amber); }
+  .ov-track i.is-red { background: var(--c-red); }
+  .ov-track i.is-green { background: var(--c-green); }
+  .ov-big { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
+  .ov-big b { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ov-big span { font-size: var(--t-sm); color: var(--text-dim); }
+  .ov-meter { margin: 0.6rem 0 0.7rem; }
+  .ov-legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; font-size: var(--t-xs); color: var(--text-dim); }
+  .ov-legend b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ov-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--t-xs); }
+  .ov-table th { text-align: left; font-weight: 500; color: var(--text-muted); padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--border); }
+  .ov-table td { padding: 0.45rem 0.5rem; border-bottom: 1px solid var(--border); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ov-table td.ov-mono { font-family: var(--font-mono); color: var(--text); }
+  .ov-chip-head { font-size: var(--t-xs); color: var(--text-muted); margin-bottom: 0.35rem; }
+  .ov-sub-head { margin-top: 0.9rem; }
+  .ov-recent-switch button { padding: 0.2rem 0.6rem; }
+  .ov-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.75rem; }
+  .ov-chip { font-family: var(--font-mono); font-size: var(--t-xs); padding: 0.1rem 0.5rem; border-radius: 6px; background: var(--bg-3); color: var(--text-dim); }
+  @media (max-width: 1100px) {
+    .ov-attn-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ov-row, .ov-row.is-even { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 640px) {
+    .ov-attn-grid { grid-template-columns: minmax(0, 1fr); }
+    .ov-head-actions { flex-wrap: wrap; }
+  }
 </style>
 <script>
   // Saved light/dark choice, applied before first paint so the page never flashes
@@ -3813,28 +3890,25 @@
                 display:flex;gap:0.75rem;align-items:center;justify-content:space-between;"></div>
     <!-- Overview -->
     <div id="tab-overview" class="tab-pane">
+      <!-- docs/specs/overview-redesign.md. Order is the order of questions an
+           admin brings to this page: what needs me, how much was screened and
+           stopped, what stopped it and when, what AI and devices we have. -->
       <div class="page-header">
         <div>
           <div class="page-title" id="welcome-title">Overview</div>
           <span id="session-badge" style="margin-left:0.75rem;"></span>
-          <div class="page-desc">Your account summary and quick stats</div>
+          <div class="page-desc" id="overview-sub">Your account summary</div>
         </div>
-        <div style="display:flex;gap:0.5rem;align-items:center;">
-          <select id="overview-range" onchange="loadOverviewAnalytics()" style="font-size:12px;padding:0.35rem 0.6rem;">
-            <option value="1">Last 24 hours</option>
-            <option value="7" selected>Last 7 days</option>
-            <option value="14">Last 14 days</option>
-            <option value="30">Last 30 days</option>
-          </select>
+        <div class="ov-head-actions">
+          <div class="ov-range" id="overview-range" role="group" aria-label="Time range">
+            <button type="button" data-days="1" aria-pressed="false" onclick="ovSetRange(1)">24h</button>
+            <button type="button" data-days="7" aria-pressed="true" class="active" onclick="ovSetRange(7)">7d</button>
+            <button type="button" data-days="14" aria-pressed="false" onclick="ovSetRange(14)">14d</button>
+            <button type="button" data-days="30" aria-pressed="false" onclick="ovSetRange(30)">30d</button>
+          </div>
+          <button type="button" class="small" id="overview-refresh" onclick="renderOverview()">Refresh</button>
         </div>
       </div>
-      <!--
-        Findings sit above the stats deliberately. Everything below this card is
-        volume — how much traffic was processed. This card is what is wrong, and
-        a reader who meets the throughput numbers first has to go looking for it.
-        Every number here is already computed elsewhere in this portal; the only
-        thing that was missing was saying it on the page people land on.
-      -->
       <!-- First run (docs/specs/self-serve-signup.md): a self-serve trial
            with no keys yet is told the one thing to do next. -->
       <div class="card hidden" id="first-run-card" style="margin-bottom:1rem;border-color:var(--accent);">
@@ -3846,70 +3920,81 @@
           <button class="primary small" onclick="firstRunKey()">Create a key</button>
         </div>
       </div>
-      <div class="card" id="overview-findings-card" style="margin-bottom:1rem;">
-        <div class="card-header">
-          <div>
-            <div class="card-title">Findings</div>
-            <div class="card-subtitle">What needs attention in this tenant</div>
-          </div>
+      <div class="card ov-card" id="overview-findings-card">
+        <div class="ov-card-head">
+          <div class="ov-card-title">Needs attention</div>
+          <span class="ov-card-meta" id="overview-findings-meta"></span>
         </div>
-        <div id="overview-findings" style="padding:0 1rem 1rem;">
-          <div class="muted" style="font-size:12px;">Loading...</div>
+        <div id="overview-findings"><div class="ov-empty">Loading...</div></div>
+      </div>
+
+      <div class="ov-kpis" id="overview-stats"></div>
+
+      <div class="ov-row">
+        <div class="card ov-card">
+          <div class="ov-card-head">
+            <div class="ov-card-title">Blocks over time</div>
+            <button type="button" class="ov-link" onclick="_gotoTab('telemetry')">Open Telemetry &rarr;</button>
+          </div>
+          <div id="overview-blocks-chart"><div class="ov-empty">Loading...</div></div>
+        </div>
+        <div class="card ov-card">
+          <div class="ov-card-head">
+            <div class="ov-card-title">What blocked</div>
+            <span class="ov-card-meta" id="overview-blocks-meta"></span>
+          </div>
+          <div id="overview-top-guardrails"><div class="ov-empty">Loading...</div></div>
         </div>
       </div>
 
-      <div class="stats-grid" id="overview-stats"></div>
+      <div class="ov-row is-even">
+        <div class="card ov-card">
+          <div class="ov-card-head">
+            <div class="ov-card-title">AI in use</div>
+            <button type="button" class="ov-link" onclick="_gotoTab('ai-inventory')">AI Inventory &rarr;</button>
+          </div>
+          <div id="overview-ai"><div class="ov-empty">Loading...</div></div>
+          <div class="ov-note" id="overview-ai-registered"></div>
+        </div>
+        <div class="card ov-card">
+          <div class="ov-card-head">
+            <div class="ov-card-title">Endpoints</div>
+            <button type="button" class="ov-link" onclick="_gotoTab('device-dlp')">Endpoint DLP &rarr;</button>
+          </div>
+          <div id="overview-devices"><div class="ov-empty">Loading...</div></div>
+        </div>
+      </div>
 
-      <!-- Analytics row -->
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1rem;" id="overview-analytics-row">
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <div class="card-title">Top Triggered Guardrails</div>
-              <div class="card-subtitle">Most active policy checks</div>
+      <div class="ov-row">
+        <div class="card ov-card">
+          <div class="ov-card-head">
+            <div class="ov-card-title">Recent</div>
+            <div class="ov-range ov-recent-switch" id="overview-recent-switch" role="group" aria-label="Recent rows">
+              <button type="button" data-view="blocks" aria-pressed="true" class="active" onclick="ovSetRecent('blocks')">Blocks</button>
+              <button type="button" data-view="all" aria-pressed="false" onclick="ovSetRecent('all')">All activity</button>
             </div>
           </div>
-          <div id="overview-top-guardrails" style="padding:0 1rem 1rem;">
-            <div class="muted" style="font-size:12px;">Loading...</div>
-          </div>
+          <div id="overview-recent-blocks"><div class="ov-empty">Loading...</div></div>
         </div>
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <div class="card-title">Tool Activity</div>
-              <div class="card-subtitle">Tool calls and block rates</div>
-            </div>
+        <div class="card ov-card">
+          <div class="ov-card-head">
+            <div class="ov-card-title">Guardrails on</div>
+            <button type="button" class="ov-link" onclick="_gotoTab('policies')">Edit &rarr;</button>
           </div>
-          <div id="overview-tool-activity" style="padding:0 1rem 1rem;">
-            <div class="muted" style="font-size:12px;">Loading...</div>
-          </div>
+          <div id="overview-policies"></div>
         </div>
       </div>
 
-      <!-- Recent activity -->
-      <div class="card" style="margin-bottom:1rem;">
-        <div class="card-header">
-          <div>
-            <div class="card-title">Recent Activity</div>
-            <div class="card-subtitle">Latest agent interactions</div>
-          </div>
+      <!-- Only when the range has tool calls; a card of "none" on every
+           chat-only tenant is noise. -->
+      <div class="card ov-card hidden" id="overview-tool-card">
+        <div class="ov-card-head">
+          <div class="ov-card-title">Tool activity</div>
+          <button type="button" class="ov-link" onclick="_gotoTab('tool-policies')">Tool Registry &rarr;</button>
         </div>
-        <div id="overview-recent-activity" style="padding:0 1rem 1rem;">
-          <div class="muted" style="font-size:12px;">Loading...</div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <div class="card-title">Active Guardrails</div>
-            <div class="card-subtitle">Policies currently protecting your workloads</div>
-          </div>
-        </div>
-        <div id="overview-policies"></div>
+        <div id="overview-tool-activity"></div>
       </div>
     </div>
-
     
     <!-- Tool Policies -->
     <div id="tab-tool-policies" class="tab-pane hidden">
@@ -9965,118 +10050,201 @@ async function opsResetBreaker(toolName) {
   }
 }
 
-// ── Overview ──────────────────────────────
-function renderOverview() {
-  const t = TENANT_INFO;
-  document.getElementById('overview-stats').innerHTML = `
-    <div class="stat">
-      <div class="stat-label">Tenant ID</div>
-      <div class="stat-value" style="font-size: 18px;">${t.tenant_id}</div>
-    </div>
-    <div class="stat">
-      <div class="stat-label">Plan</div>
-      <div class="stat-value" style="font-size: 18px;"><span class="badge badge-${t.plan}">${t.plan.toUpperCase()}</span></div>
-    </div>
-    <div class="stat">
-      <div class="stat-label">Requests Today</div>
-      <div class="stat-value" id="ov-requests-today">--</div>
-      <div class="muted">Total API calls</div>
-    </div>
-    <div class="stat">
-      <div class="stat-label">Blocked</div>
-      <div class="stat-value" style="color:var(--c-red);" id="ov-blocked-today">--</div>
-      <div class="muted">Guardrail blocks</div>
-    </div>
-    <div class="stat">
-      <div class="stat-label">Tool Calls</div>
-      <div class="stat-value" id="ov-tool-calls">--</div>
-      <div class="muted" id="ov-tool-blocked">--</div>
-    </div>
-    <div class="stat">
-      <div class="stat-label">Block Rate</div>
-      <div class="stat-value" id="ov-block-rate">--</div>
-      <div class="muted">Of total requests</div>
-    </div>
-    <div class="stat">
-      <div class="stat-label">Active Agents</div>
-      <div class="stat-value">${(t.agents || []).length}</div>
-      <div class="muted">Registered</div>
-    </div>
-  `;
-  const all = [...(t.input_guardrails || []).map(g => ({ name: g, stage: 'input' })),
-               ...(t.output_guardrails || []).map(g => ({ name: g, stage: 'output' }))];
-  document.getElementById('overview-policies').innerHTML = all.length ? `
-    <div class="chip-list">
-      ${all.map(g => `<span class="chip">${g.name} <span class="muted" style="margin-left: 4px;">· ${g.stage}</span></span>`).join('')}
-    </div>
-  ` : '<div class="muted">No guardrails configured</div>';
+// ── Overview (docs/specs/overview-redesign.md) ─────────────────────────────
+//
+// Every value that came from an API reaches HTML through _esc() or as a
+// number from _ovNum()/_ovFmt(). Counts are coerced, never escaped: anything
+// that is not a finite number is a bug or a hostile response.
+let OV_DAYS = 7;
+let OV_LOAD = 0;   // a late answer for an earlier range must not paint over this one
+let OV_RECENT = 'blocks';
+let OV_LAST = null;   // the last reads, so the Recent switch needs no new request
 
-  // Fetch live analytics
+function _ovNum(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+function _ovFmt(v) { return _ovNum(v).toLocaleString(); }
+
+function ovSetRange(days) {
+  OV_DAYS = [1, 7, 14, 30].includes(days) ? days : 7;
+  document.querySelectorAll('#overview-range button').forEach(b => {
+    const on = Number(b.dataset.days) === OV_DAYS;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  loadOverviewAnalytics();
+}
+
+function ovSetRecent(view) {
+  OV_RECENT = view === 'all' ? 'all' : 'blocks';
+  document.querySelectorAll('#overview-recent-switch button').forEach(b => {
+    const on = b.dataset.view === OV_RECENT;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  _ovRenderRecent();
+}
+
+function _ovWhen(ts) {
+  const d = new Date(ts || '');
+  if (isNaN(d.getTime())) return '--';
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time
+    : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + time;
+}
+
+// Blocks: the latest blocked rows. All activity: the latest rows of any
+// status with the message, tools and latency (the old Recent Activity card).
+function _ovRenderRecent() {
+  const box = document.getElementById('overview-recent-blocks');
+  if (!box || !OV_LAST) return;
+  const src = OV_RECENT === 'all' ? OV_LAST.tel : OV_LAST.blk;
+  if (src.e) { box.innerHTML = `<div class="ov-empty">Could not load: ${_esc(src.e.message)}</div>`; return; }
+  const rows = ((src.d && src.d.entries) || []).slice(0, 6);
+  if (!rows.length) {
+    box.innerHTML = `<div class="ov-empty">${OV_RECENT === 'all' ? 'No activity' : 'No blocks'} in this range.</div>`;
+    return;
+  }
+  if (OV_RECENT === 'blocks') {
+    box.innerHTML = `<table class="ov-table"><colgroup><col style="width:24%"><col style="width:38%"><col></colgroup>
+      <thead><tr><th>When</th><th>Guardrail</th><th>Where</th></tr></thead>
+      <tbody>${rows.map(e => {
+        const where = [e.source, e.device_hostname || e.agent_key].filter(Boolean).join(' · ') || '--';
+        return `<tr><td>${_esc(_ovWhen(e.timestamp))}</td><td class="ov-mono" title="${_esc(_ovFailed(e))}">${_esc(_ovFailed(e))}</td><td title="${_esc(where)}">${_esc(where)}</td></tr>`;
+      }).join('')}</tbody></table>`;
+    return;
+  }
+  box.innerHTML = `<table class="ov-table"><colgroup><col style="width:15%"><col style="width:15%"><col><col style="width:10%"><col style="width:14%"><col style="width:12%"></colgroup>
+    <thead><tr><th>When</th><th>Agent</th><th>Message</th><th>Status</th><th>Tools</th><th>Latency</th></tr></thead>
+    <tbody>${rows.map(e => {
+      const status = String(e.status || (e.blocked ? 'block' : 'pass'));
+      const msg = String(e.message || e.input_text || '');
+      const tools = (e.tool_calls || []).map(t => t.tool_name || t.name).filter(Boolean).join(', ') || '--';
+      const lat = Number.isFinite(Number(e.latency_ms)) && e.latency_ms ? `${_ovFmt(Math.round(e.latency_ms))} ms` : '--';
+      return `<tr><td>${_esc(_ovWhen(e.timestamp))}</td><td>${_esc(e.agent_key || e.device_hostname || '--')}</td>
+        <td title="${_esc(msg)}">${_esc(msg || '--')}</td><td class="ov-mono">${_esc(status)}</td>
+        <td title="${_esc(tools)}">${_esc(tools)}</td><td>${lat}</td></tr>`;
+    }).join('')}</tbody></table>`;
+}
+
+function _ovKpi(tab, label, id) {
+  return `<button type="button" class="ov-kpi" onclick="_gotoTab('${tab}')">
+    <span class="ov-kpi-label">${label}</span>
+    <span class="ov-kpi-value" id="${id}">--</span>
+    <span class="ov-kpi-sub" id="${id}-sub">&nbsp;</span>
+  </button>`;
+}
+
+function renderOverview() {
+  const t = TENANT_INFO || {};
+  const ins = t.input_guardrails || [];
+  const outs = t.output_guardrails || [];
+  const plan = String(t.plan || '');
+  const sub = document.getElementById('overview-sub');
+  // The sidebar shows the tenant's name; the id (what API calls and support
+  // tickets use) is only here.
+  if (sub) {
+    sub.textContent = `${plan ? plan.charAt(0).toUpperCase() + plan.slice(1) + ' plan · ' : ''}`
+      + `${t.tenant_id ? 'Tenant ' + t.tenant_id + ' · ' : ''}`
+      + `${ins.length + outs.length} guardrail${ins.length + outs.length === 1 ? '' : 's'} on`;
+  }
+  // Agents registered on the tenant record (the old "Active Agents" tile).
+  const reg = (t.agents || []).length;
+  const regEl = document.getElementById('overview-ai-registered');
+  if (regEl) regEl.textContent = `${reg} agent${reg === 1 ? '' : 's'} registered on this tenant.`;
+  // Tab names and labels here are literals; nothing from an API.
+  document.getElementById('overview-stats').innerHTML = [
+    _ovKpi('telemetry', 'Requests screened', 'ov-requests-today'),
+    _ovKpi('telemetry', 'Blocked', 'ov-blocked-today'),
+    _ovKpi('tool-policies', 'Tool calls', 'ov-tool-calls'),
+    _ovKpi('exception-requests', 'Exceptions pending', 'ov-exceptions'),
+    _ovKpi('usage', 'Daily quota used', 'ov-quota'),
+  ].join('');
+
+  const chips = list => list.map(g => `<span class="ov-chip">${_esc(g)}</span>`).join('');
+  document.getElementById('overview-policies').innerHTML = (ins.length || outs.length)
+    ? `${ins.length ? `<div class="ov-chip-head">Input · ${_ovNum(ins.length)}</div><div class="ov-chips">${chips(ins)}</div>` : ''}
+       ${outs.length ? `<div class="ov-chip-head">Output · ${_ovNum(outs.length)}</div><div class="ov-chips">${chips(outs)}</div>` : ''}`
+    : '<div class="ov-empty">No guardrails configured</div>';
+
   loadOverviewAnalytics();
   loadOverviewFindings();
 }
 
-// ── Findings ─────────────────────────────────────────────────────────────
+// ── Needs attention ──────────────────────────────────────────────────────
 //
-// Five reads, each already served by an endpoint this portal uses elsewhere.
-// The rule every row obeys: a row that could not be computed says so. It must
-// never render 0.
+// The rule every tile obeys: a check that could not be computed says so. It
+// must never render 0. "0 shadow agents" while the governance endpoint is down
+// is the dangerous output: it is indistinguishable from a clean tenant, and it
+// is the reading a person acts on. Unknown and zero are different answers;
+// only one of them is reassuring, and it has to be earned.
 //
-// "0 shadow agents" while the governance endpoint is down is the dangerous
-// output — it is indistinguishable from a clean tenant, and it is the reading a
-// person acts on. This is the same failure the LangChain demo shipped with,
-// where every error rendered as "(no response)" and hid three different causes
-// for weeks. Unknown and zero are different answers; only one of them is
-// reassuring, and it has to be earned.
+// A source the tenant has not set up (404) is neither: its tile is dropped.
 
-function _findingRow(f) {
+const OV_SEV_RANK = { red: 0, amber: 1, grey: 2 };
+
+// Open items first, worst first; then the "set this up" prompts; then checks
+// that could not run; then clean checks. Stable within a group.
+function ovOrderTiles(tiles) {
+  const group = f => f.error ? 2 : f.noBaseline ? 1 : (_ovNum(f.count) > 0 ? 0 : 3);
+  return tiles
+    .map((f, i) => ({ f, i }))
+    .sort((a, b) => (group(a.f) - group(b.f))
+      || ((OV_SEV_RANK[a.f.sev] ?? 2) - (OV_SEV_RANK[b.f.sev] ?? 2))
+      || (a.i - b.i))
+    .map(x => x.f);
+}
+
+function _ovTile(f) {
+  // f.tab is a literal in this file today, so escaping it is belt and braces;
+  // but it lands inside an onclick attribute.
+  const go = `onclick="_gotoTab('${_esc(f.tab)}')"`;
   if (f.error) {
-    return `<div style="display:flex;align-items:center;gap:0.6rem;padding:0.5rem 0;border-bottom:1px solid var(--border);">
-      <span style="color:var(--warn);font-weight:600;min-width:2.5rem;">--</span>
-      <span style="flex:1;">${_esc(f.label)}</span>
-      <span class="muted" style="font-size:12px;">could not be checked: ${_esc(f.error)}</span>
-    </div>`;
+    return `<button type="button" class="ov-tile is-error" ${go}>
+      <span class="ov-dot"></span>
+      <span class="ov-tile-body">
+        <span class="ov-tile-n">--</span>
+        <span class="ov-tile-label">${_esc(f.label)}</span>
+        <span class="ov-tile-note">Could not be checked: ${_esc(f.error)}</span>
+      </span></button>`;
   }
-  // showCta is explicit rather than derived from count, because the one row that
-  // needs a button at zero is the "no baseline yet" prompt — a call to action,
-  // not a clean result.
-  // count is coerced, not escaped. It is a count: anything that is not a finite
-  // number is a bug or a hostile response, and rendering it as text would put
-  // API-controlled bytes into innerHTML. Number() collapses both cases to
-  // something safe to interpolate.
-  const n = Number.isFinite(Number(f.count)) ? Number(f.count) : 0;
-  const clean = n === 0;
-  const showCta = f.showCta !== undefined ? f.showCta : !clean;
-  // f.tab is a literal in this file today, so escaping it is belt and braces —
-  // but it lands inside an onclick attribute, and the day someone makes it
-  // dynamic that becomes injection rather than a bug.
-  return `<div style="display:flex;align-items:center;gap:0.6rem;padding:0.5rem 0;border-bottom:1px solid var(--border);">
-    <span style="font-weight:600;min-width:2.5rem;color:${clean ? 'var(--text-muted)' : 'var(--c-red)'};">${n}</span>
-    <span style="flex:1;">${_esc(f.label)}</span>
-    ${showCta ? `<button class="small" onclick="_gotoTab('${_esc(f.tab)}')">${_esc(f.cta || 'Review')}</button>` : ''}
-  </div>`;
+  const n = _ovNum(f.count);
+  const clean = n === 0 && !f.noBaseline;
+  const sev = Object.prototype.hasOwnProperty.call(OV_SEV_RANK, f.sev) ? f.sev : 'grey';
+  const num = f.noBaseline ? 'Not set'
+    : (f.of != null ? `${_ovFmt(n)}/${_ovFmt(f.of)}` : _ovFmt(n));
+  return `<button type="button" class="ov-tile ${clean ? 'is-clean' : 'sev-' + sev}" ${go}>
+    <span class="ov-dot"></span>
+    <span class="ov-tile-body">
+      <span class="ov-tile-n">${num}</span>
+      <span class="ov-tile-label">${_esc(f.label)}</span>
+      <span class="ov-tile-go">${_esc(clean ? 'Open' : (f.cta || 'Review'))} &rarr;</span>
+    </span></button>`;
 }
 
 // Clicks the nav item rather than re-implementing the switch. The delegated
 // handler already hides panes, moves the active highlight, scrolls, AND calls
-// that tab's loader — a second copy would drift from all four.
+// that tab's loader; a second copy would drift from all four.
 function _gotoTab(name) {
   const el = document.querySelector(`.nav-item[data-tab="${name}"]`);
   if (el) el.click();
 }
 
-// Drift needs the status code, which apiCall throws away. A tenant that has
-// never approved a baseline gets 404 — that is "not set up yet", a call to
-// action, NOT a failure. Rendering it as an error would tell every new tenant
-// that something is broken on their first visit.
-async function _fetchDrift() {
+// apiCall throws the status away; these reads need it. 404 is "not set up
+// yet", a call to action, NOT a failure. Rendering it as an error would tell
+// every new tenant that something is broken on their first visit.
+async function _ovGet(path) {
   try {
-    const r = await fetch(`${BASE_URL}/v1/tenant/me/aibom/drift`, {
+    const r = await fetch(`${BASE_URL}${path}`, {
       headers: { 'X-API-Key': API_KEY, 'Content-Type': 'application/json' },
     });
     const data = await r.json().catch(() => ({}));
-    if (r.status === 404) return { noBaseline: true };
-    if (!r.ok) return { e: new Error(data.detail || data.error || `HTTP ${r.status}`) };
+    if (r.status === 404) return { missing: true };
+    if (!r.ok) {
+      const d = data.detail;
+      return { e: new Error((typeof d === 'string' && d) || (d && d.message) || data.error || `HTTP ${r.status}`) };
+    }
     return { d: data };
   } catch (e) {
     return { e };
@@ -10087,197 +10255,326 @@ async function loadOverviewFindings() {
   const box = document.getElementById('overview-findings');
   if (!box) return;
 
-  // Settled, not all — one failing endpoint must not blank the card. Each
-  // result carries either a count or the reason it is unknown.
-  const [gov, unowned, drift, posture] = await Promise.all([
+  // Settled, not all: one failing endpoint must not blank the card.
+  const [gov, unowned, drift, posture, inv, dev] = await Promise.all([
     apiCall('/v1/governance/agents').then(d => ({ d })).catch(e => ({ e })),
     apiCall('/v1/governance/agents/unowned').then(d => ({ d })).catch(e => ({ e })),
-    _fetchDrift(),
+    _ovGet('/v1/tenant/me/aibom/drift'),
     apiCall('/v1/tenant/me/posture').then(d => ({ d })).catch(e => ({ e })),
+    _ovGet('/v1/tenant/me/discovery/inventory?limit=1'),
+    _ovGet('/v1/tenant/me/devices?limit=1'),
   ]);
 
-  const rows = [];
+  const tiles = [];
+  const add = (src, tile) => tiles.push(src.e ? { ...tile, error: src.e.message || 'request failed' } : tile);
 
-  rows.push(gov.e
-    ? { label: 'Shadow agents — running, never registered', error: gov.e.message }
-    : { label: 'Shadow agents — running, never registered',
-        count: gov.d.shadow_count || 0, tab: 'agents', cta: 'View agents' });
+  const controls = posture.d && Array.isArray(posture.d.controls) ? posture.d.controls.length : null;
+  add(posture, { label: 'Agent controls not enforcing', sev: 'red', tab: 'policies', cta: 'Review posture',
+                 count: posture.d ? posture.d.off_count : 0, of: controls || null });
 
-  rows.push(unowned.e
-    ? { label: 'Unowned agents — no one to ask at review time', error: unowned.e.message }
-    : { label: 'Unowned agents — no one to ask at review time',
-        count: unowned.d.unowned_count || 0, tab: 'governance', cta: 'Assign owners' });
+  add(gov, { label: 'Shadow agents running, never registered', sev: 'red', tab: 'agents', cta: 'View agents',
+             count: gov.d ? gov.d.shadow_count : 0 });
 
-  // Granted-but-unused, diffed client-side from the response we already have.
-  // Deliberately not a per-agent fan-out: on a tenant with hundreds of agents
-  // that would be hundreds of requests to render one number.
-  if (gov.e) {
-    rows.push({ label: 'Unused grants — least-privilege candidates', error: gov.e.message });
-  } else {
-    let unused = 0;
-    for (const a of (gov.d.agents || [])) {
-      const used = new Set(a.recent_tools_used || []);
-      unused += (a.granted_tools || []).filter(t => !used.has(t)).length;
-    }
-    rows.push({ label: 'Unused grants — least-privilege candidates',
-                count: unused, tab: 'governance', cta: 'Review' });
+  if (!inv.missing) {
+    const s = (inv.d && inv.d.summary) || {};
+    // A failed read has no total to quote: "of 0 found" would read as a count.
+    add(inv, { label: inv.e ? 'AI assets ungoverned' : `AI assets ungoverned, of ${_ovFmt(s.entries)} found`, sev: 'amber',
+               tab: 'ai-inventory', cta: 'Open AI Inventory', count: s.ungoverned });
+  }
+
+  add(unowned, { label: 'Agents with no owner', sev: 'amber', tab: 'governance', cta: 'Assign owners',
+                 count: unowned.d ? unowned.d.unowned_count : 0 });
+
+  // No devices enrolled is not "every device reports": drop the tile.
+  const ds = (dev.d && dev.d.summary) || {};
+  if (!dev.missing && (dev.e || _ovNum(ds.devices) > 0)) {
+    add(dev, { label: dev.e ? 'Devices not reporting' : `Devices not reporting, of ${_ovFmt(ds.devices)}`, sev: 'amber',
+               tab: 'device-dlp', cta: 'Open Endpoint DLP', count: ds.stale });
   }
 
   // No baseline is not "no drift". Saying 0 here would report a check that was
   // never run as a clean result.
-  if (drift.noBaseline) {
-    rows.push({ label: 'Component drift — no approved baseline yet',
-                count: 0, tab: 'aibom', cta: 'Take baseline',
-                showCta: true, noBaseline: true });
-  } else if (drift.e) {
-    rows.push({ label: 'Component drift — changed since you approved it', error: drift.e.message });
+  if (drift.missing) {
+    tiles.push({ label: 'Component drift: no approved baseline yet', sev: 'grey', tab: 'aibom',
+                 cta: 'Take baseline', noBaseline: true });
   } else {
-    rows.push({ label: 'Component drift — changed since you approved it',
-                count: drift.d.drift_count || 0, tab: 'aibom', cta: 'View drift' });
+    add(drift, { label: 'Components changed since you approved them', sev: 'amber', tab: 'aibom',
+                 cta: 'View drift', count: drift.d ? drift.d.drift_count : 0 });
   }
 
-  rows.push(posture.e
-    ? { label: 'Controls not enforcing', error: posture.e.message }
-    : { label: 'Controls not enforcing', count: posture.d.off_count || 0,
-        tab: 'policies', cta: 'Review posture' });
-
-  const failed = rows.filter(r => r.error).length;
-  const found = rows.filter(r => !r.error && r.count > 0).length;
-
-  let header = '';
-  if (failed === rows.length) {
-    header = `<div style="color:var(--warn);font-size:13px;margin-bottom:0.5rem;">
-      No findings could be checked. This is a connectivity problem, not a clean tenant.</div>`;
-  } else if (found === 0 && failed === 0) {
-    header = `<div style="color:var(--c-green);font-size:13px;margin-bottom:0.5rem;">
-      Nothing outstanding. All five checks ran and found nothing.</div>`;
+  // Granted-but-unused, diffed client-side from the response we already have.
+  // Deliberately not a per-agent fan-out.
+  let unused = 0;
+  for (const a of ((gov.d && gov.d.agents) || [])) {
+    const used = new Set(a.recent_tools_used || []);
+    unused += (a.granted_tools || []).filter(t => !used.has(t)).length;
   }
+  add(gov, { label: 'Unused grants to trim', sev: 'grey', tab: 'governance', cta: 'Review', count: unused });
 
-  const footer = rows.some(r => r.noBaseline)
-    ? `<div class="muted" style="font-size:12px;padding-top:0.5rem;">
-         Drift needs an approved baseline before it can report anything.</div>`
-    : '';
+  const ordered = ovOrderTiles(tiles);
+  const failed = ordered.filter(f => f.error).length;
+  const open = ordered.filter(f => !f.error && !f.noBaseline && _ovNum(f.count) > 0).length;
 
-  box.innerHTML = header + rows.map(_findingRow).join('') + footer;
+  let banner = '';
+  if (failed === ordered.length) {
+    banner = '<div class="ov-banner is-warn">No checks could run. This is a connectivity problem, not a clean tenant.</div>';
+  } else if (open === 0 && failed === 0) {
+    banner = '<div class="ov-banner is-ok">Nothing needs attention. All checks ran.</div>';
+  }
+  const meta = document.getElementById('overview-findings-meta');
+  if (meta) {
+    meta.textContent = failed === ordered.length ? ''
+      : `${open} of ${ordered.length} need action${failed ? `, ${failed} could not be checked` : ''}`;
+  }
+  box.innerHTML = banner + `<div class="ov-attn-grid">${ordered.map(_ovTile).join('')}</div>`;
+
+  _ovRenderAi(inv);
+  _ovRenderDevices(dev);
+}
+
+const OV_KIND_LABEL = {
+  agent: 'agents', mcp_server: 'MCP servers', app: 'apps', ai_service: 'AI services',
+  model_runtime: 'model runtimes', framework: 'frameworks',
+};
+
+function _ovRenderAi(inv) {
+  const box = document.getElementById('overview-ai');
+  if (!box) return;
+  if (inv.missing) { box.innerHTML = '<div class="ov-empty">AI discovery is not set up for this tenant.</div>'; return; }
+  if (inv.e) { box.innerHTML = `<div class="ov-empty">Could not load: ${_esc(inv.e.message)}</div>`; return; }
+  const s = (inv.d && inv.d.summary) || {};
+  const total = _ovNum(s.entries);
+  if (!total) { box.innerHTML = '<div class="ov-empty">Nothing discovered yet.</div>'; return; }
+  const governed = _ovNum(s.governed);
+  const gPct = Math.min(100, Math.round(governed / total * 1000) / 10);
+  const kinds = Object.entries(s.by_kind || {}).filter(([, n]) => _ovNum(n) > 0).sort((a, b) => _ovNum(b[1]) - _ovNum(a[1]));
+  box.innerHTML = `
+    <div class="ov-big"><b>${_ovFmt(total)}</b><span>found · ${_ovFmt(governed)} governed · ${_ovFmt(s.new_this_week)} new this week</span></div>
+    <div class="ov-track ov-meter" title="Governed vs ungoverned"><i style="width:${gPct}%"></i><i class="is-amber" style="width:${100 - gPct}%"></i></div>
+    <div class="ov-legend">${kinds.map(([k, n]) => `<span><b>${_ovFmt(n)}</b> ${_esc(OV_KIND_LABEL[k] || k)}</span>`).join('')}</div>`;
+}
+
+function _ovRenderDevices(dev) {
+  const box = document.getElementById('overview-devices');
+  if (!box) return;
+  if (dev.missing) { box.innerHTML = '<div class="ov-empty">Endpoint DLP is not set up for this tenant.</div>'; return; }
+  if (dev.e) { box.innerHTML = `<div class="ov-empty">Could not load: ${_esc(dev.e.message)}</div>`; return; }
+  const s = (dev.d && dev.d.summary) || {};
+  const total = _ovNum(s.devices);
+  if (!total) { box.innerHTML = '<div class="ov-empty">No devices enrolled yet.</div>'; return; }
+  const stale = Math.min(total, _ovNum(s.stale));
+  const okPct = Math.round((total - stale) / total * 1000) / 10;
+  const fleets = Object.entries(s.by_fleet || {}).sort((a, b) => _ovNum(b[1]) - _ovNum(a[1]));
+  const shown = fleets.slice(0, 4).map(([f, n]) => `<span><b>${_ovFmt(n)}</b> ${_esc(f)}</span>`).join('');
+  const more = fleets.length > 4 ? `<span>+${_ovFmt(fleets.length - 4)} more fleets</span>` : '';
+  box.innerHTML = `
+    <div class="ov-big"><b>${_ovFmt(total)}</b><span>device${total === 1 ? '' : 's'} · ${_ovFmt(total - stale)} reporting · ${_ovFmt(stale)} silent over an hour</span></div>
+    <div class="ov-track ov-meter" title="Reporting vs silent"><i class="is-green" style="width:${okPct}%"></i><i class="is-red" style="width:${100 - okPct}%"></i></div>
+    <div class="ov-legend">${shown}${more}</div>`;
+}
+
+// ── Numbers, blocks and tools for the chosen range ───────────────────────
+
+// Buckets ending now: 24 hours for the 24h range, else one per local day.
+// Rows outside the window are left out; a clock-skewed row from the future
+// lands in the last bucket.
+function ovBucketBlocks(rows, days, nowMs) {
+  const hourly = days <= 1;
+  const n = hourly ? 24 : days;
+  const end = new Date(nowMs);
+  if (hourly) end.setMinutes(0, 0, 0); else end.setHours(0, 0, 0, 0);
+  const buckets = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const start = new Date(end.getTime());
+    if (hourly) start.setHours(start.getHours() - i); else start.setDate(start.getDate() - i);
+    buckets.push({ start: start.getTime(), count: 0 });
+  }
+  for (const e of rows || []) {
+    const t = Date.parse((e && e.timestamp) || '');
+    if (!Number.isFinite(t) || t < buckets[0].start) continue;
+    let k = buckets.length - 1;
+    while (k > 0 && buckets[k].start > t) k--;
+    buckets[k].count++;
+  }
+  return buckets;
+}
+
+// Guardrails that failed on rows that were NOT blocked (warn, redact, mask,
+// monitor). The old "Top Triggered Guardrails" card showed these too; they
+// come from the latest rows of all traffic, so the card says so.
+function ovFlaggedBreakdown(rows) {
+  const counts = {};
+  for (const e of rows || []) {
+    if (!e || e.status === 'block' || e.blocked) continue;
+    const names = [...new Set([...(e.input_guardrails || []), ...(e.output_guardrails || [])]
+      .filter(g => g && g.passed === false).map(g => String(g.guardrail || g.name || '')).filter(Boolean))];
+    for (const name of names) counts[name] = (counts[name] || 0) + 1;
+  }
+  return Object.entries(counts)
+    .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
+    .map(([name, count]) => ({ name, count }));
+}
+
+// Which guardrails failed on blocked requests. A request that tripped two
+// counts once for each; one with no failed check recorded is "Not recorded",
+// so the rows always account for every block.
+function ovBlockBreakdown(rows) {
+  const counts = {};
+  for (const e of rows || []) {
+    const failed = [...((e && e.input_guardrails) || []), ...((e && e.output_guardrails) || [])]
+      .filter(g => g && g.passed === false)
+      .map(g => String(g.guardrail || g.name || ''))
+      .filter(Boolean);
+    const names = [...new Set(failed)];
+    if (!names.length) names.push('Not recorded');
+    for (const name of names) counts[name] = (counts[name] || 0) + 1;
+  }
+  return Object.entries(counts)
+    .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
+    .map(([name, count]) => ({ name, count }));
+}
+
+function _ovFailed(e) {
+  const g = [...(e.input_guardrails || []), ...(e.output_guardrails || [])].find(x => x && x.passed === false);
+  return g ? String(g.guardrail || g.name || 'Not recorded') : 'Not recorded';
+}
+
+function _ovSet(id, value, sub) {
+  const v = document.getElementById(id);
+  if (v) v.textContent = value;
+  const s = document.getElementById(id + '-sub');
+  if (s && sub != null) s.textContent = sub;
+}
+
+function _ovRenderChart(buckets, days) {
+  const max = Math.max(1, ...buckets.map(b => b.count));
+  const hourly = days <= 1;
+  const step = hourly ? 4 : days > 14 ? 5 : days > 7 ? 2 : 1;
+  const label = b => {
+    const d = new Date(b.start);
+    return hourly ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                  : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  };
+  const showCounts = buckets.length <= 14;
+  const bars = buckets.map(b => {
+    const h = b.count ? Math.max(4, Math.round(b.count / max * 100)) : 0;
+    return `<div class="ov-bar${b.count ? '' : ' is-zero'}" title="${_esc(label(b))}: ${_ovFmt(b.count)}">
+      ${showCounts && b.count ? `<span>${_ovFmt(b.count)}</span>` : ''}<i style="height:${h}%"></i></div>`;
+  }).join('');
+  const axis = buckets.map((b, i) => `<span>${(buckets.length - 1 - i) % step === 0 ? _esc(label(b)) : ''}</span>`).join('');
+  return `<div class="ov-chart">${bars}</div><div class="ov-axis">${axis}</div>`;
 }
 
 async function loadOverviewAnalytics() {
-  try {
-    const days = parseInt((document.getElementById('overview-range') || {}).value) || 7;
-    const since = _sinceDate(days);
-    // Try with since param first, fall back to without if backend doesn't support it yet
-    let telemetry = await apiCall(`/v1/tenant/me/telemetry?limit=200&since=${encodeURIComponent(since)}`).catch(() => null);
-    if (!telemetry) {
-      telemetry = await apiCall('/v1/tenant/me/telemetry?limit=200').catch(() => null);
+  const seq = ++OV_LOAD;
+  const days = OV_DAYS;
+  const since = encodeURIComponent(_sinceDate(days));
+  const rangeText = days <= 1 ? 'last 24 hours' : `last ${days} days`;
+  const [tel, blk, usage, exc] = await Promise.all([
+    apiCall(`/v1/tenant/me/telemetry?limit=200&since=${since}`).then(d => ({ d })).catch(e => ({ e })),
+    apiCall(`/v1/tenant/me/telemetry?limit=200&status=block&since=${since}`).then(d => ({ d })).catch(e => ({ e })),
+    apiCall('/v1/tenant/me/usage').then(d => ({ d })).catch(e => ({ e })),
+    apiCall('/v1/tenant/me/exceptions/counts').then(d => ({ d })).catch(e => ({ e })),
+  ]);
+  if (seq !== OV_LOAD) return;
+  OV_LAST = { tel, blk };
+  _ovRenderRecent();
+
+  // Numbers
+  if (tel.e) {
+    for (const id of ['ov-requests-today', 'ov-blocked-today', 'ov-tool-calls']) _ovSet(id, '--', 'Could not load');
+  } else {
+    const s = tel.d.summary || {};
+    const total = _ovNum(s.messages);
+    const blocked = _ovNum((s.by_status || {}).block);
+    const rate = total > 0 ? (blocked / total * 100) : 0;
+    const blockedTools = _ovNum(s.blocked_tool_calls);
+    _ovSet('ov-requests-today', _ovFmt(total), rangeText);
+    _ovSet('ov-blocked-today', _ovFmt(blocked), `${rate < 0.1 && rate > 0 ? '<0.1' : rate.toFixed(1)}% of requests`);
+    _ovSet('ov-tool-calls', _ovFmt(s.tool_calls), blockedTools ? `${_ovFmt(blockedTools)} blocked` : 'none blocked');
+  }
+  if (exc.e) {
+    _ovSet('ov-exceptions', '--', 'Could not load');
+  } else {
+    _ovSet('ov-exceptions', _ovFmt(exc.d.pending), `${_ovFmt(exc.d.approved)} approved, ${_ovFmt(exc.d.denied)} denied`);
+  }
+  const u = usage.d || {};
+  const limit = _ovNum((u.quota || {}).max_requests_per_day);
+  if (usage.e || !limit) {
+    _ovSet('ov-quota', '--', usage.e ? 'Could not load' : 'No daily limit');
+  } else {
+    const today = _ovNum((u.usage || {}).requests_today);
+    const pct = Number.isFinite(Number(u.pct_of_daily_limit)) ? Number(u.pct_of_daily_limit) : today / limit * 100;
+    _ovSet('ov-quota', `${pct < 1 && pct > 0 ? '<1' : Math.round(pct)}%`, `${_ovFmt(today)} of ${_ovFmt(limit)} today`);
+  }
+
+  // Blocks: one read of blocked rows feeds the chart, the breakdown and the
+  // table, so all three agree with the Blocked number.
+  const chart = document.getElementById('overview-blocks-chart');
+  const top = document.getElementById('overview-top-guardrails');
+  const meta = document.getElementById('overview-blocks-meta');
+  if (blk.e) {
+    const msg = `<div class="ov-empty">Could not load blocks: ${_esc(blk.e.message)}</div>`;
+    chart.innerHTML = msg; top.innerHTML = msg;
+    if (meta) meta.textContent = '';
+  } else {
+    const rows = blk.d.entries || [];
+    const total = _ovNum(blk.d.total) || rows.length;
+    const partial = total > rows.length;
+    const note = partial ? `<div class="ov-note">Shows the latest ${_ovFmt(rows.length)} of ${_ovFmt(total)} blocks.</div>` : '';
+    if (meta) meta.textContent = `${_ovFmt(total)} block${total === 1 ? '' : 's'}, ${rangeText}`;
+    chart.innerHTML = _ovRenderChart(ovBucketBlocks(rows, days, Date.now()), days)
+      + (rows.length ? note : '<div class="ov-note">No blocks in this range.</div>');
+
+    const parts = ovBlockBreakdown(rows).slice(0, 6);
+    const maxN = parts.length ? parts[0].count : 1;
+    top.innerHTML = parts.length
+      ? parts.map(p => `<div class="ov-hbar"><span class="ov-hbar-name" title="${_esc(p.name)}">${_esc(p.name)}</span>
+          <span class="ov-track"><i style="width:${Math.round(p.count / maxN * 100)}%"></i></span>
+          <span class="ov-hbar-n">${_ovFmt(p.count)}</span></div>`).join('') + note
+      : '<div class="ov-empty">Nothing was blocked in this range.</div>';
+  }
+
+  // Flagged but let through: counts per status are exact (summary); which
+  // guardrail did it comes from the latest 200 rows.
+  if (!tel.e && top) {
+    const byStatus = (tel.d.summary || {}).by_status || {};
+    const other = Object.entries(byStatus).filter(([k, n]) => k !== 'pass' && k !== 'block' && _ovNum(n) > 0);
+    const flagged = ovFlaggedBreakdown(tel.d.entries || []).slice(0, 6);
+    if (other.length || flagged.length) {
+      const maxF = flagged.length ? flagged[0].count : 1;
+      top.insertAdjacentHTML('beforeend', `<div class="ov-chip-head ov-sub-head">Flagged, not blocked${other.length
+          ? ': ' + other.map(([k, n]) => `${_ovFmt(n)} ${_esc(k)}`).join(', ') : ''}</div>`
+        + flagged.map(p => `<div class="ov-hbar"><span class="ov-hbar-name" title="${_esc(p.name)}">${_esc(p.name)}</span>
+          <span class="ov-track"><i class="is-amber" style="width:${Math.round(p.count / maxF * 100)}%"></i></span>
+          <span class="ov-hbar-n">${_ovFmt(p.count)}</span></div>`).join('')
+        + (flagged.length ? '<div class="ov-note">Guardrails from the latest 200 requests in this range.</div>' : ''));
     }
-    const usage = await apiCall('/v1/tenant/me/usage').catch(() => null);
+  }
 
-    // Summary stats from telemetry
-    const summary = telemetry?.summary || {};
-    const entries = telemetry?.entries || [];
-    const total = summary.messages || entries.length || 0;
-    const byStatus = summary.by_status || {};
-    const blocked = byStatus.block || 0;
-    const toolCalls = summary.tool_calls || 0;
-    const blockedTools = summary.blocked_tool_calls || 0;
-    const blockRate = total > 0 ? ((blocked / total) * 100).toFixed(1) : '0';
-
-    // Update stat cards
-    const el = id => document.getElementById(id);
-    if (el('ov-requests-today')) el('ov-requests-today').textContent = total;
-    if (el('ov-blocked-today')) el('ov-blocked-today').textContent = blocked;
-    if (el('ov-tool-calls')) el('ov-tool-calls').textContent = toolCalls;
-    if (el('ov-tool-blocked')) el('ov-tool-blocked').textContent = blockedTools > 0 ? `${blockedTools} blocked` : 'None blocked';
-    if (el('ov-block-rate')) {
-      el('ov-block-rate').textContent = blockRate + '%';
-      el('ov-block-rate').style.color = parseFloat(blockRate) > 10 ? 'var(--c-red)' : 'var(--c-green)';
+  // Tool activity, only when there is some.
+  const toolCard = document.getElementById('overview-tool-card');
+  const toolBox = document.getElementById('overview-tool-activity');
+  const stats = {};
+  for (const e of ((tel.d && tel.d.entries) || [])) {
+    for (const tc of (e.tool_calls || [])) {
+      const name = String(tc.tool_name || tc.name || 'unknown');
+      if (!stats[name]) stats[name] = { total: 0, blocked: 0 };
+      stats[name].total++;
+      if (!(tc.rbac && tc.rbac.allowed) || tc.data_rule_violation) stats[name].blocked++;
     }
-
-    // Top triggered guardrails
-    const guardrailCounts = {};
-    for (const e of entries) {
-      for (const g of (e.input_guardrails || [])) {
-        if (g.passed === false) guardrailCounts[g.guardrail || g.name] = (guardrailCounts[g.guardrail || g.name] || 0) + 1;
-      }
-      for (const g of (e.output_guardrails || [])) {
-        if (g.passed === false) guardrailCounts[g.guardrail || g.name] = (guardrailCounts[g.guardrail || g.name] || 0) + 1;
-      }
-    }
-    const topGuardrails = Object.entries(guardrailCounts).sort((a, b) => b[1] - a[1]).slice(0, 6);
-    const maxGCount = topGuardrails.length ? topGuardrails[0][1] : 1;
-    el('overview-top-guardrails').innerHTML = topGuardrails.length
-      ? topGuardrails.map(([name, count]) => `
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
-          <span style="font-size:12px;font-weight:600;min-width:140px;color:var(--text-dim);">${name}</span>
-          <div style="flex:1;height:16px;background:var(--bg-3);border-radius:4px;overflow:hidden;">
-            <div style="height:100%;width:${Math.round(count/maxGCount*100)}%;background:var(--c-red);border-radius:4px;"></div>
-          </div>
-          <span style="font-size:var(--t-xs);font-weight:600;min-width:24px;text-align:right;">${count}</span>
-        </div>`).join('')
-      : '<div class="muted" style="font-size:12px;">No guardrails triggered yet</div>';
-
-    // Tool activity
-    const toolStats = {};
-    for (const e of entries) {
-      for (const tc of (e.tool_calls || [])) {
-        const tn = tc.tool_name || tc.name || 'unknown';
-        if (!toolStats[tn]) toolStats[tn] = { total: 0, blocked: 0 };
-        toolStats[tn].total++;
-        if (!tc.rbac?.allowed || tc.data_rule_violation) toolStats[tn].blocked++;
-      }
-    }
-    const toolList = Object.entries(toolStats).sort((a, b) => b[1].total - a[1].total).slice(0, 6);
-    const maxTCount = toolList.length ? toolList[0][1].total : 1;
-    el('overview-tool-activity').innerHTML = toolList.length
-      ? toolList.map(([name, s]) => {
-        const pctBlocked = s.total > 0 ? Math.round(s.blocked / s.total * 100) : 0;
-        const pctAllowed = 100 - pctBlocked;
-        return `
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
-          <span style="font-size:12px;font-weight:600;min-width:140px;color:var(--text-dim);">${name}</span>
-          <div style="flex:1;height:16px;background:var(--bg-3);border-radius:4px;overflow:hidden;display:flex;">
-            <div style="height:100%;width:${Math.round(s.total/maxTCount*pctAllowed/100*100)}%;background:var(--c-green);"></div>
-            <div style="height:100%;width:${Math.round(s.total/maxTCount*pctBlocked/100*100)}%;background:var(--c-red);"></div>
-          </div>
-          <span style="font-size:var(--t-xs);min-width:50px;text-align:right;">${s.total} <span style="color:${s.blocked?'var(--c-red)':'var(--text-muted)'}">${s.blocked?'('+s.blocked+' blocked)':''}</span></span>
-        </div>`;
-      }).join('')
-      : '<div class="muted" style="font-size:12px;">No tool calls recorded yet</div>';
-
-    // Recent activity
-    const recent = entries.slice(0, 5);
-    el('overview-recent-activity').innerHTML = recent.length
-      ? `<table style="width:100%;font-size:12px;border-collapse:collapse;">
-          <thead><tr style="color:var(--text-muted);text-align:left;">
-            <th style="padding:4px 8px;font-weight:600;">Time</th>
-            <th style="padding:4px 8px;font-weight:600;">Agent</th>
-            <th style="padding:4px 8px;font-weight:600;">Message</th>
-            <th style="padding:4px 8px;font-weight:600;">Status</th>
-            <th style="padding:4px 8px;font-weight:600;">Tools</th>
-            <th style="padding:4px 8px;font-weight:600;">Latency</th>
-          </tr></thead>
-          <tbody>${recent.map(e => {
-            const _tsd = e.timestamp ? new Date(e.timestamp) : null;
-            const ts = (_tsd && !isNaN(_tsd.getTime())) ? _tsd.toLocaleTimeString() : '--';
-            const status = e.status || (e.blocked ? 'block' : 'pass');
-            const statusColor = status === 'block' ? 'var(--c-red)' : status === 'warn' ? 'var(--c-amber)' : 'var(--c-green)';
-            const msg = (e.message || e.input_text || '').substring(0, 50);
-            const tools = (e.tool_calls || []).map(t => t.tool_name || t.name).join(', ') || '--';
-            const latency = e.latency_ms ? Math.round(e.latency_ms) + 'ms' : '--';
-            return `<tr style="border-top:1px solid var(--border);">
-              <td style="padding:6px 8px;color:var(--text-muted);white-space:nowrap;">${ts}</td>
-              <td style="padding:6px 8px;font-weight:500;">${e.agent_key || '--'}</td>
-              <td style="padding:6px 8px;color:var(--text-dim);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${msg}${msg.length >= 50 ? '...' : ''}</td>
-              <td style="padding:6px 8px;"><span style="color:${statusColor};font-weight:600;font-size:var(--t-xs);">${status}</span></td>
-              <td style="padding:6px 8px;color:var(--text-dim);">${tools}</td>
-              <td style="padding:6px 8px;color:var(--text-muted);">${latency}</td>
-            </tr>`;
-          }).join('')}</tbody>
-        </table>`
-      : '<div class="muted" style="font-size:12px;">No recent activity</div>';
-
-  } catch (err) {
-    console.error('Overview analytics error:', err);
+  }
+  const tools = Object.entries(stats).sort((a, b) => b[1].total - a[1].total).slice(0, 6);
+  if (toolCard) toolCard.classList.toggle('hidden', !tools.length);
+  if (toolBox) {
+    const maxT = tools.length ? tools[0][1].total : 1;
+    toolBox.innerHTML = tools.map(([name, s]) => {
+      const okW = Math.round((s.total - s.blocked) / maxT * 100);
+      const badW = Math.round(s.blocked / maxT * 100);
+      return `<div class="ov-hbar"><span class="ov-hbar-name" title="${_esc(name)}">${_esc(name)}</span>
+        <span class="ov-track"><i style="width:${okW}%"></i><i class="is-red" style="width:${badW}%"></i></span>
+        <span class="ov-hbar-n">${_ovFmt(s.total)}</span></div>`;
+    }).join('') + (tools.length ? '<div class="ov-note">From the latest 200 requests in this range; red is blocked.</div>' : '');
   }
 }
 
