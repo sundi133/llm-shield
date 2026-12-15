@@ -20,6 +20,12 @@ the sessions one controller runs into a fleet, and hands the customer's own
 firewall or CDN a list to challenge. Shield is never in the request path and
 never blocks anything itself.
 
+**Adding it to a web app?** Start with the
+[quick start]({{ "/agent-detection-quickstart/" | relative_url }}): a site key, one
+script line, a check that it reports and a test with a real AI agent, with
+recipes for common web stacks, CDNs and Content-Security-Policy. This guide
+is the full reference.
+
 **What is available today:** the tag, detection, fleets, watch mode and
 enforcement through the pull feed and webhooks (steps 1 to 4 below), and
 decoys (step 5, optional). Detection from SIEM logs, signed-agent (Web Bot
@@ -99,7 +105,7 @@ location /_shs/ {
 }
 ```
 
-Other CDNs: forward requests for `/_shs/*` to the collector host, keep the
+Other CDNs ([recipes for Apache, Cloudflare, CloudFront and Node]({{ "/agent-detection-quickstart/#forwarding-recipes" | relative_url }})): forward requests for `/_shs/*` to the collector host, keep the
 `Origin`, `Referer`, `User-Agent` and `Sec-CH-UA*` headers, and append the
 visitor's address to `X-Forwarded-For`. Tick **Our CDN forwards `/_shs/`** on
 the site key.

@@ -179,6 +179,132 @@ def audit_stats(tenant_id, since=None) -> dict:
     }
 
 
+# ------------------------------------------------------------------ Telemetry tab
+
+# docs/specs/clickhouse-telemetry-query.md. GET /v1/tenant/me/telemetry in
+# ClickHouse mode: filter, count and page in SQL instead of reading the whole
+# range into the admin process. Each predicate mirrors the route's Python loop.
+
+#: Laptop users a directory filter may resolve in one range.
+MAX_DEVICE_USERS = 50_000
+
+_TOOL_CALLS = "JSONExtractArrayRaw(metadata, 'tool_calls')"
+_USER_KEY = "JSONExtractString(metadata, 'device_user', 'key')"
+#: The fields the Redis path joins with spaces for `q`, in the same order.
+_HAYSTACK = (
+    "concat(input_text, ' ', JSONExtractString(metadata, 'block_reason'), ' ', agent_id, ' ', "
+    "JSONExtractString(metadata, 'user_role'), ' ', JSONExtractString(metadata, 'device_id'), ' ', "
+    "JSONExtractString(metadata, 'device_user', 'name'), ' ', "
+    "arrayStringConcat(arrayMap(t -> concat(JSONExtractString(t, 'tool_name'), ' ', "
+    f"JSONExtractString(t, 'rbac', 'message')), {_TOOL_CALLS}), ' '))")
+
+
+def _keys_param(keys) -> str:
+    return json.dumps(sorted({str(k) for k in keys if k}))
+
+
+def _chat_where(tenant_id: str, filters: dict, directory: bool = True) -> tuple[str, dict]:
+    """WHERE clause and bound parameters for the tenant's chat rows. With
+    directory=False the directory filters (q_keys, department_keys) are left
+    out, for listing the laptop users they are resolved from."""
+    where = ["tenant_id = {tenant_id:String}", "kind = 'agent_chat_telemetry'"]
+    params: dict = {}
+    for op, key in ((">=", "since"), ("<=", "until")):
+        t = _when(filters.get(key), key)
+        if t:
+            where.append(f"ts {op} {{{key}:DateTime64(3)}}")
+            params[key] = t
+    if filters.get("agent_key"):
+        where.append("agent_id = {agent_key:String}")
+        params["agent_key"] = str(filters["agent_key"])
+    if filters.get("status"):
+        where.append("action_taken = {status:String}")
+        params["status"] = str(filters["status"])
+    if filters.get("tool_name"):
+        where.append(f"arrayExists(t -> JSONExtractString(t, 'tool_name') = {{tool_name:String}}, "
+                     f"{_TOOL_CALLS})")
+        params["tool_name"] = str(filters["tool_name"])
+    team = filters.get("team")
+    if team is not None:
+        # "(none)": no usable rule recorded (route's _row_scope returns None).
+        where.append("JSONExtractString(metadata, 'policy_scope', 'rule') = {team:String}")
+        params["team"] = "" if team == "(none)" else str(team)
+    if directory and filters.get("department_keys") is not None:
+        where.append(f"has(JSONExtract({{department_keys:String}}, 'Array(String)'), {_USER_KEY})")
+        params["department_keys"] = _keys_param(filters["department_keys"])
+    if filters.get("q"):
+        match = f"positionCaseInsensitiveUTF8({_HAYSTACK}, {{q:String}}) > 0"
+        params["q"] = str(filters["q"])
+        if directory and filters.get("q_keys"):
+            match = f"({match} OR has(JSONExtract({{q_keys:String}}, 'Array(String)'), {_USER_KEY}))"
+            params["q_keys"] = _keys_param(filters["q_keys"])
+        where.append(match)
+    return " AND ".join(where), params
+
+
+def chat_summary(tenant_id, filters: Optional[dict] = None) -> dict:
+    """Totals over every matching chat row: the Telemetry tiles and "of N"."""
+    tenant_id = _tenant(tenant_id)
+    w, params = _chat_where(tenant_id, filters or {})
+    rows = clickhouse_sink.query(
+        "SELECT action_taken AS st, count() AS n, "
+        f"sum(length({_TOOL_CALLS})) AS tc, "
+        f"sum(arrayCount(t -> NOT JSONExtractBool(t, 'rbac', 'allowed'), {_TOOL_CALLS})) AS btc "
+        f"FROM request_audit WHERE {w} GROUP BY action_taken", params, tenant_id=tenant_id)
+    by_status: dict = {}
+    total = tool_calls = blocked = 0
+    for r in rows:
+        n = int(r.get("n") or 0)
+        by_status[r.get("st") or ""] = by_status.get(r.get("st") or "", 0) + n
+        total += n
+        tool_calls += int(r.get("tc") or 0)
+        blocked += int(r.get("btc") or 0)
+    return {"total": total, "by_status": by_status, "tool_calls": tool_calls,
+            "blocked_tool_calls": blocked}
+
+
+def chat_page(tenant_id, filters: Optional[dict] = None, limit: int = 50,
+              offset: int = 0) -> list[dict]:
+    """One page of matching chat rows, newest first; audit() records plus `id`."""
+    tenant_id = _tenant(tenant_id)
+    limit, offset = _page(limit, offset)
+    if limit == 0:
+        return []
+    w, params = _chat_where(tenant_id, filters or {})
+    params.update(limit=limit, offset=offset)
+    # Two steps: pick the page's rows by (ts, event_id) alone, then read the
+    # wide columns (prompt text, metadata) for those rows only. Sorting the
+    # wide rows directly read ~1 GB and held ~3 GB of memory per page at 9M
+    # rows; this reads ~130 MB and holds ~100 MB (spec, section 8).
+    sql = (_AUDIT_COLS.replace("SELECT ", "SELECT toString(event_id) AS event_id, ", 1) + w +
+           " AND (ts, event_id) IN (SELECT ts, event_id FROM request_audit WHERE " + w +
+           " ORDER BY ts DESC, event_id DESC LIMIT {limit:UInt32} OFFSET {offset:UInt32})"
+           " ORDER BY ts DESC, event_id DESC")
+    out = []
+    for r in clickhouse_sink.query(sql, params, tenant_id=tenant_id):
+        rec = _audit_record(r)
+        rec["id"] = r.get("event_id") or None
+        out.append(rec)
+    return out
+
+
+def chat_device_users(tenant_id, filters: Optional[dict] = None) -> list[tuple[str, str]]:
+    """Distinct (device id, laptop user key) pairs among the matching chat rows,
+    ignoring the directory filters, so those can be resolved from the directory."""
+    tenant_id = _tenant(tenant_id)
+    f = {k: v for k, v in (filters or {}).items() if k != "q"}
+    w, params = _chat_where(tenant_id, f, directory=False)
+    params["cap"] = MAX_DEVICE_USERS + 1
+    rows = clickhouse_sink.query(
+        f"SELECT DISTINCT JSONExtractString(metadata, 'device_id') AS d, {_USER_KEY} AS k "
+        f"FROM request_audit WHERE {w} AND d != '' AND k != '' LIMIT {{cap:UInt32}}",
+        params, tenant_id=tenant_id)
+    if len(rows) > MAX_DEVICE_USERS:
+        raise TelemetryQueryError(
+            f"more than {MAX_DEVICE_USERS} laptop users in this range: narrow the time range")
+    return [(str(r["d"]), str(r["k"])) for r in rows]
+
+
 # ------------------------------------------------------------------ dashboard
 
 DASHBOARD_GROUP_CAP = 200_000
