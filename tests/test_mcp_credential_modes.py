@@ -26,6 +26,20 @@ def run(coro):
 
 
 @pytest.fixture(autouse=True)
+def _public_dns(monkeypatch):
+    """Answer every DNS lookup in the SSRF guard with a public address. The
+    tests are about credential modes, not about the network: on a CI runner
+    api.github.com can resolve to an internal address (GitHub routes its own
+    runners to it privately), which the guard rightly refuses."""
+    from core import url_safety
+
+    def fake(host, port, *a, **k):
+        return [(url_safety.socket.AF_INET, url_safety.socket.SOCK_STREAM, 6, "",
+                 ("8.8.8.8", port))]
+    monkeypatch.setattr(url_safety.socket, "getaddrinfo", fake)
+
+
+@pytest.fixture(autouse=True)
 def _isolated():
     from storage.tenant_store import _fallback_store
 
