@@ -169,6 +169,12 @@ class Agent:
         from votal_device_agent.exceptions import Exceptions
         self.exceptions = Exceptions(self.shield, policy=lambda: self.engine.policy)
         self.engine.exceptions = self.exceptions
+        # Asking to keep masked values, and keeping approved ones
+        # (docs/specs/redaction-exception-requests.md): only when the bundle
+        # carries redaction_requests.
+        from votal_device_agent.redactions import Redactions
+        self.redactions = Redactions(self.shield, policy=lambda: self.engine.policy)
+        self.engine.redactions = self.redactions
         # Where a refused person asks for an AI service (local_api /access).
         self.engine.access_base = f"http://127.0.0.1:{cfg.local_port}"
         self.revoked = False
@@ -871,7 +877,8 @@ class Agent:
         from votal_device_agent.exceptions import POLL_S
         from votal_device_agent.identity import REFRESH_S
         for every, fn in ((sync_every_s, self.sync_once), (capture_every_s, self.check_capture),
-                          (POLL_S, self.exceptions.poll_once), (REFRESH_S, self.refresh_identity)):
+                          (POLL_S, self.exceptions.poll_once), (POLL_S, self.redactions.poll_once),
+                          (REFRESH_S, self.refresh_identity)):
             t = threading.Thread(target=loop, args=(every, fn), daemon=True)
             t.start()
             self._threads.append(t)

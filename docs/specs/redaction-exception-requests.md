@@ -222,7 +222,8 @@ symmetry with `/v1/shield/exceptions`):
   to 20 entries, in memory only, like `/blocked`.
 - `GET /redacted/{token}`: one redaction's masked values, as checkboxes, plus
   a reason box.
-- `POST /v1/local/exception/redaction`: submits the request.
+- `POST /redacted/{token}`: the page's form (ticked values and a reason),
+  accepted only from the page's own origin, like `/exception/{token}`.
 - The page shows the person their own values. They never leave the laptop
   unless the person submits the form.
 

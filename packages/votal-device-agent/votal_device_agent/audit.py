@@ -18,7 +18,7 @@ from votal_device_agent._deps import OfflineAuditChain, VerifyResult
 FIELDS = ("verdict", "action", "enforced", "mode", "trust", "bundle_version", "destination",
           "app", "source", "prompt_sha256", "prompt_len", "rule_ids", "category",
           "model_verdict", "p_category", "confidence", "exfil", "probabilities", "model_state",
-          "chunks_judged", "justified", "justify_reason", "reason", "evaluated_ms")
+          "chunks_judged", "justified", "justify_reason", "reason", "evaluated_ms", "kept")
 SEVERITY = {"block": "high", "justify": "medium", "redact": "medium", "monitor": "low",
             "uncertain": "low", "allow": "info"}
 
@@ -60,7 +60,7 @@ def to_event(r: dict) -> dict:
                                     "category", "model_verdict", "rule_ids", "destination",
                                     "app", "source", "prompt_sha256", "prompt_len",
                                     "probabilities", "model_state", "justified",
-                                    "justify_reason", "bundle_version", "seq", "record_hash",
+                                    "justify_reason", "bundle_version", "seq", "record_hash", "kept",
                                     "device_id", "user_key", "user_name")
               if r.get(k) not in (None, "", [], {})}
     if r.get("user_key"):

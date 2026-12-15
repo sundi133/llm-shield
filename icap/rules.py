@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
 import regex
 
@@ -234,9 +234,18 @@ def evaluate(bundle: Bundle, text: str, timeout_s: float = 0.25) -> Optional[Hit
     return None
 
 
-def redact(bundle: Bundle, text: str, timeout_s: float = 0.25) -> tuple[str, list[Hit]]:
+def redact(bundle: Bundle, text: str, timeout_s: float = 0.25, *,
+           keep: Optional[Callable[[str, str], bool]] = None,
+           found: Optional[list] = None) -> tuple[str, list[Hit]]:
     """Apply every `redact` rule, in order, within one deadline. Returns the
-    rewritten text and one Hit per rule that matched. Raises TimeoutError.
+    rewritten text and one Hit per rule that masked something. Raises
+    TimeoutError.
+
+    `keep(rule_id, value)`: True leaves that match as it is (an approved
+    exception, docs/specs/redaction-exception-requests.md); a rule whose
+    every match was kept is not a hit. `found`: appended with (rule_id,
+    value) for each match that was masked. Detector rule ids are
+    `builtin:<detector>`.
 
     Only meaningful for a bundle compiled with keep_redact=True; blocking
     rules and blocklists are left to evaluate().
@@ -252,7 +261,22 @@ def redact(bundle: Bundle, text: str, timeout_s: float = 0.25) -> tuple[str, lis
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("rule scan budget exhausted")
-        new, n = rule.pattern.subn(rule.replacement, out, timeout=remaining)
+        if keep is None and found is None:
+            new, n = rule.pattern.subn(rule.replacement, out, timeout=remaining)
+        else:
+            masked = [0]
+
+            def repl(m, rid=rule.id, rep=rule.replacement):
+                value = m.group(0)
+                if keep is not None and keep(rid, value):
+                    return value
+                masked[0] += 1
+                if found is not None:
+                    found.append((rid, value))
+                return m.expand(rep)
+
+            new, _total = rule.pattern.subn(repl, out, timeout=remaining)
+            n = masked[0]
         if n:
             hits.append(Hit(rule_id=rule.id, severity=rule.severity))
             out = new
@@ -262,11 +286,19 @@ def redact(bundle: Bundle, text: str, timeout_s: float = 0.25) -> tuple[str, lis
         if remaining <= 0:
             raise TimeoutError("rule scan budget exhausted")
         res = _scan(bundle, out, redacting, remaining)
-        if res.matches:
-            out = _det.redact(out, res.matches)
+        matches = res.matches
+        if matches and keep is not None:
+            matches = [m for m in matches
+                       if not keep(detector_rule_id(m.detector), out[m.start:m.end])]
+        if matches:
+            if found is not None:
+                found.extend((detector_rule_id(m.detector), out[m.start:m.end]) for m in matches)
+            masked_by = {m.detector for m in matches}
+            out = _det.redact(out, matches)
             for f in res.findings:
-                hits.append(Hit(rule_id=detector_rule_id(f.detector),
-                                severity=_severity(bundle, f.detector), kind="detector"))
+                if f.detector in masked_by:
+                    hits.append(Hit(rule_id=detector_rule_id(f.detector),
+                                    severity=_severity(bundle, f.detector), kind="detector"))
         elif res.timeout:
             raise TimeoutError("detector scan budget exhausted")
     return out, hits

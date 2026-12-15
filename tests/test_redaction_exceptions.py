@@ -24,7 +24,10 @@ REVIEW = "/v1/tenant/me/exceptions"
 BUNDLE = {"rules": [{"id": "email-mask", "regex": "x", "action": "redact"},
                     {"id": "card-block", "regex": "y", "action": "block"},
                     {"id": "phone-mask", "regex": "z", "action": "redact"}],
-          "detectors": [{"id": "iban", "action": "redact"}, {"id": "ssn", "action": "block"}],
+          # The shape core.dlp.device_policy.detectors_bundle builds.
+          "detectors": {"schema": 1, "decode": True, "ignore_test_values": False,
+                        "items": [{"id": "iban", "action": "redact", "severity": "high"},
+                                  {"id": "ssn", "action": "block", "severity": "high"}]},
           "blocklists": [], "version": "v1"}
 
 

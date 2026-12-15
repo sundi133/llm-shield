@@ -327,7 +327,9 @@ def _redact_rules(tenant_id: str) -> dict[str, dict]:
     bundle = _build_bundle(tenant_id)
     out = {r["id"]: {"kind": "rule", "name": r["id"]}
            for r in bundle.get("rules") or () if r.get("id") and r.get("action") == "redact"}
-    for d in bundle.get("detectors") or ():
+    detectors = bundle.get("detectors")
+    items = detectors.get("items") if isinstance(detectors, dict) else detectors
+    for d in items or ():
         if isinstance(d, dict) and d.get("id") and d.get("action") == "redact":
             out[f"builtin:{d['id']}"] = {"kind": "detector", "name": f"Built-in: {d['id']}"}
     return out

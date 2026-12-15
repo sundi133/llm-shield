@@ -395,8 +395,9 @@ class DeviceProxyAddon:
             app=(req.headers.get("user-agent") or "")[:100], justify_base=self.justify_base)
         if out.kind == "block":
             flow.response = http.Response.make(out.status, out.body, out.headers)
-        if out.kind == "block" or getattr(out.decision, "warned", False):
-            self._notify(out.decision)                   # a block, or a warn (AG-40)
+        if out.kind == "block" or getattr(out.decision, "warned", False) \
+                or (out.kind == "rewrite" and getattr(out.decision, "redaction_token", None)):
+            self._notify(out.decision)        # a block, a warn (AG-40), or masked values
         if out.kind == "rewrite":
             try:
                 req.content = out.new_body          # re-encoded as the request declares
@@ -484,9 +485,11 @@ class DeviceProxyAddon:
         d = await asyncio.to_thread(screen_ws_message, self.engine, host=host,
                                     path=flow.request.path, content=message.content)
         if d is not None and d.action == "redact":
-            new = rewrite_body(self.engine, message.content, "", "", "application/json")
+            new = rewrite_body(self.engine, message.content, "", "", "application/json",
+                               host=host)
             if new is not None:
                 message.content = new
+                self._notify(d)                  # masked values the person may ask to keep
                 return
         if d is not None and d.action in ("block", "justify", "redact"):
             # A frame cannot be answered with an error body; the message is

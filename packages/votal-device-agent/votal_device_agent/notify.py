@@ -78,6 +78,14 @@ def wants(setting: Optional[str], d) -> bool:
     if getattr(d, "action", None) == "allow" and getattr(d, "warned", False):
         return (getattr(d, "source", "") in ("proxy", "proxy-file", "proxy-reply")
                 and getattr(d, "enforced", False) and not getattr(d, "_warn_shown", False))
+    # Values masked in a desktop app's message, which the person may ask to
+    # keep (docs/specs/redaction-exception-requests.md): only when the tenant
+    # offers requests and notifications for them, at most once per rule and
+    # AI app every 10 minutes (decided by Redactions.note). Not on the
+    # extension's path: its banner says it.
+    if getattr(d, "action", None) == "redact":
+        return (getattr(d, "source", "") == "proxy" and bool(getattr(d, "redaction_token", None))
+                and bool(getattr(d, "_notify_redaction", False)))
     if getattr(d, "action", None) != "block":
         return False
     source = getattr(d, "source", "")
@@ -92,6 +100,7 @@ def wants(setting: Optional[str], d) -> bool:
 
 
 _ASK = re.compile(r" Ask for an exception at http://([^/\s]+)/exception/\S+")
+_KEEP = re.compile(r" To keep some of them, ask at http://([^/\s]+)/redacted/\S+")
 
 
 def text(d, coalesced: int = 0) -> tuple:
@@ -99,6 +108,13 @@ def text(d, coalesced: int = 0) -> tuple:
     names the short address of the list of blocks instead of its long link,
     which a notification cannot open and would cut."""
     kind = "upload" if d.source == "proxy-file" else "message"
+    if getattr(d, "action", None) == "redact":
+        notice = _clean(d.notice)
+        m = _KEEP.search(notice)
+        ask = f" To keep some of them, open {m.group(1)}/redacted" if m else ""
+        notice = _KEEP.sub("", notice) or "Sensitive values were replaced before sending."
+        return (f"Votal: values masked in your message to {service_name(d.destination)}",
+                shorten(notice, max(40, BODY_LIMIT - len(ask.encode()))) + ask)
     warned = getattr(d, "action", None) == "allow" and getattr(d, "warned", False)
     title = f"Votal: {kind} to {service_name(d.destination)} {'flagged' if warned else 'blocked'}"
     if d.source == "proxy-reply":
