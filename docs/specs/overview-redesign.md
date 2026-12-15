@@ -175,3 +175,11 @@ with the next admin image (`Dockerfile.admin` already copies
 `tests/test_portal_theme.py` stays green (tokens only, no font under 12px).
 Full suite green in a clean venv; screenshots light and dark at 1440px and
 narrow.
+
+## Screenshots
+
+Harness data shaped like Bank Co's live counts (2026-12-14).
+
+![Overview, light](assets/overview-redesign/overview-light.jpg)
+
+![Overview, dark](assets/overview-redesign/overview-dark.jpg)
