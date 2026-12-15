@@ -44,7 +44,7 @@ def _tenant(app):
 def _fake_chat(monkeypatch, entries):
     import api.routes_tenant_self as rts
 
-    async def q(filters=None, limit=100, offset=0, tenant_id=None):
+    async def q(filters=None, limit=100, offset=0, tenant_id=None, **_):
         return list(entries)
     monkeypatch.setattr(rts.audit_logger, "query", q)
 
