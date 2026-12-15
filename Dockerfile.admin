@@ -150,6 +150,8 @@ COPY storage/signup_store.py storage/
 # Webhook inbox (docs/specs/webhook-inbox.md), imported by admin_app.py.
 COPY api/routes_inbound_webhooks.py api/
 COPY storage/webhook_inbox_store.py storage/
+# Cross-worker cache sync (docs/specs/admin-event-loop.md), imported by admin_app.py.
+COPY storage/process_cache.py storage/
 # AI agent detection (rev 8): admin routes, and the collector, which runs from
 # this image as its own service: python -m core.agent_detection.collector
 COPY api/routes_agent_detection.py api/

@@ -1131,6 +1131,13 @@ def create_admin_app() -> FastAPI:
         pass
     app.add_middleware(AuthMiddleware)
 
+    # Several workers: a write in one clears the others' caches before the next
+    # read (docs/specs/admin-event-loop.md section 5). Runs before auth so a
+    # revoked key is not served from another worker's cache. One worker: absent.
+    from storage import process_cache
+    if process_cache.enabled():
+        app.add_middleware(process_cache.ProcessCacheMiddleware)
+
     # Outermost (added last → runs first): redirect insecure HTTP→HTTPS before
     # any auth/processing. Gated by FORCE_HTTPS env var.
     try:
@@ -2242,16 +2249,37 @@ def create_admin_app() -> FastAPI:
 app = create_admin_app()
 
 
-if __name__ == "__main__":
+def admin_workers() -> int:
+    """uvicorn worker processes for the admin app: WEB_CONCURRENCY, default 1
+    (docs/specs/admin-event-loop.md task 1). A bad value means 1."""
+    try:
+        return max(1, int(os.getenv("WEB_CONCURRENCY", "1") or "1"))
+    except ValueError:
+        return 1
+
+
+def uvicorn_options(workers: int) -> dict:
     port = int(os.getenv("PORT", "8080"))
     host = os.getenv("HOST", "0.0.0.0")
-    print(f"Starting Votal Shield Admin on {host}:{port}")
-    print(f"  Admin portal  → http://localhost:{port}/admin")
-    print(f"  Tenant portal → http://localhost:{port}/tenant")
-    uvicorn.run(
-        app,
-        host=host,
-        port=port,
-        proxy_headers=True,
-        forwarded_allow_ips=os.getenv("FORWARDED_ALLOW_IPS", "*"),
-    )
+    opts = dict(host=host, port=port, proxy_headers=True,
+                forwarded_allow_ips=os.getenv("FORWARDED_ALLOW_IPS", "*"))
+    if workers > 1:
+        opts["workers"] = workers
+    return opts
+
+
+if __name__ == "__main__":
+    workers = admin_workers()
+    opts = uvicorn_options(workers)
+    print(f"Starting Votal Shield Admin on {opts['host']}:{opts['port']} ({workers} worker{'s' if workers > 1 else ''})")
+    print(f"  Admin portal  → http://localhost:{opts['port']}/admin")
+    print(f"  Tenant portal → http://localhost:{opts['port']}/tenant")
+    if workers > 1:
+        # Workers are fresh processes that import admin_app:app; they inherit
+        # this flag, which turns on cross-worker cache sync and the shared auth
+        # lockout. verify_storage_is_multiworker_safe refuses to start them
+        # without Redis.
+        os.environ["SHIELD_ADMIN_MULTIWORKER"] = "1"
+        uvicorn.run("admin_app:app", **opts)
+    else:
+        uvicorn.run(app, **opts)
