@@ -11,7 +11,7 @@ description: "How operators run Shield's AI agent detection: the collector and w
 {: .no_toc }
 
 For operators. The customer-facing steps are in the
-[integration guide]({{ "/agent-detection-integration/" | relative_url }}).
+[integration guide]({{ "/agent-detection-integration/" | relative_url }}) (customers adding the tag to a web app: the [quick start]({{ "/agent-detection-quickstart/" | relative_url }})).
 Design: `docs/specs/agent-impersonation-defense.md` (rev 8).
 
 1. TOC
