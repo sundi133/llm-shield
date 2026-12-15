@@ -13,7 +13,7 @@ python examples/ai-discovery-demo/seed.py \
 ```
 
 Then open `<portal-url>/tenant`, sign in with the tenant key and go to
-**AI Assets > AI Inventory**.
+**Agents & Tools > AI Inventory**.
 
 The script uses the Python standard library only. Add `--admin-key` (the
 server's `SHIELD_ADMIN_KEY`) to create the tenant (`--tenant`, default `acme`)

@@ -58,7 +58,7 @@ Collect these from the customer:
 
 ## 1. Create a site key
 
-In the Shield portal: **Security Operations**, then **AI Agent Detection**,
+In the Shield portal: **Agents & Tools**, then **AI Agent Detection**,
 then **Tag**, then **New site key**.
 
 | Setting | Meaning |
