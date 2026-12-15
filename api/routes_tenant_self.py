@@ -917,8 +917,16 @@ async def get_my_telemetry(
     elif window is not None:
         raw_entries = window["entries"]
     else:
-        raw_entries = await audit_logger.query(limit=1000, offset=0, tenant_id=tenant_id,
-                                               filters=filters if filters else None)
+        from storage.audit_log import TelemetryReadError
+        try:
+            raw_entries = await audit_logger.query(limit=1000, offset=0, tenant_id=tenant_id,
+                                                   filters=filters if filters else None,
+                                                   strict=True)
+        except TelemetryReadError:
+            # Never answer "no traffic" for a read that failed: the portal
+            # shows "--" and "Could not load" on an error, 0 on an empty list.
+            raise HTTPException(status_code=503, detail=(
+                "Telemetry for this range could not be read. Try a shorter range."))
         if countable:
             # Counts were missing or wrong; this read has the whole window, so
             # rewrite them from it in the background for the next load.

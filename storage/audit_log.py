@@ -16,6 +16,7 @@ import asyncio
 import contextvars
 import functools
 import json
+import logging
 import os
 import threading
 import time
@@ -24,6 +25,8 @@ from datetime import datetime
 from typing import Optional
 
 from storage import clickhouse_sink, telemetry_context, telemetry_rows
+
+logger = logging.getLogger("votal.audit_log")
 
 
 # Max entries to keep per tenant (rolling window)
@@ -303,6 +306,35 @@ def _settled_hours(min_score: float, max_score) -> tuple:
 _ROW_PAGE = 500
 
 
+class TelemetryReadError(RuntimeError):
+    """A time-range read of the audit log failed. Raised only to callers that
+    asked for it (strict=True), so a failure is never shown as "no traffic"."""
+
+
+def _read_window(r, key, max_score, min_score, cap: int) -> list:
+    """Every member of `key` with min_score <= score <= max_score, newest
+    first, at most `cap`, read _ROW_PAGE at a time.
+
+    One ZREVRANGEBYSCORE for the whole window failed on Upstash once a range
+    held enough rows (Bank Co, 12 days and more), and the failure was then
+    read as an empty window. Pages keep every response small. An open upper
+    bound is pinned to now first, so rows written during the read cannot
+    shift the offsets and repeat a row across pages."""
+    if max_score == "+inf":
+        max_score = time.time()
+    out: list = []
+    offset = 0
+    while len(out) < cap:
+        page = _zrevrangebyscore(r, key, max_score, min_score, offset, min(_ROW_PAGE, cap - len(out)))
+        if not page:
+            break
+        out.extend(page)
+        if len(page) < _ROW_PAGE:
+            break
+        offset += len(page)
+    return out
+
+
 class AuditLogger:
     """Async-compatible audit logger backed by Redis."""
 
@@ -412,8 +444,13 @@ class AuditLogger:
         limit: int = 100,
         offset: int = 0,
         tenant_id: str | None = None,
+        strict: bool = False,
     ) -> list:
         """Query audit log entries with optional filters.
+
+        strict=True raises TelemetryReadError when the Redis read fails,
+        instead of returning [] (which a caller cannot tell from a quiet
+        window).
 
         When `since`/`until` are in filters, uses ZREVRANGEBYSCORE for
         efficient time-range queries instead of fetching everything.
@@ -424,10 +461,10 @@ class AuditLogger:
             from storage import telemetry_queries
             return await asyncio.to_thread(telemetry_queries.audit, tenant_id, filters, limit, offset,
                                            _MAX_ENTRIES)
-        return await run_read(self._query_redis, filters, limit, offset, tenant_id)
+        return await run_read(self._query_redis, filters, limit, offset, tenant_id, strict)
 
     def _query_redis(self, filters: Optional[dict], limit: int, offset: int,
-                     tenant_id: str | None) -> list:
+                     tenant_id: str | None, strict: bool = False) -> list:
         """The Redis read behind query(), unchanged; runs on the read pool."""
         r = _get_redis()
         if not r:
@@ -453,16 +490,7 @@ class AuditLogger:
                         ).timestamp()
                     except (ValueError, TypeError):
                         max_score = "+inf"
-                try:
-                    # Upstash Redis uses offset/count params
-                    raw_entries = r.zrevrangebyscore(
-                        key, max_score, min_score, offset=0, count=_MAX_ENTRIES
-                    )
-                except TypeError:
-                    # Standard redis-py uses start/num params
-                    raw_entries = r.zrevrangebyscore(
-                        key, max_score, min_score, start=0, num=_MAX_ENTRIES
-                    )
+                raw_entries = _read_window(r, key, max_score, min_score, _MAX_ENTRIES)
             else:
                 raw_entries = r.zrevrange(key, offset, offset + limit - 1)
 
@@ -486,7 +514,11 @@ class AuditLogger:
                 results.append(entry)
 
             return results
-        except Exception:
+        except Exception as e:
+            logger.warning("audit log read failed for %s (%s)", key, e.__class__.__name__,
+                           exc_info=True)
+            if strict:
+                raise TelemetryReadError(str(e)) from e
             return []
 
     async def get_stats(self, since: Optional[datetime] = None, tenant_id: str | None = None) -> dict:
@@ -515,8 +547,8 @@ class AuditLogger:
         key = self._redis_key(tenant_id)
         try:
             if since:
-                min_score = since.timestamp()
-                raw_entries = r.zrangebyscore(key, min_score, "+inf")
+                # Paged, newest first; the totals below do not depend on order.
+                raw_entries = _read_window(r, key, "+inf", since.timestamp(), _MAX_ENTRIES)
             else:
                 raw_entries = r.zrange(key, 0, -1)
 
@@ -560,7 +592,9 @@ class AuditLogger:
                 ],
                 "avg_latency_ms": round(latency_sum / total, 2) if total > 0 else 0.0,
             }
-        except Exception:
+        except Exception as e:
+            logger.warning("audit stats read failed for %s (%s)", key, e.__class__.__name__,
+                           exc_info=True)
             return {
                 "total_requests": 0, "block_rate": 0.0, "blocked_count": 0,
                 "top_guardrails": [], "avg_latency_ms": 0.0,
