@@ -308,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
             failed += 1
             print(f"[fail] {name:7} {e}")
     print()
-    print(f"Open {s.portal}/tenant, sign in with the tenant key, then AI Assets > AI Inventory.")
+    print(f"Open {s.portal}/tenant, sign in with the tenant key, then Agents & Tools > AI Inventory.")
     print("Try: filter 'Not governed', block ChatGPT, register the shadow agent.")
     return 1 if failed else 0
 

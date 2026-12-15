@@ -3279,6 +3279,86 @@
   html[data-theme="dark"] .theme-toggle .theme-icon-moon { display: none; }
   .theme-toggle-corner { position: fixed; top: 1rem; right: 1rem; z-index: 5; }
 
+  /* Sidebar and page bar (docs/specs/portal-regrouping.md). Groups are labels
+     only: every .nav-item, data-tab and badge is unchanged inside them. */
+  .sidebar { padding: 0; overflow: hidden; transition: width 0.15s ease; }
+  .sb-top { height: 52px; flex: none; display: flex; align-items: center; gap: 0.625rem; padding: 0 0.875rem; border-bottom: 1px solid var(--c-border); }
+  .sb-top .logo-icon { width: 24px; height: 24px; flex: none; }
+  .sb-top .logo-icon::before { width: 10px; height: 10px; }
+  .sb-tenant { min-width: 0; line-height: 1.3; }
+  .sb-tenant .name { font-size: var(--t-sm); font-weight: 600; color: var(--c-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sb-plan { font-size: var(--t-xs); color: var(--c-fg-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sb-plan .badge { font-size: var(--t-xs); padding: 0 0.375rem; line-height: 1.5; }
+  .nav-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0.5rem 0.5rem 0.75rem; scrollbar-width: thin; }
+  .nav-scroll .nav-section { margin: 0; }
+  .nav-scroll .nav-section + .nav-section { margin-top: 0.5rem; }
+  .nav-group-toggle { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 0.375rem; width: 100%; height: 28px; padding: 0 0.5rem; border-radius: var(--r-sm); cursor: pointer; color: var(--c-fg-faint); font-size: var(--t-xs); font-weight: 500; }
+  .nav-group-toggle:hover { color: var(--c-fg-muted); }
+  .nav-group-toggle:focus-visible { box-shadow: var(--focus-ring); }
+  .nav-chevron { width: 14px; height: 14px; margin-left: auto; flex: none; transition: transform 0.15s ease; }
+  .nav-section.collapsed .nav-chevron { transform: rotate(-90deg); }
+  .nav-section.collapsed .nav-group-items { display: none; }
+  .nav-group-dot { display: none; width: 6px; height: 6px; border-radius: 50%; background: var(--c-fg); flex: none; }
+  .nav-section.collapsed.has-alert .nav-group-dot { display: inline-block; }
+  .nav-scroll .nav-item { height: 30px; gap: 0.625rem; padding: 0 0.5rem; }
+  .nav-scroll .nav-item .nav-icon { width: 16px; height: 16px; flex: none; }
+  .nav-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nav-scroll .nav-badge { background: transparent; color: var(--c-fg-subtle); font-weight: 500; padding: 0; min-width: 1.25rem; height: auto; line-height: 1.4; text-align: right; font-variant-numeric: tabular-nums; }
+  .nav-scroll .nav-item-external { margin-left: 0; }
+  .nav-scroll #ex-nav-count { background: transparent; border: 0; box-shadow: none; color: var(--c-fg-subtle); font-size: var(--t-xs); font-weight: 500; padding: 0; min-width: 1.25rem; justify-content: flex-end; font-variant-numeric: tabular-nums; }
+  .sidebar-footer { flex: none; margin: 0; padding: 0.5rem; border-top: 1px solid var(--c-border); position: relative; }
+  .sidebar-footer .sb-row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 0.625rem; width: 100%; height: 30px; padding: 0 0.5rem; border-radius: var(--r-md); color: var(--c-fg-muted); font-size: var(--t-sm); font-weight: 500; cursor: pointer; }
+  .sidebar-footer .sb-row:hover, .sidebar-footer .sb-row[aria-expanded="true"] { background: var(--c-fill-hover); color: var(--c-fg); }
+  .sidebar-footer .sb-row:focus-visible { box-shadow: var(--focus-ring); }
+  .sidebar-footer .sb-row .nav-icon { width: 16px; height: 16px; flex: none; }
+  .sidebar-footer .sb-row .nav-item-external { width: 14px; height: 14px; margin-left: auto; }
+  .sb-account { position: relative; }
+  .account-menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 0.25rem); background: var(--c-card); border: 1px solid var(--c-border); border-radius: var(--r-lg); box-shadow: var(--sh-lg); padding: 0.25rem; z-index: 30; }
+  .sidebar-footer .account-menu button { width: 100%; margin: 0; justify-content: flex-start; background: transparent; border: 0; box-shadow: none; min-height: 32px; padding: 0 0.625rem; color: var(--c-fg-muted); }
+  .sidebar-footer .account-menu button:hover { background: var(--c-fill-hover); color: var(--c-fg); }
+  .nav-jump { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 0.625rem; width: 100%; height: 30px; padding: 0 0.5rem; margin-bottom: 0.5rem; border: 1px solid var(--c-border); border-radius: var(--r-md); background: var(--c-card); color: var(--c-fg-subtle); font-size: var(--t-sm); cursor: pointer; }
+  .nav-jump:hover { color: var(--c-fg); border-color: var(--c-border-hover); }
+  .nav-jump:focus-visible { box-shadow: var(--focus-ring); }
+  .nav-jump .nav-icon { width: 16px; height: 16px; flex: none; }
+  .nav-kbd { flex: none; font-family: inherit; font-size: var(--t-xs); line-height: 18px; padding: 0 0.3rem; border: 1px solid var(--c-border); border-radius: var(--r-sm); color: var(--c-fg-subtle); }
+  .jump-overlay { position: fixed; inset: 0; z-index: 60; background: var(--c-scrim); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
+  .jump-box { width: min(560px, calc(100vw - 2rem)); background: var(--c-card); border: 1px solid var(--c-border); border-radius: var(--r-lg); box-shadow: var(--sh-xl); overflow: hidden; }
+  .jump-head { display: flex; align-items: center; gap: 0.625rem; height: 48px; padding: 0 1rem; border-bottom: 1px solid var(--c-border); color: var(--c-fg-subtle); }
+  .jump-head .nav-icon { width: 16px; height: 16px; flex: none; }
+  .jump-head input[type=text] { flex: 1; height: 46px; border: 0; box-shadow: none; background: transparent; padding: 0; font-size: var(--t-base); color: var(--c-fg); }
+  .jump-head input[type=text]:focus { box-shadow: none; outline: none; }
+  .jump-list { max-height: min(360px, 50vh); overflow-y: auto; padding: 0.25rem; }
+  .jump-opt { display: flex; align-items: center; gap: 0.625rem; height: 34px; padding: 0 0.75rem; border-radius: var(--r-md); color: var(--c-fg-muted); font-size: var(--t-sm); cursor: pointer; }
+  .jump-opt .nav-icon { width: 16px; height: 16px; flex: none; }
+  .jump-opt .jump-group { margin-left: auto; font-size: var(--t-xs); color: var(--c-fg-subtle); }
+  .jump-opt[aria-selected="true"] { background: var(--c-fill-hover); color: var(--c-fg); }
+  .jump-empty { padding: 0.75rem; font-size: var(--t-sm); color: var(--c-fg-subtle); }
+  .jump-foot { display: flex; gap: 1rem; height: 32px; align-items: center; padding: 0 1rem; border-top: 1px solid var(--c-border); font-size: var(--t-xs); color: var(--c-fg-subtle); }
+  .page-bar { display: flex; align-items: center; gap: 0.375rem; height: 52px; margin: -1.75rem -2.5rem 1.5rem; padding: 0 2.5rem; border-bottom: 1px solid var(--c-border); font-size: var(--t-sm); color: var(--c-fg-subtle); }
+  .page-bar-sep { width: 12px; height: 12px; flex: none; }
+  .page-bar-page { color: var(--c-fg); font-weight: 500; }
+  .page-bar-copy { margin-left: auto; gap: 0.375rem; color: var(--c-fg-muted); }
+  .page-bar.no-group .page-bar-group, .page-bar.no-group .page-bar-sep { display: none; }
+  @media (min-width: 901px) {
+    .app.nav-rail { --sidebar-width: 56px; }
+    .app.nav-rail .sb-top { padding: 0; justify-content: center; }
+    .app.nav-rail .sb-tenant, .app.nav-rail .nav-text, .app.nav-rail .nav-badge,
+    .app.nav-rail #ex-nav-count, .app.nav-rail .nav-item-external { display: none !important; }
+    .app.nav-rail .nav-group-toggle { height: 1px; margin: 0.375rem 0.5rem; padding: 0; background: var(--c-border); pointer-events: none; }
+    .app.nav-rail .nav-group-toggle > *, .app.nav-rail .nav-section.has-alert .nav-group-dot { display: none; }
+    /* Icons only: closed groups would be unreachable, so every group shows. */
+    .app.nav-rail .nav-section.collapsed .nav-group-items { display: block; }
+    .app.nav-rail .nav-scroll .nav-item, .app.nav-rail .sidebar-footer .sb-row, .app.nav-rail .nav-jump { justify-content: center; padding: 0; }
+    .app.nav-rail .nav-kbd { display: none; }
+    .app.nav-rail .account-menu { left: 0; right: auto; width: 200px; }
+  }
+  @media (max-width: 900px) {
+    .sidebar { overflow: visible; }
+    .nav-scroll { overflow: visible; }
+    #nav-rail-toggle { display: none; }
+    .page-bar { margin: -1.5rem -1.5rem 1.25rem; padding: 0 1.5rem; }
+  }
+
   /* Until boot() has asked whether this browser is already signed in, show a
      quiet loading line instead of the sign-in card, so a refresh of a signed-in
      portal does not flash the login screen first. boot() clears the class on
@@ -3486,201 +3566,246 @@
 <!-- Main App -->
 <div id="app" class="app hidden">
   <aside class="sidebar">
-    <div class="logo">
-      <div class="logo-icon" aria-hidden="true"></div>
-      <div>
-        <div class="logo-text">Votal Shield</div>
-        <div class="logo-sub">Tenant</div>
+    <!-- Sidebar (docs/specs/portal-regrouping.md): groups are labels only.
+         Every data-tab, label, badge id and loader is unchanged. -->
+    <div class="sb-top">
+      <div class="logo-icon" role="img" aria-label="Votal Shield"></div>
+      <div class="sb-tenant">
+        <div class="name" id="sidebar-tenant-name">—</div>
+        <div class="sb-plan" id="sidebar-tenant-plan">—</div>
       </div>
     </div>
-    <!-- Sidebar groups: what the reader is trying to do, not when each page
-         shipped. Labels only; every data-tab and loader is unchanged. -->
+    <nav class="nav-scroll" aria-label="Portal pages">
+    <button type="button" class="nav-jump" id="nav-jump" onclick="navJumpOpen()" aria-haspopup="dialog" title="Jump to a page">
+      <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="M20 20l-3.5-3.5"/></svg>
+      <span class="nav-text">Jump to</span>
+      <kbd class="nav-kbd" id="nav-jump-kbd">Ctrl K</kbd>
+    </button>
     <div class="nav-section">
       <div class="nav-item active" data-tab="overview">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
-        Overview
+        <span class="nav-text">Overview</span>
+        </div>
+    </div>
+    <div class="nav-section" data-group="policies">
+      <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-group-policies">
+        <span class="nav-group-label">Policies</span>
+        <span class="nav-group-dot" title="A page in this group needs attention"></span>
+        <svg class="nav-chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+      </button>
+      <div class="nav-group-items" id="nav-group-policies">
+      <div class="nav-item" data-tab="policies">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+        <span class="nav-text">Input &amp; Output Guardrails</span>
+        </div>
+      <div class="nav-item" data-tab="exception-requests">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"/></svg>
+        <span class="nav-text">Policy Exceptions</span>
+        <span id="ex-nav-count" class="badge badge-warn" style="margin-left:auto;display:none;"></span>
+      </div>
+      <div class="nav-item" data-tab="kill-switch">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>
+        <span class="nav-text">Emergency Controls</span>
+        </div>
       </div>
     </div>
-
-    <div class="nav-section">
-      <div class="nav-label">AI Assets</div>
+    <div class="nav-section" data-group="activity">
+      <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-group-activity">
+        <span class="nav-group-label">Activity</span>
+        <span class="nav-group-dot" title="A page in this group needs attention"></span>
+        <svg class="nav-chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+      </button>
+      <div class="nav-group-items" id="nav-group-activity">
+      <div class="nav-item" data-tab="telemetry">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3v18h18"/><path stroke-linecap="round" stroke-linejoin="round" d="M7 14l3-3 3 2 4-5"/></svg>
+        <span class="nav-text">Telemetry</span>
+        </div>
+      <div class="nav-item" data-tab="activity">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        <span class="nav-text">Activity Log</span>
+        </div>
+      <div class="nav-item hidden" data-tab="traces" id="nav-traces">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h10M7 12h10M10 18h10"/></svg>
+        <span class="nav-text">Traces</span>
+        </div>
+      <div class="nav-item hidden" data-tab="analytics" id="nav-analytics">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3v18h18"/><path stroke-linecap="round" stroke-linejoin="round" d="M7 15l4-4 3 3 5-6"/></svg>
+        <span class="nav-text">Analytics</span>
+        </div>
+      <div class="nav-item" data-tab="guardrail-metrics">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+        <span class="nav-text">Guardrail Metrics</span>
+        </div>
+      <div class="nav-item" data-tab="board-report">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+        <span class="nav-text">Executive Reports</span>
+        </div>
+      </div>
+    </div>
+    <div class="nav-section" data-group="agents-tools">
+      <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-group-agents-tools">
+        <span class="nav-group-label">Agents &amp; Tools</span>
+        <span class="nav-group-dot" title="A page in this group needs attention"></span>
+        <svg class="nav-chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+      </button>
+      <div class="nav-group-items" id="nav-group-agents-tools">
       <div class="nav-item" data-tab="ai-inventory">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M10.5 18a7.5 7.5 0 110-15 7.5 7.5 0 010 15zM10.5 7.5v6M7.5 10.5h6"/></svg>
-        AI Inventory
+        <span class="nav-text">AI Inventory</span>
         <span id="nav-badge-ai-inventory" class="nav-badge"></span>
       </div>
       <div class="nav-item" data-tab="agents">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
-        Agent Registry
+        <span class="nav-text">Agent Registry</span>
         <span id="nav-badge-agents" class="nav-badge"></span>
       </div>
       <div class="nav-item" data-tab="tool-policies">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-        Tool Registry
+        <span class="nav-text">Tool Registry</span>
         <span id="nav-badge-tools" class="nav-badge"></span>
-      </div>
-      <div class="nav-item" data-tab="aibom">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
-        AI Bill of Materials
-        <span id="nav-badge-aibom" class="nav-badge"></span>
-      </div>
-    </div>
-
-    <div class="nav-section">
-      <div class="nav-label">Identity &amp; Access</div>
-      <div class="nav-item" data-tab="agent-identity">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
-        Agent Identities
-      </div>
-      <div class="nav-item" data-tab="agent-authentication">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
-        Authentication &amp; Permissions
-        <span id="nav-badge-authz" class="nav-badge"></span>
-      </div>
-      <div class="nav-item" data-tab="people">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-        People
-      </div>
-    </div>
-
-    <div class="nav-section">
-      <div class="nav-label">Runtime Protection</div>
-      <div class="nav-item" data-tab="policies">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
-        Input &amp; Output Guardrails
       </div>
       <div class="nav-item" data-tab="mcp-gateway">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-8-4h.01M11 16h.01"/></svg>
-        MCP Gateway
+        <span class="nav-text">MCP Gateway</span>
         <span id="nav-badge-mcp" class="nav-badge"></span>
-      </div>
-      <div class="nav-item" data-tab="model-routing">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h5l3 6 3-6h5M4 18h5l3-6M15 18h5"/></svg>
-        Model Routing
-        <span id="nav-badge-model-routing" class="nav-badge"></span>
-      </div>
-      <div class="nav-item" data-tab="runtime-profiles">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
-        Runtime Profiles
-      </div>
-      <div class="nav-item" data-tab="device-dlp">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
-        Endpoint DLP
-      </div>
-      <div class="nav-item" data-tab="cross-app-flow">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
-        Cross-App Flows
-      </div>
-      <div class="nav-item" data-tab="embodied-guard">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4a2 2 0 110 4 2 2 0 010-4zM8 21v-5l-2-3 2-4h8l2 4-2 3v5M9 13h6"/></svg>
-        Robotics Guardrails
-      </div>
-    </div>
-
-    <div class="nav-section">
-      <div class="nav-label">Security Operations</div>
-      <div class="nav-item" data-tab="workflow-controls">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v2m0 6v2a2 2 0 002 2h2m6 0h2a2 2 0 002-2v-2m0-6V7a2 2 0 00-2-2h-2M9 12h6m-3-3v6"/></svg>
-        Operations Center
-      </div>
-      <div class="nav-item" data-tab="activity">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-        Activity Log
-      </div>
-      <div class="nav-item" data-tab="telemetry">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3v18h18"/><path stroke-linecap="round" stroke-linejoin="round" d="M7 14l3-3 3 2 4-5"/></svg>
-        Telemetry
-      </div>
-      <div class="nav-item hidden" data-tab="traces" id="nav-traces">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h10M7 12h10M10 18h10"/></svg>
-        Traces
-      </div>
-      <div class="nav-item hidden" data-tab="analytics" id="nav-analytics">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3v18h18"/><path stroke-linecap="round" stroke-linejoin="round" d="M7 15l4-4 3 3 5-6"/></svg>
-        Analytics
-      </div>
-      <div class="nav-item" data-tab="guardrail-metrics">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-        Guardrail Metrics
       </div>
       <div class="nav-item" data-tab="agent-detection">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
-        AI Agent Detection
-      </div>
-      <div class="nav-item" data-tab="kill-switch">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>
-        Emergency Controls
-      </div>
-    </div>
-
-    <div class="nav-section">
-      <div class="nav-label">Governance &amp; Reporting</div>
+        <span class="nav-text">AI Agent Detection</span>
+        </div>
       <div class="nav-item" data-tab="governance">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-        Governance
+        <span class="nav-text">Governance</span>
         <span id="nav-badge-governance" class="nav-badge"></span>
       </div>
-      <div class="nav-item" data-tab="exception-requests">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"/></svg>
-        Policy Exceptions
-        <span id="ex-nav-count" class="badge badge-warn" style="margin-left:auto;display:none;"></span>
+      <div class="nav-item" data-tab="aibom">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+        <span class="nav-text">AI Bill of Materials</span>
+        <span id="nav-badge-aibom" class="nav-badge"></span>
       </div>
-      <div class="nav-item" data-tab="board-report">
-        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-        Executive Reports
       </div>
     </div>
-
-    <div class="nav-section">
-      <div class="nav-label">Developer Tools</div>
+    <div class="nav-section" data-group="endpoints">
+      <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-group-endpoints">
+        <span class="nav-group-label">Endpoints</span>
+        <span class="nav-group-dot" title="A page in this group needs attention"></span>
+        <svg class="nav-chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+      </button>
+      <div class="nav-group-items" id="nav-group-endpoints">
+      <div class="nav-item" data-tab="device-dlp">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+        <span class="nav-text">Endpoint DLP</span>
+        </div>
+      <div class="nav-item" data-tab="cross-app-flow">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
+        <span class="nav-text">Cross-App Flows</span>
+        </div>
+      <div class="nav-item" data-tab="runtime-profiles">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
+        <span class="nav-text">Runtime Profiles</span>
+        </div>
+      </div>
+    </div>
+    <div class="nav-section collapsed" data-group="settings" data-default-collapsed="true">
+      <button type="button" class="nav-group-toggle" aria-expanded="false" aria-controls="nav-group-settings">
+        <span class="nav-group-label">Settings</span>
+        <span class="nav-group-dot" title="A page in this group needs attention"></span>
+        <svg class="nav-chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+      </button>
+      <div class="nav-group-items" id="nav-group-settings">
+      <div class="nav-item" data-tab="people">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+        <span class="nav-text">People</span>
+        </div>
       <div class="nav-item" data-tab="apis">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/></svg>
-        APIs &amp; SDKs
-      </div>
+        <span class="nav-text">APIs &amp; SDKs</span>
+        </div>
       <div class="nav-item" onclick="window.open('/playground','_blank')">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/></svg>
-         Playground
+        <span class="nav-text">Playground</span>
         <svg class="nav-item-external" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
       </div>
       <div class="nav-item" data-tab="webhooks">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
-        Webhooks
-      </div>
+        <span class="nav-text">Webhooks</span>
+        </div>
       <div class="nav-item" data-tab="inbound-webhooks">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"/></svg>
-        Inbound Webhooks
-      </div>
+        <span class="nav-text">Inbound Webhooks</span>
+        </div>
       <div class="nav-item" data-tab="siem">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-        SIEM Integration
-      </div>
+        <span class="nav-text">SIEM Integration</span>
+        </div>
       <div class="nav-item" data-tab="usage">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-        Usage
-      </div>
-    </div>
-
-    <div class="nav-section">
-      <div class="nav-label">Votal AI Platform</div>
+        <span class="nav-text">Usage</span>
+        </div>
       <div class="nav-item" data-tab="system-health">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-        System Health
+        <span class="nav-text">System Health</span>
         <span id="nav-badge-health" class="nav-badge"></span>
       </div>
-    </div>
-    <div class="sidebar-footer">
-      <div class="tenant-info">
-        <div class="name" id="sidebar-tenant-name">—</div>
-        <div id="sidebar-tenant-plan">—</div>
       </div>
-      <button id="change-password-button" class="hidden" onclick="openChangePassword()"
-              style="margin-bottom:0.4rem;">Change password</button>
-      <button id="theme-toggle" type="button" class="theme-toggle" onclick="togglePortalTheme()" aria-pressed="false"><svg class="theme-toggle-icon theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="theme-toggle-icon theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><span class="theme-toggle-label">Dark mode</span></button>
-      <button onclick="logout()">Sign Out</button>
+    </div>
+    <div class="nav-section collapsed" data-group="advanced" data-default-collapsed="true">
+      <button type="button" class="nav-group-toggle" aria-expanded="false" aria-controls="nav-group-advanced">
+        <span class="nav-group-label">Advanced</span>
+        <span class="nav-group-dot" title="A page in this group needs attention"></span>
+        <svg class="nav-chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+      </button>
+      <div class="nav-group-items" id="nav-group-advanced">
+      <div class="nav-item" data-tab="agent-identity">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
+        <span class="nav-text">Agent Identities</span>
+        </div>
+      <div class="nav-item" data-tab="agent-authentication">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+        <span class="nav-text">Authentication &amp; Permissions</span>
+        <span id="nav-badge-authz" class="nav-badge"></span>
+      </div>
+      <div class="nav-item" data-tab="model-routing">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h5l3 6 3-6h5M4 18h5l3-6M15 18h5"/></svg>
+        <span class="nav-text">Model Routing</span>
+        <span id="nav-badge-model-routing" class="nav-badge"></span>
+      </div>
+      <div class="nav-item" data-tab="workflow-controls">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v2m0 6v2a2 2 0 002 2h2m6 0h2a2 2 0 002-2v-2m0-6V7a2 2 0 00-2-2h-2M9 12h6m-3-3v6"/></svg>
+        <span class="nav-text">Operations Center</span>
+        </div>
+      <div class="nav-item" data-tab="embodied-guard">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4a2 2 0 110 4 2 2 0 010-4zM8 21v-5l-2-3 2-4h8l2 4-2 3v5M9 13h6"/></svg>
+        <span class="nav-text">Robotics Guardrails</span>
+        </div>
+      </div>
+    </div>
+    </nav>
+    <div class="sidebar-footer">
+      <button type="button" class="sb-row" id="nav-rail-toggle" onclick="navToggleRail()" aria-pressed="false" title="Collapse the sidebar">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M9 4v16"/></svg>
+        <span class="nav-text">Collapse</span>
+      </button>
+      <div class="sb-account">
+        <button type="button" class="sb-row" id="account-button" onclick="navToggleAccountMenu()" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu" title="Account">
+          <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+          <span class="nav-text">Account</span>
+          <svg class="nav-item-external" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+        </button>
+        <div class="account-menu hidden" id="account-menu" role="menu" aria-label="Account">
+          <button id="change-password-button" class="hidden" role="menuitem" onclick="openChangePassword()">Change password</button>
+          <button id="theme-toggle" type="button" class="theme-toggle" role="menuitem" onclick="togglePortalTheme()" aria-pressed="false"><svg class="theme-toggle-icon theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="theme-toggle-icon theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><span class="theme-toggle-label">Dark mode</span></button>
+          <button type="button" role="menuitem" onclick="logout()">Sign out</button>
+        </div>
+      </div>
     </div>
   </aside>
 
   <main class="main">
+    <div class="page-bar no-group" id="page-bar" aria-label="You are here">
+      <span class="page-bar-group" id="page-bar-group"></span><svg class="page-bar-sep" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg><span class="page-bar-page" id="page-bar-page">Overview</span>
+      <button type="button" class="small page-bar-copy" id="page-bar-copy" onclick="navCopyLink()" title="Copy a link to this page"><svg class="page-bar-sep" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M10 14a4 4 0 005.66 0l3-3a4 4 0 00-5.66-5.66l-1 1M14 10a4 4 0 00-5.66 0l-3 3a4 4 0 005.66 5.66l1-1"/></svg>Copy link</button>
+    </div>
     <!-- Shown when this session can view but not change configuration. -->
     <div id="config-readonly-banner" class="hidden"
          style="margin-bottom:1rem;padding:0.75rem 1rem;border-radius:8px;font-size:13px;
@@ -8010,6 +8135,20 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
     </div>
 
   </main>
+  <!-- Jump to a page (docs/specs/portal-regrouping.md, task 2). Lists the
+       sidebar's own items; choosing one clicks it, so every page opens the
+       same way it does from the sidebar. -->
+  <div class="jump-overlay hidden" id="jump-overlay">
+    <div class="jump-box" role="dialog" aria-modal="true" aria-label="Jump to a page">
+      <div class="jump-head">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="M20 20l-3.5-3.5"/></svg>
+        <input id="jump-input" type="text" role="combobox" aria-expanded="true" aria-controls="jump-list"
+               aria-autocomplete="list" placeholder="Search pages" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="jump-list" id="jump-list" role="listbox" aria-label="Pages"></div>
+      <div class="jump-foot" aria-hidden="true"><span>&uarr;&darr; move</span><span>&crarr; open</span><span>esc close</span></div>
+    </div>
+  </div>
 </div>
 
 <!-- Add Policy Modal -->
@@ -9401,11 +9540,15 @@ function showApp() {
   renderOverview();
   loadUsage();
   loadPolicies();
-  chLoadCapabilities();
+  const capsReady = chLoadCapabilities();
   firstRun();
 
   // Initialize Votal AI platform features
   initializeVotalAIPlatform();
+
+  // docs/specs/portal-regrouping.md task 3: #page/<name> reopens that page
+  // after a refresh or a sign-in.
+  navOpenFromAddress(capsReady);
 }
 
 // ── Votal AI Platform Features ──────────────────────────────
@@ -20857,6 +21000,320 @@ async function exportEvidencePack(format) {
   }
 }
 
+// ── Sidebar groups (docs/specs/portal-regrouping.md) ──
+// Groups are labels only. Open/closed state is per browser; a group opens
+// by itself when a page inside it is opened (link, _gotoTab, search).
+const NAV_STATE_KEY = 'shield.portal.nav';
+function navState() {
+  try { const v = JSON.parse(localStorage.getItem(NAV_STATE_KEY) || '{}'); return (v && typeof v === 'object') ? v : {}; }
+  catch (e) { return {}; }
+}
+function navSaveState(patch) {
+  try { localStorage.setItem(NAV_STATE_KEY, JSON.stringify(Object.assign(navState(), patch))); } catch (e) { /* not saved */ }
+}
+function navSetGroupOpen(section, open, save) {
+  section.classList.toggle('collapsed', !open);
+  const t = section.querySelector('.nav-group-toggle');
+  if (t) t.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (save) {
+    const groups = navState().groups || {};
+    groups[section.dataset.group] = open;
+    navSaveState({ groups });
+  }
+}
+function navRefreshAlerts() {
+  document.querySelectorAll('.nav-section[data-group]').forEach(sec => {
+    // A healthy System Health shows a check mark: that is not something to look at.
+    const alert = [...sec.querySelectorAll('.nav-badge, #ex-nav-count')].some(b =>
+      b.textContent.trim() !== '\u2713' &&
+      (b.classList.contains('visible') || (b.id === 'ex-nav-count' && b.style.display && b.style.display !== 'none')));
+    sec.classList.toggle('has-alert', alert);
+  });
+}
+function navSetRail(on, save) {
+  const app = document.getElementById('app');
+  if (!app) return;
+  app.classList.toggle('nav-rail', on);
+  const b = document.getElementById('nav-rail-toggle');
+  if (b) {
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.title = on ? 'Expand the sidebar' : 'Collapse the sidebar';
+    const t = b.querySelector('.nav-text');
+    if (t) t.textContent = on ? 'Expand' : 'Collapse';
+  }
+  if (save) navSaveState({ rail: on });
+}
+function navToggleRail() { navSetRail(!document.getElementById('app').classList.contains('nav-rail'), true); }
+function navToggleAccountMenu(force) {
+  const m = document.getElementById('account-menu');
+  const b = document.getElementById('account-button');
+  if (!m || !b) return;
+  const open = typeof force === 'boolean' ? force : m.classList.contains('hidden');
+  m.classList.toggle('hidden', !open);
+  b.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+// Called by the nav handler whenever a page opens.
+function navOnOpen(el) {
+  const sec = el.closest('.nav-section[data-group]');
+  if (sec && sec.classList.contains('collapsed')) navSetGroupOpen(sec, true, false);
+  // Task 3: the address names the page, without a history entry per click
+  // (replaceState fires no hashchange, so applyLoginHash is not run).
+  if (el.dataset.tab) {
+    NAV_CURRENT = el.dataset.tab;
+    try { history.replaceState(null, '', navPageUrl(el.dataset.tab)); } catch (e) { /* address unchanged */ }
+  }
+  const bar = document.getElementById('page-bar');
+  if (bar) {
+    const label = sec ? sec.querySelector('.nav-group-label').textContent : '';
+    document.getElementById('page-bar-group').textContent = label;
+    const text = el.querySelector('.nav-text');
+    document.getElementById('page-bar-page').textContent = (text ? text.textContent : el.textContent).trim();
+    bar.classList.toggle('no-group', !label);
+  }
+  if (el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+}
+(function navInit() {
+  const st = navState();
+  document.querySelectorAll('.nav-section[data-group]').forEach(sec => {
+    const saved = (st.groups || {})[sec.dataset.group];
+    if (typeof saved === 'boolean') navSetGroupOpen(sec, saved, false);
+  });
+  if (st.rail === true && window.matchMedia('(min-width: 901px)').matches) navSetRail(true, false);
+  navRefreshAlerts();
+  const obs = new MutationObserver(navRefreshAlerts);
+  document.querySelectorAll('.nav-group-items').forEach(g =>
+    obs.observe(g, { subtree: true, attributes: true, attributeFilter: ['class', 'style'] }));
+})();
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('.nav-group-toggle');
+  if (t) {
+    const sec = t.closest('.nav-section');
+    navSetGroupOpen(sec, sec.classList.contains('collapsed'), true);
+    return;
+  }
+  if (!e.target.closest('.sb-account')) navToggleAccountMenu(false);
+  else if (e.target.closest('#account-menu button')) navToggleAccountMenu(false);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') navToggleAccountMenu(false);
+});
+// Rail mode: the label shows as a tooltip.
+document.querySelectorAll('.nav-scroll .nav-item').forEach(n => {
+  const t = n.querySelector('.nav-text');
+  if (t && !n.title) n.title = t.textContent.trim();
+});
+
+// ── Page addresses (docs/specs/portal-regrouping.md, task 3) ──
+// /tenant#page/<data-tab>. The name is only compared with the sidebar's own
+// data-tab values (never built into a selector or written into HTML). The
+// login names #signup, #link and #key are left to applyLoginHash.
+let NAV_CURRENT = null;   // set once a page has been opened from the sidebar
+function navPageFromHash(hash) {
+  const m = /^#page\/([a-z0-9-]{1,64})$/.exec(String(hash || ''));
+  return m ? m[1] : null;
+}
+function navPageUrl(tab) {
+  return window.location.pathname + window.location.search + '#page/' + tab;
+}
+// Back to the page on screen (or no address before any page was opened).
+function navClearAddress() {
+  const url = NAV_CURRENT ? navPageUrl(NAV_CURRENT) : window.location.pathname + window.location.search;
+  try { history.replaceState(null, '', url); } catch (e) { /* keep it */ }
+}
+function navFindItem(tab) {
+  return [...document.querySelectorAll('.nav-item[data-tab]')].find(n => n.dataset.tab === tab) || null;
+}
+// capsReady: Traces and Analytics are shown only once the ClickHouse check
+// answers, so a hidden item is retried once after it. Anything else that is
+// hidden, unknown or malformed: stay on Overview and clear the address.
+function navOpenFromAddress(capsReady) {
+  if (!String(window.location.hash || '').startsWith('#page/')) return;
+  const tab = navPageFromHash(window.location.hash);
+  const el = tab ? navFindItem(tab) : null;
+  if (el && !el.classList.contains('hidden')) { el.click(); return; }
+  if (el && capsReady && typeof capsReady.then === 'function') {
+    // Only if nobody has opened another page meanwhile.
+    const retry = () => { if (navPageFromHash(window.location.hash) === tab) navOpenFromAddress(null); };
+    capsReady.then(retry, retry);
+    return;
+  }
+  navClearAddress();
+}
+window.addEventListener('hashchange', () => {
+  const app = document.getElementById('app');
+  if (app && !app.classList.contains('hidden')) navOpenFromAddress(null);
+});
+async function navCopyLink() {
+  const url = window.location.origin + navPageUrl(NAV_CURRENT || 'overview');
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast('Link copied', 'success');
+  } catch (e) {
+    // No clipboard (http, or permission refused): put it where it can be copied.
+    try { history.replaceState(null, '', navPageUrl(NAV_CURRENT || 'overview')); } catch (e2) { /* ignore */ }
+    showToast('Copy the link from the address bar', 'info');
+  }
+}
+
+// ── Jump to a page (docs/specs/portal-regrouping.md, task 2) ──
+// The list is read from the sidebar each time it opens, so it always holds
+// exactly the pages the sidebar has (Traces and Analytics only when shown).
+// Labels are written with textContent; nothing typed is put into HTML.
+let NAV_JUMP = { items: [], sel: 0, back: null };
+function navJumpPages() {
+  return [...document.querySelectorAll('.nav-scroll .nav-item')]
+    .filter(n => !n.classList.contains('hidden'))
+    .map(n => {
+      const sec = n.closest('.nav-section[data-group]');
+      const text = n.querySelector('.nav-text');
+      return {
+        el: n,
+        label: (text ? text.textContent : n.textContent).trim(),
+        group: sec ? sec.querySelector('.nav-group-label').textContent.trim() : '',
+      };
+    });
+}
+// Label matches first (start of the label before anywhere in it), then pages
+// whose group matches, so "settings" lists everything in Settings.
+function navJumpFilter(pages, query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return pages.slice();
+  const rank = p => {
+    const l = p.label.toLowerCase();
+    if (l.startsWith(q)) return 0;
+    if (l.includes(q)) return 1;
+    if (p.group.toLowerCase().includes(q)) return 2;
+    return -1;
+  };
+  return pages.map((p, i) => [rank(p), i, p]).filter(x => x[0] >= 0)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+}
+function navJumpRender() {
+  const list = document.getElementById('jump-list');
+  const input = document.getElementById('jump-input');
+  NAV_JUMP.items = navJumpFilter(navJumpPages(), input.value);
+  NAV_JUMP.sel = Math.min(NAV_JUMP.sel, Math.max(0, NAV_JUMP.items.length - 1));
+  list.textContent = '';
+  if (!NAV_JUMP.items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'jump-empty';
+    empty.textContent = 'No page matches';
+    list.appendChild(empty);
+    input.removeAttribute('aria-activedescendant');
+    return;
+  }
+  NAV_JUMP.items.forEach((p, i) => {
+    const opt = document.createElement('div');
+    opt.className = 'jump-opt';
+    opt.id = `jump-opt-${i}`;
+    opt.setAttribute('role', 'option');
+    opt.setAttribute('aria-selected', i === NAV_JUMP.sel ? 'true' : 'false');
+    opt.dataset.index = String(i);
+    const icon = p.el.querySelector('.nav-icon');
+    if (icon) opt.appendChild(icon.cloneNode(true));
+    const label = document.createElement('span');
+    label.textContent = p.label;
+    opt.appendChild(label);
+    if (p.group) {
+      const g = document.createElement('span');
+      g.className = 'jump-group';
+      g.textContent = p.group;
+      opt.appendChild(g);
+    }
+    list.appendChild(opt);
+  });
+  input.setAttribute('aria-activedescendant', `jump-opt-${NAV_JUMP.sel}`);
+  const cur = document.getElementById(`jump-opt-${NAV_JUMP.sel}`);
+  if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+}
+function navJumpIsOpen() {
+  const o = document.getElementById('jump-overlay');
+  return !!o && !o.classList.contains('hidden');
+}
+function navJumpOpen() {
+  const o = document.getElementById('jump-overlay');
+  if (!o || navJumpIsOpen()) return;
+  NAV_JUMP.back = document.activeElement;
+  const input = document.getElementById('jump-input');
+  input.value = '';
+  NAV_JUMP.sel = 0;
+  navJumpRender();
+  o.classList.remove('hidden');
+  input.focus();
+}
+function navJumpClose() {
+  const o = document.getElementById('jump-overlay');
+  if (!o || !navJumpIsOpen()) return;
+  o.classList.add('hidden');
+  const back = NAV_JUMP.back;
+  NAV_JUMP.back = null;
+  if (back && back.focus && document.contains(back)) back.focus();
+}
+function navJumpChoose(i) {
+  const p = NAV_JUMP.items[i];
+  if (!p) return;
+  NAV_JUMP.back = null;
+  navJumpClose();
+  p.el.click();
+}
+function navTypingInField(el) {
+  if (!el) return false;
+  const tag = (el.tagName || '').toLowerCase();
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
+}
+(function navJumpInit() {
+  const kbd = document.getElementById('nav-jump-kbd');
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+  if (kbd) kbd.textContent = mac ? '⌘K' : 'Ctrl K';
+  const jump = document.getElementById('nav-jump');
+  if (jump) jump.title = `Jump to a page (${mac ? '⌘K' : 'Ctrl+K'})`;
+  const input = document.getElementById('jump-input');
+  if (!input) return;
+  input.addEventListener('input', () => { NAV_JUMP.sel = 0; navJumpRender(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const n = NAV_JUMP.items.length;
+      if (!n) return;
+      NAV_JUMP.sel = (NAV_JUMP.sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+      navJumpRender();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      navJumpChoose(NAV_JUMP.sel);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      navJumpClose();
+    } else if (e.key === 'Tab') {
+      e.preventDefault();   // focus stays in the dialog
+    }
+  });
+  document.getElementById('jump-list').addEventListener('click', (e) => {
+    const opt = e.target.closest('.jump-opt');
+    if (opt) navJumpChoose(Number(opt.dataset.index));
+  });
+  document.getElementById('jump-list').addEventListener('mousemove', (e) => {
+    const opt = e.target.closest('.jump-opt');
+    if (opt && Number(opt.dataset.index) !== NAV_JUMP.sel) { NAV_JUMP.sel = Number(opt.dataset.index); navJumpRender(); }
+  });
+  document.getElementById('jump-overlay').addEventListener('mousedown', (e) => {
+    if (e.target.id === 'jump-overlay') navJumpClose();
+  });
+  document.addEventListener('keydown', (e) => {
+    const app = document.getElementById('app');
+    if (!app || app.classList.contains('hidden')) return;   // signed out: no shortcut
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === 'k') {
+      e.preventDefault();
+      navJumpIsOpen() ? navJumpClose() : navJumpOpen();
+    } else if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey
+               && !navJumpIsOpen() && !navTypingInField(document.activeElement)
+               && ![...document.querySelectorAll('.modal-overlay')].some(o => o.getClientRects().length)) {
+      e.preventDefault();
+      navJumpOpen();
+    }
+  });
+})();
+
 // ── Nav ───────────────────────────────────
 document.addEventListener('click', (e) => {
   if (e.target.closest('.nav-item[data-tab]')) {
@@ -20867,6 +21324,7 @@ document.addEventListener('click', (e) => {
     el.classList.add('active');
     document.getElementById(`tab-${tab}`).classList.remove('hidden');
     window.scrollTo(0, 0);
+    navOnOpen(el);
 
     // Load data for new Votal AI platform tabs
     if (tab === 'system-health') {

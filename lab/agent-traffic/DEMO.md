@@ -102,7 +102,7 @@ is caught on its shared device instead, a few requests in. Plumbing only: these
 agents are scripted, so the numbers are not detection rates.
 
 Then show the portal at `http://localhost:8205/tenant` (sign in with the API
-key in `state/product/admin_key`): Security Operations, AI Agent Detection.
+key in `state/product/admin_key`): Agents & Tools, AI Agent Detection.
 
 ## Act 5: the evidence (2 minutes)
 
