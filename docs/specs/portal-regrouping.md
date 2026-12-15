@@ -154,6 +154,44 @@ have matches; Enter opens the first match; Escape clears. Hidden items
 - Before sign-in, `#page/...` is ignored by `LOGIN_HASHES` (not one of its
   three names) and kept for after sign-in.
 
+### 4.1 Visual design (approved direction 2026-12-14)
+
+Monochrome, compact, in the portal's existing tokens, light and dark:
+
+- **Top bar of the sidebar (52px)**: tenant initials, tenant name, plan
+  (moved from the footer: `sidebar-tenant-name`, `sidebar-tenant-plan`). Its
+  bottom border lines up with a 52px bar above every page.
+- **Jump to (⌘K / Ctrl+K)**: the page search of task 2 opens as a centred
+  dialog listing pages with their group; arrows, Enter, Escape.
+- **Rows**: 30px, a fixed 20px icon slot, label, counts right-aligned in a
+  fixed column; group labels 28px in muted small text with a chevron.
+- **Footer**: "Collapse" (sidebar shrinks to a 53px icon rail with the label
+  as tooltip; remembered per browser) and the user menu.
+- **User menu** holds what the footer holds today: Change password (only when
+  password sign-in shows it now), Dark mode, Sign out.
+- **Page bar (52px)**: breadcrumb "group > page" and "Copy link" (task 3).
+  Each page keeps its own header, title and controls underneath.
+- The sidebar list scrolls on its own; the top bar and footer stay fixed.
+  Opening a page scrolls its row into view.
+
+### 4.2 Nothing lost: every element of today's frame
+
+| Today | After |
+|---|---|
+| 32 pages (`data-tab`) | same 32, regrouped (frozen by test) |
+| Traces, Analytics shown only with ClickHouse | same rule, in Activity |
+| Playground opens `/playground` in a new tab | same, in Settings, external icon |
+| 10 badges (`nav-badge-*`, `ex-nav-count`) | same ids on the same pages; dot on a collapsed group |
+| Tenant name and plan (footer) | sidebar top bar, same element ids |
+| Change password (shown only with password sign-in) | user menu, same id and rule |
+| Dark mode toggle `#theme-toggle` | user menu, same id, same `shield.portal.theme` key |
+| Sign out | user menu |
+| Read-only banner `#config-readonly-banner` | unchanged, first thing under the page bar |
+| Page headers, their controls (Overview range, session badge, first-run card), edit-mode banners | unchanged inside each page |
+| Narrow windows (under 900px the sidebar stacks above the page) | same; the icon rail is not offered there |
+| Login screen, toasts, dialogs | unchanged |
+| Panes with no menu item today: Decisions, Performance, Architecture, the in-portal Playground pane | unchanged: still not in the menu (as today); whether to expose or delete them is a separate question |
+
 ## 5. Security & backward compatibility
 
 - **Nothing removed.** Every page stays reachable from the sidebar, now also
@@ -259,8 +297,8 @@ Full suite green in a clean venv; CI `pytest` gate passes.
 | Task | Scope | Files |
 |---|---|---|
 | 0 | This spec | `docs/specs/portal-regrouping.md` |
-| 1 | New groups, collapsible headers, auto-expand on open, badge roll-up; frozen page set and labels in tests; the 4 group-path mentions and the docs guard | `static/tenant.html`, `tests/test_tenant_nav_groups.py`, `tests/test_portal_nav_behaviour.py`, `tests/test_docs_portal_groups.py`, `docs/agent-detection-integration.md`, `examples/ai-discovery-demo/README.md`, `examples/ai-discovery-demo/seed.py`, `lab/agent-traffic/DEMO.md` |
-| 2 | Page search with `/` | `static/tenant.html`, tests |
+| 1 | Visual design of 4.1 (top bar, rows, icon rail, user menu, page bar), new groups, collapsible headers, auto-expand on open, badge roll-up; frozen page set and labels in tests; the 4 group-path mentions and the docs guard | `static/tenant.html`, `tests/test_tenant_nav_groups.py`, `tests/test_portal_nav_behaviour.py`, `tests/test_docs_portal_groups.py`, `docs/agent-detection-integration.md`, `examples/ai-discovery-demo/README.md`, `examples/ai-discovery-demo/seed.py`, `lab/agent-traffic/DEMO.md` |
+| 2 | Jump to (⌘K / Ctrl+K and `/`) dialog | `static/tenant.html`, tests |
 | 3 | Page addresses `#page/<name>`, reopen after refresh and sign-in | `static/tenant.html`, tests |
 
 Each task is shippable alone; the browser sweep runs on each.
