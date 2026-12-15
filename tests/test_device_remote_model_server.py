@@ -38,6 +38,9 @@ def test_device_paths_are_exactly_these():
         ("POST", "/v1/shield/exceptions"),
         ("POST", "/v1/shield/exceptions/file"),
         ("POST", "/v1/shield/exceptions/site"),     # docs/specs/ai-access-allowlist.md, task 6
+        # docs/specs/redaction-exception-requests.md, task 1
+        ("POST", "/v1/shield/exceptions/redaction"),
+        ("GET", "/v1/shield/exceptions/redaction-allows"),
         # docs/specs/device-fleet-reassign.md, task 1
         ("GET", "/v1/devices/fleet-assignment"),
     }

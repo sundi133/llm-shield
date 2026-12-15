@@ -173,8 +173,15 @@ def bundle_policy(tenant_id: str, fleet: str) -> dict:
     # (docs/specs/prompt-exception-always.md, task 3). Absent when off, so a
     # tenant without the feature keeps the same bundle.
     from core import prompt_exceptions
-    if prompt_exceptions.get_settings(tenant_id)["enabled"]:
+    exc_settings = prompt_exceptions.get_settings(tenant_id)
+    if exc_settings["enabled"]:
         out["exception_requests"] = True
+    # Asking to keep values the agent masked
+    # (docs/specs/redaction-exception-requests.md). Absent when off.
+    red = exc_settings.get("redactions") or {}
+    if red.get("enabled"):
+        out["redaction_requests"] = {"enabled": True, "notify": bool(red.get("notify", True)),
+                                     "non_appealable_rules": list(red.get("non_appealable_rules") or [])}
     # Approved AI services only (docs/specs/ai-access-allowlist.md): the
     # fleet's resolved hosts. Absent when the tenant never set ai_access.
     if policy.get("ai_access"):

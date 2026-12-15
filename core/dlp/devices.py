@@ -76,6 +76,10 @@ DEVICE_PATHS = frozenset({
     # Asking for an AI service that is not approved, for its own fleet
     # (docs/specs/ai-access-allowlist.md, task 6).
     ("POST", "/v1/shield/exceptions/site"),
+    # Asking to keep values it masked, and fetching the kept ones
+    # (docs/specs/redaction-exception-requests.md, task 1).
+    ("POST", "/v1/shield/exceptions/redaction"),
+    ("GET", "/v1/shield/exceptions/redaction-allows"),
     # Its own fleet, signed, after a move in the portal
     # (docs/specs/device-fleet-reassign.md §4.3).
     ("GET", "/v1/devices/fleet-assignment"),

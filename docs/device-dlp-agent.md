@@ -177,7 +177,7 @@ small model on the laptop (Tev1 0.8B, through Ollama). From 0.5.3:
 | Situation | What happens |
 |---|---|
 | Nothing sensitive | Nothing. The prompt is sent as typed. |
-| A secret your rules redact | The value is replaced (for example with `[AWS_KEY]`) and the prompt is sent. |
+| A secret your rules redact | The value is replaced (for example with `[AWS_KEY]`) and the prompt is sent. With masked-value requests on (agent 0.14.0), the person can ask to keep some of the values; see "Keeping masked values". |
 | Blocked | The AI tool shows an error: "Blocked by your company's AI data policy", with the reason. |
 | A blocked file or image (with upload screening on) | The upload fails in the AI app; the file is not sent. ChatGPT says "Upload failed because of a network issue", so from agent 0.7.0 a desktop notification gives the reason (see "Block notifications"). |
 | A blocked prompt in the ChatGPT desktop app | The app shows a generic error. With **Blocked uploads and prompts** set, a desktop notification gives the reason. |
@@ -399,6 +399,62 @@ Each laptop's heartbeat counts `notify_shown`, `notify_coalesced`,
 `notify_no_user`, `notify_failed` and `notify_unsupported` (the device's
 `counters` in `GET /v1/tenant/me/devices`). `votal-device-agent notify-check`
 on a laptop says whether the build can show them (`api_ok`).
+
+## Keeping masked values
+
+From agent 0.14.0 a person can ask to keep values the agent masked, for
+example their own team's email addresses that a scheduled Claude routine
+needs. It is off until you turn on **Let users ask to keep masked values**
+under Policy Exceptions > Settings > Masked values.
+
+What the person sees:
+
+- **In the browser** (extension 1.11.0): the amber "values were replaced"
+  banner stays up with a **Request exception** button. It opens the agent's
+  page at `http://127.0.0.1:47823/redacted/...`.
+- **In a desktop app** (Claude, ChatGPT and the others the agent inspects): the
+  agent replaces the values silently, so it posts a desktop notification,
+  "Votal: values masked in your message to Claude", ending "To keep some of
+  them, open 127.0.0.1:47823/redacted". At most one per rule and AI app every
+  10 minutes. Turn it off with **Notify the user when values are masked in a
+  desktop app**, or with **Tell people when something is blocked** set to
+  Off.
+- **The page** lists what was masked in the last hour. The person ticks the
+  values to keep and says why. Only the ticked values and the masked message
+  go to Shield; the values stay on the laptop until then.
+
+What you choose when you approve, for that person and that AI app only:
+
+| Choice | What the agent does |
+|---|---|
+| These values, every time (the default) | Sends those exact values unmasked from now on. Other values the same rule matches are still masked. |
+| Anything the rule masks, every time | The rule stops masking anything that person sends to that AI app. |
+| These values, once | Sends them unmasked on the next message to that AI app, then masks them again. |
+
+Every-time approvals can end after 30, 90 or 365 days, and are listed under
+**Standing exceptions**, where you can revoke them.
+
+- **How the laptop learns.** The agent fetches its approved values when an
+  approval arrives and then every 15 minutes. A revoke takes effect within 15
+  minutes. Until the first fetch, or with Shield unreachable before it, the
+  agent masks as before; after that it keeps using the last list it fetched.
+- **What Shield keeps.** The values themselves only while the request waits.
+  At the decision, or when the request expires, they are deleted; what is
+  kept is a salted hash of each value (the salt is per tenant) and a preview
+  such as `a***@votal.ai`. The agent compares hashes, so the approved values
+  are never stored in the policy bundle.
+- **Rules that can never be kept.** List rule ids under **Rules whose values
+  can never be kept** (for example `aws-key`, or `builtin:card_number` for a
+  built-in detector). Requests for them are refused and the page does not
+  offer them.
+- **Telemetry.** A message where approved values were kept records which
+  rules let values through (`kept`), never the values.
+- **Upgrading.** Nothing changes until you turn the setting on. Agents
+  before 0.14.0 and extensions before 1.11.0 keep masking as before and offer
+  no request; Shield ignores the setting for them. Turning it off stops new
+  requests, and laptops stop keeping approved values at their next fetch
+  (within 15 minutes); the approvals stay listed and come back if you turn it
+  on again.
 
 ## Firefox
 

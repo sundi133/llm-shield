@@ -26,7 +26,7 @@ def test_every_element_the_script_touches_exists():
     ids = set(re.findall(r"getElementById\('(ex-[a-z-]+)'\)", SCRIPT))
     ids |= set(re.findall(r"xfMsg\('(ex-[a-z-]+)'", SCRIPT))
     ids |= set(re.findall(r"'(ex-f-[a-z]+)'", SCRIPT))       # the filter fields, by name
-    made_per_row = {"ex-e-", "ex-r-", "ex-fp-", "ex-d-"}
+    made_per_row = {"ex-e-", "ex-r-", "ex-fp-", "ex-d-", "ex-rxv-"}
     assert ids >= {"ex-list", "ex-policies", "ex-lead", "ex-f-policy", "ex-f-q", "ex-more",
                    "ex-bulk", "ex-bulk-reason", "ex-nav-count", "ex-msg"}
     for el in ids - made_per_row:
@@ -77,9 +77,10 @@ def test_there_is_no_bulk_approve():
 def test_settings_sent_are_the_settings_the_server_accepts():
     from core.prompt_exceptions import DEFAULT_SETTINGS
 
-    body = SCRIPT[SCRIPT.index("async function exSave"):SCRIPT.index("function exReason")]
+    body = SCRIPT[SCRIPT.index("async function exSave"):SCRIPT.index("function exRxSettings")]
     sent = set(re.findall(r"^\s+([a-z_]+):", body, re.M))
-    assert sent == set(DEFAULT_SETTINGS) - {"auto_review"}   # carried over via ...EX_SETTINGS
+    # auto_review: carried over via ...EX_SETTINGS.
+    assert sent == set(DEFAULT_SETTINGS) - {"auto_review"}
 
 
 def test_everything_a_user_typed_is_escaped():
@@ -171,3 +172,88 @@ def test_standing_exception_rows_escape_what_users_typed():
         assert f"xfEsc({field})" in body, field
     assert "${x.user_id}" not in body and "${x.reason}" not in body
     assert "xfEsc(x.device_name || x.user_id)" in body
+
+
+# ── masked values (docs/specs/redaction-exception-requests.md, task 3) ──
+
+RX = SCRIPT[SCRIPT.index("// ── Masked values"):SCRIPT.index("// ── Traces and Analytics")]
+
+
+def test_the_masked_values_settings_are_the_ones_the_server_accepts():
+    import subprocess
+    import json
+    from core import redaction_exceptions as rx
+    fn = SCRIPT[SCRIPT.index("function exRxSettings"):SCRIPT.index("function exReason")]
+    js = """
+const V = {'ex-rx-enabled': {checked: true}, 'ex-rx-notify': {checked: false},
+           'ex-rx-hard': {value: ' aws-key, ,builtin:iban '}};
+const document = { getElementById: id => V[id] };
+""" + fn + "\nconsole.log(JSON.stringify(exRxSettings()));"
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=10).stdout
+    got = json.loads(out)
+    assert got == {"enabled": True, "notify": False, "non_appealable_rules": ["aws-key", "builtin:iban"]}
+    assert set(got) == set(rx.DEFAULT_SETTINGS)
+    settings, errors = rx.validate_settings(got)
+    assert errors == [] and settings == got
+    for el in ("ex-rx-enabled", "ex-rx-notify", "ex-rx-hard", "ex-f-kind"):
+        assert f'id="{el}"' in PANE, el
+
+
+def test_the_kind_filter_offers_the_kinds_the_route_reads():
+    kinds = set(re.findall(r'<option value="([a-z]*)">', PANE[PANE.index('id="ex-f-kind"'):
+                                                           PANE.index('id="ex-f-policy"')]))
+    assert kinds == {"", "block", "redaction"}
+
+
+def test_these_values_every_time_is_the_default_choice():
+    detail = RX[RX.index("function exRxDetail"):RX.index("async function exRxValues")]
+    assert '<option value="value" selected>these values, every time</option>' in detail
+    assert '<option value="" selected>until revoked</option>' in detail
+    assert "exRxDecide('${rec.request_id}', true)" in detail
+    assert "if (rec.kind === 'redaction') return exRxDetail(rec);" in SCRIPT
+
+
+def test_the_masked_values_approve_body_matches_the_api():
+    import subprocess
+    import json
+    from core import redaction_exceptions as rx
+    fn = RX[RX.index("function exRxApproveBody"):RX.index("async function exRxDecide")]
+    js = """
+const V = {};
+const document = { getElementById: id => V[id] };
+""" + fn + """
+for (const [scope, days] of [['value', ''], ['rule', '90'], ['once', '30']]) {
+  V['ex-scope-r'] = { value: scope }; V['ex-days-r'] = { value: days };
+  console.log(JSON.stringify(exRxApproveBody('r', 'why')));
+}"""
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=10).stdout
+    got = [json.loads(line) for line in out.splitlines()]
+    assert got == [{"reason": "why", "always": {"scope": "value", "days": None}},
+                   {"reason": "why", "always": {"scope": "rule", "days": 90}},
+                   {"reason": "why", "always": {"scope": "once"}}]
+    assert [rx.validate_scope(g["always"]) for g in got] == [("value", None), ("rule", 90),
+                                                               ("once", None)]
+
+
+def test_the_values_are_read_from_the_request_not_the_list():
+    """List rows never carry plaintext values (the route scrubs them)."""
+    assert "ddApi('/exceptions/' + encodeURIComponent(id))" in RX
+    assert "exRxValues(id)" in SCRIPT[SCRIPT.index("function exToggle"):]
+
+
+def test_masked_values_markup_escapes_what_users_typed():
+    safe = re.compile(
+        r"^(xfEsc\(|ddAgo\(|DD_TD$|rec\.request_id$|rec\.status === |d \? |d\.reason \?|decided$|actions$"
+        r"|rec\.status !== 'denied' && rxd\.scope \?|vals\.map\(|shown$|more$|\(x\.previews\.length - 3\)"
+        r"|rules$|id$|approve \? )")  # id, approve: the API path, not markup
+    unsafe = [m.group(1) for m in re.finditer(r"\$\{((?:[^{}]|\{[^{}]*\})+)\}", RX)
+              if not safe.match(m.group(1).strip())]
+    assert unsafe == []
+    # rules is escaped where it is built.
+    assert "const rules = xfEsc(" in RX[RX.index("function exRxAllows"):]
+
+
+def test_kept_values_rows_in_standing_exceptions():
+    body = SCRIPT[SCRIPT.index("async function exRules"):SCRIPT.index("async function exRevoke")]
+    assert "x.kind === 'redaction' ? exRxAllows(x)" in body
+    assert "within 15 minutes" in SCRIPT[SCRIPT.index("async function exRevoke"):]

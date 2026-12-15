@@ -32,6 +32,9 @@
                           (docs/specs/prompt-exception-always.md, task 4)
   POST /v1/local/access-request {host, reason}                  -> ask for an AI service that is
                           not approved, under the laptop's identity and fleet
+  GET  /redacted                                                -> values masked here, last hour
+  GET, POST /redacted/{token}                                   -> ask to keep some of them (no
+                          secret; docs/specs/redaction-exception-requests.md, task 2)
   GET, POST /access?h={host}                                    -> the same as a page (no secret),
                           for browsers without the extension
                           (docs/specs/ai-access-allowlist.md, task 6)
@@ -77,6 +80,8 @@ MAX_HOOK_BODY = 4 << 20
 HOOK_PATHS = {"/v1/local/claude-code/hook": "claude_code", "/v1/local/codex/hook": "codex",
               "/v1/local/copilot/hook": "copilot"}
 SECRET_FILE = "local_secret"
+_RED_STATUS = {"redacted": "Not asked", "pending": "Waiting for review", "approved": "Approved",
+               "denied": "Not approved", "expired": "Expired", "error": "Could not send"}
 _STATUS = {"blocked": "Not asked", "pending": "Waiting for review", "approved": "Approved",
            "used": "Approved", "denied": "Not approved", "expired": "Expired unanswered",
            "error": "Not sent"}
@@ -240,6 +245,14 @@ class LocalApi:
                     if not self._host_ok():
                         return
                     return self._exception_page(self.path[len("/exception/"):])
+                if self.path in ("/redacted", "/redacted/"):
+                    if not self._host_ok():
+                        return
+                    return self._redacted_list()
+                if self.path.startswith("/redacted/"):
+                    if not self._host_ok():
+                        return
+                    return self._redacted_page(self.path[len("/redacted/"):])
                 if self.path.startswith("/access?"):
                     if not self._host_ok():
                         return
@@ -361,6 +374,98 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
                 ok, why = exc.submit(token, reason)
                 return self._exception_page(token, "" if ok else why, 200 if ok else 409)
 
+            # ── kept values (docs/specs/redaction-exception-requests.md) ──
+
+            def _redactions(self):
+                red = getattr(api.agent.engine, "redactions", None)
+                return red if red is not None and red.enabled() else None
+
+            def _redacted_list(self) -> None:
+                red = self._redactions()
+                if red is None:
+                    return self._page(200, "<h2>Requests to keep masked values are not enabled"
+                                           "</h2><p>Your company has not turned them on.</p>")
+                rows = "".join(
+                    f'<tr><td class="muted">{html.escape(time.strftime("%H:%M", time.localtime(r.at)))}</td>'
+                    f'<td>Message to <b>{html.escape(r.destination)}</b><div class="muted">'
+                    f'{len(r.values)} value(s) masked by {html.escape(", ".join(r.rules()))}</div></td>'
+                    f'<td>{html.escape(_RED_STATUS.get(r.status, r.status))}</td>'
+                    f'<td><a href="/redacted/{html.escape(r.token, quote=True)}">'
+                    f'{"Ask" if r.status in ("redacted", "error") else "Open"}</a></td></tr>'
+                    for r in red.recent())
+                self._page(200, "<h2>Masked in the last hour</h2>"
+                           + (f"<table>{rows}</table>" if rows else
+                              "<p>Nothing was masked on this computer in the last hour.</p>")
+                           + "<p class=\"muted\">Open one to ask your administrator to let "
+                             "some values through.</p>")
+
+            def _redacted_page(self, token: str, note: str = "", status: int = 200) -> None:
+                red = self._redactions()
+                r = red.get(token) if red is not None else None
+                if r is None:
+                    return self._page(404, "<h2>This is no longer kept</h2><p>Send the message "
+                                           "again to get a new link, or see <a href=\"/redacted\">"
+                                           "recent ones</a>.</p>")
+                head = (f"<h2>Keep masked values</h2><p>Before your message went to "
+                        f"<b>{html.escape(r.destination)}</b>, your company's AI data policy "
+                        f"replaced these values:</p>")
+                msg = f"<p><b>{html.escape(note)}</b></p>" if note else ""
+                if r.status in ("redacted", "error"):
+                    boxes = "".join(
+                        f'<label style="display:block"><input type="checkbox" name="v" value="{i}"> '
+                        f'<code>{html.escape(v)}</code> <span class="muted">({html.escape(rid)})'
+                        f'</span></label>' for i, (rid, v) in enumerate(r.values))
+                    body = ("<form method=\"post\">" + boxes +
+                            "<p>Tick the ones you need sent as they are, and say why. The ticked "
+                            "values and your reason go to your administrator for review.</p>"
+                            "<textarea name=\"reason\" required minlength=\"3\" maxlength=\"500\" "
+                            "placeholder=\"e.g. my team's addresses, for our weekly briefing\">"
+                            "</textarea><br><button type=\"submit\">Send for review</button></form>")
+                else:
+                    shown = "".join(f"<li><code>{html.escape(v)}</code></li>" for _rid, v in r.values)
+                    body = f"<ul>{shown}</ul>"
+                    if r.status == "pending":
+                        body += ("<p>Sent for review. This page shows the answer when it comes; "
+                                 "reload it to check.</p>")
+                    elif r.status in ("approved", "used"):
+                        body += ("<p><b>Approved.</b> " + {
+                            "once": "Send your message again now; the approved values go through once.",
+                            "rule": "From now on this rule no longer masks anything you send to "
+                                    "this app.",
+                        }.get(r.scope, "Send your message again; the approved values go through "
+                                       "from now on.") + "</p>")
+                    elif r.status == "denied":
+                        body += "<p><b>Not approved.</b></p>"
+                    else:
+                        body += f"<p>{html.escape(_RED_STATUS.get(r.status, r.status))}.</p>"
+                    if r.answer and r.status in ("approved", "used", "denied"):
+                        body += f"<p class=\"muted\">Your administrator said: {html.escape(r.answer)}</p>"
+                self._page(status, head + msg + body + "<p class=\"muted\"><a href=\"/redacted\">"
+                                                       "Recently masked</a></p>")
+
+            def _redacted_submit(self, token: str) -> None:
+                origin = (self.headers.get("Origin") or "").lower()
+                if origin and origin not in (f"http://127.0.0.1:{self._port()}",
+                                             f"http://localhost:{self._port()}"):
+                    return self._page(403, "<h2>Refused</h2><p>Requests are only accepted from "
+                                           "this page.</p>")
+                red = self._redactions()
+                if red is None or red.get(token) is None:
+                    return self._redacted_page(token)
+                try:
+                    n = min(int(self.headers.get("Content-Length") or 0), 16384)
+                except ValueError:
+                    n = 0
+                form = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
+                picked = []
+                for v in form.get("v") or []:
+                    try:
+                        picked.append(int(v))
+                    except ValueError:
+                        continue
+                ok, why = red.submit(token, picked, (form.get("reason") or [""])[0])
+                return self._redacted_page(token, "" if ok else why, 200 if ok else 409)
+
             # ── request access (docs/specs/ai-access-allowlist.md, task 6) ──
 
             def _access_asks(self, host: str) -> bool:
@@ -436,6 +541,10 @@ placeholder="e.g. our vendor shares designs in this tool"></textarea>
                     if not self._host_ok():
                         return
                     return self._exception_submit(self.path[len("/exception/"):])
+                if self.path.startswith("/redacted/"):
+                    if not self._host_ok():
+                        return
+                    return self._redacted_submit(self.path[len("/redacted/"):])
                 if self.path.startswith("/access?"):
                     if not self._host_ok():
                         return

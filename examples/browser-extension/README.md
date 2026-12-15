@@ -127,6 +127,13 @@ navigations through `ai_mode_check.html` first (spec:
   (Chrome or Edge policy, the Windows MSI, MDM profiles) accept this without
   asking. A copy the user installed by hand is turned off by Chrome until
   the user accepts the new permissions from the extensions menu.
+- **Keeping masked values** (1.11.0, docs/specs/redaction-exception-requests.md):
+  when the device agent (0.14.0 or later) masks values and the tenant lets
+  people ask to keep them, the amber banner stays up with **Request
+  exception**, which opens the agent's page to pick the values and say why.
+  Without the agent, or with the setting off, the banner is as before.
+
+  **Release note:** no new permissions.
 - **Approved AI services only** (1.10.0, docs/approved-ai-services-guide.md):
   with **Approved AI only** on in the portal, page loads to an AI service
   that is not approved are blocked or sent to a Votal page, and sends on

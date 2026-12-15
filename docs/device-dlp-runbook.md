@@ -167,6 +167,37 @@ laptop's own policy (the reason names the rule) is fixed in Data Policies.
 The agent keeps blocked prompts and uploads in memory for an hour, and sends
 them to Shield only when the person submits the form.
 
+## Users ask to keep masked values (agent 0.14.0)
+
+Redaction is not a block, so it has its own switch: **Let users ask to keep
+masked values** under Policy Exceptions > Settings > Masked values (off by
+default; exception requests themselves must also be on). With it on, a person
+whose message had values masked can ask, from the extension banner (extension
+1.11.0) or the desktop notification, to keep some of them. Details of what
+they see: docs/device-dlp-agent.md, "Keeping masked values".
+
+Requests arrive on the Policy Exceptions page with a **Masked values** badge.
+Filter the list with **Masked values** to see only these. Opening one shows
+the rule, the AI app, the message as it was sent (masked), the person's reason
+and the values they want kept. Approve with:
+
+- **These values, every time** (the default).
+- **Anything the rule masks, every time**: use it for a rule that should not
+  apply to that person and AI app at all.
+- **These values, once**.
+
+Every-time approvals are listed under **Standing exceptions** as "Values
+masked by ...", with previews only. Revoking one takes up to 15 minutes to
+reach the laptop. The plaintext values are deleted when you decide or when the
+request expires, so a decided request shows previews only.
+
+If one rule draws many requests, the rule is probably too broad: narrow its
+pattern in Data Policies instead of approving each person.
+
+Audit events: `redaction_exception_requested`, `redaction_exception_approved`,
+`redaction_exception_denied` and `redaction_exception_allow_revoked`. None of
+them carry the values.
+
 ### Laptops with both the agent and the browser extension (agent 0.8.1, extension 1.6.5)
 
 One check, one request and one approval per message or upload:

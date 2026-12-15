@@ -116,6 +116,11 @@ class Decision:
     justify_token: Optional[str] = None   # one-time, for the reason page (action justify)
     exception_token: Optional[str] = None  # a Shield block the person may ask about
     warned: bool = False                  # a guardrail set to warn flagged it; it was sent (AG-40)
+    # Values the person may ask to keep (docs/specs/redaction-exception-
+    # requests.md): the /redacted page's token, and the rules whose matches
+    # were left in place by an approved exception (recorded, never the values).
+    redaction_token: Optional[str] = None
+    kept: list = field(default_factory=list)
 
     def public(self) -> dict:
         """For the loopback API: never the prompt, only the redacted text to send.
@@ -128,6 +133,8 @@ class Decision:
             out.pop("exception_token")
         if self.action != "justify":
             out.pop("justify_token")
+        if not (self.action == "redact" and self.redaction_token):
+            out.pop("redaction_token")
         if self.action != "redact":
             out.pop("text")
         return out
@@ -245,6 +252,9 @@ class Engine:
         # set by the agent; None in tests that do not care. exception_base is
         # the loopback address the block message links to.
         self.exceptions = None
+        # Kept values (docs/specs/redaction-exception-requests.md, task 2):
+        # a votal_device_agent.redactions.Redactions, set by the agent.
+        self.redactions = None
         self.access_base = ""
         self.exception_base = ""
         # One line per Shield decision for the agent's log (host, app, state,
@@ -581,9 +591,13 @@ class Engine:
         self._count("checked")
 
         # 1. rules
+        keep = self._keeper(host, d)
+        found: Optional[list] = [] if self._offers_redactions() else None
+        d._keep, d._found = keep, found
         try:
             hit = evaluate(self.rules, text, timeout_s=RULES_BUDGET_S)
-            redacted, red_hits = redact(self.rules, text, timeout_s=RULES_BUDGET_S)
+            redacted, red_hits = redact(self.rules, text, timeout_s=RULES_BUDGET_S,
+                                        keep=keep, found=found)
         except TimeoutError:
             self._count("rule_timeout")
             hit, redacted, red_hits = None, text, []
@@ -663,7 +677,8 @@ class Engine:
             return self._finish(d, t0)
         if red_hits:
             try:
-                turn = redact(self.rules, turn, timeout_s=RULES_BUDGET_S)[0]
+                turn = redact(self.rules, turn, timeout_s=RULES_BUDGET_S,
+                              keep=getattr(d, "_keep", None))[0]
             except TimeoutError:
                 d.model_state = "shield_not_sent"        # never send unredacted text
                 return self._finish(d, t0)
@@ -926,6 +941,12 @@ class Engine:
                 exc["kind"], d.destination, shield_notice_reason(why) if why else d.reason,
                 text=exc.get("text"), data=exc.get("data"), name=exc.get("name", ""),
                 mime=exc.get("mime", ""))
+        found = getattr(d, "_found", None)
+        if d.action == "redact" and found and self.redactions is not None:
+            d.redaction_token, d._notify_redaction = self.redactions.note(
+                d.destination, d.text or "", found)
+        if d.kept:
+            self._count("kept_by_exception")
         d.notice = self._notice(d)
         self._count({"allow": "allowed", "redact": "redacted", "block": "blocked",
                      "justify": "justify_asked"}[d.action])
@@ -965,6 +986,45 @@ class Engine:
             return ""
         return f"{self.exception_base.rstrip('/')}/exception/{d.exception_token}"
 
+    def redaction_url(self, d: Decision) -> str:
+        if not (d.redaction_token and self.exception_base):
+            return ""
+        return f"{self.exception_base.rstrip('/')}/redacted/{d.redaction_token}"
+
+    # ── kept values (docs/specs/redaction-exception-requests.md) ───────
+
+    def _offers_redactions(self) -> bool:
+        try:
+            return self.redactions is not None and self.redactions.enabled()
+        except Exception:
+            return False
+
+    def _keeper(self, host: str, d: Optional[Decision] = None):
+        """The keep function for this send, or None. Records on `d` which
+        rules had a match kept."""
+        if self.redactions is None:
+            return None
+        try:
+            base = self.redactions.keeper(host)
+        except Exception:
+            return None
+        if base is None:
+            return None
+
+        def keep(rule_id: str, value: str) -> bool:
+            if base(rule_id, value):
+                if d is not None and rule_id not in d.kept:
+                    d.kept.append(rule_id)
+                return True
+            return False
+
+        return keep
+
+    def redact_text(self, text: str, destination: str, timeout_s: float = RULES_BUDGET_S) -> str:
+        """The text with every redact rule applied and approved values kept:
+        what the proxy writes into a request body. Raises TimeoutError."""
+        return redact(self.rules, text, timeout_s=timeout_s, keep=self._keeper(_host(destination)))[0]
+
     def _exception_grant(self, sha: str, destination: str) -> Optional[str]:
         if self.exceptions is None:
             return None
@@ -987,7 +1047,9 @@ class Engine:
             return (f"This looks like {LABELS.get(d.category, 'sensitive data')}. To send it "
                     f"anyway, give a reason in the Votal menu, then send it again within a minute.")
         if d.action == "redact":
-            return "Sensitive values were replaced before sending: " + ", ".join(d.rule_ids) + "."
+            ask = self.redaction_url(d)
+            return ("Sensitive values were replaced before sending: " + ", ".join(d.rule_ids) + "."
+                    + (f" To keep some of them, ask at {ask}" if ask else ""))
         if d.warned:
             why = shield_notice_reason(getattr(d, "_warn_reason", None) or "a guardrail").rstrip()
             if why and why[-1] not in ".!?":

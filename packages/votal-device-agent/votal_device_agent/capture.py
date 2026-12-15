@@ -103,19 +103,18 @@ class Outcome:
     reason: str = ""
 
 
-def _redact_json(engine: Engine, node, deadline: float):
+def _redact_json(engine: Engine, node, deadline: float, host: str = ""):
     if isinstance(node, str):
-        out, _hits = redact(engine.rules, node, timeout_s=max(0.001, deadline - time.monotonic()))
-        return out
+        return engine.redact_text(node, host, timeout_s=max(0.001, deadline - time.monotonic()))
     if isinstance(node, list):
-        return [_redact_json(engine, v, deadline) for v in node]
+        return [_redact_json(engine, v, deadline, host) for v in node]
     if isinstance(node, dict):
-        return {k: _redact_json(engine, v, deadline) for k, v in node.items()}
+        return {k: _redact_json(engine, v, deadline, host) for k, v in node.items()}
     return node
 
 
 def rewrite_body(engine: Engine, body: bytes, applied: str, content_encoding: str,
-                 content_type: str) -> Optional[bytes]:
+                 content_type: str, host: str = "") -> Optional[bytes]:
     """The body with every redact rule applied to its text, or None when it
     cannot be rewritten safely (then the request is blocked, not sent as is).
 
@@ -137,10 +136,10 @@ def rewrite_body(engine: Engine, body: bytes, applied: str, content_encoding: st
     try:
         if "json" in content_type or text.lstrip()[:1] in ("{", "["):
             obj = json.loads(text)
-            return json.dumps(_redact_json(engine, obj, deadline), ensure_ascii=False,
+            return json.dumps(_redact_json(engine, obj, deadline, host), ensure_ascii=False,
                               separators=(",", ":")).encode("utf-8")
         if content_type.startswith("text/plain"):
-            return redact(engine.rules, text, timeout_s=RULES_BUDGET_S)[0].encode("utf-8")
+            return engine.redact_text(text, host, timeout_s=RULES_BUDGET_S).encode("utf-8")
     except (ValueError, TimeoutError):
         return None
     return None
@@ -173,7 +172,7 @@ def screen_http(engine: Engine, *, method: str, host: str, path: str, headers: d
         return Outcome("pass", d)
     if d.action == "redact":
         new = rewrite_body(engine, body, applied, h.get("content-encoding", ""),
-                           h.get("content-type", "").lower())
+                           h.get("content-type", "").lower(), host=host)
         if new is not None:
             return Outcome("rewrite", d, new_body=new)
         engine.note(host, "block", "a redaction could not be applied to this request's "

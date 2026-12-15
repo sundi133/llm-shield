@@ -6831,7 +6831,7 @@ if __name__ == "__main__":
     <div id="tab-exception-requests" class="tab-pane hidden">
       <div class="page-header">
         <div class="page-title">Exception Requests</div>
-        <div class="page-desc">When Shield blocks a prompt, the user can ask for an exception and say why. You see the prompt, the reason and the policy that blocked it. Approving lets that prompt through for that user and that AI tool: every time from now on (the default), or once. You can also allow anything the same policy blocks for that user and tool. Nothing else is released.</div>
+        <div class="page-desc">When Shield blocks a prompt, or the device agent masks values in it, the user can ask for an exception and say why. You see the prompt, the reason and the policy or rule involved. Approving a block lets that prompt through for that user and that AI tool: every time from now on (the default), or once. Approving masked values lets those exact values through unmasked for that user and that AI tool. Nothing else is released.</div>
       </div>
 
       <div id="ex-lead"></div>
@@ -6849,6 +6849,7 @@ if __name__ == "__main__":
           <button class="ex-tab" data-status="all" onclick="exTab('all')">All <span class="ex-tab-n muted"></span></button>
         </div>
         <div class="filter-bar">
+          <select id="ex-f-kind" onchange="exList(true)" style="min-width:150px;"><option value="">All requests</option><option value="block">Blocks</option><option value="redaction">Masked values</option></select>
           <select id="ex-f-policy" onchange="exList(true)" style="min-width:200px;"><option value="">All policies</option></select>
           <input id="ex-f-user" type="text" placeholder="User" style="width:180px;" onkeydown="if(event.key==='Enter')exList(true)">
           <input id="ex-f-site" type="text" placeholder="AI site, e.g. chatgpt.com" style="width:180px;" onkeydown="if(event.key==='Enter')exList(true)">
@@ -6871,7 +6872,7 @@ if __name__ == "__main__":
 
       <div class="card">
         <div class="card-header"><div><div class="card-title">Standing exceptions</div>
-          <div class="card-desc">Approvals that apply every time, for one user and one AI tool. <b>This prompt</b> lets the same text through; <b>this policy</b> lets through anything that policy blocks. A revoke takes effect within 15 seconds. Users are identified as their browser extension or device agent reports them.</div></div>
+          <div class="card-desc">Approvals that apply every time, for one user and one AI tool. <b>This prompt</b> lets the same text through; <b>this policy</b> lets through anything that policy blocks. <b>These values</b> and <b>anything a rule masks</b> are kept unmasked by the device agent. A revoke takes effect within 15 seconds, or within 15 minutes for kept values (the agent's next fetch). Users are identified as their browser extension or device agent reports them.</div></div>
           <button class="small" onclick="exRules()">Refresh</button></div>
         <div id="ex-rules" style="font-size:13px;overflow-x:auto;">Loading...</div>
         <div id="ex-rules-foot" class="muted" style="margin-top:0.5rem;font-size:13px;"></div>
@@ -6896,6 +6897,15 @@ if __name__ == "__main__":
         <div style="margin-top:0.6rem;font-size:13px;">
           <label>Hard rules (guardrail names, comma separated)
             <input id="ex-hard" type="text" placeholder="for example keyword_blocklist" style="width:100%;margin-top:0.3rem;"></label>
+        </div>
+        <div style="margin-top:0.9rem;font-size:13px;"><b>Masked values</b>
+          <div class="muted" style="margin:0.2rem 0 0.4rem;">The device agent masks values (emails, keys, account numbers) before a message leaves the laptop. With this on, the user can ask to keep some of them, and a desktop notification tells them when values were masked. Needs device agent 0.14.0 or later.</div>
+          <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center;">
+            <label><input type="checkbox" id="ex-rx-enabled"> Let users ask to keep masked values</label>
+            <label><input type="checkbox" id="ex-rx-notify"> Notify the user when values are masked in a desktop app</label>
+          </div>
+          <label style="display:block;margin-top:0.4rem;">Rules whose values can never be kept (rule ids, comma separated)
+            <input id="ex-rx-hard" type="text" placeholder="for example aws-key, builtin:card_number" style="width:100%;margin-top:0.3rem;"></label>
         </div>
         <div style="margin-top:0.6rem;"><button class="primary small" onclick="exSave()">Save settings</button></div>
         <div id="ex-msg" style="margin-top:0.6rem;font-size:13px;"></div>
@@ -26673,6 +26683,10 @@ async function exSettings() {
     document.getElementById('ex-rttl').value = Math.round(r.settings.request_ttl_s / 3600);
     document.getElementById('ex-gttl').value = Math.round(r.settings.grant_ttl_s / 60);
     document.getElementById('ex-hard').value = r.settings.non_appealable.join(', ');
+    const rx = r.settings.redactions || { enabled: false, notify: true, non_appealable_rules: [] };
+    document.getElementById('ex-rx-enabled').checked = rx.enabled;
+    document.getElementById('ex-rx-notify').checked = rx.notify;
+    document.getElementById('ex-rx-hard').value = (rx.non_appealable_rules || []).join(', ');
     if (!r.signing_configured) xfMsg('ex-msg', 'Approvals cannot be signed on this Shield yet: SHIELD_APPROVAL_TOKEN_PRIVATE_KEY is not set. Users cannot request exceptions until it is.', 'error');
     else if (!r.settings.enabled) xfMsg('ex-msg', 'Exception requests are off. Users see the block and cannot ask for a review.', '');
     else xfMsg('ex-msg', '', '');
@@ -26687,11 +26701,20 @@ async function exSave() {
       request_ttl_s: Math.round(parseFloat(document.getElementById('ex-rttl').value) * 3600),
       grant_ttl_s: Math.round(parseFloat(document.getElementById('ex-gttl').value) * 60),
       non_appealable: document.getElementById('ex-hard').value.split(',').map(x => x.trim()).filter(Boolean),
+      redactions: exRxSettings(),
     };
     const r = await ddApi('/exceptions/settings', { method: 'PUT', body: JSON.stringify(body) });
     EX_SETTINGS = r.settings;
     xfMsg('ex-msg', r.settings.enabled ? 'Saved. Users can request exceptions.' : 'Saved. Exception requests are off.', 'ok');
   } catch (e) { xfMsg('ex-msg', xfErrors(e), 'error'); }
+}
+// docs/specs/redaction-exception-requests.md: the "Masked values" settings.
+function exRxSettings() {
+  return {
+    enabled: document.getElementById('ex-rx-enabled').checked,
+    notify: document.getElementById('ex-rx-notify').checked,
+    non_appealable_rules: document.getElementById('ex-rx-hard').value.split(',').map(x => x.trim()).filter(Boolean),
+  };
 }
 // The policy's own reason, without the custom policy guardrail's wrapper
 // ("1 custom input policy violation(s). Worst: Custom input policy 'X': ...").
@@ -26711,7 +26734,7 @@ function exTab(status) {
   exList(true);
 }
 function exClearFilters() {
-  for (const id of ['ex-f-policy', 'ex-f-user', 'ex-f-site', 'ex-f-q']) document.getElementById(id).value = '';
+  for (const id of ['ex-f-kind', 'ex-f-policy', 'ex-f-user', 'ex-f-site', 'ex-f-q']) document.getElementById(id).value = '';
   exList(true);
 }
 async function exLoad() { exSettings(); exCounts(); exRules(); exTab(EX.status); }
@@ -26761,7 +26784,7 @@ function exRow(rec) {
   return `<tr class="ex-row" data-id="${rec.request_id}" onclick="exToggle('${rec.request_id}')" style="cursor:pointer;border-top:1px solid var(--border);">
       <td style="${DD_TD}width:28px;">${pick}</td>
       <td style="${DD_TD}"><b>${xfEsc(rec.device_name || rec.user_id)}</b>${rec.device_name ? `<div class="muted">${xfEsc(rec.user_id)}</div>` : ''}</td>
-      <td style="${DD_TD}">${xfEsc(rec.destination)}${rec.kind === 'file' ? ' <span class="badge">File</span>' : rec.kind === 'site' ? ' <span class="badge">Access</span>' : ''}</td>
+      <td style="${DD_TD}">${xfEsc(rec.destination)}${rec.kind === 'file' ? ' <span class="badge">File</span>' : rec.kind === 'site' ? ' <span class="badge">Access</span>' : rec.kind === 'redaction' ? ' <span class="badge">Masked values</span>' : ''}</td>
       <td style="${DD_TD}">${xfEsc(policies)}</td>
       <td style="${DD_TD}white-space:nowrap;" class="muted">${ddAgo(rec.created_at)}</td>
       <td style="${DD_TD}max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${xfEsc(first)}</td>
@@ -26808,6 +26831,7 @@ async function exSiteDecide(id, approve) {
 }
 function exDetail(rec) {
   if (rec.kind === 'site') return exSiteDetail(rec);
+  if (rec.kind === 'redaction') return exRxDetail(rec);
   const d = rec.decision;
   // A file request (docs/specs/prompt-exception-always.md §1a): its identity is
   // the file's bytes, and the text shown is what Shield read from it.
@@ -26852,7 +26876,10 @@ function exDetail(rec) {
 }
 function exToggle(id) {
   const row = document.getElementById('ex-d-' + id);
-  if (row) row.style.display = row.style.display === 'none' ? '' : 'none';
+  if (!row) return;
+  const open = row.style.display === 'none';
+  row.style.display = open ? '' : 'none';
+  if (open && document.getElementById('ex-rxv-' + id)) exRxValues(id);
 }
 function exPick(box) {
   if (box.checked) EX.selected.add(box.dataset.id); else EX.selected.delete(box.dataset.id);
@@ -26869,7 +26896,7 @@ function exBulkBar() {
 async function exList(reset) {
   if (reset) { EX.cursor = null; EX.rows = []; EX.selected.clear(); }
   const params = new URLSearchParams({ status: EX.status, limit: '25' });
-  const f = { policy: 'ex-f-policy', user: 'ex-f-user', destination: 'ex-f-site', q: 'ex-f-q' };
+  const f = { kind: 'ex-f-kind', policy: 'ex-f-policy', user: 'ex-f-user', destination: 'ex-f-site', q: 'ex-f-q' };
   for (const [k, id] of Object.entries(f)) {
     const v = document.getElementById(id).value.trim();
     if (v) params.set(k, v);
@@ -26961,10 +26988,10 @@ async function exRules(more) {
     const rows = EX_RULES.rows.map(x => `<tr style="border-top:1px solid var(--border);">
         <td style="${DD_TD}"><b>${xfEsc(x.device_name || x.user_id)}</b>${x.device_name ? `<div class="muted">${xfEsc(x.user_id)}</div>` : ''}</td>
         <td style="${DD_TD}">${xfEsc(x.destination)}</td>
-        <td style="${DD_TD}">${x.scope === 'policy' ? 'Anything ' + xfEsc((x.policy_names.length ? x.policy_names : x.guardrails).join(', ')) + ' blocks' : (x.kind === 'file' ? 'This file: ' + xfEsc(x.file_name || '') : 'This prompt')}</td>
+        <td style="${DD_TD}">${x.kind === 'redaction' ? exRxAllows(x) : x.scope === 'policy' ? 'Anything ' + xfEsc((x.policy_names.length ? x.policy_names : x.guardrails).join(', ')) + ' blocks' : (x.kind === 'file' ? 'This file: ' + xfEsc(x.file_name || '') : 'This prompt')}</td>
         <td style="${DD_TD}">${xfEsc(exWho(x.approver))} <span class="muted">${ddAgo(x.created_at)}</span><div class="muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${xfEsc(x.reason)}">${xfEsc(x.reason)}</div></td>
         <td style="${DD_TD}white-space:nowrap;">${x.expires_at ? new Date(x.expires_at * 1000).toLocaleDateString() : 'Until revoked'}</td>
-        <td style="${DD_TD}text-align:right;">${x.uses}${x.last_used_at ? ` <span class="muted">(last ${ddAgo(x.last_used_at)})</span>` : ''}</td>
+        <td style="${DD_TD}text-align:right;">${x.uses === null ? '<span class="muted">n/a</span>' : x.uses}${x.last_used_at ? ` <span class="muted">(last ${ddAgo(x.last_used_at)})</span>` : ''}</td>
         <td style="${DD_TD}"><button class="small danger" onclick="exRevoke('${xfEsc(x.rule_id)}')">Revoke</button></td></tr>`).join('');
     document.getElementById('ex-rules').innerHTML = rows
       ? `<table style="border-collapse:collapse;width:100%;"><tr class="muted"><td style="${DD_TD}">User</td><td style="${DD_TD}">AI site</td><td style="${DD_TD}">Allows</td><td style="${DD_TD}">Approved by</td><td style="${DD_TD}">Ends</td><td style="${DD_TD}text-align:right;">Used</td><td style="${DD_TD}"></td></tr>${rows}</table>`
@@ -26974,12 +27001,99 @@ async function exRules(more) {
   } catch (e) { xfMsg('ex-rules', xfErrors(e), 'error'); }
 }
 async function exRevoke(ruleId) {
-  if (!confirm('Revoke this standing exception? The user is blocked again within 15 seconds.')) return;
+  const kept = ruleId.startsWith('rxa_');
+  if (!confirm(kept ? 'Revoke these kept values? The device agent masks them again within 15 minutes.'
+    : 'Revoke this standing exception? The user is blocked again within 15 seconds.')) return;
   try {
     await ddApi(`/exceptions/allow-rules/${ruleId}`, { method: 'DELETE' });
     xfMsg('ex-rules-msg', 'Revoked.', 'ok');
     exRules();
   } catch (e) { xfMsg('ex-rules-msg', xfErrors(e), 'error'); }
+}
+
+// ── Masked values (docs/specs/redaction-exception-requests.md, task 3) ──
+// A request to keep values the device agent masked. List rows carry no
+// values; opening a pending request reads them from GET /exceptions/{id},
+// and Shield deletes them once it is decided or expires.
+const EX_RX_SCOPE = { once: 'These values, once', value: 'These values, every time', rule: 'Anything the rule masks, every time' };
+function exRxRules(rec) {
+  return ((rec.redaction || {}).rules || []).map(r => r.name || r.rule_id);
+}
+function exRxDetail(rec) {
+  const d = rec.decision;
+  const rules = exRxRules(rec).join(', ') || 'this rule';
+  const rxd = (d && d.redaction) || {};
+  const decided = d ? `<div class="muted" style="margin-top:0.5rem;">${rec.status === 'denied' ? 'Denied' : 'Approved'} by ${xfEsc(exWho(d.approver))} ${ddAgo(rec.decided_at)}${d.reason ? ': ' + xfEsc(d.reason.replace(/[.\s]+$/, '')) : ''}.${rec.status !== 'denied' && rxd.scope ? ` <span class="badge badge-success">${xfEsc(EX_RX_SCOPE[rxd.scope] || rxd.scope)}</span>` : ''}</div>` : '';
+  const actions = rec.status !== 'pending' ? '' : `
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-top:0.6rem;">
+      <input id="ex-r-${rec.request_id}" type="text" maxlength="500" placeholder="Reason (needed to deny or to keep every time)" style="flex:1;min-width:220px;">
+    </div>
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-top:0.4rem;">
+      <label>Keep <select id="ex-scope-${rec.request_id}" onchange="exScopeChanged('${rec.request_id}')">
+        <option value="value" selected>these values, every time</option>
+        <option value="rule">anything ${xfEsc(rules)} masks, every time</option>
+        <option value="once">these values, once</option>
+      </select></label>
+      <label id="ex-days-l-${rec.request_id}">for <select id="ex-days-${rec.request_id}">
+        <option value="" selected>until revoked</option><option value="30">30 days</option>
+        <option value="90">90 days</option><option value="365">365 days</option>
+      </select></label>
+      <span class="muted">for ${xfEsc(rec.user_id)} on ${xfEsc(rec.destination)}</span>
+      <button class="primary small" onclick="exRxDecide('${rec.request_id}', true)">Approve</button>
+      <button class="small danger" onclick="exRxDecide('${rec.request_id}', false)">Deny</button>
+    </div>
+    <div id="ex-e-${rec.request_id}" style="margin-top:0.4rem;"></div>`;
+  return `<div style="margin-top:0.4rem;"><span class="muted">Masked by</span> <b>${xfEsc(rules)}</b> <span class="muted">before the message went to ${xfEsc(rec.destination)}</span></div>
+    <div style="margin-top:0.5rem;"><span class="muted">Values they want kept</span><div id="ex-rxv-${rec.request_id}">${rec.status === 'pending' ? 'Loading...' : '<span class="muted">Not kept after a decision.</span>'}</div></div>
+    <div style="margin-top:0.5rem;"><span class="muted">Their reason</span><div style="white-space:pre-wrap;">${xfEsc(rec.reason)}</div></div>
+    <div style="margin-top:0.5rem;"><span class="muted">Message as sent (masked)</span>
+      <pre style="white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;margin:0.2rem 0 0;padding:0.6rem;background:var(--c-bg-subtle);border-radius:6px;font-size:12.5px;">${xfEsc(rec.prompt)}</pre></div>
+    ${decided}${actions}`;
+}
+async function exRxValues(id) {
+  const box = document.getElementById('ex-rxv-' + id);
+  if (!box || box.dataset.loaded) return;
+  try {
+    const rec = await ddApi('/exceptions/' + encodeURIComponent(id));
+    const vals = ((rec.redaction || {}).values || []);
+    const names = Object.fromEntries(((rec.redaction || {}).rules || []).map(r => [r.rule_id, r.name || r.rule_id]));
+    box.dataset.loaded = '1';
+    box.innerHTML = vals.length ? `<ul style="margin:0.2rem 0 0;padding-left:1.2rem;">${vals.map(v =>
+      `<li><code>${xfEsc(v.value !== undefined ? v.value : v.preview)}</code> <span class="muted">(${xfEsc(names[v.rule_id] || v.rule_id)})</span></li>`).join('')}</ul>`
+      : '<span class="muted">Not kept after a decision.</span>';
+  } catch (e) { xfMsg('ex-rxv-' + id, xfErrors(e), 'error'); }
+}
+// The approve body for masked values: always carries the scope, "once" included.
+function exRxApproveBody(id, reason) {
+  const scope = document.getElementById('ex-scope-' + id).value;
+  const days = document.getElementById('ex-days-' + id).value;
+  return { reason, always: scope === 'once' ? { scope } : { scope, days: days ? parseInt(days, 10) : null } };
+}
+async function exRxDecide(id, approve) {
+  const reason = document.getElementById('ex-r-' + id).value.trim();
+  if (!approve && !reason) { xfMsg('ex-e-' + id, 'Tell the user why it is denied.', 'error'); return; }
+  const body = approve ? exRxApproveBody(id, reason) : { reason };
+  if (approve && body.always.scope !== 'once' && reason.length < 3) {
+    xfMsg('ex-e-' + id, 'Give a reason to keep them every time; it is kept with the standing exception.', 'error');
+    return;
+  }
+  if (approve && body.always.scope === 'rule' && !confirm('Stop this rule masking anything this user sends to this AI tool?')) return;
+  try {
+    await ddApi(`/exceptions/${id}/${approve ? 'approve' : 'deny'}`, { method: 'POST', body: JSON.stringify(body) });
+    exCounts(); exList(true);
+    if (approve && body.always.scope !== 'once') exRules();
+  } catch (e) {
+    xfMsg('ex-e-' + id, xfErrors(e), 'error');
+    if (/already/i.test(e.message || '')) setTimeout(() => exList(true), 1500);
+  }
+}
+// The "Allows" cell of a kept-values standing exception.
+function exRxAllows(x) {
+  const rules = xfEsc((x.rule_names && x.rule_names.length ? x.rule_names : x.rule_ids).join(', '));
+  if (x.scope === 'rule') return `Anything ${rules} masks`;
+  const shown = (x.previews || []).slice(0, 3).map(p => `<code>${xfEsc(p)}</code>`).join(', ');
+  const more = (x.previews || []).length > 3 ? ` and ${(x.previews.length - 3).toLocaleString()} more` : '';
+  return `Values masked by ${rules}: ${shown}${more}`;
 }
 
 // ── Traces and Analytics (ClickHouse only) ──────────────────────────────

@@ -67,6 +67,17 @@ async function agentCall(path, body, retried) {
   }
 }
 
+// The agent's one-time tokens (secrets.token_urlsafe(18)).
+const REDACTION_TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
+
+// The agent's page for masked values it kept a token for, or null without an
+// agent. The page itself needs no secret: the token is the capability.
+async function agentRedactedUrl(token) {
+  if (!REDACTION_TOKEN.test(String(token || ""))) return null;
+  const conn = await agentHello();
+  return conn ? `http://127.0.0.1:${conn.port}/redacted/${token}` : null;
+}
+
 // The agent's decision in the shape content.js understands, or null.
 async function agentScreen(text, destination) {
   const d = await agentCall("/v1/local/check", { text, destination, app: "browser" });
@@ -75,12 +86,18 @@ async function agentScreen(text, destination) {
   // The agent's notice ends with its own request page for apps that have no
   // banner; here the banner's Request exception button does that.
   if (d.exception_token) notice = notice.replace(/\s*Ask for an exception at \S+\s*$/, "");
+  // Masked values the person may ask to keep (agent 0.14.0,
+  // docs/specs/redaction-exception-requests.md): the banner's button opens the
+  // agent's page for them, so its link is left out of the text too.
+  const redactionToken = REDACTION_TOKEN.test(d.redaction_token || "") ? d.redaction_token : "";
+  if (redactionToken) notice = notice.replace(/\s*To keep some of them, ask at \S+\s*$/, "");
   const base = {
     source: "agent", mode: d.enforced ? "enforce" : "monitor", reason: notice,
     verdict: d.verdict, prompt_sha256: d.prompt_sha256, destination: d.destination,
     // A block the person may ask about: the request goes through the agent,
     // under the laptop's identity (docs/specs/agent-extension-one-upload-check.md).
     exception_token: d.exception_token || "",
+    redaction_token: redactionToken,
   };
   if (d.action === "block") return { ...base, block: true, warn: false };
   if (d.action === "justify") return { ...base, block: false, warn: false, justify: true };
@@ -124,5 +141,5 @@ async function agentJustify(prompt_sha256, destination, reason) {
 
 if (typeof module !== "undefined") {
   module.exports = { VOTAL_AGENT, agentHello, agentScreen, agentJustify, agentScreensUploads,
-                     agentException, UPLOAD_ANSWERS };
+                     agentException, agentRedactedUrl, UPLOAD_ANSWERS };
 }
