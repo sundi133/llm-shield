@@ -33,6 +33,16 @@ class _Zset:
         return [m for m, s in sorted(self.rows, key=lambda x: x[1])
                 if s >= float(min_score)]
 
+    def zrevrangebyscore(self, key, max_score, min_score, start=0, num=None, offset=None, count=None):
+        # the paged read (storage.audit_log._read_window): record the bound once
+        o = offset if offset is not None else start
+        if o == 0:
+            self.min_scores.append(float(min_score))
+        c = count if count is not None else num
+        rows = [m for m, s in sorted(self.rows, key=lambda x: -x[1])
+                if float(min_score) <= s <= float(max_score)]
+        return rows[o:o + c] if c is not None else rows[o:]
+
     def zrange(self, key, start, stop):
         return [m for m, _ in sorted(self.rows, key=lambda x: x[1])]
 

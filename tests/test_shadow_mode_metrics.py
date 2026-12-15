@@ -320,7 +320,7 @@ def test_telemetry_summary_always_has_a_monitor_count(make_client, monkeypatch):
     client = make_client("monitor")
     rows = []
 
-    async def query(filters=None, limit=100, offset=0, tenant_id=None):
+    async def query(filters=None, limit=100, offset=0, tenant_id=None, **_):
         return list(rows)
     monkeypatch.setattr(rts.audit_logger, "query", query)
     monkeypatch.setenv("SHIELD_TELEMETRY_INCLUDE_CODING_AGENT", "off")

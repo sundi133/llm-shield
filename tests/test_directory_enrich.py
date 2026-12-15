@@ -52,7 +52,7 @@ def _import(shield, body=CSV):
 def _rows(shield, monkeypatch, entries, **params):
     import api.routes_tenant_self as rts
 
-    async def q(filters=None, limit=100, offset=0, tenant_id=None):
+    async def q(filters=None, limit=100, offset=0, tenant_id=None, **_):
         return list(entries)
     monkeypatch.setattr(rts.audit_logger, "query", q)
     monkeypatch.setenv("SHIELD_TELEMETRY_INCLUDE_CODING_AGENT", "off")
