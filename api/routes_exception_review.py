@@ -30,6 +30,7 @@ from fastapi.responses import Response
 
 from core import prompt_exception_rules as pxr
 from core import prompt_exceptions as pe
+from core import redaction_exceptions as rx
 from core.auth import get_tenant_from_request, require_registry_write
 from storage.admin_audit import log_admin_action
 
@@ -127,18 +128,22 @@ async def list_exception_requests(
         request: Request, status: str = Query("pending"),
         policy: str = Query(None, max_length=32), user: str = Query(None, max_length=256),
         destination: str = Query(None, max_length=100), q: str = Query(None, max_length=200),
-        limit: int = Query(25, ge=1, le=100), cursor: str = Query(None, max_length=120)):
+        limit: int = Query(25, ge=1, le=100), cursor: str = Query(None, max_length=120),
+        kind: str = Query(None, max_length=16)):
     """One page. Pending oldest first; the other statuses newest first."""
     tenant_id = tenant_of(request)
     try:
         page = pe.list_page(tenant_id, status, policy=policy or None, user=user or None,
                             destination=destination or None, q=(q or "").strip() or None,
-                            limit=limit, cursor=cursor)
+                            limit=limit, cursor=cursor, kind=kind or None)
     except pe.ExceptionError as e:
         fail(e)
     # by_policy: the all-time counters, as before; /counts has pending per policy.
+    # A list row never carries masked values in plaintext; the detail does,
+    # while pending (docs/specs/redaction-exception-requests.md §4).
     return {"tenant_id": tenant_id, **page,
-            "requests": [_for_reviewer(r) for r in page["requests"]],
+            "requests": [rx.scrub(_for_reviewer(r)) if r.get("kind") == "redaction"
+                         else _for_reviewer(r) for r in page["requests"]],
             "by_policy": pe.counters(tenant_id)}
 
 
@@ -196,16 +201,33 @@ async def list_allow_rules(request: Request, user: str = Query(None, max_length=
     """Newest first, one page. `total` counts the matching rules."""
     tenant_id = tenant_of(request)
     rules = pxr.list_rules(tenant_id, user=user or None, destination=destination or None)
+    # Kept values (docs/specs/redaction-exception-requests.md), in the same
+    # list: `kind: "redaction"`, `rule_id` is the allow's id for Revoke.
+    kept = [{**a, "rule_id": a["id"], "uses": None, "last_used_at": None}
+            for a in rx.list_allows(tenant_id, user=user or None, destination=destination or None)]
+    if kept:
+        rules = sorted(rules + kept, key=lambda r: (-r.get("created_at", 0), r["rule_id"]))
     page = rules[offset:offset + limit]
     return {"tenant_id": tenant_id, "rules": page, "total": len(rules),
             "next_offset": offset + len(page) if offset + len(page) < len(rules) else None,
-            "max_per_user": pxr.MAX_PER_USER, "revoke_applies_within_s": int(pxr.CACHE_S)}
+            "max_per_user": pxr.MAX_PER_USER, "revoke_applies_within_s": int(pxr.CACHE_S),
+            "redaction_revoke_applies_within_s": rx.REFRESH_S}
 
 
 @tenant_router.delete("/allow-rules/{rule_id}", status_code=204)
 async def revoke_allow_rule(rule_id: str, request: Request):
     tenant_id = tenant_of(request)
     require_registry_write(request, tenant_id, "revoke a standing prompt exception")
+    if rx.is_allow_id(rule_id):
+        allow = rx.revoke(tenant_id, rule_id)
+        if allow is None:
+            raise HTTPException(status_code=404, detail={"error": "not_found",
+                                                         "message": "No such standing exception."})
+        audit(request, "redaction_exception_allow_revoked", tenant_id, _actor(request, tenant_id), {
+            "allow_id": rule_id, "request_id": allow.get("request_id", ""),
+            "scope": allow.get("scope"), "user_id": allow.get("user_id"),
+            "destination": allow.get("destination")})
+        return Response(status_code=204)
     rule = pxr.revoke(tenant_id, rule_id)
     if rule is None:
         raise HTTPException(status_code=404, detail={"error": "not_found",
@@ -237,6 +259,8 @@ async def _decide(request_id: str, request: Request, body: dict, approve: bool):
     current = pe.get(tenant_id, request_id)
     if current is not None and current.get("kind") == "site":
         return await _decide_site(request, tenant_id, current, body, approve, reason, actor)
+    if current is not None and current.get("kind") == "redaction":
+        return await _decide_redaction(request, tenant_id, current, body, approve, reason, actor)
     # "Approve always" (docs/specs/prompt-exception-always.md): everything that
     # can refuse is checked before the request is decided, so a refusal leaves
     # it pending. The rule is saved only if this decision is the one that stands.
@@ -329,6 +353,51 @@ async def _decide_site(request: Request, tenant_id: str, rec: dict, body: dict, 
         audit(request, "tenant_set_dlp_policy", tenant_id, actor,
               {"hash": meta["hash"], "via": "ai_access_request", "request_id": rec["request_id"]})
     audit(request, "ai_access_approved" if approve else "ai_access_denied", tenant_id, actor, meta)
+    _notify_decided(tenant_id, out)
+    return _for_reviewer(out)
+
+
+async def _decide_redaction(request: Request, tenant_id: str, rec: dict, body: dict,
+                            approve: bool, reason: str, actor: str):
+    """Values the device agent masked (docs/specs/redaction-exception-requests.md).
+    Approving keeps them once, these values every time, or anything these
+    rules mask every time, for this person and AI app. The allow is built
+    before the decision (so a refusal leaves the request pending) and saved
+    only if this decision is the one that stands. Nothing is signed: the
+    agent fetches its allows."""
+    allow, scope = None, None
+    if approve:
+        try:
+            scope, days = rx.validate_scope(body.get("always"))
+            if rec["status"] == "pending":
+                allow = rx.build_allow(rec, scope=scope, days=days, approver=actor,
+                                       reason=reason.strip())
+        except pe.ExceptionError as e:
+            fail(e)
+    rule_ids = [r.get("rule_id") for r in (rec.get("redaction") or {}).get("rules") or ()]
+    try:
+        out = pe.decide(tenant_id, rec["request_id"], approve=approve, approver=actor,
+                        method="portal" if actor.startswith("user:") else "tenant_key",
+                        reason=reason, false_positive=body.get("false_positive") is True,
+                        redaction={"scope": scope, "rule_ids": rule_ids,
+                                   "allow_id": allow["id"] if allow else None,
+                                   "expires_at": allow["expires_at"] if allow else None}
+                        if approve else None)
+    except pe.ExceptionError as e:
+        fail(e)
+    if not out["changed"]:
+        raise HTTPException(status_code=409, detail={
+            "error": "not_pending", "status": out["status"],
+            "message": f"This request is already {out['status']}."})
+    if allow:
+        rx.save_allow(tenant_id, allow)
+    elif approve:
+        rx.bump_for(tenant_id, out["user_id"])
+    audit(request, "redaction_exception_approved" if approve else "redaction_exception_denied",
+          tenant_id, actor, {"request_id": rec["request_id"], "user_id": out["user_id"],
+                             "destination": out["destination"], "rules": rule_ids,
+                             **({"scope": scope} if approve else {}),
+                             **({"allow_id": allow["id"]} if allow else {})})
     _notify_decided(tenant_id, out)
     return _for_reviewer(out)
 

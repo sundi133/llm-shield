@@ -44,6 +44,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "max_pending_per_user": 3,
     # Second opinion by a larger model (task 6). Stored, not acted on yet.
     "auto_review": False,
+    # Requests to keep values the device agent masked, with their own switch
+    # (docs/specs/redaction-exception-requests.md). core.redaction_exceptions.
+    "redactions": None,
 }
 _BOUNDS = {"request_ttl_s": (300, 7 * 86400), "grant_ttl_s": (60, 3600),
            "max_pending_per_user": (1, 20)}
@@ -75,6 +78,9 @@ def validate_settings(raw: Any) -> dict:
         v = out[k]
         if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
             errors.append(f"{k}: a whole number from {lo} to {hi}")
+    from core import redaction_exceptions as rx
+    out["redactions"], red_errors = rx.validate_settings(raw.get("redactions"))
+    errors += red_errors
     names = out["non_appealable"]
     if not isinstance(names, list) or len(names) > 50 or not all(
             isinstance(n, str) and re.match(r"^[a-z0-9_]{1,64}$", n) for n in names):
@@ -93,11 +99,17 @@ def get_settings(tenant_id: str) -> dict:
         return validate_settings(stored if isinstance(stored, dict) else {})
     except ExceptionError:
         # A stored value that no longer validates must not turn the feature on.
-        return dict(DEFAULT_SETTINGS)
+        return validate_settings({})
 
 
 def save_settings(tenant_id: str, raw: Any) -> dict:
-    from storage.tenant_store import kv_set
+    """A body without `redactions` keeps the stored block, so a portal that
+    predates it cannot switch redaction requests off by saving."""
+    from storage.tenant_store import kv_get, kv_set
+    if isinstance(raw, dict) and "redactions" not in raw:
+        stored = kv_get(f"prompt_exc_settings:{tenant_id}")
+        if isinstance(stored, dict) and isinstance(stored.get("redactions"), dict):
+            raw = {**raw, "redactions": stored["redactions"]}
     settings = validate_settings(raw)
     kv_set(f"prompt_exc_settings:{tenant_id}", settings)
     return settings
@@ -417,9 +429,17 @@ def get(tenant_id: str, request_id: str, now: Optional[float] = None) -> Optiona
     now = time.time() if now is None else now
     if rec.get("status") == "pending" and now >= rec.get("expires_at", 0):
         rec["status"] = "expired"
+        _scrub(rec)
         _save(rec)
         _index_move(rec, "pending", "expired")
     return rec
+
+
+def _scrub(rec: dict) -> None:
+    """Plaintext values of a redaction request do not outlive pending."""
+    if rec.get("kind") == "redaction":
+        from core import redaction_exceptions as rx
+        rx.scrub(rec)
 
 
 def _open_for_user(tenant_id: str, user_id: str, now: float) -> list[dict]:
@@ -462,7 +482,8 @@ def check_limit(tenant_id: str, user_id: str, settings: dict) -> None:
 def create(tenant_id: str, *, user_id: str, device_id: str, destination: str, prompt: str,
            reason: str, blocked_by: list[dict], settings: dict, device_name: str = "",
            kind: str = "prompt", file_name: str = "", file_size: int = 0,
-           sha: Optional[str] = None, site: Optional[dict] = None) -> dict:
+           sha: Optional[str] = None, site: Optional[dict] = None,
+           redaction: Optional[dict] = None) -> dict:
     """Store a new pending request. The caller has already established that
     the prompt is blocked, by what, and that the user is under the limit."""
     from storage.tenant_store import kv_get, kv_set
@@ -497,6 +518,11 @@ def create(tenant_id: str, *, user_id: str, device_id: str, destination: str, pr
         # adds the service to the approved list, and no grant is minted.
         rec.update(kind="site", site={k: str((site or {}).get(k) or "")[:255]
                                       for k in ("host", "entry_id", "name", "fleet")})
+    elif kind == "redaction":
+        # docs/specs/redaction-exception-requests.md: values the device agent
+        # masked. prompt is the masked text Shield received; the plaintext
+        # values stay only while pending (core.redaction_exceptions.scrub).
+        rec.update(kind="redaction", redaction=redaction or {})
     _save(rec)
     _index_add(tenant_id, rec["request_id"], now)
     try:
@@ -512,7 +538,9 @@ def create(tenant_id: str, *, user_id: str, device_id: str, destination: str, pr
 
 
 def _matches(rec: dict, policy: Optional[str], user: Optional[str],
-             destination: Optional[str], q: Optional[str]) -> bool:
+             destination: Optional[str], q: Optional[str], kind: Optional[str] = None) -> bool:
+    if kind and (kind == "redaction") != (rec.get("kind") == "redaction"):
+        return False
     if policy and policy not in {policy_key(b) for b in rec.get("blocked_by") or []}:
         return False
     if user and rec.get("user_id") != user:
@@ -546,25 +574,29 @@ def _parse_cursor(cursor: Optional[str]) -> Optional[tuple[float, str]]:
 
 def list_page(tenant_id: str, status: str = "pending", *, policy: Optional[str] = None,
               user: Optional[str] = None, destination: Optional[str] = None,
-              q: Optional[str] = None, limit: int = 25, cursor: Optional[str] = None) -> dict:
+              q: Optional[str] = None, limit: int = 25, cursor: Optional[str] = None,
+              kind: Optional[str] = None) -> dict:
     """{requests, next_cursor, total, searched?}. Pending is oldest first, the
     others newest first. A page is one range read and one batch read, unless a
-    user, site or text filter makes it scan (at most SCAN_MAX ids)."""
+    user, site, text or kind filter makes it scan (at most SCAN_MAX ids). kind:
+    "redaction" (values the device agent masked) or "block" (everything else)."""
     if status not in STATUSES + ("all",):
         raise ExceptionError(400, "invalid_status", "status: " + ", ".join(STATUSES + ("all",)))
+    if kind not in (None, "redaction", "block"):
+        raise ExceptionError(400, "invalid_kind", "kind: redaction or block")
     limit = max(1, min(int(limit), 100))
     _ensure_indexes(tenant_id)
     if status in ("pending", "expired"):
         _sweep_expired(tenant_id)
     if status == "all":
         return _list_all(tenant_id, policy=policy, user=user, destination=destination, q=q,
-                         limit=limit, cursor=cursor)
+                         limit=limit, cursor=cursor, kind=kind)
     now = time.time()
     desc = status != "pending"
     key = _pol_key(tenant_id, policy) if (policy and status == "pending") else _st_key(tenant_id, status)
     lo = now if status == "pending" else float("-inf")
     total = _zcount(key, lo) if status == "pending" else _zcard(key)
-    scanning = bool(user or destination or q or (policy and status != "pending"))
+    scanning = bool(user or destination or q or kind or (policy and status != "pending"))
     after = _parse_cursor(cursor)
     budget = SCAN_MAX if scanning else limit + 100
     out: list[dict] = []
@@ -602,7 +634,7 @@ def list_page(tenant_id: str, status: str = "pending", *, policy: Optional[str] 
             if rec.get("status") != status:          # the record is the truth
                 _index_move(rec, status, rec.get("status", status))
                 continue
-            if _matches(rec, policy if scanning else None, user, destination, q):
+            if _matches(rec, policy if scanning else None, user, destination, q, kind):
                 out.append(rec)
                 if len(out) >= limit:
                     break
@@ -619,7 +651,7 @@ def list_page(tenant_id: str, status: str = "pending", *, policy: Optional[str] 
 
 
 def _list_all(tenant_id: str, *, policy, user, destination, q, limit: int,
-              cursor: Optional[str]) -> dict:
+              cursor: Optional[str], kind: Optional[str] = None) -> dict:
     """Every status, newest first, from the all-requests index, by offset."""
     try:
         offset = max(0, int(cursor or 0))
@@ -631,7 +663,7 @@ def _list_all(tenant_id: str, *, policy, user, destination, q, limit: int,
         batch = ids[i:i + 100]
         for rid, rec in zip(batch, _mget(tenant_id, batch)):
             i += 1
-            if rec and _matches(rec, policy, user, destination, q):
+            if rec and _matches(rec, policy, user, destination, q, kind):
                 out.append(rec)
                 if len(out) >= limit:
                     break
@@ -674,11 +706,17 @@ def for_requester(rec: dict) -> dict:
         **({"kind": "file", "file_name": rec.get("file_name", "")}
            if rec.get("kind") == "file" else {}),
         **({"kind": "site", "site": rec.get("site") or {}} if rec.get("kind") == "site" else {}),
+        **(_redaction_for_requester(rec) if rec.get("kind") == "redaction" else {}),
         "decision": {"reason": decision.get("reason", ""),
                      "approver": decision.get("approver", ""),
                      **({"always": True} if decision.get("always") else {})}
                     if decision else None,
     }
+
+
+def _redaction_for_requester(rec: dict) -> dict:
+    from core import redaction_exceptions as rx
+    return rx.for_requester(rec)
 
 
 # ── what blocked a prompt, remembered briefly ────────────────────────
@@ -774,7 +812,7 @@ def _waived_hash(blocked_by: list[dict]) -> str:
 
 def decide(tenant_id: str, request_id: str, *, approve: bool, approver: str, method: str,
            reason: str = "", false_positive: bool = False,
-           always: Optional[dict] = None) -> dict:
+           always: Optional[dict] = None, redaction: Optional[dict] = None) -> dict:
     """Approve or deny a pending request. The first decision stands: a request
     that is no longer pending is returned as it is, with `changed: False`.
     `always` (approve only) records the standing exception it created."""
@@ -794,6 +832,9 @@ def decide(tenant_id: str, request_id: str, *, approve: bool, approver: str, met
                        "false_positive": bool(false_positive)}
     if approve and always:
         rec["decision"]["always"] = always
+    if approve and redaction:
+        rec["decision"]["redaction"] = redaction
+    _scrub(rec)
     _save(rec)
     if approve:
         count(tenant_id, rec["blocked_by"], "approved")

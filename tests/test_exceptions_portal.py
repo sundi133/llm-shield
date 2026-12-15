@@ -79,7 +79,9 @@ def test_settings_sent_are_the_settings_the_server_accepts():
 
     body = SCRIPT[SCRIPT.index("async function exSave"):SCRIPT.index("function exReason")]
     sent = set(re.findall(r"^\s+([a-z_]+):", body, re.M))
-    assert sent == set(DEFAULT_SETTINGS) - {"auto_review"}   # carried over via ...EX_SETTINGS
+    # auto_review: carried over via ...EX_SETTINGS. redactions: the server keeps
+    # the stored block when a body leaves it out (until the portal sends it).
+    assert sent == set(DEFAULT_SETTINGS) - {"auto_review", "redactions"}
 
 
 def test_everything_a_user_typed_is_escaped():

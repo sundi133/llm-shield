@@ -1,6 +1,7 @@
 # Spec: Exception requests for redacted values
 
-Status: DRAFT 2026-12-15, awaiting approval.
+Status: APPROVED 2026-12-15. Defaults as recommended in §9: portal default
+"these values, every time"; no self-service keep.
 Builds on: `docs/specs/prompt-exception-requests.md` (requests, review, grants),
 `docs/specs/prompt-exception-always.md` (standing exceptions, device requests),
 `docs/specs/device-agent-sign-in.md` (agent redaction).
@@ -123,7 +124,7 @@ the tenant key, for portal routes) and never from the request body.
 - **Standing allows, per person:** `redact_allow_u:{tenant}:{user_hash}`, a
   hash of allow_id to JSON:
   ```json
-  {"id": "rxa_<16 hex>", "scope": "value|rule", "rule_id": "email-mask",
+  {"id": "rxa_<16 hex>", "scope": "value|rule", "rule_ids": ["email-mask"],
    "destination": "claude.ai", "hashes": ["<hex>", "..."], "request_id": "pex_...",
    "approver": "...", "created_at": 0, "expires_at": 0}
   ```
@@ -132,9 +133,9 @@ the tenant key, for portal routes) and never from the request body.
   - Hashes only, never plaintext. `hashes` is empty when the scope is `rule`.
   - Capped at 500 live allows per person, separate from the 500 standing
     prompt exceptions. Expired entries are pruned on write.
-- **Tenant list for the portal:** `redact_allow:{tenant}`, a sorted set of
-  `{user_hash}:{allow_id}` scored by `created_at`, for the paged Standing
-  exceptions list.
+- **Tenant list for the portal:** `redact_allow:{tenant}`, a hash of allow_id
+  to the same JSON, like `prompt_exc_allow:{tenant}`. It is listed and revoked
+  from here, and merged into the paged Standing exceptions list.
 - **Version per person:** `redact_allow_v:{tenant}:{user_hash}`, an integer
   that is incremented on every approve and revoke. It is the ETag for the
   device fetch.
@@ -142,12 +143,19 @@ the tenant key, for portal routes) and never from the request body.
   carries the value hashes. The agent keeps a once-allow in memory for
   `grant_ttl_s` and drops it after the first send to that destination that
   contains all its values.
+- **Request identity:** `prompt_sha256` of a redaction request is
+  `sha256(destination, sorted value hashes)`, so "the same request is already
+  pending" reuses `find_pending`. `blocked_by` names guardrail `device_redact`
+  with each rule as the policy, so the queue's per-policy index, counters and
+  webhooks work unchanged.
 - **Settings:** a new block in the existing `prompt_exc_settings:{tenant}`:
   ```json
   "redactions": {"enabled": false, "notify": true, "non_appealable_rules": []}
   ```
-  The DLP bundle gains `redaction_requests: true|false`, next to the existing
-  `exception_requests`, so the agent knows whether to offer requests.
+  A settings PUT without `redactions` keeps the stored block, so a portal that
+  predates it cannot switch the feature off by saving. The DLP bundle gains
+  `redaction_requests: {enabled, notify, non_appealable_rules}` only when on,
+  next to the existing `exception_requests`.
 
 ## 4. API / interface
 

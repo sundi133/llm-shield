@@ -7,6 +7,9 @@ screens the prompt once, on a call the user is waiting on anyway.
   POST /v1/shield/exceptions                 a blocked prompt, with a reason
   POST /v1/shield/exceptions/file            a blocked upload (multipart: file, reason,
                                              destination); docs/specs/prompt-exception-always.md
+  POST /v1/shield/exceptions/redaction       keep values the device agent masked
+  GET  /v1/shield/exceptions/redaction-allows  the kept values (hashes), for the agent;
+                                             docs/specs/redaction-exception-requests.md
   GET  /v1/shield/exceptions/{request_id}    its status, for the person who asked;
                                              once approved, the signed grant
 
@@ -305,20 +308,112 @@ async def request_site_access(request: Request, body: dict = Body(...)):
     return JSONResponse(pe.for_requester(rec), status_code=201)
 
 
+# ── values the device agent masked (docs/specs/redaction-exception-requests.md)
+
+def _redaction_settings_or_404(tenant_id: str) -> dict:
+    from core import redaction_exceptions as rx
+    settings = rx.settings_for(tenant_id)
+    if not settings["enabled"]:
+        raise HTTPException(status_code=404, detail={
+            "error": "disabled",
+            "message": "Requests to keep masked values are not enabled for this tenant."})
+    return settings
+
+
+def _redact_rules(tenant_id: str) -> dict[str, dict]:
+    """The tenant's redact rules and redact detectors, id -> {kind, name},
+    from the bundle laptops enforce: a request may name only these."""
+    from api.routes_edge import _build_bundle
+    bundle = _build_bundle(tenant_id)
+    out = {r["id"]: {"kind": "rule", "name": r["id"]}
+           for r in bundle.get("rules") or () if r.get("id") and r.get("action") == "redact"}
+    for d in bundle.get("detectors") or ():
+        if isinstance(d, dict) and d.get("id") and d.get("action") == "redact":
+            out[f"builtin:{d['id']}"] = {"kind": "detector", "name": f"Built-in: {d['id']}"}
+    return out
+
+
+@router.post("/redaction")
+async def request_redaction_exception(request: Request, body: dict = Body(...)):
+    """Keep values the device agent masked. {destination, masked_prompt,
+    values: [{rule_id, value}], reason}. Shield never saw the values, so it
+    cannot check they were in a prompt: the agent is trusted to report what it
+    masked, as it is trusted to mask, and an admin approves what they see."""
+    from core import redaction_exceptions as rx
+    tenant_id = _tenant(request)
+    red_settings = _redaction_settings_or_404(tenant_id)
+    destination = str(body.get("destination") or "").strip()
+    user_id, device_id, device_name = _who(request)
+    errors = []
+    if not _DESTINATION.match(destination):
+        errors.append("destination: the AI tool the prompt was going to (up to 100 characters)")
+    if not user_id:
+        errors.append("X-Agent-Key or X-Device-Id: who is asking")
+    if errors:
+        raise HTTPException(status_code=422, detail={"error": "invalid_request", "errors": errors})
+    try:
+        known = _redact_rules(tenant_id)
+        clean = rx.validate_request(body, known, red_settings)
+    except pe.ExceptionError as e:
+        _fail(e)
+    parts = rx.build_record_parts(tenant_id, clean, known)
+    sha = rx.request_sha(destination, [v["h"] for v in parts["values"]])
+    existing = pe.find_pending(tenant_id, user_id, sha, destination)
+    if existing:
+        return pe.for_requester(existing)
+    settings = pe.get_settings(tenant_id)
+    try:
+        pe.check_limit(tenant_id, user_id, settings)
+    except pe.ExceptionError as e:
+        _fail(e)
+    rec = pe.create(tenant_id, user_id=user_id, device_id=device_id, destination=destination,
+                    prompt=parts["masked_prompt"] or "(the prompt was not sent with the request)",
+                    reason=clean["reason"], blocked_by=parts["blocked_by"], settings=settings,
+                    device_name=device_name, kind="redaction", sha=sha,
+                    redaction={"rules": parts["rules"], "values": parts["values"],
+                               "masked_prompt": parts["masked_prompt"]})
+    _audit(request, "redaction_exception_requested", tenant_id, f"user:{user_id}", {
+        "request_id": rec["request_id"], "destination": destination,
+        "rules": [r["rule_id"] for r in parts["rules"]], "values": len(parts["values"])})
+    _notify(tenant_id, "exception_requested", rec)
+    return JSONResponse(pe.for_requester(rec), status_code=201)
+
+
+@router.get("/redaction-allows")
+async def redaction_allows(request: Request):
+    """This person's kept values, hashes only, for the agent. ETag: the
+    version, bumped on every approve and revoke."""
+    from fastapi.responses import Response
+    from core import redaction_exceptions as rx
+    tenant_id = _tenant(request)
+    _redaction_settings_or_404(tenant_id)
+    user_id, _device, _name = _who(request)
+    if not user_id:
+        raise HTTPException(status_code=422, detail={
+            "error": "invalid_request", "errors": ["X-Agent-Key or X-Device-Id: who is asking"]})
+    etag = f'"{rx.version(tenant_id, user_id)}"'
+    if (request.headers.get("if-none-match") or "").strip() == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    return JSONResponse(rx.for_agent(tenant_id, user_id), headers={"ETag": etag})
+
+
 @router.get("/{request_id}")
 async def exception_status(request_id: str, request: Request):
     tenant_id = _tenant(request)
     user_id, _device, _name = _who(request)
     rec = pe.get(tenant_id, request_id)
-    # A site request (task 6 above) needs no prompt-exception switch.
-    if not (rec and rec.get("kind") == "site"):
+    # A site request (task 6 above) needs no prompt-exception switch, and a
+    # redaction request has its own.
+    if rec and rec.get("kind") == "redaction":
+        _redaction_settings_or_404(tenant_id)
+    elif not (rec and rec.get("kind") == "site"):
         _settings_or_404(tenant_id)
     # One answer for "no such request" and "not yours": no oracle for ids.
     if not rec or not user_id or rec["user_id"] != user_id[:256]:
         raise HTTPException(status_code=404, detail={"error": "not_found",
                                                      "message": "No such exception request."})
     out = pe.for_requester(rec)
-    if rec["status"] == "approved" and rec.get("kind") != "site":
+    if rec["status"] == "approved" and rec.get("kind") not in ("site", "redaction"):
         # Minted now, not at approval: the grant's short life starts when the
         # person who asked is here to use it.
         try:

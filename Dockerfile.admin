@@ -56,6 +56,7 @@ COPY core/identity_scopes.py core/
 COPY core/identity_guard.py core/
 COPY core/prompt_exceptions.py core/
 COPY core/prompt_exception_rules.py core/
+COPY core/redaction_exceptions.py core/
 COPY core/run_context.py core/
 # Shared redaction contract (modified_text / usable_redaction), imported at
 # module load by guardrails/agentic/tool/tool_output_sanitization.py via
