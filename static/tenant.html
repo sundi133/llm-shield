@@ -3316,6 +3316,24 @@
   .account-menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 0.25rem); background: var(--c-card); border: 1px solid var(--c-border); border-radius: var(--r-lg); box-shadow: var(--sh-lg); padding: 0.25rem; z-index: 30; }
   .sidebar-footer .account-menu button { width: 100%; margin: 0; justify-content: flex-start; background: transparent; border: 0; box-shadow: none; min-height: 32px; padding: 0 0.625rem; color: var(--c-fg-muted); }
   .sidebar-footer .account-menu button:hover { background: var(--c-fill-hover); color: var(--c-fg); }
+  .nav-jump { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 0.625rem; width: 100%; height: 30px; padding: 0 0.5rem; margin-bottom: 0.5rem; border: 1px solid var(--c-border); border-radius: var(--r-md); background: var(--c-card); color: var(--c-fg-subtle); font-size: var(--t-sm); cursor: pointer; }
+  .nav-jump:hover { color: var(--c-fg); border-color: var(--c-border-hover); }
+  .nav-jump:focus-visible { box-shadow: var(--focus-ring); }
+  .nav-jump .nav-icon { width: 16px; height: 16px; flex: none; }
+  .nav-kbd { flex: none; font-family: inherit; font-size: var(--t-xs); line-height: 18px; padding: 0 0.3rem; border: 1px solid var(--c-border); border-radius: var(--r-sm); color: var(--c-fg-subtle); }
+  .jump-overlay { position: fixed; inset: 0; z-index: 60; background: var(--c-scrim); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
+  .jump-box { width: min(560px, calc(100vw - 2rem)); background: var(--c-card); border: 1px solid var(--c-border); border-radius: var(--r-lg); box-shadow: var(--sh-xl); overflow: hidden; }
+  .jump-head { display: flex; align-items: center; gap: 0.625rem; height: 48px; padding: 0 1rem; border-bottom: 1px solid var(--c-border); color: var(--c-fg-subtle); }
+  .jump-head .nav-icon { width: 16px; height: 16px; flex: none; }
+  .jump-head input[type=text] { flex: 1; height: 46px; border: 0; box-shadow: none; background: transparent; padding: 0; font-size: var(--t-base); color: var(--c-fg); }
+  .jump-head input[type=text]:focus { box-shadow: none; outline: none; }
+  .jump-list { max-height: min(360px, 50vh); overflow-y: auto; padding: 0.25rem; }
+  .jump-opt { display: flex; align-items: center; gap: 0.625rem; height: 34px; padding: 0 0.75rem; border-radius: var(--r-md); color: var(--c-fg-muted); font-size: var(--t-sm); cursor: pointer; }
+  .jump-opt .nav-icon { width: 16px; height: 16px; flex: none; }
+  .jump-opt .jump-group { margin-left: auto; font-size: var(--t-xs); color: var(--c-fg-subtle); }
+  .jump-opt[aria-selected="true"] { background: var(--c-fill-hover); color: var(--c-fg); }
+  .jump-empty { padding: 0.75rem; font-size: var(--t-sm); color: var(--c-fg-subtle); }
+  .jump-foot { display: flex; gap: 1rem; height: 32px; align-items: center; padding: 0 1rem; border-top: 1px solid var(--c-border); font-size: var(--t-xs); color: var(--c-fg-subtle); }
   .page-bar { display: flex; align-items: center; gap: 0.375rem; height: 52px; margin: -1.75rem -2.5rem 1.5rem; padding: 0 2.5rem; border-bottom: 1px solid var(--c-border); font-size: var(--t-sm); color: var(--c-fg-subtle); }
   .page-bar-sep { width: 12px; height: 12px; flex: none; }
   .page-bar-page { color: var(--c-fg); font-weight: 500; }
@@ -3329,7 +3347,8 @@
     .app.nav-rail .nav-group-toggle > *, .app.nav-rail .nav-section.has-alert .nav-group-dot { display: none; }
     /* Icons only: closed groups would be unreachable, so every group shows. */
     .app.nav-rail .nav-section.collapsed .nav-group-items { display: block; }
-    .app.nav-rail .nav-scroll .nav-item, .app.nav-rail .sidebar-footer .sb-row { justify-content: center; padding: 0; }
+    .app.nav-rail .nav-scroll .nav-item, .app.nav-rail .sidebar-footer .sb-row, .app.nav-rail .nav-jump { justify-content: center; padding: 0; }
+    .app.nav-rail .nav-kbd { display: none; }
     .app.nav-rail .account-menu { left: 0; right: auto; width: 200px; }
   }
   @media (max-width: 900px) {
@@ -3556,6 +3575,11 @@
       </div>
     </div>
     <nav class="nav-scroll" aria-label="Portal pages">
+    <button type="button" class="nav-jump" id="nav-jump" onclick="navJumpOpen()" aria-haspopup="dialog" title="Jump to a page">
+      <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="M20 20l-3.5-3.5"/></svg>
+      <span class="nav-text">Jump to</span>
+      <kbd class="nav-kbd" id="nav-jump-kbd">Ctrl K</kbd>
+    </button>
     <div class="nav-section">
       <div class="nav-item active" data-tab="overview">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
@@ -8109,6 +8133,20 @@ proxy_set_header X-Shield-Proxy-Token "&lt;SHIELD_TRUSTED_PROXY_SECRET&gt;";</pr
     </div>
 
   </main>
+  <!-- Jump to a page (docs/specs/portal-regrouping.md, task 2). Lists the
+       sidebar's own items; choosing one clicks it, so every page opens the
+       same way it does from the sidebar. -->
+  <div class="jump-overlay hidden" id="jump-overlay">
+    <div class="jump-box" role="dialog" aria-modal="true" aria-label="Jump to a page">
+      <div class="jump-head">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="M20 20l-3.5-3.5"/></svg>
+        <input id="jump-input" type="text" role="combobox" aria-expanded="true" aria-controls="jump-list"
+               aria-autocomplete="list" placeholder="Search pages" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="jump-list" id="jump-list" role="listbox" aria-label="Pages"></div>
+      <div class="jump-foot" aria-hidden="true"><span>&uarr;&darr; move</span><span>&crarr; open</span><span>esc close</span></div>
+    </div>
+  </div>
 </div>
 
 <!-- Add Policy Modal -->
@@ -21052,6 +21090,165 @@ document.querySelectorAll('.nav-scroll .nav-item').forEach(n => {
   const t = n.querySelector('.nav-text');
   if (t && !n.title) n.title = t.textContent.trim();
 });
+
+// ── Jump to a page (docs/specs/portal-regrouping.md, task 2) ──
+// The list is read from the sidebar each time it opens, so it always holds
+// exactly the pages the sidebar has (Traces and Analytics only when shown).
+// Labels are written with textContent; nothing typed is put into HTML.
+let NAV_JUMP = { items: [], sel: 0, back: null };
+function navJumpPages() {
+  return [...document.querySelectorAll('.nav-scroll .nav-item')]
+    .filter(n => !n.classList.contains('hidden'))
+    .map(n => {
+      const sec = n.closest('.nav-section[data-group]');
+      const text = n.querySelector('.nav-text');
+      return {
+        el: n,
+        label: (text ? text.textContent : n.textContent).trim(),
+        group: sec ? sec.querySelector('.nav-group-label').textContent.trim() : '',
+      };
+    });
+}
+// Label matches first (start of the label before anywhere in it), then pages
+// whose group matches, so "settings" lists everything in Settings.
+function navJumpFilter(pages, query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return pages.slice();
+  const rank = p => {
+    const l = p.label.toLowerCase();
+    if (l.startsWith(q)) return 0;
+    if (l.includes(q)) return 1;
+    if (p.group.toLowerCase().includes(q)) return 2;
+    return -1;
+  };
+  return pages.map((p, i) => [rank(p), i, p]).filter(x => x[0] >= 0)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+}
+function navJumpRender() {
+  const list = document.getElementById('jump-list');
+  const input = document.getElementById('jump-input');
+  NAV_JUMP.items = navJumpFilter(navJumpPages(), input.value);
+  NAV_JUMP.sel = Math.min(NAV_JUMP.sel, Math.max(0, NAV_JUMP.items.length - 1));
+  list.textContent = '';
+  if (!NAV_JUMP.items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'jump-empty';
+    empty.textContent = 'No page matches';
+    list.appendChild(empty);
+    input.removeAttribute('aria-activedescendant');
+    return;
+  }
+  NAV_JUMP.items.forEach((p, i) => {
+    const opt = document.createElement('div');
+    opt.className = 'jump-opt';
+    opt.id = `jump-opt-${i}`;
+    opt.setAttribute('role', 'option');
+    opt.setAttribute('aria-selected', i === NAV_JUMP.sel ? 'true' : 'false');
+    opt.dataset.index = String(i);
+    const icon = p.el.querySelector('.nav-icon');
+    if (icon) opt.appendChild(icon.cloneNode(true));
+    const label = document.createElement('span');
+    label.textContent = p.label;
+    opt.appendChild(label);
+    if (p.group) {
+      const g = document.createElement('span');
+      g.className = 'jump-group';
+      g.textContent = p.group;
+      opt.appendChild(g);
+    }
+    list.appendChild(opt);
+  });
+  input.setAttribute('aria-activedescendant', `jump-opt-${NAV_JUMP.sel}`);
+  const cur = document.getElementById(`jump-opt-${NAV_JUMP.sel}`);
+  if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+}
+function navJumpIsOpen() {
+  const o = document.getElementById('jump-overlay');
+  return !!o && !o.classList.contains('hidden');
+}
+function navJumpOpen() {
+  const o = document.getElementById('jump-overlay');
+  if (!o || navJumpIsOpen()) return;
+  NAV_JUMP.back = document.activeElement;
+  const input = document.getElementById('jump-input');
+  input.value = '';
+  NAV_JUMP.sel = 0;
+  navJumpRender();
+  o.classList.remove('hidden');
+  input.focus();
+}
+function navJumpClose() {
+  const o = document.getElementById('jump-overlay');
+  if (!o || !navJumpIsOpen()) return;
+  o.classList.add('hidden');
+  const back = NAV_JUMP.back;
+  NAV_JUMP.back = null;
+  if (back && back.focus && document.contains(back)) back.focus();
+}
+function navJumpChoose(i) {
+  const p = NAV_JUMP.items[i];
+  if (!p) return;
+  NAV_JUMP.back = null;
+  navJumpClose();
+  p.el.click();
+}
+function navTypingInField(el) {
+  if (!el) return false;
+  const tag = (el.tagName || '').toLowerCase();
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
+}
+(function navJumpInit() {
+  const kbd = document.getElementById('nav-jump-kbd');
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+  if (kbd) kbd.textContent = mac ? '⌘K' : 'Ctrl K';
+  const jump = document.getElementById('nav-jump');
+  if (jump) jump.title = `Jump to a page (${mac ? '⌘K' : 'Ctrl+K'})`;
+  const input = document.getElementById('jump-input');
+  if (!input) return;
+  input.addEventListener('input', () => { NAV_JUMP.sel = 0; navJumpRender(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const n = NAV_JUMP.items.length;
+      if (!n) return;
+      NAV_JUMP.sel = (NAV_JUMP.sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+      navJumpRender();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      navJumpChoose(NAV_JUMP.sel);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      navJumpClose();
+    } else if (e.key === 'Tab') {
+      e.preventDefault();   // focus stays in the dialog
+    }
+  });
+  document.getElementById('jump-list').addEventListener('click', (e) => {
+    const opt = e.target.closest('.jump-opt');
+    if (opt) navJumpChoose(Number(opt.dataset.index));
+  });
+  document.getElementById('jump-list').addEventListener('mousemove', (e) => {
+    const opt = e.target.closest('.jump-opt');
+    if (opt && Number(opt.dataset.index) !== NAV_JUMP.sel) { NAV_JUMP.sel = Number(opt.dataset.index); navJumpRender(); }
+  });
+  document.getElementById('jump-overlay').addEventListener('mousedown', (e) => {
+    if (e.target.id === 'jump-overlay') navJumpClose();
+  });
+  document.addEventListener('keydown', (e) => {
+    const app = document.getElementById('app');
+    if (!app || app.classList.contains('hidden')) return;   // signed out: no shortcut
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === 'k') {
+      e.preventDefault();
+      navJumpIsOpen() ? navJumpClose() : navJumpOpen();
+    } else if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey
+               && !navJumpIsOpen() && !navTypingInField(document.activeElement)
+               && ![...document.querySelectorAll('.modal-overlay')].some(o => o.getClientRects().length)) {
+      e.preventDefault();
+      navJumpOpen();
+    }
+  });
+})();
 
 // ── Nav ───────────────────────────────────
 document.addEventListener('click', (e) => {

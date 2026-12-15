@@ -137,11 +137,14 @@ sidebar.
 inside it is visible (non-empty text or class `visible`), checked by a
 `MutationObserver` on the group's badges, so no loader needs changing.
 
-**Search.** An input at the top of the sidebar, "Go to a page" (focus with
-`/` when no field has focus). Typing filters nav items by label,
-case-insensitive, matching anywhere in the label, and expands groups that
-have matches; Enter opens the first match; Escape clears. Hidden items
-(Traces and Analytics without ClickHouse) never match.
+**Search (Jump to).** A "Jump to" row at the top of the sidebar opens a
+dialog; so do Ctrl+K / Cmd+K and `/` (only when no field has focus and no
+other dialog is open; neither works before sign-in). The list is read from the
+sidebar each time (hidden items such as Traces and Analytics without
+ClickHouse never appear). Typing filters case-insensitively: label start,
+then anywhere in the label, then the group name ("settings" lists Settings).
+Arrows move, Enter opens (by clicking the sidebar item), Escape closes and
+returns focus. Labels are written with `textContent`.
 
 **Addresses.**
 - Opening a page sets `#page/<name>` with `history.replaceState` (no new
