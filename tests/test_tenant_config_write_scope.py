@@ -461,6 +461,8 @@ OPEN_BY_DESIGN = {
         ("POST", "/v1/tenant/me/aibom/snapshots"), ("POST", "/v1/shield/exceptions"),
         ("POST", "/v1/shield/exceptions/file"),   # a blocked upload, asked about (docs/specs/prompt-exception-always.md)
         ("POST", "/v1/shield/exceptions/site"),   # a refused AI service, asked for (docs/specs/ai-access-allowlist.md)
+        # masked values, asked to be kept; approval is a reviewer's (docs/specs/redaction-exception-requests.md)
+        ("POST", "/v1/shield/exceptions/redaction"),
         ("POST", "/v1/shield/discovery/batch"),   # sightings only; never marks anything governed
     },
     "validators, simulators and generators (change nothing)": {
