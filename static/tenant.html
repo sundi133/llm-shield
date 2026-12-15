@@ -1042,6 +1042,17 @@
     gap: 0.75rem;
     align-items: end;
   }
+  .tel-pager {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .tel-pager:empty { display: none; }
+  .tel-pager .tel-pager-text { margin-right: auto; }
   .telemetry-empty {
     padding: 1rem;
     text-align: center;
@@ -4905,6 +4916,7 @@
 
       <div id="telemetry-error" class="toast error hidden"></div>
       <div id="telemetry-list"></div>
+      <div id="telemetry-pager" class="tel-pager"></div>
     </div>
 
     <!-- APIs & SDKs -->
@@ -12979,14 +12991,52 @@ function _sinceDate(days) {
   return d.toISOString();
 }
 
-async function loadTelemetry(reloadTeams = false) {
+// Paging (docs/specs/telemetry-pagination.md). The tiles count the whole
+// range; the table shows TEL_PAGE rows at a time. The first page pins the end
+// of the window (TEL_UNTIL) so later pages do not shift as traffic arrives.
+const TEL_PAGE = 200;
+let TEL_OFFSET = 0;
+let TEL_UNTIL = null;
+let TEL_FIRST_ID = null;       // first row of the page on screen
+let TEL_MORE = false;          // whether an older page exists
+let TEL_LOAD = 0;
+
+// Pure: the pager's HTML for one page. total may be missing (older server).
+function telemetryPagerHtml(offset, count, total, repeated) {
+  offset = Math.max(0, Math.floor(Number(offset) || 0));
+  count = Math.max(0, Math.floor(Number(count) || 0));
+  const t = (total === null || total === undefined || total === '') ? NaN : Number(total);
+  const known = Number.isFinite(t) && t >= 0;
+  if (!count) return '';
+  const end = offset + count;
+  const text = known
+    ? `Showing ${(offset + 1).toLocaleString()} to ${end.toLocaleString()} of ${Math.floor(t).toLocaleString()}`
+    : `Showing ${(offset + 1).toLocaleString()} to ${end.toLocaleString()}`;
+  const older = !repeated && (known ? end < t : count >= TEL_PAGE);
+  const newer = offset > 0;
+  return `<span class="tel-pager-text">${text}</span>`
+    + (newer ? '<button class="small" onclick="telemetryPage(-1)">Newer</button>' : '')
+    + (older ? '<button class="small" onclick="telemetryPage(1)">Older</button>' : '');
+}
+
+function telemetryPage(dir) {
+  if (dir > 0 && !TEL_MORE) return Promise.resolve();      // already the oldest page
+  return loadTelemetry(false, Math.max(0, TEL_OFFSET + (dir < 0 ? -TEL_PAGE : TEL_PAGE)));
+}
+
+async function loadTelemetry(reloadTeams = false, offset = 0) {
   const errorEl = document.getElementById('telemetry-error');
   errorEl.classList.add('hidden');
   errorEl.textContent = '';
+  offset = Math.max(0, Math.floor(Number(offset) || 0));
+  // Page 1 (Refresh, Apply, a filter change, opening the tab) starts again
+  // from the newest row; later pages keep the end the first page fixed.
+  if (offset === 0 || !TEL_UNTIL) TEL_UNTIL = new Date().toISOString();
+  const seq = ++TEL_LOAD;
 
   try {
     if (reloadTeams || !TELEMETRY_TEAMS_LOADED) { await loadTelemetryTeams(); await loadTelemetryDepartments(); }
-    const params = new URLSearchParams({ limit: '200' });
+    const params = new URLSearchParams({ limit: String(TEL_PAGE), offset: String(offset) });
     const q = (document.getElementById('telemetry-search').value || '').trim();
     const status = document.getElementById('telemetry-status-filter').value;
     const agent = (document.getElementById('telemetry-agent-filter').value || '').trim();
@@ -13008,13 +13058,16 @@ async function loadTelemetry(reloadTeams = false) {
     const dept = (deptEl && deptField && !deptField.classList.contains('hidden')) ? deptEl.value : '';
     if (dept) params.set('department', dept);
     params.set('since', _sinceDate(days));
+    params.set('until', TEL_UNTIL);
 
     let data = await apiCall(`/v1/tenant/me/telemetry?${params.toString()}`).catch(() => null);
     if (!data) {
       // Fall back without since param if backend doesn't support it yet
       params.delete('since');
+      params.delete('until');
       data = await apiCall(`/v1/tenant/me/telemetry?${params.toString()}`);
     }
+    if (seq !== TEL_LOAD) return;       // a newer page or filter won
     if (team && data.team !== team) {
       // An older server ignores the param and returns every team's rows;
       // showing those under a team's name would be wrong. Clear the tiles too.
@@ -13022,11 +13075,23 @@ async function loadTelemetry(reloadTeams = false) {
       throw new Error('This server does not support the Team filter yet. Choose "All teams" or update Shield.');
     }
     updateTelemetrySummary(data.summary || {});
-    renderTelemetryEntries(data.entries || []);
+    const entries = data.entries || [];
+    renderTelemetryEntries(entries);
+    // An older server ignores offset and returns the newest rows again: a
+    // page that starts with the row the previous page started with ends paging.
+    const first = entries.length ? entries[0].id : null;
+    const repeated = offset > 0 && first != null && first === TEL_FIRST_ID;
+    TEL_OFFSET = offset;
+    TEL_FIRST_ID = first;
+    const pagerHtml = telemetryPagerHtml(offset, entries.length, data.total, repeated);
+    TEL_MORE = pagerHtml.includes('telemetryPage(1)');
+    document.getElementById('telemetry-pager').innerHTML = pagerHtml;
   } catch (e) {
+    if (seq !== TEL_LOAD) return;
     errorEl.classList.remove('hidden');
     errorEl.textContent = e.message;
     document.getElementById('telemetry-list').innerHTML = '';
+    // The pager keeps the last page that loaded, so Newer/Older can retry.
   }
 }
 
