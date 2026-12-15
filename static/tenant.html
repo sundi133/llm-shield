@@ -27047,7 +27047,7 @@ function exRxDetail(rec) {
     <div style="margin-top:0.5rem;"><span class="muted">Values they want kept</span><div id="ex-rxv-${rec.request_id}">${rec.status === 'pending' ? 'Loading...' : '<span class="muted">Not kept after a decision.</span>'}</div></div>
     <div style="margin-top:0.5rem;"><span class="muted">Their reason</span><div style="white-space:pre-wrap;">${xfEsc(rec.reason)}</div></div>
     <div style="margin-top:0.5rem;"><span class="muted">Message as sent (masked)</span>
-      <pre style="white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;margin:0.2rem 0 0;padding:0.6rem;background:var(--bg, rgba(127,127,127,0.08));border-radius:6px;font-size:12.5px;">${xfEsc(rec.prompt)}</pre></div>
+      <pre style="white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;margin:0.2rem 0 0;padding:0.6rem;background:var(--c-bg-subtle);border-radius:6px;font-size:12.5px;">${xfEsc(rec.prompt)}</pre></div>
     ${decided}${actions}`;
 }
 async function exRxValues(id) {
