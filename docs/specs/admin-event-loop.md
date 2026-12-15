@@ -8,7 +8,9 @@ description: "The admin plane runs one uvicorn process whose handlers make block
 
 # Spec: Admin server answers requests in parallel
 
-Status: **DRAFT, awaiting approval.** Companion to the portal-only fix in
+Status: **approved 2026-12-15** ("approved built task 1"). Task 1 built; the
+per-process audit it required is in section 5 and changed task 1's design (a
+cross-worker cache generation and a shared auth lockout, both in section 3). Companion to the portal-only fix in
 `docs/specs/overview-load-order.md`, which reorders the Overview's reads but
 cannot make the server answer them faster.
 
@@ -72,7 +74,14 @@ so the data plane keeps its current code path (pinned by a test).
 
 ## 3. Data model
 
-No new keys for tasks 1 to 3. Task 4 adds one per-tenant index:
+Task 1 adds two keys, used only when the admin runs more than one worker:
+
+| Key | Type | Content | Written by |
+|---|---|---|---|
+| `shield:process_cache_gen` | string counter | bumped on every portal write | `storage/process_cache.py` middleware, before the write's response |
+| `auth_fail:{sha256(ip)[:24]}:{window}` | string counter, expires after 2 windows | failed authentications from one IP in one lockout window | `core/auth.py` on a failure; deleted on a success that follows local failures |
+
+No new keys for tasks 2 and 3. Task 4 adds one per-tenant index:
 
 | Key | Type | Content | Written by |
 |---|---|---|---|
@@ -92,6 +101,7 @@ New or newly used environment variables (admin image only):
 | Variable | Default | Meaning |
 |---|---|---|
 | `WEB_CONCURRENCY` | `1` | uvicorn worker processes for the admin app. Already read by `verify_storage_is_multiworker_safe` |
+| `SHIELD_ADMIN_MULTIWORKER` | unset | Set by `admin_app.__main__` when it starts more than one worker; turns on cache sync and the shared lockout. Set it by hand only on an admin scaled to more than one replica, where the same staleness applies across pods |
 | `SHIELD_ADMIN_OFFLOOP` | `on` | Run blocking Redis work in `AuthMiddleware` and the listed handlers on a thread; `off` restores today's code path |
 
 ## 5. Security & backward compatibility
@@ -100,13 +110,55 @@ New or newly used environment variables (admin image only):
   More than one worker without Redis already refuses to start
   (`verify_storage_is_multiworker_safe`: nonces, rate limits and revocation
   lists must be shared).
-- **Per-process state with more than one worker.** Before task 1 merges, audit
-  every module-level cache the admin app fills on a request and clears on a
-  config change (for example the 60 s API-key cache in `tenant_store`, policy
-  and scope caches). A cache invalidated in-process on write is stale in the
-  other workers until its TTL. Each one found is either TTL-bounded (the bound
-  is documented here) or moved to Redis. The audit list is added to this
-  section before task 1 merges.
+- **Per-process state with more than one worker: audit (task 1).** The admin
+  has only ever run as one process (no replicas on Railway or in the OpenShift
+  bundle), so the portal relies on read-after-write: a save invalidates the
+  in-process cache and the reload reads the new value. With 4 real workers and
+  nothing else changed, **60 of 120** reads right after a save showed the old
+  value (`PUT` then `GET /v1/tenant/me/policy-mode`). A TTL bound is not
+  enough for the portal, so every cache below is cleared across workers:
+
+  | Cache | TTL | Holds |
+  |---|---|---|
+  | `storage.tenant_store._cache` | 60 s | tenant config, API key to tenant, key scope, bound agent |
+  | `core.middleware._tenant_cache`, `_registry_cache` | 60 s | tenant config by key, agent registry |
+  | `core.mcp.principal` | 15 s | MCP principals and policies |
+  | `core.mcp.policy_runtime` | 60 s | policy snapshots |
+  | `storage.tool_catalog` | 10 s | tool catalog |
+  | `storage.role_binding_config` | 30 s | role bindings |
+  | `core.llm_gateway.config` | 10 s | model routes |
+  | `core.prompt_exception_rules` | 15 s | standing exceptions, settings |
+  | `core.runtime_policy.check`, `core.xflow.runtime`, `core.embodied.cache` | 5 s | runtime profiles, flow rules, embodied policy |
+  | `core.dlp.agent_hooks`, `core.dlp.agent_os_events` | 30 s | agent hook and OS event policy |
+  | `core.cert_identity` | 300 s | agent certificates |
+  | `core.dlp.devices._caller_cache` | 30 s | device by key |
+  | `core.directory.store` graph and presence | per sync | directory |
+
+  Mechanism (`storage/process_cache.py`): a portal write (a mutating request
+  outside the machine-traffic prefixes, not failed with a 4xx) increments
+  `shield:process_cache_gen` before its response is sent; every request first
+  reads it, and a worker that sees a new value clears the caches above. A
+  read that follows a write sees it, whichever worker serves it (measured:
+  **0 of 120** stale). Cost: one Redis read per request (32 ms of 138 ms at a
+  30 ms Redis). Machine traffic (device heartbeats, the MCP proxy, inbound
+  webhooks, sign-in, SIEM and AIBOM ingest) does not bump, so caches still
+  work under agent load. If the counter cannot be read the worker clears
+  (correct, slower); if it cannot be bumped, other workers fall back to the
+  TTLs above.
+
+  Not cleared, because a write cannot make an entry wrong: signer and key
+  caches keyed by key id, the regex cache keyed by pattern, remote JWKS and
+  OIDC metadata, SSL contexts. `tests/test_admin_workers.py` scans `core/`
+  and `storage/` and fails on a new module-level cache that is in neither list.
+
+  Other per-process state: the **per-IP auth lockout** (`core/auth.py`) would
+  allow the full count in each worker. With several workers each failure is
+  also counted in `auth_fail:*`; when that reaches the limit the worker locks
+  the IP, so at most one more failure per other worker gets through. Only
+  failures pay a Redis call; Redis down means the local count still applies.
+  Per-process rate windows in `api/routes_runtime.py` and the discovery ingest
+  are not mounted on the admin app. Buffers (telemetry, policy learning) flush
+  per process, as they do across data-plane replicas.
 - **Background loops** started at boot (`device_watch`, `directory_sync`,
   `idp_poller`) already coordinate "across replicas" / "one replica per tenant"
   through Redis locks, so N workers behave like N replicas. Task 1 adds a test
@@ -125,7 +177,10 @@ New or newly used environment variables (admin image only):
   COPY change; no new dependency.
 - Railway: set `WEB_CONCURRENCY=4` on the admin service after measuring one
   worker's memory; the plan's memory limit bounds N.
-- OpenShift bundle: `WEB_CONCURRENCY` in the admin Deployment env, default 2.
+- OpenShift bundle: `WEB_CONCURRENCY` in the admin Deployment env, default 2
+  (`openshift/base/admin.yaml`). Measured about 90 MiB per worker plus about
+  85 MiB for the supervisor, against the pod's 1 GiB limit. Migration note: set
+  `WEB_CONCURRENCY=1` to keep the single process of earlier releases.
 - Measure the Upstash round trip from Railway's region (`lax1`) and record the
   Upstash database region. A cross-region database adds its round trip to every
   read, workers or not.
@@ -145,8 +200,11 @@ New or newly used environment variables (admin image only):
 ## 8. Tasks (one PR each, in order)
 
 1. **Workers.** `__main__` honours `WEB_CONCURRENCY`; the per-process cache
-   audit written into section 5; a test that background loops run once across
-   two workers; deploy note. Measure 14 concurrent `/v1/tenant/me`.
+   audit written into section 5, with the cache generation and shared lockout
+   it called for; a test that background loops run once across two workers;
+   deploy note. Measure 14 concurrent `/v1/tenant/me`. **Built.** Measured
+   locally (real app, Redis with 30 ms per command): one request 106 ms on 1
+   worker, 138 ms on 4; 14 concurrent 1.42 s on 1 worker, 0.58 s on 4.
 2. **Off-loop auth.** `AuthMiddleware` gains an option, passed only by the admin
    app, to resolve the key with `await asyncio.to_thread(...)` on a cache miss.
    A test pins that `core/app.py` does not pass it.

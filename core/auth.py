@@ -62,6 +62,35 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _shared_lockout() -> bool:
+    """Several admin workers share one failure count per IP in Redis
+    (docs/specs/admin-event-loop.md section 5). Set by admin_app.__main__ only
+    when it starts more than one worker; the data plane never sets it."""
+    return os.environ.get("SHIELD_ADMIN_MULTIWORKER", "").strip().lower() in _TRUTHY
+
+
+def _shared_fail_key(client_ip: str) -> str:
+    ip = hashlib.sha256(client_ip.encode()).hexdigest()[:24]
+    return f"auth_fail:{ip}:{int(time.time()) // max(_LOCKOUT_WINDOW_SECS, 1)}"
+
+
+def _shared_failures(client_ip: str) -> int:
+    """Count this failure in Redis; 0 if Redis is unavailable (local count only)."""
+    try:
+        from storage.tenant_store import _get_redis
+        r = _get_redis()
+        if r is None:
+            return 0
+        key = _shared_fail_key(client_ip)
+        n = int(r.incr(key))
+        if n == 1:
+            r.expire(key, 2 * _LOCKOUT_WINDOW_SECS)
+        return n
+    except Exception:
+        logger.warning("shared auth lockout unavailable; counting in this worker only", exc_info=True)
+        return 0
+
+
 def _record_auth_failure(client_ip: str) -> None:
     """Record a failed authentication attempt for the given IP."""
     now = time.monotonic()
@@ -71,6 +100,11 @@ def _record_auth_failure(client_ip: str) -> None:
     _failed_attempts[client_ip] = [
         t for t in _failed_attempts[client_ip] if t > cutoff
     ]
+    # With several workers each would otherwise allow the full count. Once the
+    # shared count reaches the limit, this worker locks the IP too, so at most
+    # one more failure per other worker gets through. Only failures pay for it.
+    if _shared_lockout() and _shared_failures(client_ip) >= _MAX_FAILED_ATTEMPTS:
+        _failed_attempts[client_ip] = [now] * _MAX_FAILED_ATTEMPTS
 
 
 def _is_ip_locked_out(client_ip: str) -> bool:
@@ -85,7 +119,17 @@ def _is_ip_locked_out(client_ip: str) -> bool:
 
 def _clear_auth_failures(client_ip: str) -> None:
     """Clear failure counter on successful auth (reward good behavior)."""
-    _failed_attempts.pop(client_ip, None)
+    had_failures = bool(_failed_attempts.pop(client_ip, None))
+    # Clear the shared count only when this worker saw failures, so a
+    # successful request never pays for a Redis call otherwise.
+    if had_failures and _shared_lockout():
+        try:
+            from storage.tenant_store import _get_redis
+            r = _get_redis()
+            if r is not None:
+                r.delete(_shared_fail_key(client_ip))
+        except Exception:
+            logger.warning("shared auth lockout: could not clear", exc_info=True)
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
