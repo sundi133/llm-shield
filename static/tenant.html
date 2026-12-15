@@ -3337,6 +3337,7 @@
   .page-bar { display: flex; align-items: center; gap: 0.375rem; height: 52px; margin: -1.75rem -2.5rem 1.5rem; padding: 0 2.5rem; border-bottom: 1px solid var(--c-border); font-size: var(--t-sm); color: var(--c-fg-subtle); }
   .page-bar-sep { width: 12px; height: 12px; flex: none; }
   .page-bar-page { color: var(--c-fg); font-weight: 500; }
+  .page-bar-copy { margin-left: auto; gap: 0.375rem; color: var(--c-fg-muted); }
   .page-bar.no-group .page-bar-group, .page-bar.no-group .page-bar-sep { display: none; }
   @media (min-width: 901px) {
     .app.nav-rail { --sidebar-width: 56px; }
@@ -3803,6 +3804,7 @@
   <main class="main">
     <div class="page-bar no-group" id="page-bar" aria-label="You are here">
       <span class="page-bar-group" id="page-bar-group"></span><svg class="page-bar-sep" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg><span class="page-bar-page" id="page-bar-page">Overview</span>
+      <button type="button" class="small page-bar-copy" id="page-bar-copy" onclick="navCopyLink()" title="Copy a link to this page"><svg class="page-bar-sep" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M10 14a4 4 0 005.66 0l3-3a4 4 0 00-5.66-5.66l-1 1M14 10a4 4 0 00-5.66 0l-3 3a4 4 0 005.66 5.66l1-1"/></svg>Copy link</button>
     </div>
     <!-- Shown when this session can view but not change configuration. -->
     <div id="config-readonly-banner" class="hidden"
@@ -9538,11 +9540,15 @@ function showApp() {
   renderOverview();
   loadUsage();
   loadPolicies();
-  chLoadCapabilities();
+  const capsReady = chLoadCapabilities();
   firstRun();
 
   // Initialize Votal AI platform features
   initializeVotalAIPlatform();
+
+  // docs/specs/portal-regrouping.md task 3: #page/<name> reopens that page
+  // after a refresh or a sign-in.
+  navOpenFromAddress(capsReady);
 }
 
 // ── Votal AI Platform Features ──────────────────────────────
@@ -21049,7 +21055,13 @@ function navToggleAccountMenu(force) {
 // Called by the nav handler whenever a page opens.
 function navOnOpen(el) {
   const sec = el.closest('.nav-section[data-group]');
-  if (sec && sec.classList.contains('collapsed')) navSetGroupOpen(sec, true, true);
+  if (sec && sec.classList.contains('collapsed')) navSetGroupOpen(sec, true, false);
+  // Task 3: the address names the page, without a history entry per click
+  // (replaceState fires no hashchange, so applyLoginHash is not run).
+  if (el.dataset.tab) {
+    NAV_CURRENT = el.dataset.tab;
+    try { history.replaceState(null, '', navPageUrl(el.dataset.tab)); } catch (e) { /* address unchanged */ }
+  }
   const bar = document.getElementById('page-bar');
   if (bar) {
     const label = sec ? sec.querySelector('.nav-group-label').textContent : '';
@@ -21090,6 +21102,58 @@ document.querySelectorAll('.nav-scroll .nav-item').forEach(n => {
   const t = n.querySelector('.nav-text');
   if (t && !n.title) n.title = t.textContent.trim();
 });
+
+// ── Page addresses (docs/specs/portal-regrouping.md, task 3) ──
+// /tenant#page/<data-tab>. The name is only compared with the sidebar's own
+// data-tab values (never built into a selector or written into HTML). The
+// login names #signup, #link and #key are left to applyLoginHash.
+let NAV_CURRENT = null;   // set once a page has been opened from the sidebar
+function navPageFromHash(hash) {
+  const m = /^#page\/([a-z0-9-]{1,64})$/.exec(String(hash || ''));
+  return m ? m[1] : null;
+}
+function navPageUrl(tab) {
+  return window.location.pathname + window.location.search + '#page/' + tab;
+}
+// Back to the page on screen (or no address before any page was opened).
+function navClearAddress() {
+  const url = NAV_CURRENT ? navPageUrl(NAV_CURRENT) : window.location.pathname + window.location.search;
+  try { history.replaceState(null, '', url); } catch (e) { /* keep it */ }
+}
+function navFindItem(tab) {
+  return [...document.querySelectorAll('.nav-item[data-tab]')].find(n => n.dataset.tab === tab) || null;
+}
+// capsReady: Traces and Analytics are shown only once the ClickHouse check
+// answers, so a hidden item is retried once after it. Anything else that is
+// hidden, unknown or malformed: stay on Overview and clear the address.
+function navOpenFromAddress(capsReady) {
+  if (!String(window.location.hash || '').startsWith('#page/')) return;
+  const tab = navPageFromHash(window.location.hash);
+  const el = tab ? navFindItem(tab) : null;
+  if (el && !el.classList.contains('hidden')) { el.click(); return; }
+  if (el && capsReady && typeof capsReady.then === 'function') {
+    // Only if nobody has opened another page meanwhile.
+    const retry = () => { if (navPageFromHash(window.location.hash) === tab) navOpenFromAddress(null); };
+    capsReady.then(retry, retry);
+    return;
+  }
+  navClearAddress();
+}
+window.addEventListener('hashchange', () => {
+  const app = document.getElementById('app');
+  if (app && !app.classList.contains('hidden')) navOpenFromAddress(null);
+});
+async function navCopyLink() {
+  const url = window.location.origin + navPageUrl(NAV_CURRENT || 'overview');
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast('Link copied', 'success');
+  } catch (e) {
+    // No clipboard (http, or permission refused): put it where it can be copied.
+    try { history.replaceState(null, '', navPageUrl(NAV_CURRENT || 'overview')); } catch (e2) { /* ignore */ }
+    showToast('Copy the link from the address bar', 'info');
+  }
+}
 
 // ── Jump to a page (docs/specs/portal-regrouping.md, task 2) ──
 // The list is read from the sidebar each time it opens, so it always holds

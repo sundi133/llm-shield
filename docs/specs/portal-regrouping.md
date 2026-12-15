@@ -110,7 +110,7 @@ No server state. One browser key:
 
 | Key | Where | Value | Default |
 |---|---|---|---|
-| `shield.portal.nav` | `localStorage` | `{"collapsed": ["settings", "advanced"]}` (group ids) | absent = the defaults in §1 |
+| `shield.portal.nav` | `localStorage` | `{"groups": {"settings": true}, "rail": false}` (group id to open, icon rail on) | absent = the defaults in §1 |
 
 Unknown group ids in the stored value are ignored; a parse error means
 defaults. Nothing tenant-specific or secret is stored.
@@ -153,7 +153,13 @@ returns focus. Labels are written with `textContent`.
 - After sign-in, if the address is `#page/<name>` and that item exists and is
   not hidden, open it; otherwise Overview, as today.
 - `hashchange` to `#page/<name>` while signed in opens it (links pasted into
-  the same tab).
+  the same tab); an unknown or hidden name puts back the address of the page
+  on screen.
+- Traces and Analytics appear only after the ClickHouse check answers, so an
+  address naming one is retried once after it, unless another page was
+  opened meanwhile.
+- "Copy link" in the page bar copies `origin + /tenant#page/<name>`; without
+  clipboard access it leaves the address in the bar and says so.
 - Before sign-in, `#page/...` is ignored by `LOGIN_HASHES` (not one of its
   three names) and kept for after sign-in.
 
