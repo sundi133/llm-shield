@@ -868,6 +868,182 @@ def _schedule_count_repair(tenant_id: str, filters: dict, entries: list) -> None
         pass
 
 
+def _chat_row(entry: dict, metadata: dict, scope: Optional[dict], tool_calls: list) -> dict:
+    """One audit entry as a Telemetry table row (both read paths)."""
+    statuses = []
+    for tc in tool_calls:
+        rbac = tc.get("rbac") or {}
+        statuses.append("allowed" if rbac.get("allowed") else "blocked")
+
+    return {
+        "id": entry.get("id"),
+        "timestamp": entry.get("timestamp"),
+        "agent_key": entry.get("agent_key"),
+        "message": entry.get("input_text"),
+        "status": entry.get("action_taken"),
+        "latency_ms": entry.get("latency_ms"),
+        "stage": metadata.get("stage"),
+        "blocked": metadata.get("blocked", False),
+        "block_reason": metadata.get("block_reason"),
+        "user_role": metadata.get("user_role"),
+        "session_id": metadata.get("session_id"),
+        "tool_calls": tool_calls,
+        "tool_call_count": metadata.get("tool_call_count", len(tool_calls)),
+        "tool_statuses": statuses,
+        "input_guardrails": metadata.get("input_guardrails") or [],
+        "output_guardrails": metadata.get("output_guardrails") or [],
+        "usage": metadata.get("usage") or {},
+        "policy_scope": scope,
+        "device_id": metadata.get("device_id") or None,
+        # SHA-256, length and capture mode of a device-agent prompt, so the
+        # portal can say why the message is empty. None for other callers.
+        "device_prompt": _row_device_prompt(metadata),
+        # The console user the laptop named (docs/specs/device-user-identity.md).
+        "device_user": _row_device_user(metadata) if _row_device_prompt(metadata) else None,
+    }
+
+
+def _telemetry_ts(row: dict) -> str:
+    return row.get("timestamp") or ""
+
+
+def _merge_page(chat_rows: list, c0: int, coding_rows: list, offset: int, limit: int) -> list:
+    """The page [offset, offset + limit) of chat and coding-agent rows merged
+    newest first, chat before coding on equal timestamps (the order of the
+    stable sort the Redis path uses). `chat_rows` are the chat rows from index
+    `c0` on, newest first, with c0 = max(0, offset - len(coding_rows)): chat
+    row c0 sits at merged position <= offset and every coding row newer than
+    it falls before the page (docs/specs/clickhouse-telemetry-query.md)."""
+    if c0 > 0 and not chat_rows:
+        return []                   # past the end
+    if c0 == 0:
+        rest, start = coding_rows, 0
+    else:
+        anchor = _telemetry_ts(chat_rows[0])
+        rest = [r for r in coding_rows if _telemetry_ts(r) <= anchor]
+        start = c0 + len(coding_rows) - len(rest)
+    merged, i, j = [], 0, 0
+    need = offset - start + limit
+    while len(merged) < need and (i < len(chat_rows) or j < len(rest)):
+        if j >= len(rest) or (i < len(chat_rows)
+                              and _telemetry_ts(chat_rows[i]) >= _telemetry_ts(rest[j])):
+            merged.append(chat_rows[i])
+            i += 1
+        else:
+            merged.append(rest[j])
+            j += 1
+    return merged[max(0, offset - start):need]
+
+
+def _clickhouse_directory_keys(tenant_id: str, filters: dict, q: Optional[str],
+                               department: Optional[str]) -> dict:
+    """Laptop-user keys whose directory entry matches the department filter or
+    the search text, for the ClickHouse read. The same facts the Redis path
+    reads with _directory_prefetch; empty lists for a tenant without a
+    directory or on a directory error."""
+    out = {"department": [], "q": []}
+    try:
+        from core.directory import enrich
+        if not enrich.active(tenant_id):
+            return out
+    except Exception:       # noqa: BLE001 - an image without the module
+        return out
+    from storage import telemetry_queries
+    pairs = telemetry_queries.chat_device_users(tenant_id, filters)   # may raise 400
+    if not pairs:
+        return out
+    try:
+        from core.dlp import devices as dv
+        upns = {k: v.get("upn") for (_d, k), v in dv.users_for(tenant_id, pairs).items()
+                if v.get("upn")}
+        hits = enrich.lookup(tenant_id, [{"key": k, "upn": upns.get(k)}
+                                         for k in {k for _d, k in pairs}])
+    except Exception:       # noqa: BLE001 - as _directory_prefetch: no directory facts
+        return out
+    ql = (q or "").lower()
+    for key, hit in hits.items():
+        if department and (hit.get("department") or "").lower() == department:
+            out["department"].append(key)
+        if ql and ql in " ".join([hit.get("email") or "", hit.get("display") or "",
+                                  hit.get("department") or ""]).lower():
+            out["q"].append(key)
+    return out
+
+
+async def _clickhouse_telemetry(tenant_id: str, *, limit: int, offset: int, agent_key, status,
+                                tool_name, source, q, since, until, team, department) -> dict:
+    """GET /me/telemetry with ClickHouse as the telemetry store: the same
+    response, with filters, counts and the page computed in SQL instead of
+    reading the whole range (docs/specs/clickhouse-telemetry-query.md)."""
+    import asyncio
+    from storage import telemetry_queries
+    chat = source != "coding-agent"
+    filters = {"since": since, "until": until, "agent_key": agent_key, "status": status,
+               "tool_name": tool_name, "team": team, "q": q}
+    if chat and (department or q):
+        keys = await asyncio.to_thread(_clickhouse_directory_keys, tenant_id, filters, q, department)
+        if department:
+            filters["department_keys"] = keys["department"]
+        if q:
+            filters["q_keys"] = keys["q"]
+
+    coding_rows: list = []
+    if source != "chat" and _coding_agent_telemetry_enabled() \
+            and team in (None, TEAM_NONE) and not department:
+        coding_rows = await run_read(_coding_agent_rows, tenant_id, agent_key=agent_key,
+                                     status=status, tool_name=tool_name, q=q,
+                                     since=since, until=until)
+        coding_rows.sort(key=_telemetry_ts, reverse=True)
+
+    c0 = max(0, offset - len(coding_rows))
+    empty = {"total": 0, "by_status": {}, "tool_calls": 0, "blocked_tool_calls": 0}
+    if chat:
+        summary, records = await asyncio.gather(
+            asyncio.to_thread(telemetry_queries.chat_summary, tenant_id, filters),
+            asyncio.to_thread(telemetry_queries.chat_page, tenant_id, filters,
+                              offset + limit - c0, c0))
+    else:
+        summary, records = empty, []
+    chat_rows = []
+    for rec in records:
+        metadata = rec.get("metadata") or {}
+        row = _chat_row(rec, metadata, _row_scope(metadata), metadata.get("tool_calls") or [])
+        row["source"] = "chat"
+        chat_rows.append(row)
+
+    page = _merge_page(chat_rows, c0, coding_rows, offset, limit)
+    await run_read(_add_device_hostnames, tenant_id, page)
+
+    by_status = {"pass": 0, "warn": 0, "block": 0, "monitor": 0}
+    for st, n in summary["by_status"].items():
+        by_status[st] = by_status.get(st, 0) + int(n)
+    total_tool_calls = summary["tool_calls"]
+    blocked_tool_calls = summary["blocked_tool_calls"]
+    for entry in coding_rows:
+        by_status[entry["status"]] = by_status.get(entry["status"], 0) + 1
+        if entry.get("stage") == "tool":
+            total_tool_calls += 1
+            if entry["status"] in ("block", "redact"):
+                blocked_tool_calls += 1
+    total = summary["total"] + len(coding_rows)
+    return {
+        "tenant_id": tenant_id,
+        "entries": page,
+        "count": len(page),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "team": team,
+        "summary": {
+            "messages": total,
+            "by_status": by_status,
+            "tool_calls": total_tool_calls,
+            "blocked_tool_calls": blocked_tool_calls,
+            "method": "clickhouse",
+        },
+    }
+
+
 @router.get("/me/telemetry")
 async def get_my_telemetry(
     request: Request,
@@ -908,6 +1084,12 @@ async def get_my_telemetry(
     # reads the whole window exactly as before.
     window = None
     department = (department or "").strip().lower() or None
+    from storage import clickhouse_sink
+    if clickhouse_sink.read_enabled():
+        return await _clickhouse_telemetry(
+            tenant_id, limit=limit, offset=offset, agent_key=agent_key, status=status,
+            tool_name=tool_name, source=source, q=q, since=since, until=until, team=team,
+            department=department)
     countable = source != "coding-agent" and not department and \
         _counted_view_ok(since, agent_key, status, tool_name, q, team)
     if countable:
@@ -980,37 +1162,7 @@ async def get_my_telemetry(
             if q.lower() not in blob:
                 continue
 
-        statuses = []
-        for tc in tool_calls:
-            rbac = tc.get("rbac") or {}
-            statuses.append("allowed" if rbac.get("allowed") else "blocked")
-
-        telemetry_entries.append({
-            "id": entry.get("id"),
-            "timestamp": entry.get("timestamp"),
-            "agent_key": entry.get("agent_key"),
-            "message": entry.get("input_text"),
-            "status": entry.get("action_taken"),
-            "latency_ms": entry.get("latency_ms"),
-            "stage": metadata.get("stage"),
-            "blocked": metadata.get("blocked", False),
-            "block_reason": metadata.get("block_reason"),
-            "user_role": metadata.get("user_role"),
-            "session_id": metadata.get("session_id"),
-            "tool_calls": tool_calls,
-            "tool_call_count": metadata.get("tool_call_count", len(tool_calls)),
-            "tool_statuses": statuses,
-            "input_guardrails": metadata.get("input_guardrails") or [],
-            "output_guardrails": metadata.get("output_guardrails") or [],
-            "usage": metadata.get("usage") or {},
-            "policy_scope": scope,
-            "device_id": metadata.get("device_id") or None,
-            # SHA-256, length and capture mode of a device-agent prompt, so the
-            # portal can say why the message is empty. None for other callers.
-            "device_prompt": _row_device_prompt(metadata),
-            # The console user the laptop named (docs/specs/device-user-identity.md).
-            "device_user": _row_device_user(metadata) if _row_device_prompt(metadata) else None,
-        })
+        telemetry_entries.append(_chat_row(entry, metadata, scope, tool_calls))
 
     for entry in telemetry_entries:
         entry["source"] = "chat"
