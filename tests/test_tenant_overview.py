@@ -75,7 +75,7 @@ def test_range_control():
 
 def test_tool_card_starts_hidden_and_only_shows_with_tool_calls():
     assert 'class="card ov-card hidden" id="overview-tool-card"' in PANE
-    assert "toolCard.classList.toggle('hidden', !tools.length)" in _fn("loadOverviewAnalytics")
+    assert "toolCard.classList.toggle('hidden', !tools.length)" in _fn("_ovRenderTools")
 
 
 # Nothing the old page showed is lost (spec section 1, "Nothing lost").
@@ -100,7 +100,7 @@ def test_recent_switch_keeps_the_all_activity_table():
 
 
 def test_flagged_not_blocked_is_still_shown():
-    f = _fn("loadOverviewAnalytics")
+    f = _fn("_ovRenderBlocks")
     assert "ovFlaggedBreakdown(tel.d.entries || [])" in f
     assert "k !== 'pass' && k !== 'block'" in f
 
@@ -129,24 +129,27 @@ def test_old_tiles_are_gone():
 # ── Reads ─────────────────────────────────────────────────────────────────
 
 def test_breakdown_comes_from_blocked_rows_only():
-    f = _fn("loadOverviewAnalytics")
-    assert "/v1/tenant/me/telemetry?limit=200&status=block&since=${since}" in f
+    assert "/v1/tenant/me/telemetry?limit=200&status=block&since=${since}" in _fn("loadOverviewAnalytics")
+    f = _fn("_ovRenderBlocks")
     assert "const rows = blk.d.entries || [];" in f
     assert "ovBlockBreakdown(rows)" in f and "ovBucketBlocks(rows, days, Date.now())" in f
     # the all-traffic read is not used for the breakdown any more
-    assert "guardrailCounts" not in f
+    assert "guardrailCounts" not in BLOCK
 
 
 def test_late_answer_for_an_old_range_is_dropped():
     f = _fn("loadOverviewAnalytics")
     assert f.index("const seq = ++OV_LOAD;") < f.index("await Promise.all(")
-    assert "if (seq !== OV_LOAD) return;" in f
+    assert f.count("if (seq !== OV_LOAD) return;") == 2          # after each phase
+    g = _fn("loadOverviewFindings")
+    assert g.index("const seq = ++OV_FIND;") < g.index("await Promise.all(")
+    assert g.count("if (seq !== OV_FIND) return;") == 2
 
 
 def test_not_set_up_is_not_an_error():
     get = _fn("_ovGet")
     assert "if (r.status === 404) return { missing: true };" in get
-    find = _fn("loadOverviewFindings")
+    find = _fn("loadOverviewFindings") + _fn("_ovRenderFindings")
     for path in ("/v1/tenant/me/aibom/drift", "/v1/tenant/me/discovery/inventory?limit=1",
                  "/v1/tenant/me/devices?limit=1"):
         assert f"_ovGet('{path}')" in find, path
@@ -292,3 +295,72 @@ def test_overview_script_parses():
         pytest.skip("node not installed")
     r = subprocess.run([node, "--check", "-"], input=BLOCK, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr[:1000]
+
+
+# ── Load order (docs/specs/overview-load-order.md) ───────────────────────
+# The admin server answers one request at a time, in arrival order, so the
+# top of the page is asked for first and the lower cards only after.
+
+def test_numbers_before_blocks():
+    f = _fn("loadOverviewAnalytics")
+    phase1 = f[:f.index("const [tel] = await Promise.all([telP, usageP, excP]);")]
+    assert "telemetry?limit=200&since=" in phase1 and "status=block" not in phase1
+    # each number fills in as its own read answers; exception counts asked last
+    for p in ("telP.then(tel =>", "usageP.then(usage =>", "excP.then(exc =>"):
+        assert p in phase1, p
+    assert phase1.index("const telP") < phase1.index("const usageP") < phase1.index("const excP")
+    assert f.index("_ovRenderNumbers(") < f.index("status=block")
+
+
+def test_findings_are_asked_for_first():
+    r = _fn("renderOverview")
+    assert r.index("loadOverviewFindings();") < r.index("loadOverviewAnalytics();")
+
+
+def test_numbers_render_with_partial_answers():
+    src = (HELPERS + _fn("_ovSet") + _fn("_ovRenderNumbers")
+           + "const els = {}; global.document = { getElementById: id => (els[id] = els[id] || { textContent: '' }) };"
+           "_ovRenderNumbers(null, null, {d: {pending: 2, approved: 1, denied: 0}}, 'last 7 days');"
+           "const a = els['ov-exceptions'].textContent, b = (els['ov-requests-today'] || {}).textContent || '';"
+           "_ovRenderNumbers({d: {summary: {messages: 10, by_status: {block: 1}}}}, null, null, 'last 7 days');"
+           "console.log(JSON.stringify([a, b, els['ov-requests-today'].textContent, els['ov-exceptions'].textContent]));")
+    assert _node(src) == ["2", "", "10", "2"]
+
+
+def test_core_checks_before_inventory_and_devices():
+    f = _fn("loadOverviewFindings")
+    phase1 = f[:f.index("_ovRenderFindings(core, null, null);")]
+    for path in ("/v1/governance/agents'", "/v1/governance/agents/unowned", "aibom/drift", "/posture"):
+        assert path in phase1, path
+    assert "discovery/inventory" not in phase1 and "/devices" not in phase1
+    assert f.index("_ovRenderFindings(core, null, null);") < f.index("discovery/inventory")
+
+
+def test_no_all_clear_while_checks_are_out():
+    r = _fn("_ovRenderFindings")
+    assert "const pending = !inv || !dev;" in r
+    assert "open === 0 && failed === 0 && !pending" in r
+    assert "checking AI inventory and devices" in r
+
+
+def test_duplicate_sign_in_reads_are_shared():
+    helper = HTML[HTML.index("const SHARED_GETS = new Map();"):]
+    helper = helper[:helper.index("\n}\n") + 3]
+    assert "SHARED_GETS.delete(path)" in helper            # in-flight only, never stale
+    usage = HTML[HTML.index("async function loadUsage() {"):][:200]
+    assert "apiGetShared('/v1/tenant/me/usage')" in usage
+    assert "apiGetShared('/v1/tenant/me/exceptions/counts')" in HTML[HTML.index("async function exBadgeLoad() {"):][:200]
+    f = _fn("loadOverviewAnalytics")
+    assert "apiGetShared('/v1/tenant/me/usage')" in f
+    assert "apiGetShared('/v1/tenant/me/exceptions/counts')" in f
+
+
+def test_shared_get_dedupes_concurrent_calls_only():
+    helper = HTML[HTML.index("const SHARED_GETS = new Map();"):]
+    helper = helper[:helper.index("\n}\n") + 3]
+    src = ("let calls = 0; async function apiCall(p) { calls++; await new Promise(r => setTimeout(r, 20)); return {p}; }\n"
+           + helper +
+           "(async () => { const [a, b] = await Promise.all([apiGetShared('/x'), apiGetShared('/x')]);"
+           " const c = await apiGetShared('/x'); await apiGetShared('/y');"
+           " console.log(JSON.stringify({calls, same: a === b, again: c !== a})); })();")
+    assert _node(src) == {"calls": 3, "same": True, "again": True}

@@ -9114,6 +9114,21 @@ async function apiCall(path, options = {}) {
   return data;
 }
 
+// One request for concurrent readers of the same GET. At sign-in the Overview,
+// the Usage page and the Exceptions badge each read /usage or /exceptions/counts
+// at the same moment; the admin server answers requests one at a time
+// (docs/specs/overview-load-order.md), so a duplicate costs a full turn in the
+// queue. Only in-flight requests are shared: once it settles, the next caller
+// asks again, so nothing is served stale.
+const SHARED_GETS = new Map();
+function apiGetShared(path) {
+  if (!SHARED_GETS.has(path)) {
+    const p = apiCall(path).finally(() => SHARED_GETS.delete(path));
+    SHARED_GETS.set(path, p);
+  }
+  return SHARED_GETS.get(path);
+}
+
 function showError(id, msg) {
   const el = document.getElementById(id);
   el.className = 'toast error';
@@ -10168,8 +10183,10 @@ function renderOverview() {
        ${outs.length ? `<div class="ov-chip-head">Output · ${_ovNum(outs.length)}</div><div class="ov-chips">${chips(outs)}</div>` : ''}`
     : '<div class="ov-empty">No guardrails configured</div>';
 
-  loadOverviewAnalytics();
+  // Findings first: the server answers in arrival order and the attention
+  // grid is the top of the page (docs/specs/overview-load-order.md).
   loadOverviewFindings();
+  loadOverviewAnalytics();
 }
 
 // ── Needs attention ──────────────────────────────────────────────────────
@@ -10251,20 +10268,46 @@ async function _ovGet(path) {
   }
 }
 
+// Two phases (docs/specs/overview-load-order.md). The admin server answers
+// one request at a time, in arrival order, so what is asked first is shown
+// first. Phase 1: the four core checks. Phase 2, only once those are back:
+// AI inventory and devices (devices is the slowest read on the page), which
+// add their tiles and fill the two cards lower down.
+let OV_FIND = 0;
 async function loadOverviewFindings() {
   const box = document.getElementById('overview-findings');
   if (!box) return;
+  const seq = ++OV_FIND;
 
   // Settled, not all: one failing endpoint must not blank the card.
-  const [gov, unowned, drift, posture, inv, dev] = await Promise.all([
+  const [gov, unowned, drift, posture] = await Promise.all([
     apiCall('/v1/governance/agents').then(d => ({ d })).catch(e => ({ e })),
     apiCall('/v1/governance/agents/unowned').then(d => ({ d })).catch(e => ({ e })),
     _ovGet('/v1/tenant/me/aibom/drift'),
     apiCall('/v1/tenant/me/posture').then(d => ({ d })).catch(e => ({ e })),
+  ]);
+  if (seq !== OV_FIND) return;
+  const core = { gov, unowned, drift, posture };
+  _ovRenderFindings(core, null, null);
+
+  const [inv, dev] = await Promise.all([
     _ovGet('/v1/tenant/me/discovery/inventory?limit=1'),
     _ovGet('/v1/tenant/me/devices?limit=1'),
   ]);
+  if (seq !== OV_FIND) return;
+  _ovRenderFindings(core, inv, dev);
+  _ovRenderAi(inv);
+  _ovRenderDevices(dev);
+}
 
+// inv and dev are null while phase 2 is still out: their tiles are left off
+// and the header says they are still being checked.
+function _ovRenderFindings({ gov, unowned, drift, posture }, inv, dev) {
+  const box = document.getElementById('overview-findings');
+  if (!box) return;
+  const pending = !inv || !dev;
+  inv = inv || { missing: true };
+  dev = dev || { missing: true };
   const tiles = [];
   const add = (src, tile) => tiles.push(src.e ? { ...tile, error: src.e.message || 'request failed' } : tile);
 
@@ -10318,18 +10361,16 @@ async function loadOverviewFindings() {
   let banner = '';
   if (failed === ordered.length) {
     banner = '<div class="ov-banner is-warn">No checks could run. This is a connectivity problem, not a clean tenant.</div>';
-  } else if (open === 0 && failed === 0) {
+  } else if (open === 0 && failed === 0 && !pending) {
     banner = '<div class="ov-banner is-ok">Nothing needs attention. All checks ran.</div>';
   }
   const meta = document.getElementById('overview-findings-meta');
   if (meta) {
     meta.textContent = failed === ordered.length ? ''
-      : `${open} of ${ordered.length} need action${failed ? `, ${failed} could not be checked` : ''}`;
+      : `${open} of ${ordered.length} need action${failed ? `, ${failed} could not be checked` : ''}`
+        + (pending ? ' · checking AI inventory and devices' : '');
   }
   box.innerHTML = banner + `<div class="ov-attn-grid">${ordered.map(_ovTile).join('')}</div>`;
-
-  _ovRenderAi(inv);
-  _ovRenderDevices(dev);
 }
 
 const OV_KIND_LABEL = {
@@ -10470,18 +10511,32 @@ async function loadOverviewAnalytics() {
   const days = OV_DAYS;
   const since = encodeURIComponent(_sinceDate(days));
   const rangeText = days <= 1 ? 'last 24 hours' : `last ${days} days`;
-  const [tel, blk, usage, exc] = await Promise.all([
-    apiCall(`/v1/tenant/me/telemetry?limit=200&since=${since}`).then(d => ({ d })).catch(e => ({ e })),
-    apiCall(`/v1/tenant/me/telemetry?limit=200&status=block&since=${since}`).then(d => ({ d })).catch(e => ({ e })),
-    apiCall('/v1/tenant/me/usage').then(d => ({ d })).catch(e => ({ e })),
-    apiCall('/v1/tenant/me/exceptions/counts').then(d => ({ d })).catch(e => ({ e })),
-  ]);
+  // Phase 1: the numbers row (and tool activity, all-activity rows). Each
+  // number fills in when its own read answers; exception counts is the slow
+  // one and is asked last.
+  const telP = apiCall(`/v1/tenant/me/telemetry?limit=200&since=${since}`).then(d => ({ d })).catch(e => ({ e }));
+  const usageP = apiGetShared('/v1/tenant/me/usage').then(d => ({ d })).catch(e => ({ e }));
+  const excP = apiGetShared('/v1/tenant/me/exceptions/counts').then(d => ({ d })).catch(e => ({ e }));
+  telP.then(tel => { if (seq === OV_LOAD) { _ovRenderNumbers(tel, null, null, rangeText); _ovRenderTools(tel); } });
+  usageP.then(usage => { if (seq === OV_LOAD) _ovRenderNumbers(null, usage, null, rangeText); });
+  excP.then(exc => { if (seq === OV_LOAD) _ovRenderNumbers(null, null, exc, rangeText); });
+  const [tel] = await Promise.all([telP, usageP, excP]);
+  if (seq !== OV_LOAD) return;
+
+  // Phase 2: blocked rows for the chart, What blocked and Recent blocks.
+  const blk = await apiCall(`/v1/tenant/me/telemetry?limit=200&status=block&since=${since}`)
+    .then(d => ({ d })).catch(e => ({ e }));
   if (seq !== OV_LOAD) return;
   OV_LAST = { tel, blk };
   _ovRenderRecent();
+  _ovRenderBlocks(tel, blk, days, rangeText);
+}
 
-  // Numbers
-  if (tel.e) {
+// Any of the three may be null: that read has not answered yet.
+function _ovRenderNumbers(tel, usage, exc, rangeText) {
+  if (!tel) {
+    // not yet
+  } else if (tel.e) {
     for (const id of ['ov-requests-today', 'ov-blocked-today', 'ov-tool-calls']) _ovSet(id, '--', 'Could not load');
   } else {
     const s = tel.d.summary || {};
@@ -10493,11 +10548,14 @@ async function loadOverviewAnalytics() {
     _ovSet('ov-blocked-today', _ovFmt(blocked), `${rate < 0.1 && rate > 0 ? '<0.1' : rate.toFixed(1)}% of requests`);
     _ovSet('ov-tool-calls', _ovFmt(s.tool_calls), blockedTools ? `${_ovFmt(blockedTools)} blocked` : 'none blocked');
   }
-  if (exc.e) {
+  if (!exc) {
+    // not yet
+  } else if (exc.e) {
     _ovSet('ov-exceptions', '--', 'Could not load');
   } else {
     _ovSet('ov-exceptions', _ovFmt(exc.d.pending), `${_ovFmt(exc.d.approved)} approved, ${_ovFmt(exc.d.denied)} denied`);
   }
+  if (!usage) return;
   const u = usage.d || {};
   const limit = _ovNum((u.quota || {}).max_requests_per_day);
   if (usage.e || !limit) {
@@ -10507,9 +10565,11 @@ async function loadOverviewAnalytics() {
     const pct = Number.isFinite(Number(u.pct_of_daily_limit)) ? Number(u.pct_of_daily_limit) : today / limit * 100;
     _ovSet('ov-quota', `${pct < 1 && pct > 0 ? '<1' : Math.round(pct)}%`, `${_ovFmt(today)} of ${_ovFmt(limit)} today`);
   }
+}
 
-  // Blocks: one read of blocked rows feeds the chart, the breakdown and the
-  // table, so all three agree with the Blocked number.
+// Blocks: one read of blocked rows feeds the chart, the breakdown and the
+// table, so all three agree with the Blocked number.
+function _ovRenderBlocks(tel, blk, days, rangeText) {
   const chart = document.getElementById('overview-blocks-chart');
   const top = document.getElementById('overview-top-guardrails');
   const meta = document.getElementById('overview-blocks-meta');
@@ -10551,8 +10611,10 @@ async function loadOverviewAnalytics() {
         + (flagged.length ? '<div class="ov-note">Guardrails from the latest 200 requests in this range.</div>' : ''));
     }
   }
+}
 
-  // Tool activity, only when there is some.
+// Tool activity, only when there is some.
+function _ovRenderTools(tel) {
   const toolCard = document.getElementById('overview-tool-card');
   const toolBox = document.getElementById('overview-tool-activity');
   const stats = {};
@@ -12291,7 +12353,7 @@ async function psTry() {
 // ── Usage ─────────────────────────────────
 async function loadUsage() {
   try {
-    const data = await apiCall('/v1/tenant/me/usage');
+    const data = await apiGetShared('/v1/tenant/me/usage');
     const u = data.usage || {};
     const q = data.quota || {};
     const mPct = data.pct_of_minute_limit || 0;
@@ -26816,7 +26878,7 @@ async function exBulkDeny() {
 // The count beside the nav item, without opening the page. Quiet on failure:
 // a tenant with the feature off, or an older Shield, simply shows no badge.
 async function exBadgeLoad() {
-  try { exBadge((await ddApi('/exceptions/counts')).pending); }
+  try { exBadge((await apiGetShared('/v1/tenant/me/exceptions/counts')).pending); }
   catch (e) { /* no badge */ }
 }
 function exBadge(n) {
