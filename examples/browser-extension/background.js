@@ -765,6 +765,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     sendResponse({ ok: !!host });
     return false;
   }
+  if (msg && msg.type === "shield-open-agent-redacted") {
+    // The redact banner's Request exception: the device agent's page for the
+    // values it masked (docs/specs/redaction-exception-requests.md, task 4).
+    agentRedactedUrl(String(msg.token || "")).then((url) => {
+      if (url) chrome.tabs.create({ url });
+      sendResponse({ ok: !!url });
+    }, () => sendResponse({ ok: false }));
+    return true;
+  }
   if (msg && msg.type === "shield-site-access") {
     refreshSiteAccess().then(sendResponse, () => sendResponse(null));
     return true;

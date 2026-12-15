@@ -295,6 +295,19 @@
     return !s || /[.!?]$/.test(s) ? s : s + ".";
   }
 
+  // Values the device agent masked. With a token (agent 0.14.0 and the
+  // tenant's redaction requests on), Request exception opens the agent's page
+  // to pick the values to keep (docs/specs/redaction-exception-requests.md).
+  function redactBanner(v) {
+    const msg = v.reason || "Sensitive values were replaced before sending";
+    if (!v.redaction_token) return banner("warn", msg);
+    const ask = { label: "Request exception", primary: true, onClick: () => {
+      hideBanner();
+      try { chrome.runtime.sendMessage({ type: "shield-open-agent-redacted", token: v.redaction_token }); } catch (_) {}
+    } };
+    return banner("warn", msg, { sticky: true, actions: [ask] });
+  }
+
   // ── exception requests (docs/specs/prompt-exception-requests.md) ─────────
   function excSend(msg) {
     return new Promise((resolve) => {
@@ -477,7 +490,7 @@
       }
       if (v.redact) {
         if (typeof v.text === "string" && setText(composer, v.text)) {
-          banner("warn", v.reason || "Sensitive values were replaced before sending");
+          redactBanner(v);
           return { allow: true };
         }
         banner("block", "Blocked: sensitive values could not be removed from this prompt");
