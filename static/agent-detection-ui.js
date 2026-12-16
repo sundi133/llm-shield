@@ -29,6 +29,10 @@
   function verdict(b, score) {
     return `${band(b)} <span title="${esc(BAND_HELP)}" style="font-size:12px;color:var(--text-muted);">${esc(pct(score))}</span>`;
   }
+  const PLACEMENTS = { hidden: 'hidden from screen readers (default)', rotate: 'half the visits read out to screen readers (experiment)',
+                       assistive: 'read out to screen readers too' };
+  const PLACEMENT_HELP = 'Where the hidden instruction for AI agents goes. Agents that read the page like a screen reader ' +
+    'only see it when it is read out, but so do screen-reader users: an entry there only ever means Needs review.';
   const DECLARED_HELP = 'The visitor says it is this AI agent (in its browser name or a signature header). ' +
     'Not verified by Shield: anyone can claim it. Declared agents are never grouped into fleets or sent to your edge.';
   function declaredChip(dc) {
@@ -138,6 +142,10 @@
           ${esc((k.origins || []).join(', '))} · consent ${esc(k.consent)} · traps ${k.traps === false ? 'off' : 'on'}
           · ${k.xff_hops === 2 ? 'through your CDN' : 'direct'} · decoy key ${k.decoys ? 'on' : 'off'}
           · decoys come through your app: ${k.decoys_via_app ? 'yes' : 'no'}
+          · hidden instruction
+          <select data-ad-act-change="placement" data-key="${esc(k.site_key)}" title="${esc(PLACEMENT_HELP)}">
+            ${Object.entries(PLACEMENTS).map(([v, t]) => `<option value="${v}" ${(k.trap_placement || 'hidden') === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+          </select>
           <button class="small" data-ad-act="toggle-via-app" data-key="${esc(k.site_key)}"
             data-on="${k.decoys_via_app ? '1' : ''}">${k.decoys_via_app ? 'Turn off' : 'Turn on'}</button>
           ${k.decoys_via_app || k.xff_hops === 2 ? `<button class="small" data-ad-act="rotate-forward" data-key="${esc(k.site_key)}">New forward secret</button>` : ''}</div>
@@ -220,7 +228,8 @@
           (${esc(it.centre_clicks || 0)} on the exact centre, ${esc(it.clicks_without_move || 0)} with no mouse movement first)</div>
         <div style="font-size:13px;margin-top:0.5rem;"><b>Hidden traps</b> shown: ${esc(((s.traps || {}).shown || []).map(trapName).join(', ') || 'none')};
           set off: ${esc(((s.traps || {}).hits || []).map(h => trapName(h.trap) + (h.code_match ? ' with the code shown to this visit' : h.code_from ? ' with a code shown to another visit' : '')).join(', ') || 'none')}
-          ${(s.links || []).length ? `; linked to ${s.links.map(short).join(' ')}` : ''}</div>`;
+          ${(s.links || []).length ? `; linked to ${s.links.map(short).join(' ')}` : ''}
+          ${(s.traps || {}).placement === 'assistive' ? '; the instruction was read out to screen readers on this visit' : ''}</div>`;
       box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
@@ -375,8 +384,16 @@
     }
 
     // ── events ───────────────────────────────────────────────────────
-    root.addEventListener('change', e => {
+    root.addEventListener('change', async e => {
       if (e.target.matches('[data-ad="band"]')) { st.band = e.target.value; loadDetections(); }
+      if (e.target.matches('[data-ad-act-change="placement"]')) {
+        try {
+          await call(`/v1/agent-detection/sitekeys/${encodeURIComponent(e.target.dataset.key)}`, { method: 'PATCH',
+            body: JSON.stringify({ trap_placement: e.target.value }) });
+          toast('Site key updated', 'success');
+        } catch (err) { toast(err.message || 'Could not update the site key', 'error'); }
+        loadTag();
+      }
     });
     root.addEventListener('click', async e => {
       const sec = e.target.closest('[data-ad-sec]');

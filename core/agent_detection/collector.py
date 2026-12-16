@@ -190,6 +190,8 @@ def create_app() -> FastAPI:
         if not per_key.allow(b["site_key"]) or not per_ip.allow(ip):
             return _no_content()
         entry = {**b, "req": beacons.request_block(request.headers, ip, _agd.hash_salt())}
+        if site.get("trap_placement") in ("rotate", "assistive"):    # what we handed out, never the tag's claim
+            entry["trap_placement"] = traps.placement_of(site["tenant"], b["shs"], site["trap_placement"])
         try:
             if b.get("traps", {}).get("hit"):
                 tenant = site["tenant"]
@@ -213,7 +215,7 @@ def create_app() -> FastAPI:
             if re.fullmatch(r"[0-9a-f]{24}", s or "") and per_ip_layout.allow(ip):
                 tenant = site["tenant"]
                 if site.get("traps", True):
-                    out = traps.layout(tenant, s)
+                    out = traps.layout(tenant, s, placement=traps.placement_of(tenant, s, site.get("trap_placement")))
                     if issued.first(f"{tenant}|{s}|{traps.day()}"):
                         try:
                             traps.record(tenant, traps.issued_codes(tenant, s), s)

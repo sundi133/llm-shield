@@ -16,7 +16,8 @@
   },
   "a5": {
     "t4_value": 0.35,
-    "t1_text_value": 0.6
+    "t1_text_value": 0.6,
+    "assistive_value": 0.55
   },
   "a7": {
     "inputs_without_keys_min": 2,

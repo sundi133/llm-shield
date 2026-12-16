@@ -167,6 +167,7 @@ def test_the_legacy_pack_differs_only_where_the_spec_says():
     new["a5"].pop("t1_text_value")
     new.pop("declared_ua")                                       # task 1
     new["weights"].pop("A7S")                                    # task 2
+    new["a5"].pop("assistive_value")                             # task 3
     for k in ("filled_no_events_min", "fast_gaps_min", "untrusted_fields_min"):
         new["a7"].pop(k)
     new["version"] = old["version"]
@@ -486,3 +487,30 @@ def test_strong_and_weak_together_still_one_a7(fresh_pack):
     assert v["signals"]["A7"] == 1.0 and v["score"] == 0.6
     assert v["findings"][0]["strength"] == "strong"
     assert {f["strength"] for f in v["findings"][1:]} == {"supporting"}
+
+
+# ── assistive trap placement (spec agent-detection-real-agents, task 3) ──
+
+
+def _placed(placement, hit):
+    return _session(_e("load", device=GPU, trap_placement=placement),
+                    _e("submit", t=30_000, interaction=PERSON, req={"ts": 1029.5}, trap_placement=placement,
+                       traps={"shown": ["T1", "T2"], "hit": [hit]}))
+
+
+@pytest.mark.parametrize("hit", [{"trap": "T1", "code_match": True},
+                                 {"trap": "T1", "code_match": False, "text": True}])
+def test_an_entry_in_the_assistive_placement_only_needs_review(fresh_pack, hit):
+    v = scoring.score(_placed("assistive", hit))
+    assert v["band"] == "grey" and v["score"] == 0.522
+    assert "screen readers hear it too" in v["findings"][0]["text"]
+
+
+def test_the_hidden_placement_scores_as_before(fresh_pack):
+    v = scoring.score(_placed("hidden", {"trap": "T1", "code_match": True}))
+    assert v["band"] == "clear_agent" and v["score"] == 0.95
+
+
+def test_another_sessions_code_is_still_one_controller_in_any_placement(fresh_pack):
+    s = _placed("assistive", {"trap": "T1", "code_match": False, "code_from": B})
+    assert scoring.score(s)["score"] == 0.95

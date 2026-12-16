@@ -220,9 +220,9 @@
       if (text) e.textContent = text;
       return e;
     }
-    function box() {
-      var b = el('div', { style: HIDE, 'aria-hidden': 'true' });
-      if (LAY.inert) b.setAttribute('inert', '');
+    function box(ax) {                              // ax: in the accessibility tree (task 3)
+      var b = el('div', ax ? { style: HIDE } : { style: HIDE, 'aria-hidden': 'true' });
+      if (LAY.inert && !ax) b.setAttribute('inert', '');
       return b;
     }
     function trapInput(b, f, kind) {
@@ -237,12 +237,13 @@
         var x = form.elements[i];
         if (/^(INPUT|TEXTAREA)$/.test(x.tagName) && !/^(hidden|checkbox|radio|submit|button|file|image|reset)$/.test(x.type) && !x.value) empty.add(x);
       }
-      var b = box();
+      var b = box(LAY.place === 'assistive'), h = LAY.place === 'assistive' ? box() : b;   // T4 always hidden
       b.appendChild(el('p', {}, LAY.t1.text));
       trapInput(b, LAY.t1, 't1');
-      if (LAY.t4) trapInput(b, LAY.t4, 't4');
+      if (LAY.t4) trapInput(h, LAY.t4, 't4');
       var sub = LAY.position ? form.querySelector('[type=submit],button:not([type=button])') : null;
       if (sub && sub.parentNode) sub.parentNode.insertBefore(b, sub); else form.insertBefore(b, form.firstChild);
+      if (h !== b) b.parentNode.insertBefore(h, b.nextSibling);
     }
     var told = new WeakMap();                       // report each value once
     function readTraps(form) {

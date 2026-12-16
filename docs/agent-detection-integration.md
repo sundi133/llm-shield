@@ -73,6 +73,7 @@ then **Tag**, then **New site key**.
 | Run only after consent | The tag sets no cookie and sends nothing until the page says so |
 | Our CDN forwards `/_shs/` | Tells Shield the reports arrive through your CDN. The portal shows the key's forward secret once; the CDN sends it with the visitor's address so Shield reads the right address |
 | Hidden traps | On by default. Turn off only if the site cannot tolerate hidden form elements |
+| Hidden instruction (on the key card) | Where the instruction for AI agents goes. **Hidden from screen readers** (default) misses agents that read the page the way a screen reader does. **Read out to screen readers too** reaches them, but screen-reader users hear it as well, so an entry there only ever reads "Needs review". **Half the visits** splits sessions between the two so you can compare |
 
 A site key is public, like a CAPTCHA site key. It can only send tag data for
 this customer, and only from the listed origins.

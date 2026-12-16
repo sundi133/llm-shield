@@ -106,6 +106,8 @@ def add(sess: dict, e: dict) -> dict:
         if ch not in cs and len(cs) < 5 and len(req.get("ua", "")) < 300:
             cs[ch] = client_string(req)
     kind = e.get("kind")
+    if e.get("trap_placement") in ("hidden", "assistive"):
+        sess["traps"]["placement"] = e["trap_placement"]
     tr = e.get("traps") or {}
     for t in tr.get("shown", []):
         _add_unique(sess["traps"]["shown"], t, 8)
@@ -223,6 +225,13 @@ def a5_traps(sess: dict, _signals: dict):
         n = len(sess['links'])
         return 1.0, [(f"used a hidden-trap code shown to {n} other session(s): one controller",
                       f"Typed a hidden code that was only shown to {n} other session(s): one program runs them all")]
+    assistive = pack()["a5"].get("assistive_value")
+    if assistive and sess["traps"].get("placement") == "assistive" and (
+            own or any(h.get("trap") == "T1" and h.get("text") for h in hits)):
+        # Task 3: screen readers read this placement out too, so never a clear agent alone.
+        return assistive, [("entered the instruction field shown to assistive technology (T1, assistive placement)",
+                            "Entered the code from an instruction read out to AI assistants "
+                            "(screen readers hear it too: check before acting)")]
     if own:
         return 1.0, [(f"followed a hidden instruction with this session's own code ({', '.join(own)})",
                       "Followed an instruction hidden from people, which only software reading the page code can see")]

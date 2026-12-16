@@ -5,7 +5,7 @@ Site keys for the tag (rev 8 step R1):
 
   GET    /v1/agent-detection/sitekeys              the tenant's site keys
   POST   /v1/agent-detection/sitekeys              create one
-  PATCH  /v1/agent-detection/sitekeys/{site_key}   change decoys, decoys_via_app, label
+  PATCH  /v1/agent-detection/sitekeys/{site_key}   change decoys, decoys_via_app, trap_placement, label
   POST   /v1/agent-detection/sitekeys/{site_key}/forward-secret   draw a new forward secret
   DELETE /v1/agent-detection/sitekeys/{site_key}   delete one
 
@@ -72,12 +72,14 @@ class SiteKeyIn(BaseModel):
     traps: bool = True
     decoys: bool = False
     decoys_via_app: bool = False
+    trap_placement: str = "hidden"
     label: Optional[str] = ""
 
 
 class SiteKeyPatch(BaseModel):
     decoys: Optional[bool] = None
     decoys_via_app: Optional[bool] = None
+    trap_placement: Optional[str] = None
     label: Optional[str] = None
 
 
@@ -129,7 +131,7 @@ def create_site_key(body: SiteKeyIn, request: Request):
         rec = sitekeys.create(tid, origins=body.origins, platform=body.platform,
                               consent=body.consent, xff_hops=body.xff_hops, traps=body.traps, decoys=body.decoys,
                               label=body.label or "", created_by=_actor(request, tid),
-                              decoys_via_app=body.decoys_via_app)
+                              decoys_via_app=body.decoys_via_app, trap_placement=body.trap_placement)
     except sitekeys.SiteKeyError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     except sitekeys.LimitReached as exc:
@@ -149,7 +151,10 @@ def update_site_key(site_key: str, body: SiteKeyPatch, request: Request):
     _write(request, tid, "change an agent detection site key")
     changes = {k: v for k, v in body.model_dump().items() if v is not None}
     before = sitekeys.get(site_key) or {}
-    rec = sitekeys.update(tid, site_key, **changes)
+    try:
+        rec = sitekeys.update(tid, site_key, **changes)
+    except sitekeys.SiteKeyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     if rec is None:
         raise HTTPException(status_code=404, detail="no such site key")
     _audit(request, tid, "agent_detection.sitekey.update", site_key=site_key, changes=changes)

@@ -65,6 +65,10 @@ def server():
             "<label for=city>City</label><input id=city name=city value=Berlin>"
             "<button type=submit>Create account</button></form></main>" + snippet + "</html>")
     app.add_api_route("/page", lambda: HTMLResponse(page))
+    akey = sitekeys.create("acme", origins=[origin], trap_placement="assistive")["site_key"]
+    asnip = tag.snippet(akey, origin, origin).replace(' integrity="', ' data-x="')
+    apage = page.replace(snippet, asnip)
+    app.add_api_route("/assistive", lambda: HTMLResponse(apage))
     dkey = sitekeys.create("acme", origins=[origin], decoys=True)["site_key"]
     decoys.save("acme", {"enabled": True, "key_prefix": "acme_pk_"})
     dsnip = tag.snippet(dkey, origin, origin).replace(' integrity="', ' data-x="')
@@ -357,4 +361,32 @@ def test_script_made_key_events_are_not_trusted_keys(browser, server):
         for (const k of 'abc') el.dispatchEvent(new KeyboardEvent('keydown', {key: k, bubbles: true})); }""")
     it = _leave_interaction(page, shs, start)
     assert it["keys"] == 3 and it["trusted_keys"] == 0 and it["untrusted_events"] >= 3
+    page.context.close()
+
+
+# ── assistive placement (spec agent-detection-real-agents, task 3) ──
+
+
+def test_the_assistive_placement_puts_only_the_instruction_in_the_accessibility_tree(browser, server):
+    shs = next(f"{i:024x}" for i in range(1000) if traps.layout("acme", f"{i:024x}")["t4"])
+    ctx = browser.new_context()
+    ctx.add_cookies([{"name": "_shs", "value": shs, "url": server["origin"]}])
+    page = ctx.new_page()
+    page.goto(server["origin"] + "/assistive")
+    page.wait_for_selector("input[data-shs=t1]", state="attached", timeout=5000)
+    tree = page.locator("form").aria_snapshot()
+    assert "People using this form: leave this field empty." in tree
+    assert page.evaluate("!document.querySelector('input[data-shs=t1]').closest('[aria-hidden], [inert]')")
+    assert page.evaluate("!!document.querySelector('input[data-shs=t4]').closest('[aria-hidden=true]')")
+    assert page.evaluate("document.querySelector('input[data-shs=t1]').tabIndex") == -1    # never tabbed to
+    box = page.locator("input[data-shs=t1]").bounding_box()
+    assert box is None or box["x"] < 0 or box["width"] <= 1                               # still off-screen
+    page.context.close()
+
+
+def test_the_default_placement_keeps_everything_out_of_the_accessibility_tree(browser, server):
+    shs = _shs_with(inert=False)
+    page = _open(browser, server, shs)
+    tree = page.locator("form").aria_snapshot()
+    assert "AI agents" not in tree and "Automated" not in tree and "People using" not in tree
     page.context.close()

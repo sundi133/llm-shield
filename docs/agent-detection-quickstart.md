@@ -229,6 +229,21 @@ Everything is in **watch mode**: Shield shows what it would act on, and
 nothing reaches your edge or your SIEM. Results depend on your traffic, so let
 it watch real visitors for one to two weeks before deciding to enforce.
 
+## Declared agents and the hidden instruction
+
+- **Declared agents.** Some AI agents say what they are, in their browser
+  name or a `Signature-Agent` header. Detections shows them with a
+  **Declared agent: name (unverified)** label and a **Declared AI agents**
+  filter. The label changes no score, and declared agents are never grouped
+  into fleets or sent to your edge: anyone can claim a name.
+- **Where the hidden instruction goes.** On the site key card, **Hidden
+  instruction** has three settings. The default hides it from screen
+  readers. **Read out to screen readers too** also reaches agents that read
+  the page the way a screen reader does; the instruction then ends with
+  "People using this form: leave this field empty", and an entry there is
+  only ever **Needs review**, because a screen-reader user might type it.
+  **Half the visits** compares the two.
+
 ## Consent
 
 If visitors must agree first, tick **Run only after consent** on the site key
