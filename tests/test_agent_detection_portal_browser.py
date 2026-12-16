@@ -148,7 +148,7 @@ def test_decoys_read_in_plain_words(page):
                {"shs": "1" * 24, "last": 1, "band": "clear_agent", "score": 0.97, "decoys": [
                    {"decoy": "D2", "followed": True}, {"decoy": "D4", "key_presented": True, "key_match": True}]},
                {"shs": "2" * 24, "last": 1, "band": "grey", "score": 0.5, "pseudo": True,
-                "decoys": [{"decoy": "D1"}, {"decoy": "D4", "code_from": "3" * 24}]}]}}
+                "decoys": [{"decoy": "D1"}, {"decoy": "D4", "code_from": "3" * 24}, {"decoy": "D1"}, {"decoy": "D1"}]}]}}
     own = page.context.browser.new_page()
     own.set_content("<!doctype html><div id=root></div>")
     own.add_script_tag(content=(REPO / "static" / "agent-detection-ui.js").read_text())
@@ -162,8 +162,10 @@ def test_decoys_read_in_plain_words(page):
                  "Header named in the planted instruction", "Fake API key in the page code",
                  "fake config file: followed the planted instruction",
                  "fake internal API (listed in robots.txt): used the fake API key",
-                 "fake staff login page: opened it", "used a code shown to another visit", "What it did"):
+                 "fake staff login page: opened it \u00d73", "used a code shown to another visit", "What it did"):
         assert want in text, want
     for gone in ("D1", "D2", "D4", "followed,", "key used"):
         assert gone not in text, gone
+    assert text.count("fake staff login page: opened it") == 1          # repeats shown once, with a count
+    assert text.count("\u00d7") == 1                                       # a single hit has no count
     own.close()

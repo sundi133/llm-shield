@@ -58,6 +58,11 @@
     if (h.code_from) what.push('used a code shown to another visit');
     return decoyName(h.decoy) + ': ' + (what.length ? what.join(', ') : 'opened it');
   }
+  function decoyLines(hits) {           // the same line once, with a count: "opened it ×2"
+    const n = new Map();
+    (hits || []).forEach(h => { const t = decoyHit(h); n.set(t, (n.get(t) || 0) + 1); });
+    return [...n].map(([t, c]) => c > 1 ? `${t} \u00d7${c}` : t);
+  }
   function action(b) { return esc(bandOf(b)[2]); }
   const STRENGTH = { strong: ['badge badge-danger', 'Strong'], supporting: ['badge badge-basic', 'Supporting'] };
   function findings(list) {
@@ -387,7 +392,7 @@
           ${hits.length ? `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
             <th>Last seen</th><th>Session</th><th>Verdict</th><th>What it did</th><th>Tag</th></tr></thead><tbody>
             ${hits.slice(0, 100).map(x => `<tr><td>${esc(when(x.last))}</td><td>${short(x.shs)}</td><td>${band(x.band)} ${esc(x.score)}</td>
-              <td style="font-size:12px;">${x.decoys.map(h => esc(decoyHit(h))).join('<br>')}</td>
+              <td style="font-size:12px;">${decoyLines(x.decoys).map(esc).join('<br>')}</td>
               <td>${x.pseudo ? 'no tag' : 'tag'}</td></tr>`).join('')}
             </tbody></table></div>` : '<div style="font-size:13px;color:var(--text-muted);">No decoy hits yet.</div>'}
         </div>`;
