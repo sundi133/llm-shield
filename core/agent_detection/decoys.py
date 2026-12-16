@@ -21,6 +21,7 @@ draw a new set.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import ipaddress
 import json
 import random
@@ -267,10 +268,40 @@ def edge_json(p: dict, site_key: str, collector: str) -> dict:
             "robots_txt_line": robots_line(p)}
 
 
+VISITOR_SIG_WINDOW = 120             # seconds either side
+
+
+def visitor_sig(secret: str, ts: int, site_key: str, ip: str, path: str) -> str:
+    msg = f"v1|{ts}|{site_key}|{ip}|{path}".encode()
+    return hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()
+
+
+def signed_visitor(headers, site: dict, site_key: str, path: str, now: Optional[float] = None) -> Optional[str]:
+    """The visitor address an app forwarded, or None unless the key has
+    decoys_via_app, a forward secret, and the signature is valid and fresh."""
+    secret = site.get("forward_secret") if site.get("decoys_via_app") else None
+    if not secret:
+        return None
+    ip = (headers.get("x-shield-visitor") or "").strip()
+    ts, _, mac = (headers.get("x-shield-visitor-sig") or "").strip().partition(".")
+    if not ts.isdigit() or len(ts) > 12 or not re.fullmatch(r"[0-9a-f]{64}", mac):
+        return None
+    if abs((time.time() if now is None else now) - int(ts)) > VISITOR_SIG_WINDOW:
+        return None
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        return None
+    if not hmac.compare_digest(mac, visitor_sig(secret, int(ts), site_key, ip, path)):
+        return None
+    return ip
+
+
 def edge_app(p: dict) -> dict:
     """For an app that forwards the decoys itself, e.g. a Next.js middleware
     (pepper): the variables it reads. Set the site key's decoys_via_app too."""
     return {"SHIELD_AGD_DECOY_PATHS": ",".join(paths(p)), "SHIELD_AGD_DECOY_HEADER": p["header"],
+            "SHIELD_AGD_FORWARD_SECRET": "(shown once when you turn on 'Decoys come through your app')",
             "robots_txt_line": robots_line(p)}
 
 

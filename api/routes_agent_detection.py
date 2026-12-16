@@ -6,6 +6,7 @@ Site keys for the tag (rev 8 step R1):
   GET    /v1/agent-detection/sitekeys              the tenant's site keys
   POST   /v1/agent-detection/sitekeys              create one
   PATCH  /v1/agent-detection/sitekeys/{site_key}   change decoys, decoys_via_app, label
+  POST   /v1/agent-detection/sitekeys/{site_key}/forward-secret   draw a new forward secret
   DELETE /v1/agent-detection/sitekeys/{site_key}   delete one
 
 Portal reads (R7, spec section 9):
@@ -134,7 +135,7 @@ def create_site_key(body: SiteKeyIn, request: Request):
         raise HTTPException(status_code=409, detail=str(exc)) from None
     _audit(request, tid, "agent_detection.sitekey.create", site_key=rec["site_key"],
            origins=rec["origins"])
-    return rec
+    return sitekeys.public(rec)
 
 
 @router.patch("/v1/agent-detection/sitekeys/{site_key}")
@@ -143,11 +144,27 @@ def update_site_key(site_key: str, body: SiteKeyPatch, request: Request):
     tid = _tenant(request)
     _write(request, tid, "change an agent detection site key")
     changes = {k: v for k, v in body.model_dump().items() if v is not None}
+    before = sitekeys.get(site_key) or {}
     rec = sitekeys.update(tid, site_key, **changes)
     if rec is None:
         raise HTTPException(status_code=404, detail="no such site key")
     _audit(request, tid, "agent_detection.sitekey.update", site_key=site_key, changes=changes)
-    return rec
+    out = sitekeys.public(rec)
+    if rec.get("forward_secret") and not before.get("forward_secret"):
+        out["forward_secret"] = rec["forward_secret"]          # shown once
+    return out
+
+
+@router.post("/v1/agent-detection/sitekeys/{site_key}/forward-secret")
+def rotate_forward_secret(site_key: str, request: Request):
+    _on()
+    tid = _tenant(request)
+    _write(request, tid, "draw a new agent detection forward secret")
+    secret = sitekeys.rotate_forward_secret(tid, site_key)
+    if secret is None:
+        raise HTTPException(status_code=404, detail="no such site key")
+    _audit(request, tid, "agent_detection.sitekey.forward_secret", site_key=site_key)
+    return {"site_key": site_key, "forward_secret": secret}
 
 
 @router.delete("/v1/agent-detection/sitekeys/{site_key}")

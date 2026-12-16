@@ -133,13 +133,21 @@
           · ${k.xff_hops === 2 ? 'through your CDN' : 'direct'} · decoy key ${k.decoys ? 'on' : 'off'}
           · decoys come through your app: ${k.decoys_via_app ? 'yes' : 'no'}
           <button class="small" data-ad-act="toggle-via-app" data-key="${esc(k.site_key)}"
-            data-on="${k.decoys_via_app ? '1' : ''}">${k.decoys_via_app ? 'Turn off' : 'Turn on'}</button></div>
+            data-on="${k.decoys_via_app ? '1' : ''}">${k.decoys_via_app ? 'Turn off' : 'Turn on'}</button>
+          ${k.decoys_via_app ? `<button class="small" data-ad-act="rotate-forward" data-key="${esc(k.site_key)}">New forward secret</button>` : ''}</div>
+        <pre data-ad-secret="${esc(k.site_key)}" style="white-space:pre-wrap;word-break:break-all;font-size:11px;display:none;"></pre>
         <div style="font-size:13px;margin-bottom:0.5rem;">${status}</div>
         <div style="font-size:12px;font-weight:600;">Snippet, first-party (route /_shs/ on your CDN to the collector)</div>
         <pre style="white-space:pre-wrap;word-break:break-all;font-size:11px;">${esc(k.snippet_first_party)}</pre>
         <div style="font-size:12px;font-weight:600;">Snippet, direct to the collector</div>
         <pre style="white-space:pre-wrap;word-break:break-all;font-size:11px;">${esc(k.snippet_direct)}</pre>
       </div>`;
+    }
+    function showSecret(key, secret) {
+      const box = body().querySelector(`[data-ad-secret="${CSS.escape(key)}"]`);
+      if (!box) return;
+      box.style.display = '';
+      box.textContent = `Set this on your app now; it is shown only once:\nSHIELD_AGD_FORWARD_SECRET=${secret}`;
     }
     async function createKey() {
       const origins = $('origins').value.split(/\s+/).map(s => s.trim()).filter(Boolean);
@@ -370,9 +378,14 @@
       try {
         if (act === 'create-key') await createKey();
         if (act === 'toggle-via-app') {
-          await call(`/v1/agent-detection/sitekeys/${encodeURIComponent(el.dataset.key)}`, { method: 'PATCH',
+          const r = await call(`/v1/agent-detection/sitekeys/${encodeURIComponent(el.dataset.key)}`, { method: 'PATCH',
             body: JSON.stringify({ decoys_via_app: !el.dataset.on }) });
-          toast('Site key updated', 'success'); loadTag();
+          toast('Site key updated', 'success'); await loadTag();
+          if (r.forward_secret) showSecret(el.dataset.key, r.forward_secret);
+        }
+        if (act === 'rotate-forward' && confirm('Draw a new forward secret? Decoy visitors are attributed to your app until you set the new one there.')) {
+          const r = await call(`/v1/agent-detection/sitekeys/${encodeURIComponent(el.dataset.key)}/forward-secret`, { method: 'POST' });
+          showSecret(el.dataset.key, r.forward_secret);
         }
         if (act === 'delete-key' && confirm('Delete this site key? Pages using it stop reporting.')) {
           await call(`/v1/agent-detection/sitekeys/${encodeURIComponent(el.dataset.key)}`, { method: 'DELETE' });

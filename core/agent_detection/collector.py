@@ -304,10 +304,11 @@ def create_app() -> FastAPI:
         kind = decoys.kind_of(p, path)
         if not kind:
             return _NOT_FOUND
-        # Forwarded by the customer's app (no edge in front): one proxy more
-        # than the tag's own reports, so the visitor is one entry further back.
-        hops = int(site.get("xff_hops") or 1) + (1 if site.get("decoys_via_app") else 0)
-        ip = client_ip(request, hops)
+        # Forwarded by the customer's app (no edge in front): the app signs
+        # the visitor's address, since a proxy in front of the collector may
+        # replace X-Forwarded-For. Unsigned or stale: read it as for tag reports.
+        ip = (decoys.signed_visitor(request.headers, site, k, path)
+              or client_ip(request, int(site.get("xff_hops") or 1)))
         req = beacons.request_block(request.headers, ip, _agd.hash_salt())
         cookie = (request.cookies.get("_shs") or "").strip()
         pseudo = not re.fullmatch(r"[0-9a-f]{24}", cookie)

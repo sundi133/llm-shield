@@ -24,6 +24,8 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 PREFIX = "shs_pk_"
+FORWARD_PREFIX = "shs_fw_"            # per-key secret an app signs forwarded decoy visitors with
+_SECRET_FIELDS = ("forward_secret",)
 MAX_PER_TENANT = 20
 MAX_ORIGINS = 20
 PLATFORMS = ("web",)                # android and ios arrive with the SDKs (task 11)
@@ -112,8 +114,17 @@ def keys_of(tenant: str) -> list[str]:
     return sorted(_decode(m) for m in members)
 
 
+def public(rec: Optional[dict]) -> Optional[dict]:
+    """The record without its secrets, for anything a client reads."""
+    if rec is None:
+        return None
+    out = {k: v for k, v in rec.items() if k not in _SECRET_FIELDS}
+    out["forward_secret_set"] = bool(rec.get("forward_secret"))
+    return out
+
+
 def list_for(tenant: str) -> list[dict]:
-    out = [rec for rec in (get(k) for k in keys_of(tenant)) if rec and rec.get("tenant") == tenant]
+    out = [public(rec) for rec in (get(k) for k in keys_of(tenant)) if rec and rec.get("tenant") == tenant]
     return sorted(out, key=lambda rec: rec.get("created") or 0)
 
 
@@ -181,14 +192,30 @@ def update(tenant: str, site_key: str, **changes) -> Optional[dict]:
         if v is None:
             continue
         rec[k] = (str(v)[:80]) if k == "label" else bool(v)
+    if rec.get("decoys_via_app") and not rec.get("forward_secret"):
+        rec["forward_secret"] = FORWARD_PREFIX + secrets.token_hex(24)
+    _store(rec)
+    return rec
+
+
+def rotate_forward_secret(tenant: str, site_key: str) -> Optional[str]:
+    """Draw a new forward secret; None when the key isn't the tenant's."""
+    rec = get(site_key)
+    if not rec or rec.get("tenant") != tenant:
+        return None
+    rec["forward_secret"] = FORWARD_PREFIX + secrets.token_hex(24)
+    _store(rec)
+    return rec["forward_secret"]
+
+
+def _store(rec: dict) -> None:
     data = json.dumps(rec)
     r = _r()
     if r is None:
         with _lock:
-            _mem[f"agd:sitekey:{site_key}"] = data
+            _mem[f"agd:sitekey:{rec['site_key']}"] = data
     else:
-        r.set(f"agd:sitekey:{site_key}", data)
-    return rec
+        r.set(f"agd:sitekey:{rec['site_key']}", data)
 
 
 def delete(tenant: str, site_key: str) -> bool:

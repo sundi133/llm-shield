@@ -357,6 +357,26 @@ decision.
    - Plane: admin (site keys, portal) and the collector's decoy route. No
      change on the guard path, the tag or the worker. No new modules or
      dependencies.
+   - **Amended 2026-12-16 after the live test.** Railway's edge in front of
+     the collector replaces `X-Forwarded-For` with the caller, so the
+     address the app forwards never arrives: every decoy hit showed the
+     app's network (and a false "2 different clients" finding). Reading one
+     hop further back cannot work there. Instead:
+     - Turning `decoys_via_app` on generates a per-key forward secret
+       (`shs_fw_` + 48 hex), stored on the site key record, never returned
+       by the key list, shown once in the PATCH answer and in the portal.
+       `POST /v1/agent-detection/sitekeys/{key}/forward-secret` draws a new
+       one (write gate, audited); the old one stops working within the
+       collector's key cache time.
+     - The app sends `X-Shield-Visitor: <ip>` and
+       `X-Shield-Visitor-Sig: <unix ts>.<hex HMAC-SHA256(secret,
+       "v1|ts|site_key|ip|path")>`. The collector uses that address only
+       when the key has `decoys_via_app`, the signature matches and the
+       timestamp is within 120 s; otherwise it reads the address exactly as
+       for tag reports (no extra hop). A forged or missing header therefore
+       changes nothing.
+     - pepper's forwarding needs `SHIELD_AGD_FORWARD_SECRET` too; without it
+       decoys stay off, so they can never run unsigned again.
    - Tests: the decoy route reads the address one hop back only with the
      flag; two visitors behind the app get different pseudo-sessions;
      existing keys unchanged; PATCH changes only the three fields, needs the
