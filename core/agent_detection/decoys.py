@@ -267,6 +267,13 @@ def edge_json(p: dict, site_key: str, collector: str) -> dict:
             "robots_txt_line": robots_line(p)}
 
 
+def edge_app(p: dict) -> dict:
+    """For an app that forwards the decoys itself, e.g. a Next.js middleware
+    (pepper): the variables it reads. Set the site key's decoys_via_app too."""
+    return {"SHIELD_AGD_DECOY_PATHS": ",".join(paths(p)), "SHIELD_AGD_DECOY_HEADER": p["header"],
+            "robots_txt_line": robots_line(p)}
+
+
 def _reset_memory_for_tests() -> None:
     with _lock:
         _mem.clear()

@@ -9,6 +9,8 @@ falling back to 404.
 
 import re
 
+import json
+
 import pytest
 from starlette.testclient import TestClient
 
@@ -428,3 +430,87 @@ def test_a_clear_pseudo_session_is_not_published_but_a_tag_session_is(col, env):
     assert mem.sessions[ACME][A]["verdict"]["band"] == "clear_agent"
     assert [i["value"] for i in ind.active(ACME)] == [A]
     ind._reset_memory_for_tests()
+
+
+# ── decoys forwarded by the customer's app (spec agent-detection-real-agents, task 8) ──
+
+
+APP = "10.9.8.7"                     # the app's own address, as its proxy appends it
+
+
+def _via_app_client(env, via_app):
+    """A key whose decoys come through an app: XFF is 'visitor, app'."""
+    key = sitekeys.create(ACME, origins=[SHOP], decoys_via_app=via_app)["site_key"]
+    return TestClient(collector.create_app(), base_url="https://collect.example"), key
+
+
+def test_through_the_app_each_visitor_keeps_their_own_pseudo_session(col, env):
+    c, key = _via_app_client(env, True)
+    p = decoys.plan(ACME)
+    _get(c, key, p["configs"][0], ip=f"203.0.113.7, {APP}")
+    _get(c, key, p["configs"][0], ip=f"192.0.2.44, {APP}")      # another network
+    _get(c, key, p["configs"][0], ip=f"203.0.113.7, {APP}")
+    a, b, d = [h["shs"] for h in _hits()]
+    assert a == d != b                                   # two visitors, two pseudo-sessions
+
+
+def test_without_the_flag_everyone_behind_the_app_would_be_one_visitor(col, env):
+    """Why the flag exists: one hop short, the app's address is read for everyone."""
+    c, key = _via_app_client(env, False)
+    p = decoys.plan(ACME)
+    _get(c, key, p["configs"][0], ip=f"203.0.113.7, {APP}")
+    _get(c, key, p["configs"][0], ip=f"192.0.2.44, {APP}")
+    a, b = [h["shs"] for h in _hits()]
+    assert a == b
+
+
+def test_the_scanner_list_matches_the_visitor_behind_the_app(col, env):
+    c, key = _via_app_client(env, True)
+    p = decoys.plan(ACME)
+    assert _get(c, key, p["configs"][0], ip=f"198.51.100.20, {APP}").status_code == 200
+    assert _hits() == []
+
+
+def test_keys_stored_before_the_flag_read_the_address_as_before(col, env):
+    """A record without decoys_via_app: the last hop, exactly as before."""
+    c, key, p = col
+    rec = sitekeys.get(key)
+    rec.pop("decoys_via_app")
+    sitekeys._mem[f"agd:sitekey:{key}"] = json.dumps(rec)
+    c2 = TestClient(collector.create_app(), base_url="https://collect.example")
+    _get(c2, key, p["configs"][0], ip="203.0.113.7")
+    _get(c2, key, p["configs"][0], ip="192.0.2.44, 203.0.113.7")   # a spoofed first entry is ignored
+    a, b = [h["shs"] for h in _hits()]
+    assert a == b
+
+
+def test_patch_changes_only_the_allowed_fields(admin):
+    key = sitekeys.create(ACME, origins=["https://shop.acme.example"])["site_key"]
+    r = admin.patch(f"/v1/agent-detection/sitekeys/{key}", json={"decoys_via_app": True, "label": "sast"},
+                    headers=_k(ACME_ADMIN))
+    assert r.status_code == 200 and r.json()["decoys_via_app"] is True and r.json()["label"] == "sast"
+    rec = sitekeys.get(key)
+    assert rec["decoys_via_app"] is True and rec["decoys"] is False and rec["xff_hops"] == 1
+    assert admin.patch(f"/v1/agent-detection/sitekeys/{key}", json={"xff_hops": 2},
+                       headers=_k(ACME_ADMIN)).json()["xff_hops"] == 1          # ignored, create-only
+    with pytest.raises(sitekeys.SiteKeyError):
+        sitekeys.update(ACME, key, origins=["https://evil.example"])
+
+
+def test_patch_is_tenant_scoped_and_needs_the_write_gate(admin):
+    mine = sitekeys.create(ACME, origins=["https://shop.acme.example"])["site_key"]
+    assert admin.patch(f"/v1/agent-detection/sitekeys/{mine}", json={"decoys_via_app": True},
+                       headers=_k(GLOBEX_ADMIN)).status_code == 404
+    assert admin.patch(f"/v1/agent-detection/sitekeys/{mine}", json={"decoys_via_app": True},
+                       headers=_k(ACME_RUNTIME)).status_code == 403
+    assert sitekeys.get(mine)["decoys_via_app"] is False
+
+
+def test_the_edge_rules_give_the_app_its_variables(admin):
+    mine = sitekeys.create(ACME, origins=["https://shop.acme.example"])["site_key"]
+    j = admin.get("/v1/agent-detection/decoys/edge", params={"site_key": mine, "format": "json"},
+                  headers=_k(ACME_ADMIN)).json()
+    p = decoys.plan(ACME)
+    assert j["app"]["SHIELD_AGD_DECOY_PATHS"].split(",") == decoys.paths(p)
+    assert j["app"]["SHIELD_AGD_DECOY_HEADER"] == p["header"]
+    assert j["app"]["robots_txt_line"] == decoys.robots_line(p)

@@ -319,3 +319,46 @@ decision.
    - Tests: default layout never inert; `rotate` gives both halves (the old
      assertion); `on` always inert; unknown values fall back to `off`; the
      browser test of the lab finding runs under `rotate`.
+
+8. **Decoys forwarded by the customer's app** (added and approved
+   2026-12-16, so decoys work on sast.votal.ai, which has no edge in front).
+   - Problem: in direct mode the tag's reports go browser to collector, but
+     a decoy path forwarded by the app (pepper's Next.js middleware) arrives
+     through one more proxy. The collector reads the visitor address from
+     `X-Forwarded-For` at the site key's `xff_hops`, so every decoy hit
+     would show the app's own address. Without the tag, a visitor is
+     identified by network, client and day, so unrelated agents with the
+     same user agent would share one pseudo-session and one decoy code:
+     false "followed" and "one program runs them all" findings, one shared
+     rate limit, and the scanner address list would never match.
+   - Data: site key record gains `decoys_via_app` (bool, default false).
+     Missing on existing keys means false: nothing changes for them.
+   - Collector: the decoy route only reads the visitor address at
+     `xff_hops + 1` when `decoys_via_app` is true. Tag reports, layouts and
+     the canary link are unchanged.
+   - API: `POST /sitekeys` accepts `decoys_via_app`; new
+     `PATCH /v1/agent-detection/sitekeys/{site_key}` changes `decoys`,
+     `decoys_via_app` and `label` only (origins, consent, hops and traps
+     stay create-only), behind the same configuration write gate and audit
+     (`agent_detection.sitekey.update`) as create. The collector picks the
+     change up within its site key cache time.
+   - `GET /decoys/edge?format=json` adds `app`: the variables an app
+     forwarder needs (`SHIELD_AGD_DECOY_PATHS`, `SHIELD_AGD_DECOY_HEADER`)
+     and the robots.txt line.
+   - Portal: a "Decoys come through your app" checkbox when creating a key,
+     an on/off toggle on each key, and the app variables under the Nginx
+     rules on the Decoys tab.
+   - The app side (pepper, separate repo and PR): its middleware forwards
+     only the listed paths to `{collector}/decoy{path}` with `X-Shield-Site`,
+     the visitor address from its own proxy's `X-Forwarded-For` (last entry),
+     and the request headers the decoys read; a collector error or timeout
+     answers 404. Off unless the variables are set, so on-prem pepper is
+     unchanged.
+   - Plane: admin (site keys, portal) and the collector's decoy route. No
+     change on the guard path, the tag or the worker. No new modules or
+     dependencies.
+   - Tests: the decoy route reads the address one hop back only with the
+     flag; two visitors behind the app get different pseudo-sessions;
+     existing keys unchanged; PATCH changes only the three fields, needs the
+     write gate, is tenant-scoped and audited; the edge JSON carries the app
+     variables.

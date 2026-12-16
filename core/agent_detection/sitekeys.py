@@ -125,7 +125,7 @@ def tag_tenants() -> list[str]:
 
 def create(tenant: str, *, origins, platform: str = "web", consent: str = "none",
            xff_hops: int = 1, traps: bool = True, decoys: bool = False, label: str = "",
-           created_by: str = "") -> dict:
+           created_by: str = "", decoys_via_app: bool = False) -> dict:
     if not tenant:
         raise SiteKeyError("no tenant")
     if platform not in PLATFORMS:
@@ -146,6 +146,7 @@ def create(tenant: str, *, origins, platform: str = "web", consent: str = "none"
         "xff_hops": xff_hops,
         "traps": bool(traps),          # rev 8: per site key (tenant config later)
         "decoys": bool(decoys),        # rev 9: the tag places D3 on this site's pages
+        "decoys_via_app": bool(decoys_via_app),   # decoy paths reach the collector through the app
         "label": (label or "")[:80],
         "created": int(time.time()),
         "created_by": (created_by or "")[:120],
@@ -161,6 +162,32 @@ def create(tenant: str, *, origins, platform: str = "web", consent: str = "none"
     r.set(f"agd:sitekey:{rec['site_key']}", data)
     r.sadd(f"agd:{tenant}:sitekeys", rec["site_key"])
     r.sadd("agd:tag_tenants", tenant)
+    return rec
+
+
+UPDATABLE = ("decoys", "decoys_via_app", "label")
+
+
+def update(tenant: str, site_key: str, **changes) -> Optional[dict]:
+    """Change `decoys`, `decoys_via_app` or `label` on one of the tenant's keys.
+    None when the key doesn't exist or belongs to another tenant."""
+    unknown = set(changes) - set(UPDATABLE)
+    if unknown:
+        raise SiteKeyError(f"only {', '.join(UPDATABLE)} can be changed")
+    rec = get(site_key)
+    if not rec or rec.get("tenant") != tenant:
+        return None
+    for k, v in changes.items():
+        if v is None:
+            continue
+        rec[k] = (str(v)[:80]) if k == "label" else bool(v)
+    data = json.dumps(rec)
+    r = _r()
+    if r is None:
+        with _lock:
+            _mem[f"agd:sitekey:{site_key}"] = data
+    else:
+        r.set(f"agd:sitekey:{site_key}", data)
     return rec
 
 
