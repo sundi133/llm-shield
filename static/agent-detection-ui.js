@@ -23,11 +23,28 @@
                  grey: ['badge badge-warn', 'Needs review', 'Challenge, or watch for repeats'],
                  human_like: ['badge badge-basic', 'Likely human', 'None'] };
   const BAND_HELP = 'Score from 0 to 100: 40 and above needs review, 80 and above is likely an AI agent.';
-  function bandOf(b) { return Object.prototype.hasOwnProperty.call(BAND, b) ? BAND[b] : BAND.human_like; }
-  function band(b) { const x = bandOf(b); return `<span class="${x[0]}">${esc(x[1])}</span>`; }
-  function pct(score) { const n = Number(score); return Number.isFinite(n) ? String(Math.round(n * 100)) : ''; }
-  function verdict(b, score) {
-    return `${band(b)} <span title="${esc(BAND_HELP)}" style="font-size:12px;color:var(--text-muted);">${esc(pct(score))}</span>`;
+  // Display only (scoring.display_label): a "Likely human" score with no evidence of a person.
+  const SHOWN = { unscored: ['badge badge-basic', 'Automated, not scored',
+                             'None: only requested decoy paths and never loaded a page (scanners do this on every site)',
+                             'Requested decoy paths only and never loaded a page with the tag, so there was nothing to score. ' +
+                             'Scanners do this on every site; it is automated, not a person.'],
+                  no_typing: ['badge badge-basic', 'No typing seen', 'None, unless it repeats',
+                              'No real key was pressed, so there is no evidence of a person. Not scored as an agent: ' +
+                              'autofill, password managers and paste also fill fields without key presses.'] };
+  function bandOf(b, d) {
+    if (d && Object.prototype.hasOwnProperty.call(SHOWN, d) && (!b || b === 'human_like')) return SHOWN[d];
+    return Object.prototype.hasOwnProperty.call(BAND, b) ? BAND[b] : BAND.human_like;
+  }
+  function shownAs(b, d) { const x = bandOf(b, d); return Object.keys(SHOWN).find(k => SHOWN[k] === x) || ''; }
+  function verdictKey(b, d) { return shownAs(b, d) || b; }
+  function scoreOf(b, d, score) { return shownAs(b, d) === 'unscored' ? '' : score; }   // nothing was scored
+  function band(b, d) { const x = bandOf(b, d); return `<span class="${x[0]}"${x[3] ? ` title="${esc(x[3])}"` : ''}>${esc(x[1])}</span>`; }
+  function pct(score) {
+    if (score === '' || score == null) return '';
+    const n = Number(score); return Number.isFinite(n) ? String(Math.round(n * 100)) : '';
+  }
+  function verdict(b, score, d) {
+    return `${band(b, d)} <span title="${esc(BAND_HELP)}" style="font-size:12px;color:var(--text-muted);">${esc(pct(scoreOf(b, d, score)))}</span>`;
   }
   const PLACEMENTS = { hidden: 'hidden from screen readers (default)', rotate: 'half the visits read out to screen readers (experiment)',
                        assistive: 'read out to screen readers too' };
@@ -70,7 +87,7 @@
     if (b) return `${{ Edg: 'Edge', OPR: 'Opera', Version: 'Safari' }[b[1]] || b[1]} ${b[2]}${os ? ' on ' + os : ''}`;
     return ua.slice(0, 40);
   }
-  function action(b) { return esc(bandOf(b)[2]); }
+  function action(b, d) { return esc(bandOf(b, d)[2]); }
   const STRENGTH = { strong: ['badge badge-danger', 'Strong'], supporting: ['badge badge-basic', 'Supporting'] };
   function findings(list) {
     return (list || []).map(f => {
@@ -226,9 +243,9 @@
               <td>${esc(when(r.last))}</td>
               <td style="font-size:12px;">${esc((r.pages || []).join(', ') || '(no page)')}<br>
                 <span style="color:var(--text-muted);">${esc(r.browser || 'Unknown browser')}</span></td>
-              <td style="white-space:nowrap;">${verdict(r.band, r.score)}${declaredChip(r.declared)}</td>
+              <td style="white-space:nowrap;">${verdict(r.band, r.score, r.display)}${declaredChip(r.declared)}</td>
               <td style="font-size:12px;">${findings(r.findings) || '<span style="color:var(--text-muted);">Nothing unusual</span>'}</td>
-              <td style="font-size:12px;">${action(r.band)}</td>
+              <td style="font-size:12px;">${action(r.band, r.display)}</td>
               <td>${r.fleet_id ? short(r.fleet_id) : ''}</td></tr>`).join('')}
             </tbody></table></div>` : '<div style="font-size:13px;color:var(--text-muted);">Nothing flagged in the last 24 hours.</div>'}
         </div>
@@ -239,12 +256,12 @@
       const it = s.interaction || {};
       const box = $('session');
       box.style.display = '';
-      box.innerHTML = `<div style="font-weight:600;">${verdict(s.band, s.score)}${declaredChip(s.declared)} · ${esc(s.browser || 'Unknown browser')}
+      box.innerHTML = `<div style="font-weight:600;">${verdict(s.band, s.score, s.display)}${declaredChip(s.declared)} · ${esc(s.browser || 'Unknown browser')}
           <span style="font-weight:400;font-size:12px;color:var(--text-muted);">session ${short(s.shs)}</span></div>
         <div style="font-size:12px;color:var(--text-muted);margin:0.25rem 0 0.5rem;">${esc(when(s.first))} to ${esc(when(s.last))}
           · ${esc(s.beacons)} reports · ${esc(s.clients)} browser(s) · ${esc(s.networks)} network(s) · detector pack ${esc(s.pack)}</div>
         <div style="font-size:13px;"><b>Why</b>${findings(s.findings) || ' Nothing unusual'}</div>
-        <div style="font-size:13px;margin-top:0.5rem;"><b>Suggested action</b> ${action(s.band)}</div>
+        <div style="font-size:13px;margin-top:0.5rem;"><b>Suggested action</b> ${action(s.band, s.display)}</div>
         <details style="font-size:12px;margin-top:0.5rem;"><summary>Technical detail</summary>
           ${(s.reasons || []).map(x => esc(x)).join('<br>') || 'none'}</details>
         <div style="font-size:13px;margin-top:0.5rem;"><b>Pages</b> ${esc((s.pages || []).join(' → '))}</div>
@@ -407,7 +424,8 @@
             <select data-ad="dh-decoy"><option value="">Every decoy</option>${Object.entries(DECOYS).filter(([k]) => k !== 'D3')
               .map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
             <select data-ad="dh-verdict"><option value="">Any verdict</option><option value="clear_agent">Likely AI agent</option>
-              <option value="grey">Needs review</option><option value="human_like">Likely human</option></select>
+              <option value="grey">Needs review</option><option value="human_like">Likely human</option>
+              <option value="no_typing">No typing seen</option><option value="unscored">Automated, not scored</option></select>
             <select data-ad="dh-tag"><option value="">Tag or not</option><option value="tag">Visited pages with the tag</option>
               <option value="none">Never loaded the tag (scanners, scripts)</option></select>
           </div>
@@ -417,7 +435,7 @@
     }
     function decoyRows(sessions) {
       const rows = [];
-      sessions.forEach(x => (x.decoys || []).forEach(h => rows.push({ ...h, shs: x.shs, band: x.band, score: x.score,
+      sessions.forEach(x => (x.decoys || []).forEach(h => rows.push({ ...h, shs: x.shs, band: x.band, score: x.score, display: x.display,
         tagged: !x.pseudo, at: h.ts || x.last, approx: !h.ts })));
       return rows.sort((a, b) => (b.at || 0) - (a.at || 0));
     }
@@ -427,8 +445,8 @@
       const q = v('dh-q').trim().toLowerCase(), what = v('dh-what'), kind = v('dh-decoy'), verdict = v('dh-verdict'), tag = v('dh-tag');
       const acted = h => !!(h.followed || h.key_match || h.code_from);
       const shown = rows.filter(h => (!what || (what === 'acted') === acted(h)) && (!kind || h.decoy === kind)
-        && (!verdict || h.band === verdict) && (!tag || (tag === 'tag') === h.tagged)
-        && (!q || [h.shs, h.path, h.ua, clientOf(h.ua), h.net, decoyHit(h), bandOf(h.band)[1], h.method]
+        && (!verdict || verdictKey(h.band, h.display) === verdict) && (!tag || (tag === 'tag') === h.tagged)
+        && (!q || [h.shs, h.path, h.ua, clientOf(h.ua), h.net, decoyHit(h), bandOf(h.band, h.display)[1], h.method]
           .some(x => String(x || '').toLowerCase().includes(q))));
       const sum = root.querySelector('[data-ad="dh-summary"]');
       if (sum) sum.textContent = rows.length
@@ -447,7 +465,7 @@
           <td>${esc(decoyName(h.decoy))}</td>
           <td style="font-size:12px;">${h.path ? `<code>${esc(h.path)}</code>` : '<span style="color:var(--text-muted);" title="Recorded before hit details were kept">not recorded</span>'}${h.method && h.method !== 'GET' ? ` ${esc(h.method)}` : ''}</td>
           <td style="font-size:12px;">${acted(h) ? '<b>' : ''}${esc(decoyHit(h).split(': ').slice(1).join(': '))}${acted(h) ? '</b>' : ''}</td>
-          <td>${short(h.shs)}</td><td style="white-space:nowrap;">${band(h.band)} <span style="color:var(--text-muted);font-size:12px;" title="Score">${esc(h.score)}</span></td>
+          <td>${short(h.shs)}</td><td style="white-space:nowrap;">${band(h.band, h.display)} <span style="color:var(--text-muted);font-size:12px;" title="Score">${esc(scoreOf(h.band, h.display, h.score))}</span></td>
           <td style="font-size:12px;" title="${esc(h.ua || '')}">${h.ua ? esc(clientOf(h.ua)) : '<span style="color:var(--text-muted);" title="Recorded before hit details were kept">not recorded</span>'}</td>
           <td style="font-size:12px;">${h.net ? `<code>${esc(h.net)}</code>` : ''}</td>
           <td style="white-space:nowrap;">${h.tagged ? 'tag' : 'no tag'}</td></tr>`).join('')}</tbody></table></div>` +

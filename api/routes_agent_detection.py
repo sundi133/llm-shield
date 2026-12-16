@@ -355,7 +355,7 @@ def _summary(s: dict) -> dict:
             "decoys": (s.get("decoys") or [])[:20], "pseudo": bool(s.get("pseudo")),
             "decoy_total": s.get("decoy_total", len(s.get("decoys") or [])),
             "findings": scoring.findings_of(v), "browser": scoring.browser_label(s),
-            "declared": v.get("declared")}
+            "declared": v.get("declared"), "display": scoring.display_label(s, v)}
 
 
 @router.get("/v1/agent-detection/detections")

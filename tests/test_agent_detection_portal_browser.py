@@ -32,12 +32,12 @@ API = {
     "/v1/agent-detection/detections": {"detections": [{
         "shs": SHS, "last": 1, "band": X, "score": X, "reasons": [X], "fleet_id": X, "pages": [X], "browser": X,
         "findings": [{"detector": X, "strength": X, "text": X, "detail": X}],
-        "decoys": [{"decoy": X, "followed": True, "key_match": True}], "pseudo": True}]},
+        "decoys": [{"decoy": X, "followed": True, "key_match": True}], "pseudo": True, "display": X}]},
     "/v1/agent-detection/decoys/edge": {"nginx": X, "forward": [], "robots_txt_line": X},
     "/v1/agent-detection/decoys": {"enabled": True, "key_prefix": X, "stack": X, "stacks": [X],
         "avoid": [X], "scanners": {"cidrs": [X], "uas": [X]}, "decoys": {X: [X], "D1 admin login": X},
         "robots_txt_line": X, "paths": [X]},
-    "/v1/agent-detection/sessions/": {"shs": X, "band": "grey", "score": X, "first": 1, "last": 2,
+    "/v1/agent-detection/sessions/": {"shs": X, "band": "grey", "score": X, "display": "__proto__", "first": 1, "last": 2,
         "beacons": X, "clients": X, "networks": X, "pack": X, "reasons": [X], "pages": [X],
         "renderer": X, "renderer_class": X, "interaction": {"keys": X, "inputs": X}, "browser": X,
         "findings": [{"detector": X, "strength": "strong", "text": X, "detail": X}],
@@ -106,7 +106,9 @@ def test_detections_read_in_plain_words(page):
                        "text": "The browser reports that automation software is controlling it"}]},
         {"shs": "2" * 24, "last": 1, "band": "grey", "score": 0.766, "pages": ["/register"], "browser": "",
          "reasons": [], "findings": [{"detector": "A5", "strength": "supporting", "detail": "d", "text": "Hidden field"}]},
-        {"shs": "3" * 24, "last": 1, "band": "human_like", "score": 0, "pages": [], "reasons": [], "findings": []}]}
+        {"shs": "3" * 24, "last": 1, "band": "human_like", "score": 0, "pages": [], "reasons": [], "findings": []},
+        {"shs": "4" * 24, "last": 1, "band": "human_like", "score": 0, "pages": ["/register"], "reasons": [],
+         "findings": [], "display": "no_typing"}]}
     own = page.context.browser.new_page()           # its own page: the shared one keeps the hostile stubs
     own.set_content("<!doctype html><div id=root></div>")
     own.add_script_tag(content=(REPO / "static" / "agent-detection-ui.js").read_text())
@@ -118,7 +120,7 @@ def test_detections_read_in_plain_words(page):
     text = own.inner_text("#root")
     for want in ("Likely AI agent", "Needs review", "Likely human", "97", "77", "Strong", "Supporting",
                  "The browser reports that automation software is controlling it", "Block or challenge",
-                 "Chrome 157 on Linux", "/register", "Suggested action"):
+                 "Chrome 157 on Linux", "/register", "Suggested action", "No typing seen"):
         assert want in text, want
     for gone in ("clear agent", "grey", "human-like", "0.766", "navigator.webdriver"):
         assert gone not in text, gone
@@ -152,6 +154,7 @@ def test_decoy_hits_are_one_row_each_searchable_and_filterable(page):
                    {"decoy": "D4", "key_presented": True, "key_match": True, "path": "/_internal/v1/users", "ts": 95,
                     "method": "POST", "ua": "python-requests/2.32.3", "net": "aa11bb22cc"}]},
                {"shs": "2" * 24, "last": 50, "band": "human_like", "score": 0, "pseudo": True, "decoy_total": 25,
+                "display": "unscored",
                 "decoys": [{"decoy": "D1", "path": "/admin", "ts": 40, "ua": "curl/8.7.1", "net": "0123456789"},
                            {"decoy": "D1"}]}]}}
     own = page.context.browser.new_page()
@@ -190,6 +193,14 @@ def test_decoy_hits_are_one_row_each_searchable_and_filterable(page):
     own.select_option("[data-ad=dh-what]", "")
     own.select_option("[data-ad=dh-tag]", "none")
     assert rows().count() == 2
+    own.select_option("[data-ad=dh-tag]", "")
+    own.select_option("[data-ad=dh-verdict]", "unscored")             # scanners: automated, not "Likely human"
+    assert rows().count() == 2
+    assert all(r.locator("td").nth(5).inner_text().split() == ["Automated,", "not", "scored"] for r in rows().all())
+    own.select_option("[data-ad=dh-verdict]", "human_like")
+    assert "No hits match." in own.inner_text("#root")
+    own.select_option("[data-ad=dh-verdict]", "")
+    own.select_option("[data-ad=dh-tag]", "none")
     own.select_option("[data-ad=dh-decoy]", "D4")
     assert "No hits match." in own.inner_text("#root")
     own.close()

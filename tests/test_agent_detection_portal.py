@@ -113,6 +113,34 @@ def test_the_decoys_filter_returns_only_sessions_with_decoy_hits(admin):
     assert d["decoy_total"] == 1 and d["decoys"][0]["path"] == "/admin" and d["decoys"][0]["ua"] == "curl/8.7.1"
 
 
+def test_rows_say_when_likely_human_has_no_evidence_of_a_person(admin):
+    """A scanner that only requested /.git/config, and a visit with no real key
+    press, scored human_like 0 and read "Likely human". The score is unchanged;
+    the row says what was seen instead."""
+    import time
+    now = time.time()
+    key = sitekeys.create(ACME, origins=["https://shop.acme.example"])["site_key"]
+    stream.append(ACME, {"site_key": key, "shs": "a" * 24, "kind": "decoy", "page": "/.git/config",
+                         "decoy": {"decoy": "D2", "pseudo": True, "method": "GET"},
+                         "req": {"ts": now - 9, "net_hash": "s", "ua": "Mozilla/5.0", "hints": {}}})
+    gpu = {"renderer": "Apple M2", "renderer_class": "gpu"}
+    for shs, it in (("b" * 24, {"keys": 0, "inputs": 3, "inputs_without_keys": 3, "fields_touched": 3,
+                                "trusted_keys": 0, "pointer_moves": 40, "clicks": 1}),
+                    ("c" * 24, {"keys": 38, "inputs": 35, "fields_touched": 4, "trusted_keys": 38,
+                                "pointer_moves": 111, "clicks": 3, "key_gap_mean_ms": 234, "key_gap_cv": 1.0})):
+        req = {"ts": now - 5, "net_hash": shs[:2], "ua": "Mozilla/5.0 Chrome/159.0", "hints": {}}
+        stream.append(ACME, {"site_key": key, "shs": shs, "kind": "load", "page": "/", "t": 10, "req": req, "device": gpu})
+        stream.append(ACME, {"site_key": key, "shs": shs, "kind": "leave", "page": "/", "t": 9000,
+                             "req": {**req, "ts": now - 4}, "interaction": it})
+    worker.process_tenant(worker.store_for_env(), ACME, now=now)
+    every = {x["shs"]: x for x in admin.get("/v1/agent-detection/detections?band=all",
+                                             headers=_k(ACME_ADMIN)).json()["detections"]}
+    assert {s: (every[s]["band"], every[s]["display"]) for s in every} == {
+        "a" * 24: ("human_like", "unscored"), "b" * 24: ("human_like", "no_typing"), "c" * 24: ("human_like", None)}
+    one = admin.get(f"/v1/agent-detection/sessions/{'b' * 24}", headers=_k(ACME_ADMIN)).json()
+    assert one["display"] == "no_typing" and one["score"] == every["b" * 24]["score"]
+
+
 def test_declared_agents_have_their_own_filter_and_label(admin):
     """Task 1: a session naming an agent is listed under band=declared whatever its band."""
     import time
