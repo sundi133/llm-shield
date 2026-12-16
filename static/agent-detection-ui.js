@@ -108,6 +108,8 @@
             <label><input type="checkbox" data-ad="cdn"> Our CDN forwards /_shs/ to the collector</label>
             <label><input type="checkbox" data-ad="traps" checked> Hidden traps</label>
             <label><input type="checkbox" data-ad="decoys"> Decoy key on pages</label>
+            <label title="Your app (for example a Next.js middleware) forwards the decoy paths, not a CDN or Nginx">
+              <input type="checkbox" data-ad="via-app"> Decoys come through your app</label>
             <input data-ad="label" type="text" maxlength="80" placeholder="Label (optional)" style="flex:1;min-width:140px;">
           </div>
           <button class="primary small" data-ad-act="create-key">Create site key</button>
@@ -128,7 +130,10 @@
         </div>
         <div style="font-size:12px;color:var(--text-muted);margin:0.35rem 0;">
           ${esc((k.origins || []).join(', '))} · consent ${esc(k.consent)} · traps ${k.traps === false ? 'off' : 'on'}
-          · ${k.xff_hops === 2 ? 'through your CDN' : 'direct'} · decoy key ${k.decoys ? 'on' : 'off'}</div>
+          · ${k.xff_hops === 2 ? 'through your CDN' : 'direct'} · decoy key ${k.decoys ? 'on' : 'off'}
+          · decoys come through your app: ${k.decoys_via_app ? 'yes' : 'no'}
+          <button class="small" data-ad-act="toggle-via-app" data-key="${esc(k.site_key)}"
+            data-on="${k.decoys_via_app ? '1' : ''}">${k.decoys_via_app ? 'Turn off' : 'Turn on'}</button></div>
         <div style="font-size:13px;margin-bottom:0.5rem;">${status}</div>
         <div style="font-size:12px;font-weight:600;">Snippet, first-party (route /_shs/ on your CDN to the collector)</div>
         <pre style="white-space:pre-wrap;word-break:break-all;font-size:11px;">${esc(k.snippet_first_party)}</pre>
@@ -140,7 +145,8 @@
       const origins = $('origins').value.split(/\s+/).map(s => s.trim()).filter(Boolean);
       await call('/v1/agent-detection/sitekeys', { method: 'POST', body: JSON.stringify({
         origins, consent: $('consent').checked ? 'required' : 'none', xff_hops: $('cdn').checked ? 2 : 1,
-        traps: $('traps').checked, decoys: $('decoys').checked, label: $('label').value }) });
+        traps: $('traps').checked, decoys: $('decoys').checked, decoys_via_app: $('via-app').checked,
+        label: $('label').value }) });
       toast('Site key created', 'success');
       loadTag();
     }
@@ -363,6 +369,11 @@
       const act = el.getAttribute('data-ad-act');
       try {
         if (act === 'create-key') await createKey();
+        if (act === 'toggle-via-app') {
+          await call(`/v1/agent-detection/sitekeys/${encodeURIComponent(el.dataset.key)}`, { method: 'PATCH',
+            body: JSON.stringify({ decoys_via_app: !el.dataset.on }) });
+          toast('Site key updated', 'success'); loadTag();
+        }
         if (act === 'delete-key' && confirm('Delete this site key? Pages using it stop reporting.')) {
           await call(`/v1/agent-detection/sitekeys/${encodeURIComponent(el.dataset.key)}`, { method: 'DELETE' });
           loadTag();
@@ -393,7 +404,11 @@
         }
         if (act === 'edge-rules') {
           const r = await call(`/v1/agent-detection/decoys/edge?format=json&site_key=${encodeURIComponent($('dc-key').value)}`);
-          const box = $('dc-rules'); box.style.display = ''; box.textContent = r.nginx || '';
+          const app = r.app || {};
+          const box = $('dc-rules'); box.style.display = '';
+          box.textContent = `${r.nginx || ''}\n# Or, if your app forwards the decoys itself (no Nginx or CDN in front):\n` +
+            `# set these variables on the app, and "Decoys come through your app" on this site key.\n` +
+            `SHIELD_AGD_DECOY_PATHS=${app.SHIELD_AGD_DECOY_PATHS || ''}\nSHIELD_AGD_DECOY_HEADER=${app.SHIELD_AGD_DECOY_HEADER || ''}\n`;
         }
         if (act === 'delete-token' && confirm('Delete this feed token? An edge using it stops getting updates.')) {
           await call(`/v1/agent-detection/feed-tokens/${encodeURIComponent(el.dataset.id)}`, { method: 'DELETE' });
