@@ -447,7 +447,7 @@
           <td>${esc(decoyName(h.decoy))}</td>
           <td style="font-size:12px;">${h.path ? `<code>${esc(h.path)}</code>` : '<span style="color:var(--text-muted);" title="Recorded before hit details were kept">not recorded</span>'}${h.method && h.method !== 'GET' ? ` ${esc(h.method)}` : ''}</td>
           <td style="font-size:12px;">${acted(h) ? '<b>' : ''}${esc(decoyHit(h).split(': ').slice(1).join(': '))}${acted(h) ? '</b>' : ''}</td>
-          <td>${short(h.shs)}</td><td>${band(h.band)} ${esc(h.score)}</td>
+          <td>${short(h.shs)}</td><td style="white-space:nowrap;">${band(h.band)} <span style="color:var(--text-muted);font-size:12px;" title="Score">${esc(h.score)}</span></td>
           <td style="font-size:12px;" title="${esc(h.ua || '')}">${h.ua ? esc(clientOf(h.ua)) : '<span style="color:var(--text-muted);" title="Recorded before hit details were kept">not recorded</span>'}</td>
           <td style="font-size:12px;">${h.net ? `<code>${esc(h.net)}</code>` : ''}</td>
           <td style="white-space:nowrap;">${h.tagged ? 'tag' : 'no tag'}</td></tr>`).join('')}</tbody></table></div>` +
