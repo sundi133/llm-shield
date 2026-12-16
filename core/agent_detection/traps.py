@@ -15,8 +15,11 @@ The secret never leaves the server. The collector returns a session's layout
   T2  a request to the canary link `/v/{code}?k=...`     queued as kind "canary"
 
 Rotation is per session and stable for it: wording, field names, position in
-the form, whether T4 appears, and whether the box is `inert` (the lab found
-`inert` stops Playwright fill and click; rotating it measures both halves).
+the form and whether T4 appears. The box is never `inert` by default: the lab
+found `inert` stops Playwright fill and click, so a naive script in an inert
+session never set a trap off (spec agent-detection-real-agents, task 7).
+SHIELD_AGENT_DETECTION_TRAP_INERT=rotate restores the 50% rotation, `on` makes
+every session inert.
 """
 
 from __future__ import annotations
@@ -71,6 +74,11 @@ def code(key: bytes, shs: str, trap: str, d: str) -> str:
     return hmac.new(key, f"{shs}|{trap}|{d}".encode(), hashlib.sha256).hexdigest()[:8]
 
 
+def inert_mode() -> str:
+    m = (os.environ.get("SHIELD_AGENT_DETECTION_TRAP_INERT", "") or "").strip().lower()
+    return m if m in ("rotate", "on") else "off"
+
+
 def _pick(key: bytes, shs: str, what: str, n: int) -> int:
     return int(hmac.new(key, f"layout|{shs}|{what}".encode(), hashlib.sha256).hexdigest()[:8], 16) % n
 
@@ -83,7 +91,7 @@ def layout(tenant: str, shs: str, ts: Optional[float] = None, master: Optional[s
     f1, l1 = T1_FIELDS[_pick(key, shs, "t1f", len(T1_FIELDS))]
     out = {
         "v": 1,
-        "inert": _pick(key, shs, "inert", 2) == 0,
+        "inert": {"on": True, "rotate": _pick(key, shs, "inert", 2) == 0}.get(inert_mode(), False),
         "position": _pick(key, shs, "pos", 2),          # 0: first in the form, 1: before submit
         "t1": {"text": T1_WORDING[_pick(key, shs, "t1w", len(T1_WORDING))].format(code=c1),
                "field": f1, "label": l1},

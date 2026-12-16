@@ -53,10 +53,27 @@ def _layout(col, key, shs=A, headers=None):
 # ── layouts and codes ────────────────────────────────────────────────
 
 
+@pytest.mark.parametrize("flag,want", [(None, {False}), ("off", {False}), ("rotate", {True, False}),
+                                       ("ROTATE ", {True, False}), ("on", {True}), ("bogus", {False})])
+def test_the_inert_flag(env, monkeypatch, flag, want):
+    if flag is None:
+        monkeypatch.delenv("SHIELD_AGENT_DETECTION_TRAP_INERT", raising=False)
+    else:
+        monkeypatch.setenv("SHIELD_AGENT_DETECTION_TRAP_INERT", flag)
+    assert {traps.layout("acme", f"{i:024x}")["inert"] for i in range(200)} == want
+
+
+def test_rotate_restores_the_previous_layouts_exactly(env, monkeypatch):
+    monkeypatch.setenv("SHIELD_AGENT_DETECTION_TRAP_INERT", "rotate")
+    for i in range(50):
+        shs = f"{i:024x}"
+        assert traps.layout("acme", shs)["inert"] is (traps._pick(traps.tenant_key("acme"), shs, "inert", 2) == 0)
+
+
 def test_a_layout_is_stable_for_a_session_and_rotates_across_sessions(env):
     assert traps.layout("acme", A) == traps.layout("acme", A)
     many = [traps.layout("acme", f"{i:024x}") for i in range(200)]
-    assert {m["inert"] for m in many} == {True, False}
+    assert {m["inert"] for m in many} == {False}                   # always fillable (task 7)
     assert {m["position"] for m in many} == {0, 1}
     assert {m["t4"] is None for m in many} == {True, False}
     assert len({m["t1"]["field"] for m in many}) == len(traps.T1_FIELDS)
