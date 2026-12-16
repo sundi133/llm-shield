@@ -291,3 +291,31 @@ decision.
      `autocomplete="off"`, a code label and a non-personal name.
    - Tag 1.3.0 stays served frozen until 2027-01-16; sast.votal.ai moves to
      1.4.0 after merge (two variables and a redeploy).
+
+7. **Trap fields always fillable** (added and approved 2026-12-16, after the
+   tag 1.4.0 rerun on sast).
+   - Problem: `traps.layout` makes the trap box `inert` for about half of all
+     sessions. That was a measurement: does `inert` stop agents typing into
+     traps? Answered (lab 2026-12-15, reruns 2026-12-16): Playwright's fill
+     times out or silently does nothing, so a naive script in an inert
+     session never sets a trap off. In the 1.4.0 rerun every non-inert naive
+     session was Likely AI agent (2 of 2) and every inert one stayed at Needs
+     review (4 of 4).
+   - Change: new collector flag `SHIELD_AGENT_DETECTION_TRAP_INERT`:
+     `off` (new default, no session inert), `rotate` (the previous 50%
+     rotation, the escape hatch), `on` (every session inert). Read per
+     `/t` request; the tag already applies whatever the layout says, so no
+     tag release and no change on customer sites.
+   - Plane: collector only (`core/agent_detection/traps.py`). Nothing on the
+     guard path; no new modules or dependencies.
+   - People: unchanged protection. The box stays `aria-hidden`, off-screen at
+     1x1 px, its inputs `tabindex=-1` and `autocomplete=off` (the existing
+     browser test checks screen-reader and keyboard invisibility on non-inert
+     sessions). Password managers that fill hidden fields could reach the
+     traps in every session now, not half; their emails and digits stay weak
+     (task 6), names would reach Needs review.
+   - Backward compatible: a behaviour change for the trap layout only, with
+     `rotate` restoring it exactly; documented in the deploy guide.
+   - Tests: default layout never inert; `rotate` gives both halves (the old
+     assertion); `on` always inert; unknown values fall back to `off`; the
+     browser test of the lab finding runs under `rotate`.

@@ -35,6 +35,7 @@ def _free_port() -> int:
 
 
 def _shs_with(inert: bool) -> str:
+    """A session with that layout; inert ones exist only with the flag set."""
     for i in range(1000):
         shs = f"{i:024x}"
         if traps.layout("acme", shs)["inert"] is inert:
@@ -235,9 +236,14 @@ def test_webgl_off_reports_unavailable_not_none(browser, server):
 
 
 def test_inert_traps_refuse_playwright_fill(browser, server):
-    """The lab finding (spec 2.4): `inert` stops Playwright's fill, so half
-    the sessions measure agents that read the text but can't type it in."""
-    page = _open(browser, server, _shs_with(inert=True))
+    """The lab finding (spec 2.4): `inert` stops Playwright's fill. Why the
+    default is now off (task 7): a script in an inert session sets nothing off."""
+    mp = pytest.MonkeyPatch()
+    mp.setenv("SHIELD_AGENT_DETECTION_TRAP_INERT", "rotate")         # off by default since task 7
+    try:
+        page = _open(browser, server, _shs_with(inert=True))
+    finally:
+        mp.undo()
     with pytest.raises(Exception):
         page.fill("input[data-shs=t1]", "x", timeout=1000)
     page.context.close()
