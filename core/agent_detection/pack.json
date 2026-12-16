@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.16-real.2",
+  "version": "2026.12.16-real.3",
   "source": "lab task 0b hand-set starting values (scripted plumbing runs only; replace with the first real lab run)",
   "bands": {
     "clear_agent": 0.8,
@@ -11,11 +11,13 @@
     "A8": 0.5,
     "A10": 0.4,
     "A9": 0.25,
-    "A12": 0.9
+    "A12": 0.9,
+    "A7S": 0.6
   },
   "a5": {
     "t4_value": 0.35,
-    "t1_text_value": 0.6
+    "t1_text_value": 0.6,
+    "assistive_value": 0.55
   },
   "a7": {
     "inputs_without_keys_min": 2,
@@ -25,7 +27,10 @@
     "steady_keys_min": 20,
     "steady_cv_max": 0.25,
     "no_corrections_keys_min": 40,
-    "no_corrections_alone": false
+    "no_corrections_alone": false,
+    "filled_no_events_min": 2,
+    "fast_gaps_min": 4,
+    "untrusted_fields_min": 3
   },
   "session": {
     "max_beacons": 200,
@@ -38,5 +43,12 @@
   },
   "a12": {
     "bare_hit_value": 0.5
-  }
+  },
+  "declared_ua": [
+    {
+      "token": "Antigravity/",
+      "name": "Google Antigravity",
+      "evidence": "lab run 1, session 81ffe1c5ce"
+    }
+  ]
 }

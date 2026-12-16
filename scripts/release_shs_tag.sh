@@ -34,7 +34,7 @@ HOST="${HOST#https://}"; HOST="${HOST%/}"
 VERSION="$(head -c 400 "$SRC" | grep -oE '@version [0-9]+\.[0-9]+\.[0-9]+' | head -1 | cut -d' ' -f2)"
 [ -n "$VERSION" ] || { echo "no @version x.y.z in the first comment of $SRC" >&2; exit 2; }
 SIZE="$(wc -c < "$SRC" | tr -d ' ')"
-[ "$SIZE" -le 15360 ] || { echo "shs.js is $SIZE bytes, over the 15 KB budget" >&2; exit 2; }
+[ "$SIZE" -le 17408 ] || { echo "shs.js is $SIZE bytes, over the 17 KB budget (core/agent_detection/tag.py MAX_BYTES)" >&2; exit 2; }
 NAME="shs-$VERSION.js"
 SRI="sha384-$(openssl dgst -sha384 -binary "$SRC" | openssl base64 -A)"
 URL="https://$HOST/$NAME"

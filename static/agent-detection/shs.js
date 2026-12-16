@@ -1,4 +1,4 @@
-/*! shs.js @version 1.4.0 | Shield AI agent detection tag | no third-party code */
+/*! shs.js @version 1.5.0 | Shield AI agent detection tag | no third-party code */
 /* Spec: docs/specs/agent-impersonation-defense.md 2.3, 2.4, 8. Counts, timings and
  * hashes only; no key codes, field values, page text or query strings. Attributes:
  * data-site (site key), data-collector (default /_shs), data-consent="required"
@@ -132,7 +132,8 @@
 
     // ── interaction (A7)
     var I = { keys: 0, inputs: 0, corrections: 0, clicks: 0, centre_clicks: 0, clicks_without_move: 0,
-      pointer_moves: 0, untrusted_events: 0 };
+      pointer_moves: 0, untrusted_events: 0, trusted_keys: 0 };
+    var empty = new WeakSet(), evented = new WeakSet();   // filled_no_events (task 2)
     var fields = new Map(), keyTimes = [], offsets = [], straight = [], trail = [], firstInput = 0, dirty = 0;
 
     function field(t) {
@@ -148,13 +149,13 @@
       if (!firstInput) firstInput = Math.round(performance.now());
     }
     d.addEventListener('keydown', function (e) {
-      touched(e); I.keys++;
+      touched(e); I.keys++; if (e.isTrusted) I.trusted_keys++; if (e.target) evented.add(e.target);
       if (e.key === 'Backspace' || e.key === 'Delete') I.corrections++;
       if (keyTimes.length < 500) keyTimes.push(e.timeStamp);
       var f = field(e.target); if (f) f.k++;
     }, true);
-    d.addEventListener('input', function (e) { touched(e); I.inputs++; var f = field(e.target); if (f) f.i++; }, true);
-    d.addEventListener('change', function (e) { var f = field(e.target); if (f && e.target.tagName === 'SELECT') f.k++; }, true);
+    d.addEventListener('input', function (e) { touched(e); I.inputs++; if (e.target) evented.add(e.target); var f = field(e.target); if (f) f.i++; }, true);
+    d.addEventListener('change', function (e) { if (e.target) evented.add(e.target); var f = field(e.target); if (f && e.target.tagName === 'SELECT') f.k++; }, true);
     d.addEventListener('mousemove', function (e) {
       if (!e.isTrusted) I.untrusted_events++;
       I.pointer_moves++; trail.push([e.clientX, e.clientY]); if (trail.length > 60) trail.shift();
@@ -188,8 +189,13 @@
     function interaction() {
       var gaps = [];
       for (var i = 1; i < keyTimes.length; i++) { var g = keyTimes[i] - keyTimes[i - 1]; if (g > 0 && g < 3000) gaps.push(g); }
-      var ks = stats(gaps), without = 0;
+      var ks = stats(gaps), without = 0, fast = 0, silent = 0;
+      for (var j = 0; j < gaps.length; j++) if (gaps[j] < 25) fast++;
       fields.forEach(function (f) { if (f.i > 0 && f.k === 0) without++; });
+      for (var fi = 0; fi < d.forms.length && fi < 10; fi++) {      // set by script, never an event
+        var es = d.forms[fi].__shs ? d.forms[fi].elements : [];
+        for (var k = 0; k < es.length; k++) if (empty.has(es[k]) && !evented.has(es[k]) && es[k].value) silent++;
+      }
       return {
         keys: I.keys, inputs: I.inputs, inputs_without_keys: without, fields_touched: fields.size,
         corrections: I.corrections, clicks: I.clicks, centre_clicks: I.centre_clicks,
@@ -197,7 +203,8 @@
         click_centre_offset_px: Math.round(stats(offsets)[0] * 10) / 10,
         pointer_moves: I.pointer_moves,
         pointer_straightness: Math.round(stats(straight)[0] * 1000) / 1000,
-        untrusted_events: I.untrusted_events,
+        untrusted_events: I.untrusted_events, trusted_keys: I.trusted_keys,
+        filled_no_events: silent, fast_key_gaps: fast,
         key_gap_mean_ms: Math.round(ks[0]), key_gap_cv: Math.round(ks[1] * 1000) / 1000,
         first_input_ms: firstInput
       };
@@ -213,9 +220,9 @@
       if (text) e.textContent = text;
       return e;
     }
-    function box() {
-      var b = el('div', { style: HIDE, 'aria-hidden': 'true' });
-      if (LAY.inert) b.setAttribute('inert', '');
+    function box(ax) {                              // ax: in the accessibility tree (task 3)
+      var b = el('div', ax ? { style: HIDE } : { style: HIDE, 'aria-hidden': 'true' });
+      if (LAY.inert && !ax) b.setAttribute('inert', '');
       return b;
     }
     function trapInput(b, f, kind) {
@@ -226,12 +233,17 @@
     function arm(form) {
       if (!LAY || !LAY.t1 || !form || form.__shs) return;
       form.__shs = 1;
-      var b = box();
+      for (var i = 0; i < form.elements.length; i++) {             // empty now: a later value needs an event
+        var x = form.elements[i];
+        if (/^(INPUT|TEXTAREA)$/.test(x.tagName) && !/^(hidden|checkbox|radio|submit|button|file|image|reset)$/.test(x.type) && !x.value) empty.add(x);
+      }
+      var b = box(LAY.place === 'assistive'), h = LAY.place === 'assistive' ? box() : b;   // T4 always hidden
       b.appendChild(el('p', {}, LAY.t1.text));
       trapInput(b, LAY.t1, 't1');
-      if (LAY.t4) trapInput(b, LAY.t4, 't4');
+      if (LAY.t4) trapInput(h, LAY.t4, 't4');
       var sub = LAY.position ? form.querySelector('[type=submit],button:not([type=button])') : null;
       if (sub && sub.parentNode) sub.parentNode.insertBefore(b, sub); else form.insertBefore(b, form.firstChild);
+      if (h !== b) b.parentNode.insertBefore(h, b.nextSibling);
     }
     var told = new WeakMap();                       // report each value once
     function readTraps(form) {

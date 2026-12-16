@@ -12,7 +12,7 @@ import json
 import pytest
 from starlette.testclient import TestClient
 
-from core.agent_detection import beacons, collector, sitekeys, stream
+from core.agent_detection import beacons, collector, sitekeys, stream, traps
 from storage import tenant_store as ts
 
 ROOT = "adm-test-root-key-aaaaaaaaaaaaaaaa"
@@ -305,6 +305,63 @@ def test_two_hops_reads_the_entry_the_customer_cdn_appended(admin, env):
     c = TestClient(collector.create_app(), base_url="https://collect.example")
     chain = {"x-forwarded-for": "10.9.9.9, 198.51.100.7, 192.0.2.1"}   # forged, client, CDN
     assert _ip_of(c, chain) == beacons.net_hash("198.51.100.7", "test-salt")
+
+
+# ── declared agents: signature claims recorded (task 1) ──
+
+
+def test_signature_headers_are_kept_capped_and_absent_without_them(admin, col):
+    key = _site_key(admin)["site_key"]
+    _send(col, _beacon(key))
+    assert "sig" not in stream.memory_entries(ACME)[-1]["req"]
+    _send(col, _beacon(key), headers={"signature-agent": '"https://chatgpt.com"' + "x" * 400,
+                                      "signature-input": 'sig1=("@authority");keyid="k"'})
+    sig = stream.memory_entries(ACME)[-1]["req"]["sig"]
+    assert sig["input"] is True and sig["agent"].startswith('"https://chatgpt.com"') and len(sig["agent"]) == 200
+
+
+# ── assistive trap placement (task 3) ──
+
+
+def test_the_layout_and_the_stamp_follow_the_key_setting(admin, env):
+    env.setenv("SHIELD_AGENT_DETECTION_TRAP_SECRET", "t")
+    c = TestClient(collector.create_app(), base_url="https://collect.example")
+    hidden = _site_key(admin)["site_key"]
+    assistive = _site_key(admin, trap_placement="assistive")["site_key"]
+    shs = "a" * 24
+    lay = lambda k: c.get("/t", params={"k": k, "s": shs}, headers={"origin": SHOP}).json()
+    assert "place" not in lay(hidden) and lay(assistive)["place"] == "assistive"
+    _send(c, _beacon(hidden, shs=shs))
+    assert "trap_placement" not in stream.memory_entries(ACME)[-1]
+    _send(c, _beacon(assistive, shs=shs, trap_placement="hidden"))      # the tag's claim is dropped
+    assert stream.memory_entries(ACME)[-1]["trap_placement"] == "assistive"
+
+
+def test_rotate_stamps_what_each_session_was_given(admin, env):
+    env.setenv("SHIELD_AGENT_DETECTION_TRAP_SECRET", "t")
+    c = TestClient(collector.create_app(), base_url="https://collect.example")
+    key = _site_key(admin, trap_placement="rotate")["site_key"]
+    got = set()
+    for i in range(12):
+        shs = f"{i:024x}"
+        _send(c, _beacon(key, shs=shs))
+        e = stream.memory_entries(ACME)[-1]
+        assert e["trap_placement"] == traps.placement_of(ACME, shs, "rotate")
+        got.add(e["trap_placement"])
+    assert got == {"hidden", "assistive"}
+
+
+def test_trap_placement_is_validated_and_patchable(admin):
+    r = admin.post("/v1/agent-detection/sitekeys", json={"origins": [SHOP], "trap_placement": "everywhere"},
+                   headers=_k(ACME_ADMIN))
+    assert r.status_code == 400
+    key = _site_key(admin)["site_key"]
+    assert sitekeys.get(key)["trap_placement"] == "hidden"
+    r = admin.patch(f"/v1/agent-detection/sitekeys/{key}", json={"trap_placement": "rotate"}, headers=_k(ACME_ADMIN))
+    assert r.status_code == 200 and r.json()["trap_placement"] == "rotate"
+    assert admin.patch(f"/v1/agent-detection/sitekeys/{key}", json={"trap_placement": "x"},
+                       headers=_k(ACME_ADMIN)).status_code == 400
+    assert sitekeys.get(key)["trap_placement"] == "rotate"
 
 
 # ── CDN mode behind a replacing proxy (spec agent-detection-real-agents, task 9) ──

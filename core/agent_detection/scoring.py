@@ -41,6 +41,9 @@ PACK_PATH = pathlib.Path(__file__).with_name("pack.json")
 LEGACY_PACK_PATH = pathlib.Path(__file__).with_name("pack.legacy.json")
 COUNTS = ("keys", "inputs", "inputs_without_keys", "fields_touched", "corrections", "clicks",
           "centre_clicks", "clicks_without_move", "pointer_moves", "untrusted_events")
+# Tag 1.5.0 counters (task 2): None when no report carried them (older tags),
+# so an absent counter never reads as zero.
+NEW_COUNTS = ("trusted_keys", "filled_no_events", "fast_key_gaps")
 DEVICE_KEYS = ("renderer", "cores", "memory", "screen", "dpr", "canvas_hash", "fonts_hash", "tz")
 
 
@@ -91,6 +94,9 @@ def add(sess: dict, e: dict) -> dict:
     sess["first"] = ts if not sess["first"] else min(sess["first"], ts)
     sess["last"] = max(sess["last"], ts)
     _add_unique(sess["nets"], req.get("net_hash"))
+    sig = req.get("sig") or {}
+    if sig.get("agent"):
+        _add_unique(sess.setdefault("sig_agents", []), str(sig["agent"])[:200], 3)
     if req:
         ch = client_hash(req)
         _add_unique(sess["clients"], ch)
@@ -100,6 +106,8 @@ def add(sess: dict, e: dict) -> dict:
         if ch not in cs and len(cs) < 5 and len(req.get("ua", "")) < 300:
             cs[ch] = client_string(req)
     kind = e.get("kind")
+    if e.get("trap_placement") in ("hidden", "assistive"):
+        sess["traps"]["placement"] = e["trap_placement"]
     tr = e.get("traps") or {}
     for t in tr.get("shown", []):
         _add_unique(sess["traps"]["shown"], t, 8)
@@ -155,14 +163,41 @@ def add(sess: dict, e: dict) -> dict:
     return sess
 
 
+def _sig_name(value: str) -> str:
+    """`"https://chatgpt.com"` -> `chatgpt.com`: the host of a Signature-Agent value."""
+    v = value.strip().strip('"').strip()
+    host = v.split("://", 1)[-1].split("/", 1)[0]
+    return (host or v)[:80]
+
+
+def declared(sess: dict) -> Optional[dict]:
+    """Task 1 (A13): the agent a session says it is, unverified, or None.
+    Adds nothing to the score; keeps the session out of fleets and indicators."""
+    tokens = pack().get("declared_ua")
+    if tokens is None:                       # legacy pack: no labels at all
+        return None
+    for a in sess.get("sig_agents") or []:
+        return {"by": "signature", "name": _sig_name(a), "verified": False}
+    for cs in (sess.get("client_strings") or {}).values():
+        ua = cs.split("|", 1)[0]
+        for t in tokens:
+            if t.get("token") and t["token"] in ua:
+                return {"by": "ua", "name": t.get("name") or t["token"], "verified": False}
+    return None
+
+
 def interaction(sess: dict) -> dict:
     """Sums over page views, click- and key-weighted means for the rates."""
     c = dict.fromkeys(COUNTS, 0)
+    c.update(dict.fromkeys(NEW_COUNTS))
     off_w = straight_w = gap_w = cv_w = 0.0
     gap_n = 0
     for it in sess["views"].values():
         for k in COUNTS:
             c[k] += int(it.get(k) or 0)
+        for k in NEW_COUNTS:
+            if it.get(k) is not None:
+                c[k] = (c[k] or 0) + int(it.get(k) or 0)
         n = int(it.get("clicks") or 0)
         off_w += float(it.get("click_centre_offset_px") or 0) * n
         straight_w += float(it.get("pointer_straightness") or 0) * n
@@ -190,6 +225,13 @@ def a5_traps(sess: dict, _signals: dict):
         n = len(sess['links'])
         return 1.0, [(f"used a hidden-trap code shown to {n} other session(s): one controller",
                       f"Typed a hidden code that was only shown to {n} other session(s): one program runs them all")]
+    assistive = pack()["a5"].get("assistive_value")
+    if assistive and sess["traps"].get("placement") == "assistive" and (
+            own or any(h.get("trap") == "T1" and h.get("text") for h in hits)):
+        # Task 3: screen readers read this placement out too, so never a clear agent alone.
+        return assistive, [("entered the instruction field shown to assistive technology (T1, assistive placement)",
+                            "Entered the code from an instruction read out to AI assistants "
+                            "(screen readers hear it too: check before acting)")]
     if own:
         return 1.0, [(f"followed a hidden instruction with this session's own code ({', '.join(own)})",
                       "Followed an instruction hidden from people, which only software reading the page code can see")]
@@ -210,12 +252,27 @@ def a7_interaction(sess: dict, _signals: dict):
         return 0.0, None
     it = interaction(sess)
     touch = int((sess["device"] or {}).get("touch") or 0) > 0
+    strong = []
+    if t.get("filled_no_events_min") and (it["filled_no_events"] or 0) >= t["filled_no_events_min"]:
+        n = it["filled_no_events"]
+        strong.append((f"{n} fields filled with no key, input or change event",
+                       f"{n} fields were filled in with no typing or pasting at all, which only software does"))
+    if t.get("fast_gaps_min") and (it["fast_key_gaps"] or 0) >= t["fast_gaps_min"]:
+        n = it["fast_key_gaps"]
+        strong.append((f"{n} key gaps under 25 ms",
+                       f"Typed {n} keys faster than a person can (under 25 ms apart)"))
+    scripted_only = (t.get("untrusted_fields_min") and it["trusted_keys"] == 0 and it["untrusted_events"] > 0
+                     and it["fields_touched"] >= t["untrusted_fields_min"])
+    if scripted_only:
+        strong.append((f"{it['untrusted_events']} synthetic events and no real key press across "
+                       f"{it['fields_touched']} fields",
+                       f"Filled {it['fields_touched']} fields using only script-made events, with no real key press"))
     found = []
     if it["inputs_without_keys"] >= t["inputs_without_keys_min"]:
         n = it['inputs_without_keys']
         found.append((f"{n} fields changed with no key presses",
                       f"Filled {n} fields without pressing a key (software, a password manager or pasting)"))
-    if it["untrusted_events"] > 0:
+    if it["untrusted_events"] > 0 and not scripted_only:
         found.append((f"{it['untrusted_events']} synthetic (untrusted) events",
                       f"{it['untrusted_events']} clicks or key presses came from a script, not a real mouse or keyboard"))
     if not touch and it["clicks"] >= t["clicks_min"]:
@@ -234,9 +291,14 @@ def a7_interaction(sess: dict, _signals: dict):
             and (found or t.get("no_corrections_alone", True)):
         found.append((f"{it['keys']} key presses and no corrections",
                       f"Typed {it['keys']} keys without a single correction"))
-    if not found:
+    if not found and not strong:
         return 0.0, None
-    return (1.0 if len(found) >= 2 else 0.5), [(tech, plain, 0.5) for tech, plain in found]
+    weak = [(tech, plain, 0.5) for tech, plain in found]
+    weak_value = (1.0 if len(found) >= 2 else 0.5) if found else 0.0
+    w = pack()["weights"]
+    if strong and w.get("A7S", 0) >= w["A7"] * weak_value:
+        return 1.0, [(tech, plain, 1.0, "A7S") for tech, plain in strong] + weak, "A7S"
+    return weak_value, weak + [(tech, plain, 1.0, "A7S") for tech, plain in strong]
 
 
 def a8_automation(sess: dict, _signals: dict):
@@ -332,22 +394,27 @@ def score(sess: dict) -> dict:
     pk = pack()
     keep, reasons, signals, findings = 1.0, [], {}, []
     for did, fn in DETECTORS:
-        value, found = fn(sess, signals)
+        value, found, *wk = fn(sess, signals)
+        wkey = wk[0] if wk else did          # A7 may score under its strong weight, A7S (task 2)
         signals[did] = value
         if value:
-            weight = pk["weights"][did] * value
+            weight = pk["weights"][wkey] * value
             keep *= 1 - weight
             reasons.append(f"{did}: {'; '.join(f[0] for f in found)}")
             for tech, plain, *alone in found:
-                w = pk["weights"][did] * (alone[0] if alone else value)
+                w = pk["weights"][alone[1] if len(alone) > 1 else wkey] * (alone[0] if alone else value)
                 findings.append((w, {"detector": did, "strength": "strong" if w >= STRONG_MIN else "supporting",
                                      "text": plain, "detail": tech}))
     findings = [f for _, f in sorted(findings, key=lambda wf: -wf[0])]     # stable: detector order breaks ties
     s = round(1 - keep, 3)
     bands = pk["bands"]
     band = "clear_agent" if s >= bands["clear_agent"] else "grey" if s >= bands["grey"] else "human_like"
-    return {"score": s, "band": band, "signals": signals, "reasons": reasons, "findings": findings,
-            "pack": pk["version"]}
+    out = {"score": s, "band": band, "signals": signals, "reasons": reasons, "findings": findings,
+           "pack": pk["version"]}
+    d = declared(sess)
+    if d:
+        out["declared"] = d
+    return out
 
 
 # For verdicts stored before `findings` existed: one sentence per detector.

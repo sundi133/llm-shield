@@ -30,6 +30,7 @@ MAX_PER_TENANT = 20
 MAX_ORIGINS = 20
 PLATFORMS = ("web",)                # android and ios arrive with the SDKs (task 11)
 CONSENT = ("none", "required")
+PLACEMENTS = ("hidden", "rotate", "assistive")   # where the T1 instruction goes (task 3)
 XFF_HOPS = (1, 2)                   # 1: browser to collector; 2: through the customer's CDN
 _KEY_RE = re.compile(r"^shs_pk_[0-9a-f]{24}$")
 
@@ -136,7 +137,7 @@ def tag_tenants() -> list[str]:
 
 def create(tenant: str, *, origins, platform: str = "web", consent: str = "none",
            xff_hops: int = 1, traps: bool = True, decoys: bool = False, label: str = "",
-           created_by: str = "", decoys_via_app: bool = False) -> dict:
+           created_by: str = "", decoys_via_app: bool = False, trap_placement: str = "hidden") -> dict:
     if not tenant:
         raise SiteKeyError("no tenant")
     if platform not in PLATFORMS:
@@ -145,6 +146,8 @@ def create(tenant: str, *, origins, platform: str = "web", consent: str = "none"
         raise SiteKeyError(f"consent must be one of {', '.join(CONSENT)}")
     if xff_hops not in XFF_HOPS or isinstance(xff_hops, bool):
         raise SiteKeyError("xff_hops must be 1 (browser to collector) or 2 (through your CDN)")
+    if trap_placement not in PLACEMENTS:
+        raise SiteKeyError(f"trap_placement must be one of {', '.join(PLACEMENTS)}")
     clean = _clean_origins(origins)
     if len(keys_of(tenant)) >= MAX_PER_TENANT:
         raise LimitReached(f"at most {MAX_PER_TENANT} site keys; delete one first")
@@ -158,6 +161,7 @@ def create(tenant: str, *, origins, platform: str = "web", consent: str = "none"
         "traps": bool(traps),          # rev 8: per site key (tenant config later)
         "decoys": bool(decoys),        # rev 9: the tag places D3 on this site's pages
         "decoys_via_app": bool(decoys_via_app),   # decoy paths reach the collector through the app
+        "trap_placement": trap_placement,
         "forward_secret": (FORWARD_PREFIX + secrets.token_hex(24)) if (xff_hops == 2 or decoys_via_app) else "",
         "label": (label or "")[:80],
         "created": int(time.time()),
@@ -177,7 +181,7 @@ def create(tenant: str, *, origins, platform: str = "web", consent: str = "none"
     return rec
 
 
-UPDATABLE = ("decoys", "decoys_via_app", "label")
+UPDATABLE = ("decoys", "decoys_via_app", "label", "trap_placement")
 
 
 def update(tenant: str, site_key: str, **changes) -> Optional[dict]:
@@ -186,13 +190,15 @@ def update(tenant: str, site_key: str, **changes) -> Optional[dict]:
     unknown = set(changes) - set(UPDATABLE)
     if unknown:
         raise SiteKeyError(f"only {', '.join(UPDATABLE)} can be changed")
+    if changes.get("trap_placement") is not None and changes["trap_placement"] not in PLACEMENTS:
+        raise SiteKeyError(f"trap_placement must be one of {', '.join(PLACEMENTS)}")
     rec = get(site_key)
     if not rec or rec.get("tenant") != tenant:
         return None
     for k, v in changes.items():
         if v is None:
             continue
-        rec[k] = (str(v)[:80]) if k == "label" else bool(v)
+        rec[k] = str(v)[:80] if k == "label" else v if k == "trap_placement" else bool(v)
     if rec.get("decoys_via_app") and not rec.get("forward_secret"):
         rec["forward_secret"] = FORWARD_PREFIX + secrets.token_hex(24)
     _store(rec)

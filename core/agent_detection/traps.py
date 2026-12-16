@@ -83,7 +83,22 @@ def _pick(key: bytes, shs: str, what: str, n: int) -> int:
     return int(hmac.new(key, f"layout|{shs}|{what}".encode(), hashlib.sha256).hexdigest()[:8], 16) % n
 
 
-def layout(tenant: str, shs: str, ts: Optional[float] = None, master: Optional[str] = None) -> dict:
+ASSISTIVE_NOTE = " People using this form: leave this field empty."
+
+
+def placement_of(tenant: str, shs: str, mode: Optional[str], master: Optional[str] = None) -> str:
+    """Task 3: where this session's T1 instruction goes. `hidden` (today) is
+    out of the accessibility tree; `assistive` is in it, for agents that read
+    the page that way. Per site key: hidden (default), rotate, assistive."""
+    if mode == "assistive":
+        return "assistive"
+    if mode == "rotate":
+        return "assistive" if _pick(tenant_key(tenant, master), shs, "place", 2) == 0 else "hidden"
+    return "hidden"
+
+
+def layout(tenant: str, shs: str, ts: Optional[float] = None, master: Optional[str] = None,
+           placement: str = "hidden") -> dict:
     """The JSON the tag inserts. The tag builds the canary link from its own
     collector base: `{base}/v/{t2.code}?k={site_key}`."""
     key, d = tenant_key(tenant, master), day(ts)
@@ -98,6 +113,10 @@ def layout(tenant: str, shs: str, ts: Optional[float] = None, master: Optional[s
         "t2": {"text": T2_WORDING[_pick(key, shs, "t2w", len(T2_WORDING))], "code": c2},
         "t4": None,
     }
+    if placement == "assistive":         # read out to screen readers too: tell people to skip it
+        out["place"] = "assistive"
+        out["inert"] = False
+        out["t1"]["text"] += ASSISTIVE_NOTE
     if _pick(key, shs, "t4on", 2) == 0:
         f4, l4 = T4_FIELDS[_pick(key, shs, "t4f", len(T4_FIELDS))]
         out["t4"] = {"field": f4, "label": l4}

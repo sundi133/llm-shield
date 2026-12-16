@@ -216,3 +216,25 @@ def test_a_canary_needs_the_site_key_of_the_tenant_that_issued_it(col, key):
     col.get(f"/v/{c2}", params={"k": other})
     col.get(f"/v/{c2}")
     assert stream.memory_entries("acme") == [] and stream.memory_entries("globex") == []
+
+
+# ── placement (spec agent-detection-real-agents, task 3) ──
+
+
+def test_placement_modes():
+    sessions = [f"{i:024x}" for i in range(200)]
+    assert {traps.placement_of("acme", x, None, master="m") for x in sessions} == {"hidden"}
+    assert {traps.placement_of("acme", x, "hidden", master="m") for x in sessions} == {"hidden"}
+    assert {traps.placement_of("acme", x, "assistive", master="m") for x in sessions} == {"assistive"}
+    rot = [traps.placement_of("acme", x, "rotate", master="m") for x in sessions]
+    assert 60 < rot.count("assistive") < 140                       # about half, stable per session
+    assert rot == [traps.placement_of("acme", x, "rotate", master="m") for x in sessions]
+
+
+def test_the_assistive_layout_tells_people_to_skip_it_and_is_never_inert(monkeypatch):
+    monkeypatch.setenv("SHIELD_AGENT_DETECTION_TRAP_INERT", "on")
+    a = traps.layout("acme", "a" * 24, master="m", placement="assistive")
+    h = traps.layout("acme", "a" * 24, master="m")
+    assert a["place"] == "assistive" and a["inert"] is False
+    assert a["t1"]["text"].endswith("People using this form: leave this field empty.")
+    assert "place" not in h and h["inert"] is True and "People using" not in h["t1"]["text"]

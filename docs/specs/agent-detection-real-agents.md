@@ -416,3 +416,127 @@ decision.
      CloudFront-Viewer-Address and port forms parse; a bad address falls
      back; the secret is shown once on create and never listed; the decoy
      rules carry the headers without the secret.
+
+## Tasks 1-3, detailed (written and approved 2026-12-16)
+
+State when written: tag 1.4.0, pack `2026.12.16-real.2`. Task 4 already
+shipped the legacy pack flag (`SHIELD_AGENT_DETECTION_PACK=legacy`), the trap
+read on leave, the WebGL fallback and "no corrections" only next to another
+finding, so those leave tasks 1-3. Lab run 5 (2026-12-16, sast.votal.ai):
+plain and fill-all scripts 6/6 "Likely AI agent" 0.85; stealth 3/3 "Likely
+human" 0.0. Tasks 1-3 add signals; they are not expected to catch the stealth
+script (trusted key events with human timing, visible fields only), and no
+rate is quoted until the next lab run.
+
+All three ship on one branch, one commit per task, as tag **1.5.0** and pack
+**`2026.12.16-real.3`**. `shs-1.4.0.js` joins `tag.LEGACY` (served frozen
+until 2027-01-16). The tag size cap rises from 15 KB to **17 KB**: the file
+is about 15.4 KB with comments and about 5 KB gzipped, loads `async`, and is
+cached immutably per version.
+
+### Task 1: declared agents (A13)
+
+- Collector: `beacons.request_block` adds `sig` when `Signature-Agent` or
+  `Signature-Input` is present: `{"agent": <Signature-Agent, 200 chars>,
+  "input": <bool>}`. Nothing is verified (non-goal; the edge does that).
+- Pack: `declared_ua` = `[{"token": "Antigravity/", "name": "Google
+  Antigravity", "evidence": "lab run 1, 81ffe1c5ce"}]`. Only tokens seen in
+  a lab run are listed.
+- Worker: `scoring.declared(sess)` returns `{"by": "ua"|"signature",
+  "name", "verified": false}` from any report's user agent (first matching
+  token) or `Signature-Agent` (its host, quotes stripped). Stored on the
+  session and in `verdict.declared`. It adds **nothing** to the score; it
+  does not suppress other findings.
+- A declared session is **left out of fleets** (so every user of one agent
+  product does not become "one controller") and is **never published as an
+  indicator** by `publish_sessions`. Spec 2.5: the edge decides on declared
+  agents.
+- API: `GET /detections?band=declared` lists sessions with a declared label;
+  each summary carries `declared`.
+- Portal: a "Declared agent: <name> (unverified)" chip next to the verdict,
+  and "Declared AI agents" in the filter.
+- Legacy pack: no `declared_ua`, and signatures are ignored: no labels.
+
+### Task 2: interaction signals (A7 strong/weak)
+
+- Tag counters (clamped in `beacons.SCHEMA`):
+  - `filled_no_events` (0..1000): inputs and textareas in an armed form,
+    not traps, not hidden/checkbox/radio/submit types, empty when the form
+    was armed, holding a value at flush, with no keydown, input or change
+    event ever. Reads emptiness only, never the value.
+  - `fast_key_gaps` (0..100000): gaps between key presses under 25 ms.
+  - `trusted_keys` (0..100000): key presses with `isTrusted`.
+- Pack `a7` gains `filled_no_events_min` 2, `fast_gaps_min` 4,
+  `untrusted_fields_min` 3, and weight **`A7S` 0.6**.
+- Strong A7 findings: `filled_no_events >= 2`; `fast_key_gaps >= 4`;
+  untrusted events with `trusted_keys == 0` and `fields_touched >= 3`.
+  Value 1.0 with any strong finding, weighted by `A7S` (0.6: one strong
+  finding alone reads 0.6, "Needs review"). The 0.85 in section 4 needs a
+  run of human controls with no strong finding first (password manager,
+  phone, normal typing); until then 0.6.
+- Weak findings, value and weight unchanged (0.5 for one, 1.0 for two, A7
+  0.6). The detector reports A7 with the larger of the two.
+- Old tags send none of the counters: scored exactly as before.
+
+### Task 3: agent-visible traps, option (c) made concrete
+
+The approved wording ("visible-to-DOM text excluded from the accessibility
+tree") is what today's traps already are: `aria-hidden`, off-screen, in
+`innerText`. Agents that read the accessibility tree (ChatGPT agent,
+Antigravity, Claude's read_page) never see them. The experiment adds a
+second placement and rotates between the two per session:
+
+- **hidden** (today): unchanged.
+- **assistive** (new): the T1 instruction and its input are in the
+  accessibility tree (no `aria-hidden`, still off-screen and out of the tab
+  order, never `inert`). The instruction gains a sentence for people:
+  "People using this form: leave this field empty." T2 and T4 stay hidden
+  in every placement.
+
+Placement is a **per-site-key** setting `trap_placement`: `hidden`
+(default, every existing key), `rotate` (half the sessions each, from the
+layout hash), `assistive`. Changed with `PATCH /sitekeys/{key}` and on the
+key card in the portal.
+
+The collector stamps the placement it handed out on each beacon entry
+(`trap_placement`), so the worker and the lab report know which placement a
+session saw, hit or not; the browser's own claim is never used.
+
+Scoring, because screen-reader users hear the assistive instruction:
+- A T1 hit (own code or words) in the **assistive** placement scores
+  `a5.assistive_value` 0.55: "Needs review" alone, never "Likely AI agent"
+  alone, shown as "Entered the code from an instruction read out to AI
+  assistants (screen readers hear it too: check before acting)".
+- A code shown to another session stays 1.0 (a person cannot know another
+  session's code).
+- Hidden placement scores as today.
+
+Accessibility and rollout: default `hidden`, so no customer's visitors see
+a change until the customer opts in. sast.votal.ai is switched to `rotate`
+for the lab after deploy (pepper unchanged; the setting lives on the site
+key).
+
+### Plane, packaging, compatibility (all three)
+
+- Collector, worker, tag, admin API and portal. Nothing on `/guardrails/*`,
+  `cap/mint`, `tools/call` or the data plane. No new modules or
+  dependencies; `Dockerfile.admin` unchanged.
+- Escape hatch: `SHIELD_AGENT_DETECTION_PACK=legacy` (A7S, A13 and the
+  assistive value all absent there: scored as tag 1.4.0 sessions were).
+- sast after deploy: `SHIELD_AGD_TAG_URL`/`_INTEGRITY` to 1.5.0 on pepper;
+  the 1.4.0 file keeps loading until 2027-01-16.
+
+### Tests
+
+- Collector: `sig` kept, capped, absent without the headers;
+  `trap_placement` stamped from the key setting, never from the beacon.
+- Worker: declared by token and by signature; no score change; left out of
+  fleets and indicators; legacy pack gives none. Each strong A7 finding
+  alone reads 0.6; weak unchanged; old-tag sessions unchanged. Assistive
+  hit 0.55 grey; hidden hit unchanged; another session's code 1.0.
+- Tag (browser): `filled_no_events` counts `.value =` fills, not typed,
+  not prefilled, not traps; `fast_key_gaps`; `trusted_keys`; assistive
+  placement puts T1 in the accessibility tree and keeps T4 and T2 hidden;
+  hidden placement unchanged; size under 17 KB.
+- API/portal: `band=declared`; PATCH `trap_placement` validated and
+  write-gated; chip and filter render.

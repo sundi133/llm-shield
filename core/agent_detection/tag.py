@@ -13,7 +13,7 @@ import pathlib
 import re
 
 PATH = pathlib.Path(__file__).resolve().parents[2] / "static" / "agent-detection" / "shs.js"
-MAX_BYTES = 15 * 1024
+MAX_BYTES = 17 * 1024           # raised from 15 KB for tag 1.5.0 (spec tasks 1-3)
 _VERSION_RE = re.compile(r"@version (\d+\.\d+\.\d+)")
 
 
@@ -40,7 +40,7 @@ def filename(src: bytes | None = None) -> str:
 # Released versions the collector still serves by name after a newer release,
 # frozen byte for byte, so pages pinning their SRI hash keep loading until the
 # owner copies the new snippet. Remove an entry (and its file) after its date.
-LEGACY = {"shs-1.2.0.js": "2027-01-15", "shs-1.3.0.js": "2027-01-16"}
+LEGACY = {"shs-1.2.0.js": "2027-01-15", "shs-1.3.0.js": "2027-01-16", "shs-1.4.0.js": "2027-01-16"}
 
 
 @functools.lru_cache(maxsize=None)

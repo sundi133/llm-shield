@@ -156,7 +156,7 @@ def test_the_legacy_pack_restores_the_previous_scores(fresh_pack, monkeypatch):
     assert "61 key presses and no corrections" in " ".join(scoring.score(s)["reasons"])
     monkeypatch.delenv("SHIELD_AGENT_DETECTION_PACK")
     scoring.pack.cache_clear()
-    assert scoring.pack()["version"] == "2026.12.16-real.2"
+    assert scoring.pack()["version"] == "2026.12.16-real.3"
 
 
 def test_the_legacy_pack_differs_only_where_the_spec_says():
@@ -165,6 +165,11 @@ def test_the_legacy_pack_differs_only_where_the_spec_says():
     old = _json.loads(scoring.LEGACY_PACK_PATH.read_text())
     new["a7"].pop("no_corrections_alone")
     new["a5"].pop("t1_text_value")
+    new.pop("declared_ua")                                       # task 1
+    new["weights"].pop("A7S")                                    # task 2
+    new["a5"].pop("assistive_value")                             # task 3
+    for k in ("filled_no_events_min", "fast_gaps_min", "untrusted_fields_min"):
+        new["a7"].pop(k)
     new["version"] = old["version"]
     assert new == old
 
@@ -279,7 +284,7 @@ def test_the_legacy_pack_scores_words_in_the_field_as_the_honeypot(fresh_pack, m
 
 def test_the_pack_is_well_formed():
     pk = scoring.pack()
-    assert set(pk["weights"]) == {did for did, _ in scoring.DETECTORS}
+    assert set(pk["weights"]) == {did for did, _ in scoring.DETECTORS} | {"A7S"}   # A7S: A7's strong weight
     assert 0 < pk["bands"]["grey"] < pk["bands"]["clear_agent"] <= 1
     assert all(0 < w <= 1 for w in pk["weights"].values())
 
@@ -375,3 +380,137 @@ def test_collector_to_worker_end_to_end(mem, monkeypatch):
     assert out["acme"]["clear_agent"] == 1
     v = mem.sessions["acme"][A]["verdict"]
     assert v["signals"]["A5"] == 1.0 and v["signals"]["A7"] == 1.0 and v["signals"]["A8"] == 1.0
+
+
+# ── declared agents, A13 (spec agent-detection-real-agents, task 1) ──
+
+
+ANTIGRAVITY = "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/142.0 Safari/537.36 Antigravity/2.39.0"
+
+
+def test_a_user_agent_token_declares_the_agent_without_changing_the_score(fresh_pack):
+    plain = _session(_e("load", device=GPU), _e("submit", t=30_000, interaction=PERSON, req={"ts": 1029.5}))
+    named = _session(_e("load", device=GPU, req={"ua": ANTIGRAVITY}),
+                     _e("submit", t=30_000, interaction=PERSON, req={"ts": 1029.5, "ua": ANTIGRAVITY}))
+    a, b = scoring.score(plain), scoring.score(named)
+    assert "declared" not in a
+    assert b["declared"] == {"by": "ua", "name": "Google Antigravity", "verified": False}
+    assert (a["score"], a["band"], a["reasons"]) == (b["score"], b["band"], b["reasons"])
+
+
+def test_a_signature_agent_header_declares_by_its_host(fresh_pack):
+    s = _session(_e("load", device=GPU, req={"sig": {"agent": '"https://chatgpt.com"', "input": True}}))
+    assert scoring.score(s)["declared"] == {"by": "signature", "name": "chatgpt.com", "verified": False}
+
+
+def test_declaring_does_not_hide_impersonation_findings(fresh_pack):
+    s = _session(_e("load", device=SWIFT, automation={"webdriver": True}, req={"ua": ANTIGRAVITY}),
+                 _e("submit", t=4000, interaction=SCRIPT))
+    v = scoring.score(s)
+    assert v["declared"]["name"] == "Google Antigravity" and v["band"] == "clear_agent"
+
+
+def test_the_legacy_pack_labels_nothing(fresh_pack, monkeypatch):
+    monkeypatch.setenv("SHIELD_AGENT_DETECTION_PACK", "legacy")
+    scoring.pack.cache_clear()
+    s = _session(_e("load", device=GPU, req={"ua": ANTIGRAVITY, "sig": {"agent": "https://chatgpt.com", "input": True}}))
+    assert "declared" not in scoring.score(s)
+
+
+def test_declared_sessions_are_never_indicators_or_fleet_members(fresh_pack, monkeypatch):
+    published = []
+    monkeypatch.setattr(worker.ind, "publish", lambda tenant, items, now: published.extend(items) or len(items))
+    clear = {"verdict": {"band": "clear_agent", "score": 0.9}, "loads": 1}
+    named = {"verdict": {"band": "clear_agent", "score": 0.9, "declared": {"name": "x"}}, "loads": 1}
+    worker.publish_sessions("t", {A: clear, B: named}, {}, 1000.0)
+    assert [i["value"] for i in published] == [A]
+
+    seen = []
+    class Store:
+        def recent_sessions(self, tenant, since, limit):
+            return [{"shs": A, "verdict": {}}, {"shs": B, "verdict": {"declared": {"name": "x"}}}]
+        def save_fleets(self, *a):
+            pass
+    monkeypatch.setattr(worker.fleets_mod, "find_fleets", lambda sessions: seen.extend(s["shs"] for s in sessions) or [])
+    monkeypatch.setattr(worker.ind, "set_json", lambda *a: None)
+    monkeypatch.setattr(worker.ind, "settings", lambda t: {"lifetime_s": 3600})
+    worker.recompute_fleets(Store(), "t", 1000.0)
+    assert seen == [A]
+
+
+# ── A7 strong and weak findings (spec agent-detection-real-agents, task 2) ──
+
+
+def _with(**it):
+    return _session(_e("load", device=GPU), _e("submit", t=30_000, interaction={**PERSON, **it}, req={"ts": 1029.5}))
+
+
+@pytest.mark.parametrize("it,text", [
+    ({"filled_no_events": 2, "trusted_keys": 31, "fast_key_gaps": 0}, "fields were filled in with no typing"),
+    ({"fast_key_gaps": 4, "trusted_keys": 31, "filled_no_events": 0}, "faster than a person can"),
+    ({"untrusted_events": 9, "trusted_keys": 0, "fields_touched": 3, "filled_no_events": 0, "fast_key_gaps": 0},
+     "only script-made events"),
+])
+def test_each_strong_finding_alone_needs_review(fresh_pack, it, text):
+    v = scoring.score(_with(**it))
+    assert v["band"] == "grey" and v["score"] == 0.6
+    assert v["findings"][0]["strength"] == "strong" and text in v["findings"][0]["text"]
+
+
+def test_below_the_minimums_nothing_fires(fresh_pack):
+    v = scoring.score(_with(filled_no_events=1, fast_key_gaps=3, trusted_keys=31))
+    assert v["score"] == 0 and v["band"] == "human_like"
+
+
+def test_a_person_with_the_new_counters_stays_human(fresh_pack):
+    v = scoring.score(_with(trusted_keys=31, filled_no_events=0, fast_key_gaps=1))
+    assert v["score"] == 0
+
+
+def test_sessions_from_older_tags_score_as_before(fresh_pack):
+    """No trusted_keys counter at all must not read as 'zero real key presses'."""
+    s = _with(untrusted_events=9, fields_touched=3)
+    assert scoring.interaction(s)["trusted_keys"] is None
+    v = scoring.score(s)
+    assert v["score"] == 0.3 and "synthetic (untrusted) events" in v["reasons"][0]
+
+
+def test_password_manager_shape_is_not_strong(fresh_pack):
+    """Untrusted fill of two fields (user and password), the person typed nothing: weak only."""
+    v = scoring.score(_with(keys=0, trusted_keys=0, untrusted_events=2, fields_touched=2, inputs_without_keys=0,
+                            filled_no_events=0, fast_key_gaps=0))
+    assert v["score"] == 0.3 and all(f["strength"] == "supporting" for f in v["findings"])
+
+
+def test_strong_and_weak_together_still_one_a7(fresh_pack):
+    v = scoring.score(_with(filled_no_events=3, trusted_keys=31, inputs_without_keys=3, untrusted_events=1))
+    assert v["signals"]["A7"] == 1.0 and v["score"] == 0.6
+    assert v["findings"][0]["strength"] == "strong"
+    assert {f["strength"] for f in v["findings"][1:]} == {"supporting"}
+
+
+# ── assistive trap placement (spec agent-detection-real-agents, task 3) ──
+
+
+def _placed(placement, hit):
+    return _session(_e("load", device=GPU, trap_placement=placement),
+                    _e("submit", t=30_000, interaction=PERSON, req={"ts": 1029.5}, trap_placement=placement,
+                       traps={"shown": ["T1", "T2"], "hit": [hit]}))
+
+
+@pytest.mark.parametrize("hit", [{"trap": "T1", "code_match": True},
+                                 {"trap": "T1", "code_match": False, "text": True}])
+def test_an_entry_in_the_assistive_placement_only_needs_review(fresh_pack, hit):
+    v = scoring.score(_placed("assistive", hit))
+    assert v["band"] == "grey" and v["score"] == 0.522
+    assert "screen readers hear it too" in v["findings"][0]["text"]
+
+
+def test_the_hidden_placement_scores_as_before(fresh_pack):
+    v = scoring.score(_placed("hidden", {"trap": "T1", "code_match": True}))
+    assert v["band"] == "clear_agent" and v["score"] == 0.95
+
+
+def test_another_sessions_code_is_still_one_controller_in_any_placement(fresh_pack):
+    s = _placed("assistive", {"trap": "T1", "code_match": False, "code_from": B})
+    assert scoring.score(s)["score"] == 0.95

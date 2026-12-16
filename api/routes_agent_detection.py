@@ -5,13 +5,14 @@ Site keys for the tag (rev 8 step R1):
 
   GET    /v1/agent-detection/sitekeys              the tenant's site keys
   POST   /v1/agent-detection/sitekeys              create one
-  PATCH  /v1/agent-detection/sitekeys/{site_key}   change decoys, decoys_via_app, label
+  PATCH  /v1/agent-detection/sitekeys/{site_key}   change decoys, decoys_via_app, trap_placement, label
   POST   /v1/agent-detection/sitekeys/{site_key}/forward-secret   draw a new forward secret
   DELETE /v1/agent-detection/sitekeys/{site_key}   delete one
 
 Portal reads (R7, spec section 9):
 
-  GET    /v1/agent-detection/detections?band=     flagged sessions with reasons (clear_agent, grey, all)
+  GET    /v1/agent-detection/detections?band=     flagged sessions with reasons (clear_agent, grey, all,
+                                                   declared: sessions naming an agent, any band)
   GET    /v1/agent-detection/sessions/{shs}       one session's summary and verdict
   GET    /v1/agent-detection/fleets               fleets seen in the last 24 h
   GET    /v1/agent-detection/stats?days=          daily counters
@@ -71,12 +72,14 @@ class SiteKeyIn(BaseModel):
     traps: bool = True
     decoys: bool = False
     decoys_via_app: bool = False
+    trap_placement: str = "hidden"
     label: Optional[str] = ""
 
 
 class SiteKeyPatch(BaseModel):
     decoys: Optional[bool] = None
     decoys_via_app: Optional[bool] = None
+    trap_placement: Optional[str] = None
     label: Optional[str] = None
 
 
@@ -128,7 +131,7 @@ def create_site_key(body: SiteKeyIn, request: Request):
         rec = sitekeys.create(tid, origins=body.origins, platform=body.platform,
                               consent=body.consent, xff_hops=body.xff_hops, traps=body.traps, decoys=body.decoys,
                               label=body.label or "", created_by=_actor(request, tid),
-                              decoys_via_app=body.decoys_via_app)
+                              decoys_via_app=body.decoys_via_app, trap_placement=body.trap_placement)
     except sitekeys.SiteKeyError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     except sitekeys.LimitReached as exc:
@@ -148,7 +151,10 @@ def update_site_key(site_key: str, body: SiteKeyPatch, request: Request):
     _write(request, tid, "change an agent detection site key")
     changes = {k: v for k, v in body.model_dump().items() if v is not None}
     before = sitekeys.get(site_key) or {}
-    rec = sitekeys.update(tid, site_key, **changes)
+    try:
+        rec = sitekeys.update(tid, site_key, **changes)
+    except sitekeys.SiteKeyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     if rec is None:
         raise HTTPException(status_code=404, detail="no such site key")
     _audit(request, tid, "agent_detection.sitekey.update", site_key=site_key, changes=changes)
@@ -327,7 +333,7 @@ def delete_feed_token(token_id: str, request: Request):
 # ── portal reads (R7) ────────────────────────────────────────────────
 
 _BANDS = {"clear_agent": ("clear_agent",), "grey": ("grey",), "flagged": ("clear_agent", "grey"),
-          "all": ("clear_agent", "grey", "human_like")}
+          "all": ("clear_agent", "grey", "human_like"), "declared": ("clear_agent", "grey", "human_like")}
 
 
 def _store():
@@ -347,7 +353,8 @@ def _summary(s: dict) -> dict:
             "networks": len(s.get("nets") or []), "traps": s.get("traps", {}),
             "links": (s.get("links") or [])[:20], "pack": v.get("pack"),
             "decoys": (s.get("decoys") or [])[:20], "pseudo": bool(s.get("pseudo")),
-            "findings": scoring.findings_of(v), "browser": scoring.browser_label(s)}
+            "findings": scoring.findings_of(v), "browser": scoring.browser_label(s),
+            "declared": v.get("declared")}
 
 
 @router.get("/v1/agent-detection/detections")
@@ -364,7 +371,8 @@ def list_detections(request: Request, band: str = "flagged", limit: int = 100):
         got = store.get_sessions(tid, ids[i:i + 500])
         for shs in ids[i:i + 500]:
             s = got.get(shs)
-            if s and (s.get("verdict") or {}).get("band") in _BANDS[band]:
+            v = (s or {}).get("verdict") or {}
+            if s and v.get("band") in _BANDS[band] and (band != "declared" or v.get("declared")):
                 out.append(_summary(s))
         if len(out) >= limit:
             break

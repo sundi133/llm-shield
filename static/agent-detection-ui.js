@@ -29,6 +29,16 @@
   function verdict(b, score) {
     return `${band(b)} <span title="${esc(BAND_HELP)}" style="font-size:12px;color:var(--text-muted);">${esc(pct(score))}</span>`;
   }
+  const PLACEMENTS = { hidden: 'hidden from screen readers (default)', rotate: 'half the visits read out to screen readers (experiment)',
+                       assistive: 'read out to screen readers too' };
+  const PLACEMENT_HELP = 'Where the hidden instruction for AI agents goes. Agents that read the page like a screen reader ' +
+    'only see it when it is read out, but so do screen-reader users: an entry there only ever means Needs review.';
+  const DECLARED_HELP = 'The visitor says it is this AI agent (in its browser name or a signature header). ' +
+    'Not verified by Shield: anyone can claim it. Declared agents are never grouped into fleets or sent to your edge.';
+  function declaredChip(dc) {
+    if (!dc || !dc.name) return '';
+    return ` <span class="badge badge-basic" title="${esc(DECLARED_HELP)}">Declared agent: ${esc(dc.name)} (unverified)</span>`;
+  }
   const GPU_CLASS = { gpu: 'real graphics card', software: 'software graphics, common in cloud browsers',
                       vm: 'virtual machine graphics', unavailable: 'graphics blocked or off', none: 'no graphics reported' };
   const TRAPS = { T1: 'hidden instruction', T2: 'hidden link', T4: 'hidden form field' };
@@ -132,6 +142,10 @@
           ${esc((k.origins || []).join(', '))} · consent ${esc(k.consent)} · traps ${k.traps === false ? 'off' : 'on'}
           · ${k.xff_hops === 2 ? 'through your CDN' : 'direct'} · decoy key ${k.decoys ? 'on' : 'off'}
           · decoys come through your app: ${k.decoys_via_app ? 'yes' : 'no'}
+          · hidden instruction
+          <select data-ad-act-change="placement" data-key="${esc(k.site_key)}" title="${esc(PLACEMENT_HELP)}">
+            ${Object.entries(PLACEMENTS).map(([v, t]) => `<option value="${v}" ${(k.trap_placement || 'hidden') === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+          </select>
           <button class="small" data-ad-act="toggle-via-app" data-key="${esc(k.site_key)}"
             data-on="${k.decoys_via_app ? '1' : ''}">${k.decoys_via_app ? 'Turn off' : 'Turn on'}</button>
           ${k.decoys_via_app || k.xff_hops === 2 ? `<button class="small" data-ad-act="rotate-forward" data-key="${esc(k.site_key)}">New forward secret</button>` : ''}</div>
@@ -170,8 +184,9 @@
         <div class="card">
           <div style="display:flex;gap:0.5rem;align-items:center;margin-bottom:0.5rem;">
             <select data-ad="band">
-              ${['flagged', 'clear_agent', 'grey', 'all'].map(b => `<option value="${b}" ${b === st.band ? 'selected' : ''}>${
-                { flagged: 'Likely AI agents and needs review', clear_agent: 'Likely AI agents', grey: 'Needs review', all: 'All sessions' }[b]}</option>`).join('')}
+              ${['flagged', 'clear_agent', 'grey', 'declared', 'all'].map(b => `<option value="${b}" ${b === st.band ? 'selected' : ''}>${
+                { flagged: 'Likely AI agents and needs review', clear_agent: 'Likely AI agents', grey: 'Needs review',
+                  declared: 'Declared AI agents', all: 'All sessions' }[b]}</option>`).join('')}
             </select>
             <span style="font-size:12px;color:var(--text-muted);">${rows.length} shown, last 24 h</span>
           </div>
@@ -184,7 +199,7 @@
               <td>${esc(when(r.last))}</td>
               <td style="font-size:12px;">${esc((r.pages || []).join(', ') || '(no page)')}<br>
                 <span style="color:var(--text-muted);">${esc(r.browser || 'Unknown browser')}</span></td>
-              <td style="white-space:nowrap;">${verdict(r.band, r.score)}</td>
+              <td style="white-space:nowrap;">${verdict(r.band, r.score)}${declaredChip(r.declared)}</td>
               <td style="font-size:12px;">${findings(r.findings) || '<span style="color:var(--text-muted);">Nothing unusual</span>'}</td>
               <td style="font-size:12px;">${action(r.band)}</td>
               <td>${r.fleet_id ? short(r.fleet_id) : ''}</td></tr>`).join('')}
@@ -197,7 +212,7 @@
       const it = s.interaction || {};
       const box = $('session');
       box.style.display = '';
-      box.innerHTML = `<div style="font-weight:600;">${verdict(s.band, s.score)} · ${esc(s.browser || 'Unknown browser')}
+      box.innerHTML = `<div style="font-weight:600;">${verdict(s.band, s.score)}${declaredChip(s.declared)} · ${esc(s.browser || 'Unknown browser')}
           <span style="font-weight:400;font-size:12px;color:var(--text-muted);">session ${short(s.shs)}</span></div>
         <div style="font-size:12px;color:var(--text-muted);margin:0.25rem 0 0.5rem;">${esc(when(s.first))} to ${esc(when(s.last))}
           · ${esc(s.beacons)} reports · ${esc(s.clients)} browser(s) · ${esc(s.networks)} network(s) · detector pack ${esc(s.pack)}</div>
@@ -213,7 +228,8 @@
           (${esc(it.centre_clicks || 0)} on the exact centre, ${esc(it.clicks_without_move || 0)} with no mouse movement first)</div>
         <div style="font-size:13px;margin-top:0.5rem;"><b>Hidden traps</b> shown: ${esc(((s.traps || {}).shown || []).map(trapName).join(', ') || 'none')};
           set off: ${esc(((s.traps || {}).hits || []).map(h => trapName(h.trap) + (h.code_match ? ' with the code shown to this visit' : h.code_from ? ' with a code shown to another visit' : '')).join(', ') || 'none')}
-          ${(s.links || []).length ? `; linked to ${s.links.map(short).join(' ')}` : ''}</div>`;
+          ${(s.links || []).length ? `; linked to ${s.links.map(short).join(' ')}` : ''}
+          ${(s.traps || {}).placement === 'assistive' ? '; the instruction was read out to screen readers on this visit' : ''}</div>`;
       box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
@@ -368,8 +384,16 @@
     }
 
     // ── events ───────────────────────────────────────────────────────
-    root.addEventListener('change', e => {
+    root.addEventListener('change', async e => {
       if (e.target.matches('[data-ad="band"]')) { st.band = e.target.value; loadDetections(); }
+      if (e.target.matches('[data-ad-act-change="placement"]')) {
+        try {
+          await call(`/v1/agent-detection/sitekeys/${encodeURIComponent(e.target.dataset.key)}`, { method: 'PATCH',
+            body: JSON.stringify({ trap_placement: e.target.value }) });
+          toast('Site key updated', 'success');
+        } catch (err) { toast(err.message || 'Could not update the site key', 'error'); }
+        loadTag();
+      }
     });
     root.addEventListener('click', async e => {
       const sec = e.target.closest('[data-ad-sec]');

@@ -48,6 +48,8 @@ SCHEMA: dict = {
         "click_centre_offset_px": ("float", 0, 10_000), "pointer_moves": ("int", 0, 10_000_000),
         "pointer_straightness": ("float", 0, 1), "untrusted_events": ("int", 0, 100_000),
         "key_gap_mean_ms": ("int", 0, 60_000), "key_gap_cv": ("float", 0, 100),
+        "trusted_keys": ("int", 0, 100_000), "filled_no_events": ("int", 0, 1000),
+        "fast_key_gaps": ("int", 0, 100_000),
         "first_input_ms": ("int", 0, 86_400_000),
     },
     "traps": "traps",
@@ -157,7 +159,7 @@ def request_block(headers, client_ip: str, salt: str, now: Optional[float] = Non
     def h(name: str, cap: int) -> str:
         v = headers.get(name) or ""
         return v[:cap]
-    return {
+    out = {
         "ts": round(time.time() if now is None else now, 3),
         "net_hash": net_hash(client_ip, salt),
         "ua": h("user-agent", 300),
@@ -165,3 +167,8 @@ def request_block(headers, client_ip: str, salt: str, now: Optional[float] = Non
                   "mobile": h("sec-ch-ua-mobile", 4)},
         "origin": h("origin", 200),
     }
+    # Web Bot Auth claims (task 1): recorded, never verified here (the edge does).
+    agent, has_input = h("signature-agent", 200), bool(headers.get("signature-input"))
+    if agent or has_input:
+        out["sig"] = {"agent": agent, "input": has_input}
+    return out
