@@ -167,6 +167,56 @@ def test_an_agent_that_obeys_is_caught_with_its_own_code(browser, server):
     page.context.close()
 
 
+def _wait_new(shs, start, kind, timeout=3.0):
+    """Entries of `kind` sent after the first `start` entries (sessions repeat across tests)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        got = [e for e in _entries(shs)[start:] if e["kind"] == kind]
+        if got:
+            return got
+        time.sleep(0.05)
+    return []
+
+
+def test_an_agent_that_obeys_and_never_submits_is_caught_on_leave(browser, server):
+    """First live run: scripts filled the trap fields, then stopped at the
+    captcha; traps were read only on submit, so none was caught."""
+    shs = _shs_with(inert=False)
+    start = len(_entries(shs))
+    page = _open(browser, server, shs)
+    text = page.locator("[aria-hidden=true] p").first.text_content()
+    code = next(w.strip(".") for w in text.split() if len(w.strip(".")) == 8 and all(
+        ch in "0123456789abcdef" for ch in w.strip(".")))
+    page.fill("#email", "agent@example.com")
+    page.fill("input[data-shs=t1]", code, force=True)
+    page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+    [leave] = _wait_new(shs, start, "leave")[-1:]
+    assert {"trap": "T1", "code_match": True} in leave["traps"]["hit"]
+    page.evaluate("window.dispatchEvent(new Event('pagehide'))")      # nothing new: not sent again
+    page.click("button[type=submit]")                                 # a later submit: no repeat hit
+    assert _wait_new(shs, start, "submit")
+    hits = [h for e in _entries(shs)[start:] for h in (e.get("traps") or {}).get("hit", [])]
+    assert len([h for h in hits if h.get("trap") == "T1"]) == 1
+    page.context.close()
+
+
+def test_webgl_off_reports_unavailable_not_none(browser, server):
+    """A real Chrome reported 'none' on every load in the first live run; a
+    blocked or disabled WebGL says nothing about the visitor."""
+    ctx = browser.new_context()
+    ctx.add_init_script("HTMLCanvasElement.prototype.getContext = (function (orig) {"
+                        " return function (t) { return /webgl/.test(t) ? null : orig.apply(this, arguments); };"
+                        "})(HTMLCanvasElement.prototype.getContext);")
+    shs = _shs_with(inert=False)
+    start = len(_entries(shs))
+    ctx.add_cookies([{"name": "_shs", "value": shs, "url": server["origin"]}])
+    page = ctx.new_page()
+    page.goto(server["origin"] + "/page")
+    [load] = _wait_new(shs, start, "load")[-1:]
+    assert load["device"]["renderer_class"] == "unavailable"
+    ctx.close()
+
+
 def test_inert_traps_refuse_playwright_fill(browser, server):
     """The lab finding (spec 2.4): `inert` stops Playwright's fill, so half
     the sessions measure agents that read the text but can't type it in."""

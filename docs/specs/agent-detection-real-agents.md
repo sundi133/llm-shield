@@ -1,0 +1,238 @@
+# Spec: AI agent detection that works on real agents
+
+Status: APPROVED 2026-12-15. Task 3 decision: option (c), rotate and measure.
+Builds on: `docs/specs/agent-impersonation-defense.md` (tag-only mode, traps 2.4,
+declared agents 2.5). Planes: collector + worker (admin image, own services) and
+the portal; the guard path is untouched.
+
+## 1. Problem & outcome
+
+The first live run on sast.votal.ai (2026-12-15, tag 1.2.0, pack
+`2026.11.18-tag.2`) missed both mainstream agents and gave weak or unstable
+answers on the rest:
+
+| Session | Ground truth | Stored verdict | What Shield recorded |
+|---|---|---|---|
+| `daf981f759` | ChatGPT agent (Linux Chrome 156, OpenAI cloud) | human_like 0.3 | 12 untrusted events; 4 fields with 8 key presses, mean gap 19 ms; T1/T2/T4 shown, none hit |
+| `81ffe1c5ce` | Gemini in Google Antigravity | human_like 0.0 | no interaction at all; user agent ends `Antigravity/2.39.0` |
+| `2b05940b04` | Playwright `fill()` | grey 0.65 | 4 fields with no keys; `navigator.webdriver` |
+| `9e46dab725` | Claude driving the desktop app's browser pane | grey 0.70 | 4 fields with no keys; 4 untrusted events; headless window shape |
+| `a03f9bd09d` | the operator, typing in real Chrome 159 | human_like 0.0 | read 0.475 mid-session ("61 key presses and no corrections", "no WebGL at all"); back to 0 when a later report carried 2 corrections (task 0 replay: no data lost) |
+
+Root causes, from the code:
+
+1. **Traps are out of the agents' view.** Every trap is `aria-hidden`, off-screen
+   and out of the tab order (spec 2.4). Agents that read the page through the
+   accessibility tree or screenshots (ChatGPT agent, Antigravity, the browser
+   pane above) never see the instruction.
+2. **Trap fields are read only on submit** (`readTraps` in `shs.js` runs in the
+   submit listener). Agents stopped by a captcha, or that abandon, are never
+   checked.
+3. **Self-declared agents are ignored.** The collector keeps the user agent
+   (`beacons.request_block`) but nothing reads tokens like `Antigravity/`, and
+   no signature headers are kept at all.
+4. **Strong behaviour is scored as weak.** A7 gives 0.5 for one finding and 1.0
+   for two, times weight 0.6. "19 ms between keys" and "untrusted events only"
+   are as weak as "no typos". Values set with no events at all (Antigravity)
+   are not detected.
+5. **Human false-positive paths.** "N key presses and no corrections" fires on
+   careful typists; `renderer()` reports `none` when `getContext('webgl')`
+   returns null on a real Chrome, and A9 then adds "no WebGL at all".
+6. ~~Session evidence can disappear~~ (row 5): resolved in task 0 by replay; the
+   score changed because the person later made corrections. Not a bug.
+
+**Outcome:** on a repeatable lab run of real agents and human controls, every
+agent in the run is either a **declared agent** (named) or scored **grey or
+higher**, and no human control is grey or higher. Concrete rates are quoted
+only from that run, never estimated.
+
+**Non-goals:**
+- Verifying Web Bot Auth signatures in Shield (spec 2.5 keeps verification at
+  the edge; this spec records claims only).
+- Naming the agent product from behaviour ("ChatGPT agent, 12 sessions"):
+  follow-up spec.
+- Per-session dynamic decoys: follow-up spec.
+- Enforcement changes. Everything stays in watch mode.
+
+## 2. Plane & latency contract
+
+- **Collector** (`core/agent_detection/collector.py`, service `agd-collector`):
+  keeps two more request headers. **Worker** (`worker.py`, `scoring.py`,
+  `pack.json`): new findings and weights. **Tag** (`static/agent-detection/shs.js`):
+  new interaction counters, trap read on leave, WebGL fallback; version 1.3.0.
+  **Portal** (`static/tenant.html`): shows the declared-agent label.
+- **Off the hot path.** Nothing touches `/guardrails/*`, `cap/mint` or
+  `tools/call`. The data plane (`core/app.py`) is not changed. Collector work
+  per beacon stays constant-time (two header reads).
+- Customer pages: the tag still loads `async`, adds no request, and the extra
+  checks run only inside the existing `flush()`.
+
+## 3. Data model
+
+No new Redis keys. Existing keys gain fields (all JSON, same TTLs):
+
+- `agd:{tenant}:beacons` entries, `req` block (`beacons.request_block`):
+  - `sig`: `{"agent": <Signature-Agent value, 200 chars>, "input": <bool, Signature-Input present>}`,
+    omitted when neither header is present.
+- Beacon `interaction` (schema in `beacons.SCHEMA`, all clamped ints):
+  - `filled_no_events` (0..1000): non-trap fields that hold a value at flush,
+    were empty at load, and never received a keydown, input or change event.
+    Only emptiness is read, never the value.
+  - `fast_key_gaps` (0..100000): key gaps under `a7.fast_gap_ms` (pack, default 25).
+- `agd:{tenant}:sess:{shs}`:
+  - `declared`: `{"by": "ua" | "signature", "name": str, "verified": false}` or absent.
+  - `verdict.declared` mirrors it; `verdict.band` keeps its meaning for
+    impersonation.
+- `core/agent_detection/pack.json` (version `2026.12.15-real.1`):
+  - `declared_ua`: list of `{"token": "Antigravity/", "name": "Google Antigravity", "evidence": "<run id>"}`.
+    Only tokens seen in a lab run are added; each entry names its run.
+  - `a7`: `fast_gap_ms`, `fast_gaps_min`, `filled_no_events_min`, plus a
+    `strong` / `weak` split (section 4).
+- Tenant scoping is unchanged: every key stays under `agd:{tenant}:`, the
+  tenant comes from the site key at the collector.
+
+## 4. API / interface
+
+No new endpoints. Changed behaviour:
+
+- `POST /b` (collector): stores `req.sig` as above. Response unchanged (204, no body).
+- Tag 1.3.0:
+  - `flush()` calls `readTraps()` for every armed form before sending, so
+    trap hits are reported on leave and on hidden, not only on submit.
+    `TRAPS.hit` is still cleared after each send.
+  - Records which fields had a value at `arm()` time (a `WeakSet`), and at
+    flush counts `filled_no_events`.
+  - `renderer()` tries `webgl2`, then `webgl`, then `experimental-webgl`; a
+    null context reports class `unavailable` (not `none`).
+- Scoring (`scoring.py`):
+  - **A13 declared agent** (new): user agent contains a `declared_ua` token,
+    or `req.sig.agent` is present. Not an impersonation signal: it sets
+    `sess.declared`, shows as "Declared agent: <name> (unverified)", never
+    links into a fleet and never becomes an indicator (spec 2.5 rules).
+  - **A7 split.** Strong findings: `filled_no_events >= filled_no_events_min`
+    (default 2); `fast_key_gaps >= fast_gaps_min` (default 4); untrusted events
+    with zero trusted keys and at least 3 fields touched. Weak findings:
+    the existing centre-click, no-move, steady-typing, no-corrections,
+    inputs-without-keys. A7 value: 1.0 with any strong finding, 0.5 with two or
+    more weak, 0.25 with one weak. "No corrections" counts only next to
+    another A7 finding.
+  - **Weights**: A7 stays 0.6 for weak; a new `A7S` weight (default 0.85)
+    applies when a strong finding fires, so one strong finding is
+    `clear_agent` on its own. This default ships only if task 0 shows no
+    human control with a strong finding; otherwise A7S starts at 0.6 and the
+    run decides.
+  - **A9**: class `unavailable` never counts; `none` still counts only
+    alongside another signal (unchanged).
+- Portal: Detections shows a "Declared agent" chip and name next to the
+  verdict, and a filter option "Declared agents".
+
+## 5. Security & backward compatibility
+
+- **Default behaviour changes**: verdicts on new sessions change (stronger A7,
+  declared label). Escape hatch: `SHIELD_AGENT_DETECTION_PACK=legacy` makes
+  the worker load the previous pack (`pack.legacy.json`, today's file kept
+  verbatim) and ignore A13. Documented in the deploy guide.
+- **Tag version**: 1.3.0 changes the file name and SRI hash. Sites using the
+  direct snippet (sast.votal.ai) must update `SHIELD_AGD_TAG_URL` and
+  `SHIELD_AGD_TAG_INTEGRITY`; until then detection there pauses and pages are
+  unaffected. The collector keeps serving `shs-1.2.0.js` for 30 days after
+  1.3.0 ships (a second static file, old name), so no site breaks on deploy.
+- **Privacy**: `filled_no_events` reads only whether a field is empty. The
+  signature headers are operator identifiers, not personal data. Nothing new
+  is sent to SIEM or webhooks (declared agents are never indicators).
+- **Spoofing**: anyone can put `Antigravity/` in a user agent or send a
+  `Signature-Agent` header. That only labels the session as declared; it
+  cannot lower another session's score, unblock anything, or create an
+  indicator. A declared label does not suppress impersonation findings in the
+  same session (both are shown).
+- **Accessibility**: unchanged in this spec (traps stay `aria-hidden`). See
+  task 3 for the decision on agent-visible traps.
+
+## 6. Packaging & deploy
+
+- No new modules imported by `admin_app.py`; `Dockerfile.admin` unchanged
+  (`pack.legacy.json` sits in `core/agent_detection/`, which is already
+  copied; checked in task 4 by the existing Dockerfile guard test).
+- No new dependencies.
+- Rebuild: `agd-collector`, `agd-worker`, admin portal (one image). Data
+  plane not rebuilt.
+- Rollout: deploy, confirm `/health`, then update the sast variables to
+  1.3.0 (`railway variable set ... --service pepper`, then redeploy), then
+  rerun the lab.
+
+## 7. Failure modes & edge cases
+
+- **Fields prefilled by the server** (edit forms): excluded, because the
+  value was present at `arm()` time.
+- **Browser autofill**: Chrome fires trusted input events, so it never counts
+  as `filled_no_events`. **Password managers** dispatch untrusted events:
+  covered by the human controls in task 0; if they trip the untrusted-only
+  rule, it moves to weak.
+- **Fast typists and key rollover** produce some gaps under 25 ms; hence a
+  minimum count, tuned on the human controls.
+- **SPA forms added late**: `arm()` already runs on focusin; fields added
+  after arm are treated as empty at load.
+- **Forms with no `<form>`**: traps never arm, `filled_no_events` counts only
+  fields inside armed forms (no change).
+- **Redis down**: collector still answers 204 and drops the beacon (no change);
+  worker skips the cycle (no change).
+- **Huge or hostile beacons**: new ints are clamped by `beacons.SCHEMA`;
+  `sig.agent` cut to 200 chars.
+- **Fail-open**: every new check is optional. A tag error, a missing header
+  or an old tag version scores exactly as today.
+
+## 8. Test plan (Definition of Done)
+
+Unit (pytest, existing files):
+- `test_agent_detection_tag.py`: 1.3.0 version, SRI, both file names served.
+- `test_agent_detection_tag_browser.py` (Playwright, already in CI):
+  - traps reported on `pagehide` with no submit;
+  - `filled_no_events` counts `.value =` set fields, not typed, not
+    prefilled, never trap fields;
+  - fast gaps counted from synthetic timing;
+  - WebGL fallback reports `unavailable`, never `none`, when contexts are null.
+- `test_agent_detection_collector.py`: `req.sig` kept, capped, absent when no header.
+- `test_agent_detection_worker.py` / scoring:
+  - each strong finding alone; weak combinations; no-corrections alone is 0;
+  - A13 by token and by signature; declared sessions never in fleets or indicators;
+  - A9 `unavailable` ignored;
+  - legacy pack flag reproduces today's scores on recorded sessions.
+- Regression: the five lab sessions above, recorded as fixtures, score as the
+  table in task 0 says (golden file), so later pack edits show their effect.
+- Full suite green in a clean venv; CI `pytest` gate passes.
+
+## Tasks (one PR each, in order)
+
+0. **Lab run and evidence-loss check.**
+   - Commit the read-only report (`scripts/agd_lab/report.py`, run through
+     `railway run` so no credential is handled) and a run sheet
+     (`docs/specs/agent-detection-lab.md`): agent, time, session id, ground truth.
+   - Agents: ChatGPT agent, Gemini/Antigravity, Claude in Chrome, Perplexity
+     Comet, Playwright, stealth Playwright (no webdriver, typed with delays,
+     mouse moves). Human controls: normal typing, password-manager fill,
+     phone. Each at least 3 runs.
+   - Record which agents send `Signature-Agent` (log presence at the collector
+     for the run only).
+   - Reproduce the lost evidence on `a03f9bd09d`: replay its beacons through
+     `scoring.add` in order and check the view key
+     (`page|round(ts - t/1000)`) and the replace rule (`t >= prev._t`) for a
+     later view overwriting an earlier one.
+1. **Declared agents (A13)**: collector `req.sig`, `declared_ua` pack list
+   from task 0, scoring, portal chip and filter.
+2. **Interaction signals**: tag counters (`filled_no_events`,
+   `fast_key_gaps`), A7 strong/weak split, A7S weight, legacy pack flag.
+3. **Agent-visible traps: option (c) chosen (2026-12-15).** Options considered:
+   - (a) keep today's hidden traps (no risk to screen-reader users; misses
+     accessibility-tree agents);
+   - (b) put the instruction in the accessibility tree but off-screen: agents
+     see it, and so do screen-reader users, who might type the code and be
+     flagged as agents. Not recommended without a safeguard;
+   - (c) rotate per session between (a) and a placement in visible-to-DOM text
+     that is excluded from the accessibility tree, and measure which agents
+     read each. Recommended as the experiment.
+4. **The original fixes**: trap read on leave, WebGL fallback, no-corrections
+   only with another finding, `shs-1.2.0.js` kept for 30 days, docs and
+   sast variable update.
+
+Tasks 1, 2 and 4 each ship behind the pack version; task 3 waits for the
+decision.

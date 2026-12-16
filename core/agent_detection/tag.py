@@ -37,6 +37,19 @@ def filename(src: bytes | None = None) -> str:
     return f"shs-{version(src)}.js"
 
 
+# Released versions the collector still serves by name after a newer release,
+# frozen byte for byte, so pages pinning their SRI hash keep loading until the
+# owner copies the new snippet. Remove an entry (and its file) after its date.
+LEGACY = {"shs-1.2.0.js": "2027-01-15"}
+
+
+@functools.lru_cache(maxsize=None)
+def legacy_source(name: str) -> bytes:
+    if name not in LEGACY:
+        raise KeyError(name)
+    return PATH.with_name(name).read_bytes()
+
+
 def snippet(site_key: str, tag_base: str, collector: str = "", consent: str = "none") -> str:
     """The <script> line a customer pastes. `tag_base` is where released
     files live (our CDN, or the collector for self-hosting)."""

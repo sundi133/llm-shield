@@ -31,10 +31,14 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import os
 import pathlib
 from typing import Optional
 
 PACK_PATH = pathlib.Path(__file__).with_name("pack.json")
+# SHIELD_AGENT_DETECTION_PACK=legacy: score with the pack before the real-agent
+# fixes (docs/specs/agent-detection-real-agents.md, section 5), kept verbatim.
+LEGACY_PACK_PATH = pathlib.Path(__file__).with_name("pack.legacy.json")
 COUNTS = ("keys", "inputs", "inputs_without_keys", "fields_touched", "corrections", "clicks",
           "centre_clicks", "clicks_without_move", "pointer_moves", "untrusted_events")
 DEVICE_KEYS = ("renderer", "cores", "memory", "screen", "dpr", "canvas_hash", "fonts_hash", "tz")
@@ -42,7 +46,8 @@ DEVICE_KEYS = ("renderer", "cores", "memory", "screen", "dpr", "canvas_hash", "f
 
 @functools.lru_cache(maxsize=1)
 def pack() -> dict:
-    return json.loads(PACK_PATH.read_text())
+    legacy = (os.environ.get("SHIELD_AGENT_DETECTION_PACK", "") or "").strip().lower() == "legacy"
+    return json.loads((LEGACY_PACK_PATH if legacy else PACK_PATH).read_text())
 
 
 def device_hash(dev: dict) -> str:
@@ -208,7 +213,10 @@ def a7_interaction(sess: dict, _signals: dict):
             found.append(f"{it['clicks_without_move']} of {it['clicks']} clicks with no pointer path before them")
     if it["keys"] >= t["steady_keys_min"] and it["key_gap_cv"] is not None and it["key_gap_cv"] < t["steady_cv_max"]:
         found.append(f"steady typing (key gap variation {it['key_gap_cv']:.2f})")
-    if it["keys"] >= t["no_corrections_keys_min"] and it["corrections"] == 0:
+    # Careful typists make no typos too: on its own this flagged a person in
+    # the first live run, so it only adds to another finding (pack switch).
+    if it["keys"] >= t["no_corrections_keys_min"] and it["corrections"] == 0 \
+            and (found or t.get("no_corrections_alone", True)):
         found.append(f"{it['keys']} key presses and no corrections")
     if not found:
         return 0.0, None

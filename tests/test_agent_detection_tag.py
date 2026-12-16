@@ -106,6 +106,24 @@ def test_the_collector_serves_the_tag_with_what_sri_needs(col):
     assert col.get("/shs-0.0.1.js").status_code == 404
 
 
+# Published 2026-12-12 and pinned by live sites (sast.votal.ai): never changes.
+SHS_1_2_0_SRI = "sha384-aRyyxX9ljyXYT7weCGfLZrGRJ5X/axo1KqCp/neRXbtRQz6vHbG3VSSp/9C0Udzj"
+
+
+def test_an_older_released_tag_is_still_served_frozen(col):
+    """Pages that pin 1.2.0's SRI keep loading after 1.3.0 ships, until their
+    owners copy the new snippet (docs/specs/agent-detection-real-agents.md 5)."""
+    assert tag.version() != "1.2.0" and "shs-1.2.0.js" in tag.LEGACY
+    assert tag.sri(tag.legacy_source("shs-1.2.0.js")) == SHS_1_2_0_SRI
+    for path in ("/shs-1.2.0.js", "/_shs/shs-1.2.0.js"):
+        r = col.get(path)
+        assert r.status_code == 200 and r.content == tag.legacy_source("shs-1.2.0.js")
+        assert "immutable" in r.headers["cache-control"]
+        assert r.headers["access-control-allow-origin"] == "*"
+    with pytest.raises(KeyError):
+        tag.legacy_source("shs.js")
+
+
 def _beacon(key, **over):
     return {"v": 1, "site_key": key, "shs": SHS, "page": "/", "t": 5, "kind": "load", **over}
 

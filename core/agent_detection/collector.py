@@ -3,6 +3,7 @@
     python -m core.agent_detection.collector        (PORT, default 8090)
 
     GET  /shs.js           the tag (also /shs-{version}.js, immutable)
+                           and older released names in tag.LEGACY, frozen
     POST /b                one beacon; always 204, no body
     GET  /t?k=&s=          this session's trap layout (JSON, no-store)
     GET  /v/{code}?k=      a canary link (trap T2); always 204, no body
@@ -263,6 +264,11 @@ def create_app() -> FastAPI:
         return Response(js, media_type="application/javascript",
                         headers={**js_headers, "Cache-Control": "public, max-age=31536000, immutable"})
 
+    def tag_legacy(name: str):
+        body = tag.legacy_source(name)
+        return lambda: Response(body, media_type="application/javascript",
+                                headers={**js_headers, "Cache-Control": "public, max-age=31536000, immutable"})
+
     decoy_cache: dict[str, tuple[float, Optional[dict]]] = {}
 
     def decoy_settings(tenant: str) -> Optional[dict]:
@@ -376,6 +382,9 @@ def create_app() -> FastAPI:
     for prefix in ("", "/_shs"):
         app.add_api_route(f"{prefix}/shs.js", tag_latest, methods=["GET"], include_in_schema=False)
         app.add_api_route(f"{prefix}/{js_name}", tag_versioned, methods=["GET"], include_in_schema=False)
+        for old in tag.LEGACY:
+            if old != js_name:
+                app.add_api_route(f"{prefix}/{old}", tag_legacy(old), methods=["GET"], include_in_schema=False)
         app.add_api_route(f"{prefix}/b", beacon, methods=["POST"], include_in_schema=False)
         app.add_api_route(f"{prefix}/t", layout, methods=["GET"], include_in_schema=False)
         app.add_api_route(f"{prefix}/v/{{code}}", canary, methods=["GET"], include_in_schema=False)
