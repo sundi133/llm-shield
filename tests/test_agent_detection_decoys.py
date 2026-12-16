@@ -566,3 +566,9 @@ def test_the_edge_rules_give_the_app_its_variables(admin):
     assert j["app"]["SHIELD_AGD_DECOY_PATHS"].split(",") == decoys.paths(p)
     assert j["app"]["SHIELD_AGD_DECOY_HEADER"] == p["header"]
     assert j["app"]["robots_txt_line"] == decoys.robots_line(p)
+
+
+def test_visitor_sig_matches_the_app_side():
+    """Same vector as pepper's src/middleware.decoys.test.ts: change both or neither."""
+    assert decoys.visitor_sig("shs_fw_" + "0" * 48, 1797400000, "shs_pk_0123456789abcdef01234567",
+                              "203.0.113.7", "/.env") == "e87cdcc246e5d7624807dfc462fa4965196c8f1da6d5775a6114466a4a37d113"
