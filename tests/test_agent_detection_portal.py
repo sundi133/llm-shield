@@ -88,6 +88,10 @@ def test_detections_list_flagged_sessions_with_reasons_and_fleet(admin):
     assert len(d) == 12 and all(x["band"] == "clear_agent" for x in d)
     assert all(x["fleet_id"] for x in d)
     assert any("navigator.webdriver is set" in r for r in d[0]["reasons"])
+    f = d[0]["findings"]
+    assert f[0]["strength"] == "strong" and all(x["text"] and x["detail"] for x in f)
+    assert "The browser reports that automation software is controlling it" in [x["text"] for x in f]
+    assert d[0]["browser"] == "Unknown browser"                          # the seed's UA is just "UA"
     every = admin.get("/v1/agent-detection/detections?band=all", headers=_k(ACME_ADMIN)).json()["detections"]
     assert len(every) == 13
     assert admin.get("/v1/agent-detection/detections?band=x", headers=_k(ACME_ADMIN)).status_code == 400

@@ -30,7 +30,8 @@ API = {
         "reporting": {"last_beacon": 1, "kinds": {X: 1}, "traps_shown": True},
         "snippet_first_party": X, "snippet_direct": X}]},
     "/v1/agent-detection/detections": {"detections": [{
-        "shs": SHS, "last": 1, "band": X, "score": X, "reasons": [X], "fleet_id": X,
+        "shs": SHS, "last": 1, "band": X, "score": X, "reasons": [X], "fleet_id": X, "pages": [X], "browser": X,
+        "findings": [{"detector": X, "strength": X, "text": X, "detail": X}],
         "decoys": [{"decoy": X, "followed": True, "key_match": True}], "pseudo": True}]},
     "/v1/agent-detection/decoys/edge": {"nginx": X, "forward": [], "robots_txt_line": X},
     "/v1/agent-detection/decoys": {"enabled": True, "key_prefix": X, "stack": X, "stacks": [X],
@@ -38,7 +39,8 @@ API = {
         "robots_txt_line": X, "paths": [X]},
     "/v1/agent-detection/sessions/": {"shs": X, "band": "grey", "score": X, "first": 1, "last": 2,
         "beacons": X, "clients": X, "networks": X, "pack": X, "reasons": [X], "pages": [X],
-        "renderer": X, "renderer_class": X, "interaction": {"keys": X, "inputs": X},
+        "renderer": X, "renderer_class": X, "interaction": {"keys": X, "inputs": X}, "browser": X,
+        "findings": [{"detector": X, "strength": "strong", "text": X, "detail": X}],
         "traps": {"shown": [X], "hits": [{"trap": X, "code_from": X}]}, "links": [X]},
     "/v1/agent-detection/fleets": {"fleets": [{"id": X, "member_count": X, "networks": X, "first_seen": 1,
         "last_seen": 2, "traits": {X: X}, "bands": {X: X}, "pages": {X: X},
@@ -94,6 +96,34 @@ def test_hostile_values_never_become_markup(page, section):
     assert page.evaluate("document.querySelectorAll('#root img').length") == 0
     text = page.inner_text("#root")
     assert 'onerror="window.__xss=1"' in text            # shown as text, not run
+
+
+def test_detections_read_in_plain_words(page):
+    rows = {"detections": [
+        {"shs": "1" * 24, "last": 1, "band": "clear_agent", "score": 0.97, "pages": ["/register"],
+         "browser": "Chrome 157 on Linux", "reasons": ["A8: navigator.webdriver is set"],
+         "findings": [{"detector": "A8", "strength": "strong", "detail": "navigator.webdriver is set",
+                       "text": "The browser reports that automation software is controlling it"}]},
+        {"shs": "2" * 24, "last": 1, "band": "grey", "score": 0.766, "pages": ["/register"], "browser": "",
+         "reasons": [], "findings": [{"detector": "A5", "strength": "supporting", "detail": "d", "text": "Hidden field"}]},
+        {"shs": "3" * 24, "last": 1, "band": "human_like", "score": 0, "pages": [], "reasons": [], "findings": []}]}
+    own = page.context.browser.new_page()           # its own page: the shared one keeps the hostile stubs
+    own.set_content("<!doctype html><div id=root></div>")
+    own.add_script_tag(content=(REPO / "static" / "agent-detection-ui.js").read_text())
+    own.evaluate("""rows => window.AgentDetectionUI.mount({ root: document.getElementById('root'),
+        api: async p => p.startsWith('/v1/agent-detection/detections') ? JSON.parse(JSON.stringify(rows)) : {},
+        toast: () => {} })""", rows)
+    own.click("[data-ad-sec=detections]")
+    _settle(own)
+    text = own.inner_text("#root")
+    for want in ("Likely AI agent", "Needs review", "Likely human", "97", "77", "Strong", "Supporting",
+                 "The browser reports that automation software is controlling it", "Block or challenge",
+                 "Chrome 157 on Linux", "/register", "Suggested action"):
+        assert want in text, want
+    for gone in ("clear agent", "grey", "human-like", "0.766", "navigator.webdriver"):
+        assert gone not in text, gone
+    assert own.locator("[title*='navigator.webdriver is set']").count() == 1    # the detail stays on hover
+    own.close()
 
 
 def test_each_section_renders_its_parts(page):

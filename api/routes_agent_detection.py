@@ -304,7 +304,8 @@ def _summary(s: dict) -> dict:
             "device": scoring.device_of(s), "clients": len(s.get("clients") or []),
             "networks": len(s.get("nets") or []), "traps": s.get("traps", {}),
             "links": (s.get("links") or [])[:20], "pack": v.get("pack"),
-            "decoys": (s.get("decoys") or [])[:20], "pseudo": bool(s.get("pseudo"))}
+            "decoys": (s.get("decoys") or [])[:20], "pseudo": bool(s.get("pseudo")),
+            "findings": scoring.findings_of(v), "browser": scoring.browser_label(s)}
 
 
 @router.get("/v1/agent-detection/detections")

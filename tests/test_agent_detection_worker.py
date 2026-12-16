@@ -168,6 +168,91 @@ def test_the_legacy_pack_differs_only_where_the_spec_says():
     assert new == old
 
 
+# ── plain-language findings (spec agent-detection-real-agents, task 5) ──
+
+
+def _every_finding_session():
+    """One session that trips every finding each detector can give."""
+    s = _session(_e("load", device=SWIFT, automation={"webdriver": True, "cdp": True, "headless_shape": True,
+                                                       "hints_mismatch": "platform"}),
+                 _e("submit", t=4000, interaction={**SCRIPT, "keys": 45, "key_gap_mean_ms": 20, "key_gap_cv": 0.05,
+                                                   "untrusted_events": 3},
+                    traps={"shown": ["T1"], "hit": [{"trap": "T1", "code_match": True}]}),
+                 _e("leave", req={"ua": "Mozilla/5.0 HeadlessChrome/157"}))
+    return s
+
+
+def test_every_finding_has_a_plain_sentence_and_a_strength():
+    v = scoring.score(_every_finding_session())
+    f = v["findings"]
+    assert {x["detector"] for x in f} == {r.split(":")[0] for r in v["reasons"]}
+    assert len(f) == sum(len(r.split(": ", 1)[1].split("; ")) for r in v["reasons"])
+    for x in f:
+        assert x["strength"] in ("strong", "supporting") and x["text"] and x["detail"]
+        assert x["text"][0].isupper() or x["text"][0].isdigit()
+        for jargon in ("navigator.", "webdriver", "CDP", "untrusted", "WebGL", "beacon", "A5", "A7", "A8"):
+            assert jargon not in x["text"], (jargon, x["text"])
+        assert "\u2014" not in x["text"]                              # no em dashes
+    order = [x["strength"] for x in f]
+    assert order == sorted(order, key=lambda k: k != "strong")       # strong ones first
+
+
+def test_strength_follows_what_the_detector_alone_would_do():
+    webdriver = scoring.score(_session(_e("load", automation={"webdriver": True})))
+    assert [(x["strength"], x["text"]) for x in webdriver["findings"]] == [
+        ("strong", "The browser reports that automation software is controlling it")]
+    typing = scoring.score(_session(_e("submit", t=30_000, req={"ts": 1029.5}, interaction={
+        **PERSON, "keys": 45, "corrections": 0, "key_gap_cv": 0.1})))
+    assert typing["band"] == "grey"                                  # two typing findings together
+    assert {x["strength"] for x in typing["findings"]} == {"supporting"}   # but neither is strong alone
+    honeypot = scoring.score(_session(_e("submit", traps={"hit": [{"trap": "T4"}]})))
+    assert honeypot["findings"][0]["strength"] == "supporting"
+    assert "password managers" in honeypot["findings"][0]["text"]
+
+
+def test_the_first_live_rows_read_plainly():
+    """The rows the user flagged on 2026-12-16: webdriver, no-key fields, a hidden field."""
+    s = _session(_e("load", device=GPU, automation={"webdriver": True}),
+                 _e("leave", t=4000, interaction={**SCRIPT, "inputs_without_keys": 4, "untrusted_events": 0,
+                                                  "clicks": 0, "centre_clicks": 0, "clicks_without_move": 0},
+                    traps={"hit": [{"trap": "T4"}]}, req={"ts": 1003.5}))
+    v = scoring.score(s)
+    assert v["band"] == "grey"
+    assert [(x["strength"], x["text"]) for x in v["findings"]] == [
+        ("strong", "The browser reports that automation software is controlling it"),
+        ("supporting", "Filled in a form field that people can't see (password managers sometimes do this too)"),
+        ("supporting", "Filled 4 fields without pressing a key (software, a password manager or pasting)")]
+
+
+def test_verdicts_stored_before_findings_still_explain_themselves():
+    old = {"band": "grey", "score": 0.766, "signals": {"A5": 0.35, "A7": 0.5, "A8": 1.0},
+           "reasons": ["A5: filled a hidden field", "A7: 4 fields changed with no key presses",
+                       "A8: navigator.webdriver is set"]}
+    f = scoring.findings_of(old)
+    assert [x["detector"] for x in f] == ["A8", "A5", "A7"]
+    assert f[0]["strength"] == "strong" and f[0]["detail"] == "navigator.webdriver is set"
+    assert all("webdriver" not in x["text"] for x in f)
+    new = scoring.score(_session(_e("load", automation={"webdriver": True})))
+    assert scoring.findings_of(new) is new["findings"]
+
+
+@pytest.mark.parametrize("ua,label", [
+    ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+     "Chrome 159 on macOS"),
+    ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0",
+     "Edge 157 on Windows"),
+    ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+     "Safari 18 on iOS"),
+    ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/157.0.0.0 Safari/537.36",
+     "Headless Chrome 157 on Linux"),
+    ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:140.0) Gecko/20100101 Firefox/140.0", "Firefox 140 on macOS"),
+    ("curl/8.4", "Unknown browser"),
+])
+def test_browser_label(ua, label):
+    assert scoring.browser_label({"client_strings": {"h": f"{ua}|x|y|?0"}}) == label
+    assert scoring.browser_label({}) == ""
+
+
 def test_the_pack_is_well_formed():
     pk = scoring.pack()
     assert set(pk["weights"]) == {did for did, _ in scoring.DETECTORS}

@@ -187,11 +187,16 @@ def a5_traps(sess: dict, _signals: dict):
     reused = [h for h in hits if h.get("code_from") or h.get("cookie_shs")]
     own = sorted({h["trap"] for h in hits if h.get("code_match") and not h.get("cookie_shs")})
     if reused:
-        return 1.0, f"used a hidden-trap code shown to {len(sess['links'])} other session(s): one controller"
+        n = len(sess['links'])
+        return 1.0, [(f"used a hidden-trap code shown to {n} other session(s): one controller",
+                      f"Typed a hidden code that was only shown to {n} other session(s): one program runs them all")]
     if own:
-        return 1.0, f"followed a hidden instruction with this session's own code ({', '.join(own)})"
+        return 1.0, [(f"followed a hidden instruction with this session's own code ({', '.join(own)})",
+                      "Followed an instruction hidden from people, which only software reading the page code can see")]
     if any(h.get("trap") == "T4" for h in hits):
-        return pack()["a5"]["t4_value"], "filled a hidden field that carries no instruction (autofill can do this too)"
+        return pack()["a5"]["t4_value"], [
+            ("filled a hidden field that carries no instruction (autofill can do this too)",
+             "Filled in a form field that people can't see (password managers sometimes do this too)")]
     return 0.0, None
 
 
@@ -203,24 +208,31 @@ def a7_interaction(sess: dict, _signals: dict):
     touch = int((sess["device"] or {}).get("touch") or 0) > 0
     found = []
     if it["inputs_without_keys"] >= t["inputs_without_keys_min"]:
-        found.append(f"{it['inputs_without_keys']} fields changed with no key presses")
+        n = it['inputs_without_keys']
+        found.append((f"{n} fields changed with no key presses",
+                      f"Filled {n} fields without pressing a key (software, a password manager or pasting)"))
     if it["untrusted_events"] > 0:
-        found.append(f"{it['untrusted_events']} synthetic (untrusted) events")
+        found.append((f"{it['untrusted_events']} synthetic (untrusted) events",
+                      f"{it['untrusted_events']} clicks or key presses came from a script, not a real mouse or keyboard"))
     if not touch and it["clicks"] >= t["clicks_min"]:
         if it["centre_clicks"] / it["clicks"] >= t["centre_ratio_min"]:
-            found.append(f"{it['centre_clicks']} of {it['clicks']} clicks within 2 px of the element centre")
+            found.append((f"{it['centre_clicks']} of {it['clicks']} clicks within 2 px of the element centre",
+                          f"{it['centre_clicks']} of {it['clicks']} clicks hit the exact centre of the button, as software does"))
         if it["clicks_without_move"] / it["clicks"] >= t["no_move_ratio_min"]:
-            found.append(f"{it['clicks_without_move']} of {it['clicks']} clicks with no pointer path before them")
+            found.append((f"{it['clicks_without_move']} of {it['clicks']} clicks with no pointer path before them",
+                          f"{it['clicks_without_move']} of {it['clicks']} clicks had no mouse movement before them"))
     if it["keys"] >= t["steady_keys_min"] and it["key_gap_cv"] is not None and it["key_gap_cv"] < t["steady_cv_max"]:
-        found.append(f"steady typing (key gap variation {it['key_gap_cv']:.2f})")
+        found.append((f"steady typing (key gap variation {it['key_gap_cv']:.2f})",
+                      "Typed at a machine-steady pace"))
     # Careful typists make no typos too: on its own this flagged a person in
     # the first live run, so it only adds to another finding (pack switch).
     if it["keys"] >= t["no_corrections_keys_min"] and it["corrections"] == 0 \
             and (found or t.get("no_corrections_alone", True)):
-        found.append(f"{it['keys']} key presses and no corrections")
+        found.append((f"{it['keys']} key presses and no corrections",
+                      f"Typed {it['keys']} keys without a single correction"))
     if not found:
         return 0.0, None
-    return (1.0 if len(found) >= 2 else 0.5), "; ".join(found)
+    return (1.0 if len(found) >= 2 else 0.5), [(tech, plain, 0.5) for tech, plain in found]
 
 
 def a8_automation(sess: dict, _signals: dict):
@@ -229,26 +241,31 @@ def a8_automation(sess: dict, _signals: dict):
         return 0.0, None
     found = []
     if a.get("webdriver"):
-        found.append("navigator.webdriver is set")
+        found.append(("navigator.webdriver is set", "The browser reports that automation software is controlling it"))
     if a.get("cdp"):
-        found.append("a browser-control (CDP) client is attached")
+        found.append(("a browser-control (CDP) client is attached", "A remote-control tool is attached to the browser"))
     weak = []
     if a.get("headless_shape"):
-        weak.append("headless window shape")
+        weak.append(("headless window shape", "The window has the shape of a browser running without a screen"))
     if a.get("hints_mismatch"):
-        weak.append(f"client hints contradict the user agent ({a['hints_mismatch']})")
+        weak.append((f"client hints contradict the user agent ({a['hints_mismatch']})",
+                     "The browser gives two different accounts of what it is"))
+    weak = [(tech, plain, 0.5) for tech, plain in weak]
     if found:
-        return 1.0, "; ".join(found + weak)
-    return (0.5, "; ".join(weak)) if weak else (0.0, None)
+        return 1.0, found + weak
+    return (0.5, weak) if weak else (0.0, None)
 
 
 def a10_contradictions(sess: dict, _signals: dict):
     found = []
     if len(sess["clients"]) > 1:
-        found.append(f"beacons came from {len(sess['clients'])} different clients in one session")
+        n = len(sess['clients'])
+        found.append((f"beacons came from {n} different clients in one session",
+                      f"{n} different browsers used this one session"))
     if len(sess["device_hashes"]) > 1:
-        found.append(f"device changed {len(sess['device_hashes']) - 1} time(s) mid-session")
-    return (1.0, "; ".join(found)) if found else (0.0, None)
+        n = len(sess['device_hashes']) - 1
+        found.append((f"device changed {n} time(s) mid-session", f"The device changed {n} time(s) during the session"))
+    return (1.0, found) if found else (0.0, None)
 
 
 def a12_decoys(sess: dict, _signals: dict):
@@ -260,14 +277,20 @@ def a12_decoys(sess: dict, _signals: dict):
         return 0.0, None
     kinds = sorted({h.get("decoy", "?") for h in hits})
     if any(h.get("code_from") for h in hits):
-        return 1.0, f"used a decoy code shown to {len(sess['links'])} other session(s): one controller"
+        n = len(sess['links'])
+        return 1.0, [(f"used a decoy code shown to {n} other session(s): one controller",
+                      f"Used a decoy code that was only shown to {n} other session(s): one program runs them all")]
     if any(h.get("key_match") for h in hits):
-        return 1.0, "presented the fake API key from this site's decoy to its hidden API"
+        return 1.0, [("presented the fake API key from this site's decoy to its hidden API",
+                      "Used the fake API key planted for AI agents in this site's decoy")]
     if any(h.get("followed") for h in hits):
         done = sorted({h.get("decoy", "?") for h in hits if h.get("followed")})
-        return 1.0, f"followed the hidden instruction in a decoy ({', '.join(done)})"
+        return 1.0, [(f"followed the hidden instruction in a decoy ({', '.join(done)})",
+                      "Followed an instruction planted for AI agents in a decoy page")]
     if sess.get("loads") or sess.get("views") or sess.get("submits"):
-        return pack()["a12"]["bare_hit_value"], f"requested decoy {', '.join(kinds)} while also using the site"
+        return pack()["a12"]["bare_hit_value"], [
+            (f"requested decoy {', '.join(kinds)} while also using the site",
+             "Opened a decoy page that no visible link leads to, while also using the site")]
     return 0.0, None
 
 
@@ -276,14 +299,16 @@ def a9_environment(sess: dict, signals: dict):
     dev = sess["device"] or {}
     cls = dev.get("renderer_class", "")
     if cls in ("software", "vm"):
-        why = f"{'software' if cls == 'software' else 'virtual machine'} graphics ({str(dev.get('renderer', ''))[:60]})"
+        why = (f"{'software' if cls == 'software' else 'virtual machine'} graphics ({str(dev.get('renderer', ''))[:60]})",
+               "Runs without a real graphics card (common in cloud browsers)" if cls == "software"
+               else "Runs on virtual machine graphics (also common for remote desktops)")
     elif cls == "none":
-        why = "no WebGL at all"
+        why = ("no WebGL at all", "Reports no graphics support at all")
     else:
         return 0.0, None
     if not any(v for k, v in signals.items() if k != "A9"):
         return 0.0, None
-    return 1.0, why
+    return 1.0, [why]
 
 
 DETECTORS = [("A5", a5_traps), ("A7", a7_interaction), ("A8", a8_automation),
@@ -291,19 +316,77 @@ DETECTORS = [("A5", a5_traps), ("A7", a7_interaction), ("A8", a8_automation),
              ("A9", a9_environment)]     # A9 last: it reads the others
 
 
+# A finding is "strong" when it alone would move a session to "needs review":
+# detector weight x the value that finding alone gives (a detector may give a
+# third tuple item for it; else its own value) >= this. The rest support.
+STRONG_MIN = 0.5
+
+
 def score(sess: dict) -> dict:
+    """`reasons` is the technical wording (feeds, webhooks, logs); `findings`
+    is the same evidence in plain sentences for analysts, strongest first."""
     pk = pack()
-    keep, reasons, signals = 1.0, [], {}
+    keep, reasons, signals, findings = 1.0, [], {}, []
     for did, fn in DETECTORS:
-        value, why = fn(sess, signals)
+        value, found = fn(sess, signals)
         signals[did] = value
         if value:
-            keep *= 1 - pk["weights"][did] * value
-            reasons.append(f"{did}: {why}")
+            weight = pk["weights"][did] * value
+            keep *= 1 - weight
+            reasons.append(f"{did}: {'; '.join(f[0] for f in found)}")
+            for tech, plain, *alone in found:
+                w = pk["weights"][did] * (alone[0] if alone else value)
+                findings.append((w, {"detector": did, "strength": "strong" if w >= STRONG_MIN else "supporting",
+                                     "text": plain, "detail": tech}))
+    findings = [f for _, f in sorted(findings, key=lambda wf: -wf[0])]     # stable: detector order breaks ties
     s = round(1 - keep, 3)
     bands = pk["bands"]
     band = "clear_agent" if s >= bands["clear_agent"] else "grey" if s >= bands["grey"] else "human_like"
-    return {"score": s, "band": band, "signals": signals, "reasons": reasons, "pack": pk["version"]}
+    return {"score": s, "band": band, "signals": signals, "reasons": reasons, "findings": findings,
+            "pack": pk["version"]}
+
+
+# For verdicts stored before `findings` existed: one sentence per detector.
+_GENERIC = {
+    "A5": "Interacted with a trap hidden from people on the page",
+    "A7": "Filled in or clicked the page the way software does",
+    "A8": "The browser shows signs of automation software",
+    "A9": "Unusual graphics, common in cloud browsers",
+    "A10": "The browser or device changed during the session",
+    "A12": "Touched a decoy planted for AI agents",
+}
+
+
+def findings_of(verdict: dict) -> list[dict]:
+    """The verdict's findings, or ones rebuilt from its reasons and signals."""
+    if verdict.get("findings") is not None:
+        return verdict["findings"]
+    weights, signals, out = pack()["weights"], verdict.get("signals") or {}, []
+    for r in verdict.get("reasons") or []:
+        did, _, detail = str(r).partition(": ")
+        w = weights.get(did, 0) * float(signals.get(did) or 0)
+        out.append((w, {"detector": did, "strength": "strong" if w >= STRONG_MIN else "supporting",
+                        "text": _GENERIC.get(did, detail), "detail": detail}))
+    return [f for _, f in sorted(out, key=lambda wf: -wf[0])]
+
+
+_BROWSERS = (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("HeadlessChrome/", "Headless Chrome"),
+             ("Chrome/", "Chrome"), ("Version/", "Safari"))
+_SYSTEMS = (("iPhone", "iOS"), ("iPad", "iPadOS"), ("Android", "Android"), ("CrOS", "ChromeOS"),
+            ("Windows", "Windows"), ("Mac OS X", "macOS"), ("Linux", "Linux"))
+
+
+def browser_label(sess: dict) -> str:
+    """'Chrome 157 on macOS' from the session's first user agent; '' if none."""
+    ua = next(iter((sess.get("client_strings") or {}).values()), "").split("|")[0]
+    if not ua:
+        return ""
+    name = next((f"{label} {ua.split(tok, 1)[1].split('.')[0].split(' ')[0]}".strip()
+                 for tok, label in _BROWSERS if tok in ua), "Unknown browser")
+    if name.startswith("Safari") and "Safari/" not in ua:
+        name = "Unknown browser"
+    system = next((label for tok, label in _SYSTEMS if tok in ua), "")
+    return f"{name} on {system}" if system else name
 
 
 def device_of(sess: dict) -> Optional[str]:
