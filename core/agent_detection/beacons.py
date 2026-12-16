@@ -48,6 +48,8 @@ SCHEMA: dict = {
         "click_centre_offset_px": ("float", 0, 10_000), "pointer_moves": ("int", 0, 10_000_000),
         "pointer_straightness": ("float", 0, 1), "untrusted_events": ("int", 0, 100_000),
         "key_gap_mean_ms": ("int", 0, 60_000), "key_gap_cv": ("float", 0, 100),
+        "trusted_keys": ("int", 0, 100_000), "filled_no_events": ("int", 0, 1000),
+        "fast_key_gaps": ("int", 0, 100_000),
         "first_input_ms": ("int", 0, 86_400_000),
     },
     "traps": "traps",

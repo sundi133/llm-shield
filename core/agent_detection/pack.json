@@ -11,7 +11,8 @@
     "A8": 0.5,
     "A10": 0.4,
     "A9": 0.25,
-    "A12": 0.9
+    "A12": 0.9,
+    "A7S": 0.6
   },
   "a5": {
     "t4_value": 0.35,
@@ -25,7 +26,10 @@
     "steady_keys_min": 20,
     "steady_cv_max": 0.25,
     "no_corrections_keys_min": 40,
-    "no_corrections_alone": false
+    "no_corrections_alone": false,
+    "filled_no_events_min": 2,
+    "fast_gaps_min": 4,
+    "untrusted_fields_min": 3
   },
   "session": {
     "max_beacons": 200,

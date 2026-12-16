@@ -61,6 +61,8 @@ def server():
     page = ("<!doctype html><html lang=en><title>Sign up</title><main><h1>Sign up</h1>"
             "<form id=f action=/nowhere method=post onsubmit='return false'>"
             "<label for=email>Email</label><input id=email name=email>"
+            "<label for=fullname>Name</label><input id=fullname name=fullname>"
+            "<label for=city>City</label><input id=city name=city value=Berlin>"
             "<button type=submit>Create account</button></form></main>" + snippet + "</html>")
     app.add_api_route("/page", lambda: HTMLResponse(page))
     dkey = sitekeys.create("acme", origins=[origin], decoys=True)["site_key"]
@@ -137,7 +139,7 @@ def test_traps_are_invisible_to_assistive_tech_and_keyboards(browser, server):
         focused.append(page.evaluate("document.activeElement && (document.activeElement.getAttribute('data-shs') "
                                      "|| document.activeElement.tagName)"))
     assert "t1" not in focused and "t4" not in focused and "A" not in focused
-    assert page.evaluate("[...new FormData(document.forms[0]).keys()]") == ["email"]
+    assert page.evaluate("[...new FormData(document.forms[0]).keys()]") == ["email", "fullname", "city"]
     page.context.close()
 
 
@@ -300,3 +302,59 @@ def test_the_fake_key_is_in_the_page_code_but_never_shown(browser, server):
     assert cfg["publicKey"] not in page.locator("body").aria_snapshot()
     assert page.evaluate("window.__xss_ran_config === undefined")      # type=application/json never runs
     ctx.close()
+
+
+# ── interaction counters (spec agent-detection-real-agents, task 2) ──
+
+
+def _leave_interaction(page, shs, start):
+    page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+    [leave] = _wait_new(shs, start, "leave")[-1:]
+    return leave["interaction"]
+
+
+def test_values_set_by_script_with_no_event_are_counted_not_read(browser, server):
+    """Antigravity in run 1: fields filled with no events at all."""
+    shs = _shs_with(inert=False)
+    start = len(_entries(shs))
+    page = _open(browser, server, shs)
+    page.evaluate("""() => { document.querySelector('#email').value = 'secret-a@example.com';
+                             document.querySelector('#fullname').value = 'Secret Name';
+                             document.querySelector('input[data-shs=t1]').value = 'x'; }""")
+    it = _leave_interaction(page, shs, start)
+    assert it["filled_no_events"] == 2                       # not the prefilled city, not the trap
+    assert "secret" not in json.dumps(_entries(shs)[start:]).lower()
+    page.context.close()
+
+
+def test_playwright_fill_and_typing_are_not_silent_fills(browser, server):
+    shs = _shs_with(inert=False)
+    start = len(_entries(shs))
+    page = _open(browser, server, shs)
+    page.fill("#email", "agent@example.com")                 # fires input: inputs_without_keys instead
+    page.type("#fullname", "Ann", delay=120)
+    it = _leave_interaction(page, shs, start)
+    assert it["filled_no_events"] == 0 and it["inputs_without_keys"] == 1
+    assert it["trusted_keys"] == 3 and it["fast_key_gaps"] == 0
+    page.context.close()
+
+
+def test_typing_faster_than_a_person_counts_fast_gaps(browser, server):
+    shs = _shs_with(inert=False)
+    start = len(_entries(shs))
+    page = _open(browser, server, shs)
+    page.type("#fullname", "abcdefghij", delay=0)
+    it = _leave_interaction(page, shs, start)
+    assert it["trusted_keys"] == 10 and it["fast_key_gaps"] >= 4
+    page.context.close()
+
+
+def test_script_made_key_events_are_not_trusted_keys(browser, server):
+    shs = _shs_with(inert=False)
+    start = len(_entries(shs))
+    page = _open(browser, server, shs)
+    page.evaluate("""() => { const el = document.querySelector('#email');
+        for (const k of 'abc') el.dispatchEvent(new KeyboardEvent('keydown', {key: k, bubbles: true})); }""")
+    it = _leave_interaction(page, shs, start)
+    assert it["keys"] == 3 and it["trusted_keys"] == 0 and it["untrusted_events"] >= 3
+    page.context.close()

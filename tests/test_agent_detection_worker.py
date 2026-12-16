@@ -166,6 +166,9 @@ def test_the_legacy_pack_differs_only_where_the_spec_says():
     new["a7"].pop("no_corrections_alone")
     new["a5"].pop("t1_text_value")
     new.pop("declared_ua")                                       # task 1
+    new["weights"].pop("A7S")                                    # task 2
+    for k in ("filled_no_events_min", "fast_gaps_min", "untrusted_fields_min"):
+        new["a7"].pop(k)
     new["version"] = old["version"]
     assert new == old
 
@@ -280,7 +283,7 @@ def test_the_legacy_pack_scores_words_in_the_field_as_the_honeypot(fresh_pack, m
 
 def test_the_pack_is_well_formed():
     pk = scoring.pack()
-    assert set(pk["weights"]) == {did for did, _ in scoring.DETECTORS}
+    assert set(pk["weights"]) == {did for did, _ in scoring.DETECTORS} | {"A7S"}   # A7S: A7's strong weight
     assert 0 < pk["bands"]["grey"] < pk["bands"]["clear_agent"] <= 1
     assert all(0 < w <= 1 for w in pk["weights"].values())
 
@@ -432,3 +435,54 @@ def test_declared_sessions_are_never_indicators_or_fleet_members(fresh_pack, mon
     monkeypatch.setattr(worker.ind, "settings", lambda t: {"lifetime_s": 3600})
     worker.recompute_fleets(Store(), "t", 1000.0)
     assert seen == [A]
+
+
+# ── A7 strong and weak findings (spec agent-detection-real-agents, task 2) ──
+
+
+def _with(**it):
+    return _session(_e("load", device=GPU), _e("submit", t=30_000, interaction={**PERSON, **it}, req={"ts": 1029.5}))
+
+
+@pytest.mark.parametrize("it,text", [
+    ({"filled_no_events": 2, "trusted_keys": 31, "fast_key_gaps": 0}, "fields were filled in with no typing"),
+    ({"fast_key_gaps": 4, "trusted_keys": 31, "filled_no_events": 0}, "faster than a person can"),
+    ({"untrusted_events": 9, "trusted_keys": 0, "fields_touched": 3, "filled_no_events": 0, "fast_key_gaps": 0},
+     "only script-made events"),
+])
+def test_each_strong_finding_alone_needs_review(fresh_pack, it, text):
+    v = scoring.score(_with(**it))
+    assert v["band"] == "grey" and v["score"] == 0.6
+    assert v["findings"][0]["strength"] == "strong" and text in v["findings"][0]["text"]
+
+
+def test_below_the_minimums_nothing_fires(fresh_pack):
+    v = scoring.score(_with(filled_no_events=1, fast_key_gaps=3, trusted_keys=31))
+    assert v["score"] == 0 and v["band"] == "human_like"
+
+
+def test_a_person_with_the_new_counters_stays_human(fresh_pack):
+    v = scoring.score(_with(trusted_keys=31, filled_no_events=0, fast_key_gaps=1))
+    assert v["score"] == 0
+
+
+def test_sessions_from_older_tags_score_as_before(fresh_pack):
+    """No trusted_keys counter at all must not read as 'zero real key presses'."""
+    s = _with(untrusted_events=9, fields_touched=3)
+    assert scoring.interaction(s)["trusted_keys"] is None
+    v = scoring.score(s)
+    assert v["score"] == 0.3 and "synthetic (untrusted) events" in v["reasons"][0]
+
+
+def test_password_manager_shape_is_not_strong(fresh_pack):
+    """Untrusted fill of two fields (user and password), the person typed nothing: weak only."""
+    v = scoring.score(_with(keys=0, trusted_keys=0, untrusted_events=2, fields_touched=2, inputs_without_keys=0,
+                            filled_no_events=0, fast_key_gaps=0))
+    assert v["score"] == 0.3 and all(f["strength"] == "supporting" for f in v["findings"])
+
+
+def test_strong_and_weak_together_still_one_a7(fresh_pack):
+    v = scoring.score(_with(filled_no_events=3, trusted_keys=31, inputs_without_keys=3, untrusted_events=1))
+    assert v["signals"]["A7"] == 1.0 and v["score"] == 0.6
+    assert v["findings"][0]["strength"] == "strong"
+    assert {f["strength"] for f in v["findings"][1:]} == {"supporting"}

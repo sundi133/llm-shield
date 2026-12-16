@@ -63,7 +63,10 @@ def test_the_tag_is_small_versioned_and_self_contained():
 
 def test_the_tag_never_reads_what_people_type():
     code = re.sub(r"/\*.*?\*/", "", tag.source().decode(), flags=re.S)
-    assert code.count(".value") == 1 and "ins[i].value" in code   # only the tag's own trap inputs
+    # Values are read only from the tag's own trap inputs; elsewhere only whether
+    # a field is empty (task 2, filled_no_events), never what it holds.
+    assert code.count(".value") == 3 and "ins[i].value" in code
+    assert "&& !x.value) empty.add(x)" in code and "&& es[k].value) silent++" in code
     assert "querySelectorAll('input[data-shs]')" in code
     assert "e.key ===" in code                                     # only Backspace/Delete are compared
     assert "e.key)" not in code and "keyCode" not in code and "e.code" not in code
@@ -124,17 +127,26 @@ def test_an_older_released_tag_is_still_served_frozen(col):
         tag.legacy_source("shs.js")
 
 
-# Published 2026-12-16 and pinned by sast.votal.ai until it moves to 1.4.0.
+# Published 2026-12-16 and pinned by sast.votal.ai until it moved to 1.4.0.
+SHS_1_4_0_SRI = "sha384-rKyMKSlsJaUr7vQXCdcbPpRhxfRKBb2YYV9NBwPP1rZh5P43HnH2OuG2OKBGifuL"   # sast until 1.5.0
 SHS_1_3_0_SRI = "sha384-ZxiIgNwEZ0az1CKmqpx0ZiR/5+YeBQT1/p7WAILagW98qW+CwxxaB8fM7sQUjxzc"
 
 
 def test_tag_1_3_0_is_still_served_frozen(col):
-    assert tag.version() == "1.4.0" and "shs-1.3.0.js" in tag.LEGACY
+    assert tag.version() == "1.5.0" and "shs-1.3.0.js" in tag.LEGACY
     assert tag.sri(tag.legacy_source("shs-1.3.0.js")) == SHS_1_3_0_SRI
     for path in ("/shs-1.3.0.js", "/_shs/shs-1.3.0.js"):
         r = col.get(path)
         assert r.status_code == 200 and r.content == tag.legacy_source("shs-1.3.0.js")
         assert "immutable" in r.headers["cache-control"]
+
+
+def test_tag_1_4_0_is_served_frozen_with_the_hash_sites_pin(col):
+    assert "shs-1.4.0.js" in tag.LEGACY
+    assert tag.sri(tag.legacy_source("shs-1.4.0.js")) == SHS_1_4_0_SRI
+    for path in ("/shs-1.4.0.js", "/_shs/shs-1.4.0.js"):
+        r = col.get(path)
+        assert r.status_code == 200 and r.content == tag.legacy_source("shs-1.4.0.js")
 
 
 def _beacon(key, **over):

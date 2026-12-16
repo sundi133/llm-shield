@@ -83,7 +83,7 @@ The **Tag** page shows the exact line to paste for each site key, with its
 integrity hash. It looks like this:
 
 ```html
-<script src="https://<tag-host>/shs-1.1.0.js"
+<script src="https://<tag-host>/shs-1.5.0.js"
   integrity="sha384-..." crossorigin="anonymous"
   data-site="shs_pk_..." async></script>
 ```
