@@ -11,7 +11,8 @@ Site keys for the tag (rev 8 step R1):
 
 Portal reads (R7, spec section 9):
 
-  GET    /v1/agent-detection/detections?band=     flagged sessions with reasons (clear_agent, grey, all)
+  GET    /v1/agent-detection/detections?band=     flagged sessions with reasons (clear_agent, grey, all,
+                                                   declared: sessions naming an agent, any band)
   GET    /v1/agent-detection/sessions/{shs}       one session's summary and verdict
   GET    /v1/agent-detection/fleets               fleets seen in the last 24 h
   GET    /v1/agent-detection/stats?days=          daily counters
@@ -327,7 +328,7 @@ def delete_feed_token(token_id: str, request: Request):
 # ── portal reads (R7) ────────────────────────────────────────────────
 
 _BANDS = {"clear_agent": ("clear_agent",), "grey": ("grey",), "flagged": ("clear_agent", "grey"),
-          "all": ("clear_agent", "grey", "human_like")}
+          "all": ("clear_agent", "grey", "human_like"), "declared": ("clear_agent", "grey", "human_like")}
 
 
 def _store():
@@ -347,7 +348,8 @@ def _summary(s: dict) -> dict:
             "networks": len(s.get("nets") or []), "traps": s.get("traps", {}),
             "links": (s.get("links") or [])[:20], "pack": v.get("pack"),
             "decoys": (s.get("decoys") or [])[:20], "pseudo": bool(s.get("pseudo")),
-            "findings": scoring.findings_of(v), "browser": scoring.browser_label(s)}
+            "findings": scoring.findings_of(v), "browser": scoring.browser_label(s),
+            "declared": v.get("declared")}
 
 
 @router.get("/v1/agent-detection/detections")
@@ -364,7 +366,8 @@ def list_detections(request: Request, band: str = "flagged", limit: int = 100):
         got = store.get_sessions(tid, ids[i:i + 500])
         for shs in ids[i:i + 500]:
             s = got.get(shs)
-            if s and (s.get("verdict") or {}).get("band") in _BANDS[band]:
+            v = (s or {}).get("verdict") or {}
+            if s and v.get("band") in _BANDS[band] and (band != "declared" or v.get("declared")):
                 out.append(_summary(s))
         if len(out) >= limit:
             break

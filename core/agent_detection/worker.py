@@ -286,6 +286,8 @@ def publish_sessions(tenant: str, changed: dict[str, dict], sigs: dict, now: flo
         if s.get("pseudo") and not s.get("loads"):
             continue                    # no tag cookie behind it: nothing an edge could match
         v = s.get("verdict") or {}
+        if v.get("declared"):
+            continue                    # declared agents are the edge's call (spec 2.5, task 1)
         if v.get("band") == "clear_agent":
             items.append({"type": "shs", "value": shs, "reason": f"clear agent (score {v.get('score')})"})
             continue
@@ -305,6 +307,8 @@ def recompute_fleets(store, tenant: str, now: Optional[float] = None) -> list[di
     now = time.time() if now is None else now
     window = _env_float("SHIELD_AGENT_DETECTION_FLEET_WINDOW_S", 6 * 3600)
     sessions = store.recent_sessions(tenant, now - window, MAX_WINDOW_SESSIONS)
+    # Declared agents: every user of one agent product would look like one controller.
+    sessions = [s for s in sessions if not (s.get("verdict") or {}).get("declared")]
     found = fleets_mod.find_fleets(sessions)
     store.save_fleets(tenant, found, now)
 

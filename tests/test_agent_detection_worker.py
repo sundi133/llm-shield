@@ -156,7 +156,7 @@ def test_the_legacy_pack_restores_the_previous_scores(fresh_pack, monkeypatch):
     assert "61 key presses and no corrections" in " ".join(scoring.score(s)["reasons"])
     monkeypatch.delenv("SHIELD_AGENT_DETECTION_PACK")
     scoring.pack.cache_clear()
-    assert scoring.pack()["version"] == "2026.12.16-real.2"
+    assert scoring.pack()["version"] == "2026.12.16-real.3"
 
 
 def test_the_legacy_pack_differs_only_where_the_spec_says():
@@ -165,6 +165,7 @@ def test_the_legacy_pack_differs_only_where_the_spec_says():
     old = _json.loads(scoring.LEGACY_PACK_PATH.read_text())
     new["a7"].pop("no_corrections_alone")
     new["a5"].pop("t1_text_value")
+    new.pop("declared_ua")                                       # task 1
     new["version"] = old["version"]
     assert new == old
 
@@ -375,3 +376,59 @@ def test_collector_to_worker_end_to_end(mem, monkeypatch):
     assert out["acme"]["clear_agent"] == 1
     v = mem.sessions["acme"][A]["verdict"]
     assert v["signals"]["A5"] == 1.0 and v["signals"]["A7"] == 1.0 and v["signals"]["A8"] == 1.0
+
+
+# ── declared agents, A13 (spec agent-detection-real-agents, task 1) ──
+
+
+ANTIGRAVITY = "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/142.0 Safari/537.36 Antigravity/2.39.0"
+
+
+def test_a_user_agent_token_declares_the_agent_without_changing_the_score(fresh_pack):
+    plain = _session(_e("load", device=GPU), _e("submit", t=30_000, interaction=PERSON, req={"ts": 1029.5}))
+    named = _session(_e("load", device=GPU, req={"ua": ANTIGRAVITY}),
+                     _e("submit", t=30_000, interaction=PERSON, req={"ts": 1029.5, "ua": ANTIGRAVITY}))
+    a, b = scoring.score(plain), scoring.score(named)
+    assert "declared" not in a
+    assert b["declared"] == {"by": "ua", "name": "Google Antigravity", "verified": False}
+    assert (a["score"], a["band"], a["reasons"]) == (b["score"], b["band"], b["reasons"])
+
+
+def test_a_signature_agent_header_declares_by_its_host(fresh_pack):
+    s = _session(_e("load", device=GPU, req={"sig": {"agent": '"https://chatgpt.com"', "input": True}}))
+    assert scoring.score(s)["declared"] == {"by": "signature", "name": "chatgpt.com", "verified": False}
+
+
+def test_declaring_does_not_hide_impersonation_findings(fresh_pack):
+    s = _session(_e("load", device=SWIFT, automation={"webdriver": True}, req={"ua": ANTIGRAVITY}),
+                 _e("submit", t=4000, interaction=SCRIPT))
+    v = scoring.score(s)
+    assert v["declared"]["name"] == "Google Antigravity" and v["band"] == "clear_agent"
+
+
+def test_the_legacy_pack_labels_nothing(fresh_pack, monkeypatch):
+    monkeypatch.setenv("SHIELD_AGENT_DETECTION_PACK", "legacy")
+    scoring.pack.cache_clear()
+    s = _session(_e("load", device=GPU, req={"ua": ANTIGRAVITY, "sig": {"agent": "https://chatgpt.com", "input": True}}))
+    assert "declared" not in scoring.score(s)
+
+
+def test_declared_sessions_are_never_indicators_or_fleet_members(fresh_pack, monkeypatch):
+    published = []
+    monkeypatch.setattr(worker.ind, "publish", lambda tenant, items, now: published.extend(items) or len(items))
+    clear = {"verdict": {"band": "clear_agent", "score": 0.9}, "loads": 1}
+    named = {"verdict": {"band": "clear_agent", "score": 0.9, "declared": {"name": "x"}}, "loads": 1}
+    worker.publish_sessions("t", {A: clear, B: named}, {}, 1000.0)
+    assert [i["value"] for i in published] == [A]
+
+    seen = []
+    class Store:
+        def recent_sessions(self, tenant, since, limit):
+            return [{"shs": A, "verdict": {}}, {"shs": B, "verdict": {"declared": {"name": "x"}}}]
+        def save_fleets(self, *a):
+            pass
+    monkeypatch.setattr(worker.fleets_mod, "find_fleets", lambda sessions: seen.extend(s["shs"] for s in sessions) or [])
+    monkeypatch.setattr(worker.ind, "set_json", lambda *a: None)
+    monkeypatch.setattr(worker.ind, "settings", lambda t: {"lifetime_s": 3600})
+    worker.recompute_fleets(Store(), "t", 1000.0)
+    assert seen == [A]

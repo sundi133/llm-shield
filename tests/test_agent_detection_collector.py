@@ -307,6 +307,19 @@ def test_two_hops_reads_the_entry_the_customer_cdn_appended(admin, env):
     assert _ip_of(c, chain) == beacons.net_hash("198.51.100.7", "test-salt")
 
 
+# ── declared agents: signature claims recorded (task 1) ──
+
+
+def test_signature_headers_are_kept_capped_and_absent_without_them(admin, col):
+    key = _site_key(admin)["site_key"]
+    _send(col, _beacon(key))
+    assert "sig" not in stream.memory_entries(ACME)[-1]["req"]
+    _send(col, _beacon(key), headers={"signature-agent": '"https://chatgpt.com"' + "x" * 400,
+                                      "signature-input": 'sig1=("@authority");keyid="k"'})
+    sig = stream.memory_entries(ACME)[-1]["req"]["sig"]
+    assert sig["input"] is True and sig["agent"].startswith('"https://chatgpt.com"') and len(sig["agent"]) == 200
+
+
 # ── CDN mode behind a replacing proxy (spec agent-detection-real-agents, task 9) ──
 
 

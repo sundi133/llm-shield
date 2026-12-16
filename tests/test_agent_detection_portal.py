@@ -97,6 +97,26 @@ def test_detections_list_flagged_sessions_with_reasons_and_fleet(admin):
     assert admin.get("/v1/agent-detection/detections?band=x", headers=_k(ACME_ADMIN)).status_code == 400
 
 
+def test_declared_agents_have_their_own_filter_and_label(admin):
+    """Task 1: a session naming an agent is listed under band=declared whatever its band."""
+    import time
+    now = time.time()
+    key = sitekeys.create(ACME, origins=["https://shop.acme.example"])["site_key"]
+    ua = "Mozilla/5.0 Chrome/142.0 Safari/537.36 Antigravity/2.39.0"
+    stream.append(ACME, {"site_key": key, "shs": "d" * 24, "kind": "load", "page": "/", "t": 10,
+                         "req": {"ts": now - 5, "net_hash": "p", "ua": ua, "hints": {}},
+                         "device": {"renderer": "Apple M2", "renderer_class": "gpu"}})
+    stream.append(ACME, {"site_key": key, "shs": "e" * 24, "kind": "load", "page": "/", "t": 10,
+                         "req": {"ts": now - 5, "net_hash": "q", "ua": "Mozilla/5.0 Chrome/142.0", "hints": {}},
+                         "device": {"renderer": "Apple M2", "renderer_class": "gpu"}})
+    worker.process_tenant(worker.store_for_env(), ACME, now=now)
+    d = admin.get("/v1/agent-detection/detections?band=declared", headers=_k(ACME_ADMIN)).json()["detections"]
+    assert [x["shs"] for x in d] == ["d" * 24]
+    assert d[0]["declared"]["name"] == "Google Antigravity" and d[0]["band"] == "human_like"
+    every = admin.get("/v1/agent-detection/detections?band=all", headers=_k(ACME_ADMIN)).json()["detections"]
+    assert {x["shs"]: x["declared"] for x in every}["e" * 24] is None
+
+
 def test_one_session_in_detail(admin):
     import time
     _seed(time.time())

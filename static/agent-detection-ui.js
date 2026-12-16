@@ -29,6 +29,12 @@
   function verdict(b, score) {
     return `${band(b)} <span title="${esc(BAND_HELP)}" style="font-size:12px;color:var(--text-muted);">${esc(pct(score))}</span>`;
   }
+  const DECLARED_HELP = 'The visitor says it is this AI agent (in its browser name or a signature header). ' +
+    'Not verified by Shield: anyone can claim it. Declared agents are never grouped into fleets or sent to your edge.';
+  function declaredChip(dc) {
+    if (!dc || !dc.name) return '';
+    return ` <span class="badge badge-basic" title="${esc(DECLARED_HELP)}">Declared agent: ${esc(dc.name)} (unverified)</span>`;
+  }
   const GPU_CLASS = { gpu: 'real graphics card', software: 'software graphics, common in cloud browsers',
                       vm: 'virtual machine graphics', unavailable: 'graphics blocked or off', none: 'no graphics reported' };
   const TRAPS = { T1: 'hidden instruction', T2: 'hidden link', T4: 'hidden form field' };
@@ -170,8 +176,9 @@
         <div class="card">
           <div style="display:flex;gap:0.5rem;align-items:center;margin-bottom:0.5rem;">
             <select data-ad="band">
-              ${['flagged', 'clear_agent', 'grey', 'all'].map(b => `<option value="${b}" ${b === st.band ? 'selected' : ''}>${
-                { flagged: 'Likely AI agents and needs review', clear_agent: 'Likely AI agents', grey: 'Needs review', all: 'All sessions' }[b]}</option>`).join('')}
+              ${['flagged', 'clear_agent', 'grey', 'declared', 'all'].map(b => `<option value="${b}" ${b === st.band ? 'selected' : ''}>${
+                { flagged: 'Likely AI agents and needs review', clear_agent: 'Likely AI agents', grey: 'Needs review',
+                  declared: 'Declared AI agents', all: 'All sessions' }[b]}</option>`).join('')}
             </select>
             <span style="font-size:12px;color:var(--text-muted);">${rows.length} shown, last 24 h</span>
           </div>
@@ -184,7 +191,7 @@
               <td>${esc(when(r.last))}</td>
               <td style="font-size:12px;">${esc((r.pages || []).join(', ') || '(no page)')}<br>
                 <span style="color:var(--text-muted);">${esc(r.browser || 'Unknown browser')}</span></td>
-              <td style="white-space:nowrap;">${verdict(r.band, r.score)}</td>
+              <td style="white-space:nowrap;">${verdict(r.band, r.score)}${declaredChip(r.declared)}</td>
               <td style="font-size:12px;">${findings(r.findings) || '<span style="color:var(--text-muted);">Nothing unusual</span>'}</td>
               <td style="font-size:12px;">${action(r.band)}</td>
               <td>${r.fleet_id ? short(r.fleet_id) : ''}</td></tr>`).join('')}
@@ -197,7 +204,7 @@
       const it = s.interaction || {};
       const box = $('session');
       box.style.display = '';
-      box.innerHTML = `<div style="font-weight:600;">${verdict(s.band, s.score)} · ${esc(s.browser || 'Unknown browser')}
+      box.innerHTML = `<div style="font-weight:600;">${verdict(s.band, s.score)}${declaredChip(s.declared)} · ${esc(s.browser || 'Unknown browser')}
           <span style="font-weight:400;font-size:12px;color:var(--text-muted);">session ${short(s.shs)}</span></div>
         <div style="font-size:12px;color:var(--text-muted);margin:0.25rem 0 0.5rem;">${esc(when(s.first))} to ${esc(when(s.last))}
           · ${esc(s.beacons)} reports · ${esc(s.clients)} browser(s) · ${esc(s.networks)} network(s) · detector pack ${esc(s.pack)}</div>

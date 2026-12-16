@@ -91,6 +91,9 @@ def add(sess: dict, e: dict) -> dict:
     sess["first"] = ts if not sess["first"] else min(sess["first"], ts)
     sess["last"] = max(sess["last"], ts)
     _add_unique(sess["nets"], req.get("net_hash"))
+    sig = req.get("sig") or {}
+    if sig.get("agent"):
+        _add_unique(sess.setdefault("sig_agents", []), str(sig["agent"])[:200], 3)
     if req:
         ch = client_hash(req)
         _add_unique(sess["clients"], ch)
@@ -153,6 +156,29 @@ def add(sess: dict, e: dict) -> dict:
         if prev is None or int(e.get("t") or 0) >= prev.get("_t", 0):
             views[view] = {**{k: it.get(k) for k in it}, "_t": int(e.get("t") or 0)}
     return sess
+
+
+def _sig_name(value: str) -> str:
+    """`"https://chatgpt.com"` -> `chatgpt.com`: the host of a Signature-Agent value."""
+    v = value.strip().strip('"').strip()
+    host = v.split("://", 1)[-1].split("/", 1)[0]
+    return (host or v)[:80]
+
+
+def declared(sess: dict) -> Optional[dict]:
+    """Task 1 (A13): the agent a session says it is, unverified, or None.
+    Adds nothing to the score; keeps the session out of fleets and indicators."""
+    tokens = pack().get("declared_ua")
+    if tokens is None:                       # legacy pack: no labels at all
+        return None
+    for a in sess.get("sig_agents") or []:
+        return {"by": "signature", "name": _sig_name(a), "verified": False}
+    for cs in (sess.get("client_strings") or {}).values():
+        ua = cs.split("|", 1)[0]
+        for t in tokens:
+            if t.get("token") and t["token"] in ua:
+                return {"by": "ua", "name": t.get("name") or t["token"], "verified": False}
+    return None
 
 
 def interaction(sess: dict) -> dict:
@@ -346,8 +372,12 @@ def score(sess: dict) -> dict:
     s = round(1 - keep, 3)
     bands = pk["bands"]
     band = "clear_agent" if s >= bands["clear_agent"] else "grey" if s >= bands["grey"] else "human_like"
-    return {"score": s, "band": band, "signals": signals, "reasons": reasons, "findings": findings,
-            "pack": pk["version"]}
+    out = {"score": s, "band": band, "signals": signals, "reasons": reasons, "findings": findings,
+           "pack": pk["version"]}
+    d = declared(sess)
+    if d:
+        out["declared"] = d
+    return out
 
 
 # For verdicts stored before `findings` existed: one sentence per detector.

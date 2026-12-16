@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.16-real.2",
+  "version": "2026.12.16-real.3",
   "source": "lab task 0b hand-set starting values (scripted plumbing runs only; replace with the first real lab run)",
   "bands": {
     "clear_agent": 0.8,
@@ -38,5 +38,12 @@
   },
   "a12": {
     "bare_hit_value": 0.5
-  }
+  },
+  "declared_ua": [
+    {
+      "token": "Antigravity/",
+      "name": "Google Antigravity",
+      "evidence": "lab run 1, session 81ffe1c5ce"
+    }
+  ]
 }
