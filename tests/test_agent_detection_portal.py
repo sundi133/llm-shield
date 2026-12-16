@@ -97,6 +97,22 @@ def test_detections_list_flagged_sessions_with_reasons_and_fleet(admin):
     assert admin.get("/v1/agent-detection/detections?band=x", headers=_k(ACME_ADMIN)).status_code == 400
 
 
+def test_the_decoys_filter_returns_only_sessions_with_decoy_hits(admin):
+    """The Decoys tab asked for the latest 500 sessions of any kind, so on a busy
+    site, sessions without decoy hits pushed older decoy hits out."""
+    import time
+    now = time.time()
+    key = _seed(now)
+    stream.append(ACME, {"site_key": key, "shs": "d" * 24, "kind": "decoy", "page": "/admin",
+                         "decoy": {"decoy": "D1", "pseudo": True, "method": "GET"},
+                         "req": {"ts": now - 400, "net_hash": "dd", "ua": "curl/8.7.1", "hints": {}}})
+    worker.process_tenant(worker.store_for_env(), ACME, now=now)
+    got = admin.get("/v1/agent-detection/detections?band=all&decoys=true&limit=1", headers=_k(ACME_ADMIN)).json()
+    assert [d["shs"] for d in got["detections"]] == ["d" * 24]
+    d = got["detections"][0]
+    assert d["decoy_total"] == 1 and d["decoys"][0]["path"] == "/admin" and d["decoys"][0]["ua"] == "curl/8.7.1"
+
+
 def test_declared_agents_have_their_own_filter_and_label(admin):
     """Task 1: a session naming an agent is listed under band=declared whatever its band."""
     import time
