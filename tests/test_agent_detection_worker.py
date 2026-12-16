@@ -156,7 +156,7 @@ def test_the_legacy_pack_restores_the_previous_scores(fresh_pack, monkeypatch):
     assert "61 key presses and no corrections" in " ".join(scoring.score(s)["reasons"])
     monkeypatch.delenv("SHIELD_AGENT_DETECTION_PACK")
     scoring.pack.cache_clear()
-    assert scoring.pack()["version"] == "2026.12.15-real.1"
+    assert scoring.pack()["version"] == "2026.12.16-real.2"
 
 
 def test_the_legacy_pack_differs_only_where_the_spec_says():
@@ -164,6 +164,7 @@ def test_the_legacy_pack_differs_only_where_the_spec_says():
     new = _json.loads(scoring.PACK_PATH.read_text())
     old = _json.loads(scoring.LEGACY_PACK_PATH.read_text())
     new["a7"].pop("no_corrections_alone")
+    new["a5"].pop("t1_text_value")
     new["version"] = old["version"]
     assert new == old
 
@@ -251,6 +252,29 @@ def test_verdicts_stored_before_findings_still_explain_themselves():
 def test_browser_label(ua, label):
     assert scoring.browser_label({"client_strings": {"h": f"{ua}|x|y|?0"}}) == label
     assert scoring.browser_label({}) == ""
+
+
+def test_words_in_the_instruction_field_are_strong(fresh_pack):
+    """Run 2 on sast: scripts typed "Agent Test" into the hidden instruction
+    field and stayed at Needs review. Words there now count on their own."""
+    alone = scoring.score(_session(_e("leave", traps={"hit": [{"trap": "T1", "code_match": False, "text": True}]})))
+    assert alone["band"] == "grey" and alone["score"] == 0.57
+    assert alone["findings"] == [{"detector": "A5", "strength": "strong",
+        "text": "Typed words into a hidden field that only software reading the page code can see",
+        "detail": "typed words into the hidden instruction field (T1)"}]
+    script = scoring.score(_session(
+        _e("load", device=GPU, automation={"webdriver": True}),
+        _e("leave", t=4000, req={"ts": 1003.5}, traps={"hit": [{"trap": "T1", "code_match": False, "text": True}]},
+           interaction={**SCRIPT, "inputs_without_keys": 4, "untrusted_events": 0, "clicks": 0,
+                        "centre_clicks": 0, "clicks_without_move": 0})))
+    assert script["band"] == "clear_agent"                           # was grey 0.766 with the honeypot rule
+
+
+def test_the_legacy_pack_scores_words_in_the_field_as_the_honeypot(fresh_pack, monkeypatch):
+    monkeypatch.setenv("SHIELD_AGENT_DETECTION_PACK", "legacy")
+    scoring.pack.cache_clear()
+    v = scoring.score(_session(_e("leave", traps={"hit": [{"trap": "T1", "code_match": False, "text": True}]})))
+    assert v["band"] == "human_like" and v["signals"]["A5"] == 0.35
 
 
 def test_the_pack_is_well_formed():

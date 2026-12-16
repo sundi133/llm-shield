@@ -124,6 +124,19 @@ def test_an_older_released_tag_is_still_served_frozen(col):
         tag.legacy_source("shs.js")
 
 
+# Published 2026-12-16 and pinned by sast.votal.ai until it moves to 1.4.0.
+SHS_1_3_0_SRI = "sha384-ZxiIgNwEZ0az1CKmqpx0ZiR/5+YeBQT1/p7WAILagW98qW+CwxxaB8fM7sQUjxzc"
+
+
+def test_tag_1_3_0_is_still_served_frozen(col):
+    assert tag.version() == "1.4.0" and "shs-1.3.0.js" in tag.LEGACY
+    assert tag.sri(tag.legacy_source("shs-1.3.0.js")) == SHS_1_3_0_SRI
+    for path in ("/shs-1.3.0.js", "/_shs/shs-1.3.0.js"):
+        r = col.get(path)
+        assert r.status_code == 200 and r.content == tag.legacy_source("shs-1.3.0.js")
+        assert "immutable" in r.headers["cache-control"]
+
+
 def _beacon(key, **over):
     return {"v": 1, "site_key": key, "shs": SHS, "page": "/", "t": 5, "kind": "load", **over}
 

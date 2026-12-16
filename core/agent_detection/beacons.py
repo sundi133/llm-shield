@@ -69,6 +69,9 @@ def _clean_value(spec, value):
     return int(value) if kind == "int" else round(float(value), 3)
 
 
+TRAP_FILLS = ("text", "email", "digits")
+
+
 def _clean_traps(value) -> Optional[dict]:
     if not isinstance(value, dict):
         return None
@@ -84,6 +87,8 @@ def _clean_traps(value) -> Optional[dict]:
         code = h.get("code")
         if isinstance(code, str) and _CODE_RE.match(code):
             hit["code"] = code          # checked against this session's codes server-side
+        if h.get("fill") in TRAP_FILLS:
+            hit["fill"] = h["fill"]     # kind of text only (tag 1.4.0); the value is never sent
         hits.append(hit)
     return {"shown": shown, "hit": hits}
 

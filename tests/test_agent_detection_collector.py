@@ -256,6 +256,13 @@ def test_the_browser_cannot_claim_a_trap_verdict():
     assert b["traps"] == {"shown": ["T1"], "hit": [{"trap": "T1", "code": "a1b2c3d4"}, {"trap": "T2"}]}
 
 
+def test_only_the_kind_of_text_passes_never_a_value():
+    b = beacons.parse(json.dumps(_beacon("shs_pk_" + "a" * 24, traps={"hit": [
+        {"trap": "T1", "fill": "text", "text": True}, {"trap": "T1", "fill": "Agent Test"},
+        {"trap": "T1", "fill": "email", "value": "ana@example.com"}]})).encode())
+    assert b["traps"]["hit"] == [{"trap": "T1", "fill": "text"}, {"trap": "T1"}, {"trap": "T1", "fill": "email"}]
+
+
 def test_unknown_fields_are_dropped_and_numbers_clamped():
     b = beacons.parse(json.dumps(_beacon("shs_pk_" + "a" * 24, extra="x", page="/p?email=a@b#x",
                                          device={"cores": 99999, "memory": float("nan"),

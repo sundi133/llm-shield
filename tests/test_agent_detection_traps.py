@@ -139,6 +139,16 @@ def test_hit_verdicts(env):
         {"trap": "T4"}, {"trap": "T4"}]
 
 
+def test_words_in_the_instruction_field_are_their_own_hit(env):
+    """Tag 1.4.0 reports the kind of text only. Words are strong; an email or
+    digits stay with the honeypot, since password managers put those there."""
+    hits = [{"trap": "T1", "fill": "text"}, {"trap": "T1", "fill": "email"},
+            {"trap": "T1", "fill": "digits"}, {"trap": "T1", "fill": "x"}, {"trap": "T4", "fill": "text"}]
+    assert traps.check_hits("acme", A, hits, _owner("acme")) == [
+        {"trap": "T1", "code_match": False, "text": True}, {"trap": "T4"}, {"trap": "T4"}, {"trap": "T4"},
+        {"trap": "T4"}]
+
+
 def _submit(col, key, shs, hits):
     body = {"v": 1, "site_key": key, "shs": shs, "page": "/signup", "t": 900, "kind": "submit",
             "traps": {"shown": ["T1", "T2"], "hit": hits}}

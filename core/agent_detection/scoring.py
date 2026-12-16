@@ -193,7 +193,11 @@ def a5_traps(sess: dict, _signals: dict):
     if own:
         return 1.0, [(f"followed a hidden instruction with this session's own code ({', '.join(own)})",
                       "Followed an instruction hidden from people, which only software reading the page code can see")]
-    if any(h.get("trap") == "T4" for h in hits):
+    text_value = pack()["a5"].get("t1_text_value")     # absent in the legacy pack: scored as T4
+    if text_value and any(h.get("trap") == "T1" and h.get("text") for h in hits):
+        return text_value, [("typed words into the hidden instruction field (T1)",
+                             "Typed words into a hidden field that only software reading the page code can see")]
+    if any(h.get("trap") == "T4" or (h.get("trap") == "T1" and h.get("text")) for h in hits):
         return pack()["a5"]["t4_value"], [
             ("filled a hidden field that carries no instruction (autofill can do this too)",
              "Filled in a form field that people can't see (password managers sometimes do this too)")]
