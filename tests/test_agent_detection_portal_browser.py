@@ -137,35 +137,57 @@ def test_each_section_renders_its_parts(page):
     assert page.locator("text=reporting").count() >= 1
 
 
-def test_decoys_read_in_plain_words(page):
-    """The Decoys tab used to show raw codes ('D2 followed', 'D1 admin login')."""
+def test_decoy_hits_are_one_row_each_searchable_and_filterable(page):
+    """The Decoys tab showed raw codes, then grouped lines with no path, time
+    or client. Each hit is now its own row with the details, and can be searched."""
     api = {"/v1/agent-detection/decoys": {"enabled": True, "key_prefix": "acme_pk_", "stack": "django",
            "stacks": ["django"], "avoid": [], "scanners": {"cidrs": [], "uas": []}, "robots_txt_line": "Disallow: /_internal/v1/",
            "paths": [], "decoys": {"D1 admin login": "/admin", "D2 config files": ["/.git/config"],
                                    "D4 internal API": "/_internal/v1/", "instruction header": "X-Internal-Auth"}},
            "/v1/agent-detection/tag": {"site_keys": []},
-           "/v1/agent-detection/detections": {"detections": [
-               {"shs": "1" * 24, "last": 1, "band": "clear_agent", "score": 0.97, "decoys": [
-                   {"decoy": "D2", "followed": True}, {"decoy": "D4", "key_presented": True, "key_match": True}]},
-               {"shs": "2" * 24, "last": 1, "band": "grey", "score": 0.5, "pseudo": True,
-                "decoys": [{"decoy": "D1"}, {"decoy": "D4", "code_from": "3" * 24}, {"decoy": "D1"}, {"decoy": "D1"}]}]}}
+           "/v1/agent-detection/detections": {"scanned": 140, "detections": [
+               {"shs": "1" * 24, "last": 100, "band": "clear_agent", "score": 0.97, "decoy_total": 2, "decoys": [
+                   {"decoy": "D2", "followed": True, "path": "/config.json.bak", "ts": 90, "net": "fd26c8fddc",
+                    "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/159.0.0.0 Safari/537.36"},
+                   {"decoy": "D4", "key_presented": True, "key_match": True, "path": "/_internal/v1/users", "ts": 95,
+                    "method": "POST", "ua": "python-requests/2.32.3", "net": "aa11bb22cc"}]},
+               {"shs": "2" * 24, "last": 50, "band": "human_like", "score": 0, "pseudo": True, "decoy_total": 25,
+                "decoys": [{"decoy": "D1", "path": "/admin", "ts": 40, "ua": "curl/8.7.1", "net": "0123456789"},
+                           {"decoy": "D1"}]}]}}
     own = page.context.browser.new_page()
     own.set_content("<!doctype html><div id=root></div>")
     own.add_script_tag(content=(REPO / "static" / "agent-detection-ui.js").read_text())
     own.evaluate("""api => window.AgentDetectionUI.mount({ root: document.getElementById('root'),
-        api: async p => { const k = Object.keys(api).find(k => p.startsWith(k)); return k ? JSON.parse(JSON.stringify(api[k])) : {}; },
+        api: async p => { window.__last = p; const k = Object.keys(api).find(k => p.startsWith(k));
+                          return k ? JSON.parse(JSON.stringify(api[k])) : {}; },
         toast: () => {} })""", api)
     own.click("[data-ad-sec=decoys]")
     _settle(own)
     text = own.inner_text("#root")
     for want in ("Fake staff login page", "Fake config files", "Fake internal API (listed in robots.txt)",
                  "Header named in the planted instruction", "Fake API key in the page code",
-                 "fake config file: followed the planted instruction",
-                 "fake internal API (listed in robots.txt): used the fake API key",
-                 "fake staff login page: opened it \u00d73", "used a code shown to another visit", "What it did"):
+                 "4 hits from 2 sessions (2 followed an instruction or used the key), from the latest 140 sessions",
+                 "23 more repeat hits were counted but not kept",
+                 "/config.json.bak", "/_internal/v1/users", "POST", "followed the planted instruction",
+                 "used the fake API key", "opened it", "Chrome 159 on macOS", "python-requests/2.32.3", "curl/8.7.1",
+                 "fd26c8fddc", "not recorded", "no tag"):
         assert want in text, want
-    for gone in ("D1", "D2", "D4", "followed,", "key used"):
+    for gone in ("D1", "D2", "D4", "last 24 h", "key used"):
         assert gone not in text, gone
-    assert text.count("fake staff login page: opened it") == 1          # repeats shown once, with a count
-    assert text.count("\u00d7") == 1                                       # a single hit has no count
+    rows = lambda: own.locator("[data-ad=dh-table] tbody tr")
+    assert rows().count() == 4
+    assert "/_internal/v1/users" in rows().first.inner_text()          # newest first
+    own.fill("[data-ad=dh-q]", "curl")
+    assert rows().count() == 1 and "/admin" in rows().first.inner_text() and "Showing 1." in own.inner_text("#root")
+    own.fill("[data-ad=dh-q]", "fd26c8")
+    assert rows().count() == 1 and "/config.json.bak" in rows().first.inner_text()
+    own.fill("[data-ad=dh-q]", "")
+    own.select_option("[data-ad=dh-what]", "acted")
+    assert rows().count() == 2
+    own.select_option("[data-ad=dh-what]", "")
+    own.select_option("[data-ad=dh-tag]", "none")
+    assert rows().count() == 2
+    own.select_option("[data-ad=dh-decoy]", "D4")
+    assert "No hits match." in own.inner_text("#root")
     own.close()
+

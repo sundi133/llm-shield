@@ -58,10 +58,17 @@
     if (h.code_from) what.push('used a code shown to another visit');
     return decoyName(h.decoy) + ': ' + (what.length ? what.join(', ') : 'opened it');
   }
-  function decoyLines(hits) {           // the same line once, with a count: "opened it ×2"
-    const n = new Map();
-    (hits || []).forEach(h => { const t = decoyHit(h); n.set(t, (n.get(t) || 0) + 1); });
-    return [...n].map(([t, c]) => c > 1 ? `${t} \u00d7${c}` : t);
+  function clientOf(ua) {               // a short name for the table; the full string is on hover
+    ua = String(ua || '');
+    if (!ua) return '';
+    const tool = ua.match(/^(curl|Wget|python-requests|python-httpx|Python-urllib|aiohttp|Go-http-client|node-fetch|axios|okhttp|Scrapy|undici|Java|libwww-perl|PostmanRuntime|HeadlessChrome)[\/ ]?[\d.]*/i)
+      || ua.match(/(HeadlessChrome|python-requests|Scrapy|GPTBot|ClaudeBot|PerplexityBot|Bytespider|Googlebot|bingbot)[\/ ]?[\d.]*/i);
+    if (tool) return tool[0].trim();
+    const b = ua.match(/(Edg|OPR|Firefox|Chrome|Version)\/(\d+)/);
+    const os = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS'
+      : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '';
+    if (b) return `${{ Edg: 'Edge', OPR: 'Opera', Version: 'Safari' }[b[1]] || b[1]} ${b[2]}${os ? ' on ' + os : ''}`;
+    return ua.slice(0, 40);
   }
   function action(b) { return esc(bandOf(b)[2]); }
   const STRENGTH = { strong: ['badge badge-danger', 'Strong'], supporting: ['badge badge-basic', 'Supporting'] };
@@ -345,9 +352,12 @@
     async function loadDecoys() {
       body().innerHTML = 'Loading...';
       const [dc, t, det] = await Promise.all([call('/v1/agent-detection/decoys'), call('/v1/agent-detection/tag'),
-        call('/v1/agent-detection/detections?band=all&limit=500')]);
+        call('/v1/agent-detection/detections?band=all&decoys=true&limit=500')]);
       const keys = t.site_keys || [];
       const hits = (det.detections || []).filter(x => (x.decoys || []).length);
+      st.decoyRows = decoyRows(hits);
+      st.decoyMeta = { sessions: hits.length, scanned: det.scanned || 0,
+                       dropped: hits.reduce((n, x) => n + Math.max(0, (x.decoy_total || 0) - x.decoys.length), 0) };
       const lines = (arr) => esc((arr || []).join('\n'));
       body().innerHTML = `
         <div class="card">
@@ -388,14 +398,60 @@
           <pre data-ad="dc-rules" style="white-space:pre-wrap;word-break:break-all;font-size:11px;display:none;"></pre>
         </div>
         <div class="card">
-          <div style="font-weight:600;margin-bottom:0.5rem;">Recent decoy hits (${esc(hits.length)} sessions, last 24 h)</div>
-          ${hits.length ? `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
-            <th>Last seen</th><th>Session</th><th>Verdict</th><th>What it did</th><th>Tag</th></tr></thead><tbody>
-            ${hits.slice(0, 100).map(x => `<tr><td>${esc(when(x.last))}</td><td>${short(x.shs)}</td><td>${band(x.band)} ${esc(x.score)}</td>
-              <td style="font-size:12px;">${decoyLines(x.decoys).map(esc).join('<br>')}</td>
-              <td>${x.pseudo ? 'no tag' : 'tag'}</td></tr>`).join('')}
-            </tbody></table></div>` : '<div style="font-size:13px;color:var(--text-muted);">No decoy hits yet.</div>'}
+          <div style="font-weight:600;margin-bottom:0.25rem;">Decoy hits</div>
+          <div data-ad="dh-summary" style="font-size:13px;margin-bottom:0.5rem;"></div>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.5rem;font-size:13px;">
+            <input data-ad="dh-q" type="search" placeholder="Search path, session, client, network, verdict" style="flex:1;min-width:220px;">
+            <select data-ad="dh-what"><option value="">Everything</option><option value="acted">Followed an instruction or used the key</option>
+              <option value="opened">Only opened a decoy</option></select>
+            <select data-ad="dh-decoy"><option value="">Every decoy</option>${Object.entries(DECOYS).filter(([k]) => k !== 'D3')
+              .map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
+            <select data-ad="dh-verdict"><option value="">Any verdict</option><option value="clear_agent">Likely AI agent</option>
+              <option value="grey">Needs review</option><option value="human_like">Likely human</option></select>
+            <select data-ad="dh-tag"><option value="">Tag or not</option><option value="tag">Visited pages with the tag</option>
+              <option value="none">Never loaded the tag (scanners, scripts)</option></select>
+          </div>
+          <div data-ad="dh-table"></div>
         </div>`;
+      renderDecoyHits();
+    }
+    function decoyRows(sessions) {
+      const rows = [];
+      sessions.forEach(x => (x.decoys || []).forEach(h => rows.push({ ...h, shs: x.shs, band: x.band, score: x.score,
+        tagged: !x.pseudo, at: h.ts || x.last, approx: !h.ts })));
+      return rows.sort((a, b) => (b.at || 0) - (a.at || 0));
+    }
+    function renderDecoyHits() {
+      const rows = st.decoyRows || [], m = st.decoyMeta || {};
+      const v = sel => { const el = root.querySelector(`[data-ad="${sel}"]`); return el ? el.value : ''; };
+      const q = v('dh-q').trim().toLowerCase(), what = v('dh-what'), kind = v('dh-decoy'), verdict = v('dh-verdict'), tag = v('dh-tag');
+      const acted = h => !!(h.followed || h.key_match || h.code_from);
+      const shown = rows.filter(h => (!what || (what === 'acted') === acted(h)) && (!kind || h.decoy === kind)
+        && (!verdict || h.band === verdict) && (!tag || (tag === 'tag') === h.tagged)
+        && (!q || [h.shs, h.path, h.ua, clientOf(h.ua), h.net, decoyHit(h), bandOf(h.band)[1], h.method]
+          .some(x => String(x || '').toLowerCase().includes(q))));
+      const sum = root.querySelector('[data-ad="dh-summary"]');
+      if (sum) sum.textContent = rows.length
+        ? `${rows.length} hits from ${m.sessions} sessions (${rows.filter(acted).length} followed an instruction or used the key), ` +
+          `from the latest ${m.scanned} sessions.` + (m.dropped ? ` ${m.dropped} more repeat hits were counted but not kept.` : '') +
+          (shown.length !== rows.length ? ` Showing ${shown.length}.` : '')
+        : '';
+      const box = root.querySelector('[data-ad="dh-table"]');
+      if (!box) return;
+      if (!rows.length) { box.innerHTML = '<div style="font-size:13px;color:var(--text-muted);">No decoy hits yet.</div>'; return; }
+      if (!shown.length) { box.innerHTML = '<div style="font-size:13px;color:var(--text-muted);">No hits match.</div>'; return; }
+      box.innerHTML = `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
+        <th>When</th><th>Decoy</th><th>Path</th><th>What it did</th><th>Session</th><th>Verdict</th><th>Client</th><th>Network</th><th>Tag</th>
+        </tr></thead><tbody>${shown.slice(0, 500).map(h => `<tr>
+          <td style="white-space:nowrap;" ${h.approx ? 'title="Recorded before hit times were kept: the session\'s last activity"' : ''}>${esc(when(h.at))}${h.approx ? ' ~' : ''}</td>
+          <td>${esc(decoyName(h.decoy))}</td>
+          <td style="font-size:12px;">${h.path ? `<code>${esc(h.path)}</code>` : '<span style="color:var(--text-muted);" title="Recorded before hit details were kept">not recorded</span>'}${h.method && h.method !== 'GET' ? ` ${esc(h.method)}` : ''}</td>
+          <td style="font-size:12px;">${acted(h) ? '<b>' : ''}${esc(decoyHit(h).split(': ').slice(1).join(': '))}${acted(h) ? '</b>' : ''}</td>
+          <td>${short(h.shs)}</td><td>${band(h.band)} ${esc(h.score)}</td>
+          <td style="font-size:12px;" title="${esc(h.ua || '')}">${h.ua ? esc(clientOf(h.ua)) : '<span style="color:var(--text-muted);" title="Recorded before hit details were kept">not recorded</span>'}</td>
+          <td style="font-size:12px;">${h.net ? `<code>${esc(h.net)}</code>` : ''}</td>
+          <td style="white-space:nowrap;">${h.tagged ? 'tag' : 'no tag'}</td></tr>`).join('')}</tbody></table></div>` +
+        (shown.length > 500 ? `<div style="font-size:12px;">First 500 of ${shown.length}; search to narrow it down.</div>` : '');
     }
     async function saveDecoys() {
       const lines = sel => $(sel).value.split('\n').map(x => x.trim()).filter(Boolean);
@@ -407,6 +463,7 @@
     }
 
     // ── events ───────────────────────────────────────────────────────
+    root.addEventListener('input', e => { if (e.target.matches('[data-ad^="dh-"]')) renderDecoyHits(); });
     root.addEventListener('change', async e => {
       if (e.target.matches('[data-ad="band"]')) { st.band = e.target.value; loadDetections(); }
       if (e.target.matches('[data-ad-act-change="placement"]')) {

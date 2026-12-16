@@ -125,9 +125,14 @@ def add(sess: dict, e: dict) -> dict:
         # behavior trait (fleet linking) like a real page would. Scored as A12 (R11).
         d = e.get("decoy") or {}
         sess.setdefault("decoys", [])
+        sess["decoy_total"] = sess.get("decoy_total", len(sess["decoys"])) + 1
         if len(sess["decoys"]) < 20:
-            sess["decoys"].append({k: d.get(k) for k in ("decoy", "followed", "key_presented", "key_match",
-                                                         "pseudo", "code_from") if d.get(k) is not None})
+            hit = {k: d.get(k) for k in ("decoy", "followed", "key_presented", "key_match",
+                                         "pseudo", "code_from", "method") if d.get(k) is not None}
+            # What the Decoys table shows per hit: which path, when, from what client and network.
+            hit.update({"path": str(e.get("page") or "")[:120], "ts": ts,
+                        "ua": str(req.get("ua") or "")[:200], "net": str(req.get("net_hash") or "")[:10]})
+            sess["decoys"].append(hit)
         if d.get("pseudo"):
             sess["pseudo"] = True
         if d.get("code_from") and d["code_from"] != sess["shs"]:

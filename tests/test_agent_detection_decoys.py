@@ -351,7 +351,19 @@ def test_the_worker_keeps_decoy_hits_apart_from_pages():
     scoring.add(s, {"kind": "decoy", "page": "/.env", "req": {"ts": 1.0},
                     "decoy": {"decoy": "D2", "followed": True, "pseudo": True, "method": "GET"}})
     assert s["pages"] == [] and s["views"] == {} and s["pseudo"] is True
-    assert s["decoys"] == [{"decoy": "D2", "followed": True, "pseudo": True}]
+    assert s["decoys"] == [{"decoy": "D2", "followed": True, "pseudo": True, "method": "GET",
+                            "path": "/.env", "ts": 1.0, "ua": "", "net": ""}]
+
+
+def test_each_decoy_hit_keeps_what_the_portal_table_shows():
+    s = scoring.new_session(A)
+    for i in range(25):
+        scoring.add(s, {"kind": "decoy", "page": "/admin", "decoy": {"decoy": "D1", "method": "POST"},
+                        "req": {"ts": 10.0 + i, "ua": "curl/8.7.1 " + "x" * 400, "net_hash": "fd26c8fddc0011"}})
+    h = s["decoys"][0]
+    assert h == {"decoy": "D1", "method": "POST", "path": "/admin", "ts": 10.0,
+                 "ua": ("curl/8.7.1 " + "x" * 400)[:200], "net": "fd26c8fddc"}
+    assert len(s["decoys"]) == 20 and s["decoy_total"] == 25       # repeats past 20 are counted, not kept
 
 
 # ── R11: D3 from the tag, A12, links, indicators ─────────────────────

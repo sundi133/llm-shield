@@ -353,12 +353,13 @@ def _summary(s: dict) -> dict:
             "networks": len(s.get("nets") or []), "traps": s.get("traps", {}),
             "links": (s.get("links") or [])[:20], "pack": v.get("pack"),
             "decoys": (s.get("decoys") or [])[:20], "pseudo": bool(s.get("pseudo")),
+            "decoy_total": s.get("decoy_total", len(s.get("decoys") or [])),
             "findings": scoring.findings_of(v), "browser": scoring.browser_label(s),
             "declared": v.get("declared")}
 
 
 @router.get("/v1/agent-detection/detections")
-def list_detections(request: Request, band: str = "flagged", limit: int = 100):
+def list_detections(request: Request, band: str = "flagged", limit: int = 100, decoys: bool = False):
     _on()
     tid = _tenant(request)
     if band not in _BANDS:
@@ -372,7 +373,8 @@ def list_detections(request: Request, band: str = "flagged", limit: int = 100):
         for shs in ids[i:i + 500]:
             s = got.get(shs)
             v = (s or {}).get("verdict") or {}
-            if s and v.get("band") in _BANDS[band] and (band != "declared" or v.get("declared")):
+            if s and v.get("band") in _BANDS[band] and (band != "declared" or v.get("declared")) \
+                    and (not decoys or s.get("decoys")):
                 out.append(_summary(s))
         if len(out) >= limit:
             break
