@@ -40,7 +40,7 @@ def filename(src: bytes | None = None) -> str:
 # Released versions the collector still serves by name after a newer release,
 # frozen byte for byte, so pages pinning their SRI hash keep loading until the
 # owner copies the new snippet. Remove an entry (and its file) after its date.
-LEGACY = {"shs-1.2.0.js": "2027-01-15"}
+LEGACY = {"shs-1.2.0.js": "2027-01-15", "shs-1.3.0.js": "2027-01-16"}
 
 
 @functools.lru_cache(maxsize=None)

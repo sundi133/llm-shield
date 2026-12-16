@@ -270,3 +270,24 @@ decision.
      `reasons` unchanged; old verdicts without `findings` still render; the
      browser label for common user agents; portal renders hostile values as
      text.
+
+6. **Words in the hidden instruction field count as strong** (added
+   2026-12-16 at the user's request, after run 2: scripts that typed
+   "Agent Test" into the T1 field stayed at Needs review because any
+   non-code text there was reported as the T4 honeypot).
+   - Tag 1.4.0 reports the kind of text in the T1 field, never the value:
+     `fill` is `email` (contains @), `text` (contains a letter) or `digits`.
+     T4 is unchanged. The beacon sanitiser passes only those three words.
+   - Collector: `{trap: T1, fill: text}` becomes `{trap: T1, code_match:
+     false, text: true}`; `email` and `digits` stay `T4`, because password
+     managers put emails and one-time codes into "Verification code" fields.
+     Tags before 1.4.0 send no `fill`, so their hits stay `T4`.
+   - Scoring: pack `2026.12.16-real.2` adds `a5.t1_text_value` 0.6, so words
+     alone score 0.57 (Needs review, labelled Strong) and with webdriver and
+     no-key fields reach Likely AI agent. The legacy pack has no such key and
+     scores it as `T4`.
+   - Risk: a password manager filling a name into the hidden T1 field would
+     reach Needs review (never Likely AI agent on its own). The field has
+     `autocomplete="off"`, a code label and a non-personal name.
+   - Tag 1.3.0 stays served frozen until 2027-01-16; sast.votal.ai moves to
+     1.4.0 after merge (two variables and a redeploy).

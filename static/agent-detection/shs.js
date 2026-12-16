@@ -1,4 +1,4 @@
-/*! shs.js @version 1.3.0 | Shield AI agent detection tag | no third-party code */
+/*! shs.js @version 1.4.0 | Shield AI agent detection tag | no third-party code */
 /* Spec: docs/specs/agent-impersonation-defense.md 2.3, 2.4, 8. Counts, timings and
  * hashes only; no key codes, field values, page text or query strings. Attributes:
  * data-site (site key), data-collector (default /_shs), data-consent="required"
@@ -34,7 +34,7 @@
       .replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/gi, '/:id')
       .replace(/\/\d+(?=\/|$)/g, '/:id').slice(0, 120);
 
-    // ── session join: first-party cookie, 30-minute idle expiry ──────
+    // ── session join: first-party cookie, 30-minute idle expiry
     function hex(len) {
       var a = new Uint8Array(len);
       (w.crypto || w.msCrypto).getRandomValues(a);
@@ -51,7 +51,7 @@
       return ('0000000' + h.toString(16)).slice(-8);
     }
 
-    // ── device (A9, device cohorts) ───────────────────────────────────
+    // ── device (A9, device cohorts)
     function renderer() {
       try {
         var c = d.createElement('canvas'), gl = c.getContext('webgl2') || c.getContext('webgl') ||
@@ -101,7 +101,7 @@
       };
     }
 
-    // ── automation traces (A8) ────────────────────────────────────────
+    // ── automation traces (A8)
     function automation() {
       var cdp = false;
       try {
@@ -130,7 +130,7 @@
       };
     }
 
-    // ── interaction (A7) ──────────────────────────────────────────────
+    // ── interaction (A7)
     var I = { keys: 0, inputs: 0, corrections: 0, clicks: 0, centre_clicks: 0, clicks_without_move: 0,
       pointer_moves: 0, untrusted_events: 0 };
     var fields = new Map(), keyTimes = [], offsets = [], straight = [], trail = [], firstInput = 0, dirty = 0;
@@ -241,7 +241,9 @@
         if (!v || told.get(ins[i]) === v) continue;
         told.set(ins[i], v);
         dirty++;
-        TRAPS.hit.push(ins[i].getAttribute('data-shs') === 't1' && /^[0-9a-f]{8}$/.test(v) ? { trap: 'T1', code: v } : { trap: 'T4' });
+        var t1 = ins[i].getAttribute('data-shs') === 't1';  // kind of text only, never the value
+        TRAPS.hit.push(t1 && /^[0-9a-f]{8}$/.test(v) ? { trap: 'T1', code: v } : t1 ? { trap: 'T1',
+          fill: /@/.test(v) ? 'email' : /[a-z]/.test(v) ? 'text' : 'digits' } : { trap: 'T4' });
       }
     }
     function loadTraps() {
@@ -265,7 +267,7 @@
     }
     d.addEventListener('focusin', function (e) { if (LAY && e.target && e.target.form) arm(e.target.form); }, true);
 
-    // ── beacons ───────────────────────────────────────────────────────
+    // ── beacons
     function send(kind, extra) {
       var body = { v: 1, site_key: KEY, shs: SHS, page: PAGE, t: Math.round(performance.now()),
         kind: kind, consent: CONSENT };

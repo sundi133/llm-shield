@@ -200,6 +200,23 @@ def test_an_agent_that_obeys_and_never_submits_is_caught_on_leave(browser, serve
     page.context.close()
 
 
+@pytest.mark.parametrize("typed,hit", [
+    ("Agent Test", {"trap": "T1", "code_match": False, "text": True}),
+    ("ana@example.com", {"trap": "T4"}),                  # a password manager's email: weak
+    ("493021", {"trap": "T4"}),                           # a one-time code: weak
+])
+def test_text_in_the_instruction_field_is_reported_by_kind_only(browser, server, typed, hit):
+    shs = _shs_with(inert=False)
+    start = len(_entries(shs))
+    page = _open(browser, server, shs)
+    page.fill("input[data-shs=t1]", typed, force=True)
+    page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+    [leave] = _wait_new(shs, start, "leave")[-1:]
+    assert hit in leave["traps"]["hit"]
+    assert typed.lower() not in json.dumps(leave).lower()          # the value never leaves the page
+    page.context.close()
+
+
 def test_webgl_off_reports_unavailable_not_none(browser, server):
     """A real Chrome reported 'none' on every load in the first live run; a
     blocked or disabled WebGL says nothing about the visitor."""

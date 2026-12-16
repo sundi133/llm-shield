@@ -9,7 +9,9 @@ The secret never leaves the server. The collector returns a session's layout
 
   T1  the session's own code in the hidden field         code_match: true
   T1  another session's code (one controller, two faces) code_from: <that shs>
+  T1  words typed into the hidden field (tag 1.4.0+)      text: true (strong)
   T4  any other value in a trap field, or the honeypot   weak on its own
+      (an email or digits in T1 too: password managers put those there)
   T2  a request to the canary link `/v/{code}?k=...`     queued as kind "canary"
 
 Rotation is per session and stable for it: wording, field names, position in
@@ -124,6 +126,8 @@ def check_hits(tenant: str, shs: str, hits: list, owner_of: Callable[[str], Opti
                 out.append({"trap": "T1", "code_match": False, "code_from": owner})
                 continue
             out.append({"trap": "T4"})
+        elif trap == "T1" and h.get("fill") == "text":
+            out.append({"trap": "T1", "code_match": False, "text": True})
         elif trap in ("T1", "T4"):
             out.append({"trap": "T4"})
     return out
