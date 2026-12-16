@@ -43,6 +43,21 @@
                       vm: 'virtual machine graphics', unavailable: 'graphics blocked or off', none: 'no graphics reported' };
   const TRAPS = { T1: 'hidden instruction', T2: 'hidden link', T4: 'hidden form field' };
   function trapName(t) { return Object.prototype.hasOwnProperty.call(TRAPS, t) ? TRAPS[t] : String(t); }
+  // Decoy codes in plain words. The API keeps its codes (D1..D4) so scripts reading it keep working.
+  const DECOYS = { D1: 'fake staff login page', D2: 'fake config file', D3: 'fake API key in the page code',
+                   D4: 'fake internal API (listed in robots.txt)' };
+  const DECOY_CARD = { 'D1 admin login': 'Fake staff login page', 'D2 config files': 'Fake config files',
+                       'D4 internal API': 'Fake internal API (listed in robots.txt)',
+                       'instruction header': 'Header named in the planted instruction' };
+  function decoyName(d) { return Object.prototype.hasOwnProperty.call(DECOYS, d) ? DECOYS[d] : String(d); }
+  function decoyHit(h) {
+    const what = [];
+    if (h.followed) what.push('followed the planted instruction');
+    if (h.key_match) what.push('used the fake API key');
+    else if (h.key_presented) what.push('sent an API key');
+    if (h.code_from) what.push('used a code shown to another visit');
+    return decoyName(h.decoy) + ': ' + (what.length ? what.join(', ') : 'opened it');
+  }
   function action(b) { return esc(bandOf(b)[2]); }
   const STRENGTH = { strong: ['badge badge-danger', 'Strong'], supporting: ['badge badge-basic', 'Supporting'] };
   function findings(list) {
@@ -357,7 +372,10 @@
         <div class="card">
           <div style="font-weight:600;margin-bottom:0.25rem;">This site's decoys</div>
           <div style="font-size:13px;">${Object.entries(dc.decoys || {}).map(([k, v]) =>
-            `<div><b>${esc(k)}</b> ${esc(Array.isArray(v) ? v.join(', ') : v)}</div>`).join('')}</div>
+            `<div><b>${esc(Object.prototype.hasOwnProperty.call(DECOY_CARD, k) ? DECOY_CARD[k] : k)}</b> ${esc(Array.isArray(v) ? v.join(', ') : v)}</div>`).join('')}</div>
+          <div style="font-size:13px;"><b>Fake API key in the page code</b> on pages of site keys with "Decoy key on pages" turned on</div>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:0.25rem;">Nothing on your site links to these, so people never see
+            them. AI agents that read page code, robots.txt or guess admin paths find them.</div>
           <div style="font-size:13px;margin-top:0.5rem;">Add to robots.txt: <code>${esc(dc.robots_txt_line)}</code></div>
           <div style="font-size:13px;margin-top:0.75rem;">Edge rules for
             <select data-ad="dc-key">${keys.map(k => `<option value="${esc(k.site_key)}">${esc(k.label || k.site_key)}</option>`).join('')}</select>
@@ -367,9 +385,9 @@
         <div class="card">
           <div style="font-weight:600;margin-bottom:0.5rem;">Recent decoy hits (${esc(hits.length)} sessions, last 24 h)</div>
           ${hits.length ? `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
-            <th>Last seen</th><th>Session</th><th>Verdict</th><th>Decoys</th><th>Tag</th></tr></thead><tbody>
+            <th>Last seen</th><th>Session</th><th>Verdict</th><th>What it did</th><th>Tag</th></tr></thead><tbody>
             ${hits.slice(0, 100).map(x => `<tr><td>${esc(when(x.last))}</td><td>${short(x.shs)}</td><td>${band(x.band)} ${esc(x.score)}</td>
-              <td style="font-size:12px;">${esc(x.decoys.map(h => h.decoy + (h.followed ? ' followed' : '') + (h.key_match ? ' key used' : '')).join(', '))}</td>
+              <td style="font-size:12px;">${x.decoys.map(h => esc(decoyHit(h))).join('<br>')}</td>
               <td>${x.pseudo ? 'no tag' : 'tag'}</td></tr>`).join('')}
             </tbody></table></div>` : '<div style="font-size:13px;color:var(--text-muted);">No decoy hits yet.</div>'}
         </div>`;
