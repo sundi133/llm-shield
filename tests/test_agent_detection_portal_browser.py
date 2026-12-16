@@ -177,6 +177,9 @@ def test_decoy_hits_are_one_row_each_searchable_and_filterable(page):
     rows = lambda: own.locator("[data-ad=dh-table] tbody tr")
     assert rows().count() == 4
     assert "/_internal/v1/users" in rows().first.inner_text()          # newest first
+    verdict = rows().first.locator("td").nth(5)                        # pill and score on one line
+    assert verdict.evaluate("td => getComputedStyle(td).whiteSpace") == "nowrap"
+    assert verdict.inner_text().split() == ["Likely", "AI", "agent", "0.97"]
     own.fill("[data-ad=dh-q]", "curl")
     assert rows().count() == 1 and "/admin" in rows().first.inner_text() and "Showing 1." in own.inner_text("#root")
     own.fill("[data-ad=dh-q]", "fd26c8")
