@@ -111,6 +111,63 @@ def test_a_session_is_capped(monkeypatch):
     assert s["n"] == 3 and s["dropped"] == 2
 
 
+@pytest.fixture
+def fresh_pack():
+    scoring.pack.cache_clear()
+    yield
+    scoring.pack.cache_clear()
+
+
+def _typist(corrections=0, **extra):
+    return {**PERSON, "keys": 61, "inputs": 55, "corrections": corrections, **extra}
+
+
+def test_no_typos_alone_never_flags_a_careful_typist(fresh_pack):
+    """First live run: a person typed 61 keys without a typo and went grey
+    together with a false 'no WebGL'. Now it only adds to another finding."""
+    s = _session(_e("load", device={**GPU, "renderer": "", "renderer_class": "unavailable"}),
+                 _e("submit", t=30_000, interaction=_typist(), req={"ts": 1029.5}))
+    v = scoring.score(s)
+    assert v["band"] == "human_like" and v["score"] == 0 and v["reasons"] == []
+
+
+def test_no_typos_still_adds_to_another_finding(fresh_pack):
+    s = _session(_e("submit", t=30_000, interaction=_typist(inputs_without_keys=3), req={"ts": 1029.5}))
+    why = " ".join(scoring.score(s)["reasons"])
+    assert "3 fields changed with no key presses" in why and "61 key presses and no corrections" in why
+
+
+def test_webgl_unavailable_is_never_a_signal(fresh_pack):
+    s = _session(_e("load", device={**GPU, "renderer": "", "renderer_class": "unavailable"},
+                    automation={"webdriver": True}))
+    v = scoring.score(s)
+    assert v["signals"]["A8"] == 1.0 and v["signals"]["A9"] == 0
+    old = _session(_e("load", device={**GPU, "renderer": "", "renderer_class": "none"},
+                      automation={"webdriver": True}))
+    assert scoring.score(old)["signals"]["A9"] == 1.0            # tag 1.2.0's 'none', unchanged
+
+
+def test_the_legacy_pack_restores_the_previous_scores(fresh_pack, monkeypatch):
+    monkeypatch.setenv("SHIELD_AGENT_DETECTION_PACK", "legacy")
+    scoring.pack.cache_clear()
+    assert scoring.pack()["version"] == "2026.11.18-tag.2"
+    assert "no_corrections_alone" not in scoring.pack()["a7"]
+    s = _session(_e("submit", t=30_000, interaction=_typist(), req={"ts": 1029.5}))
+    assert "61 key presses and no corrections" in " ".join(scoring.score(s)["reasons"])
+    monkeypatch.delenv("SHIELD_AGENT_DETECTION_PACK")
+    scoring.pack.cache_clear()
+    assert scoring.pack()["version"] == "2026.12.15-real.1"
+
+
+def test_the_legacy_pack_differs_only_where_the_spec_says():
+    import json as _json
+    new = _json.loads(scoring.PACK_PATH.read_text())
+    old = _json.loads(scoring.LEGACY_PACK_PATH.read_text())
+    new["a7"].pop("no_corrections_alone")
+    new["version"] = old["version"]
+    assert new == old
+
+
 def test_the_pack_is_well_formed():
     pk = scoring.pack()
     assert set(pk["weights"]) == {did for did, _ in scoring.DETECTORS}

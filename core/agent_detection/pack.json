@@ -1,5 +1,5 @@
 {
-  "version": "2026.11.18-tag.2",
+  "version": "2026.12.15-real.1",
   "source": "lab task 0b hand-set starting values (scripted plumbing runs only; replace with the first real lab run)",
   "bands": {
     "clear_agent": 0.8,
@@ -23,7 +23,8 @@
     "clicks_min": 2,
     "steady_keys_min": 20,
     "steady_cv_max": 0.25,
-    "no_corrections_keys_min": 40
+    "no_corrections_keys_min": 40,
+    "no_corrections_alone": false
   },
   "session": {
     "max_beacons": 200,

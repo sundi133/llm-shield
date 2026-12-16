@@ -73,14 +73,15 @@ Copy **Snippet, direct to the collector** from the site key card. It looks
 like this:
 
 ```html
-<script src="https://<tag-host>/shs-1.2.0.js"
+<script src="https://<tag-host>/shs-1.3.0.js"
   integrity="sha384-..." crossorigin="anonymous"
   data-site="shs_pk_..." data-collector="https://<collector>" async></script>
 ```
 
 Use the line exactly as the portal shows it. The `integrity` value lets the
 browser refuse a changed file; a new version of the script comes with a new
-line.
+line. After a new version ships, the previous file keeps loading for about a
+month, so copy the new line from the portal when you see it change.
 
 If your site sends a Content-Security-Policy header, add the two addresses
 from the snippet:
@@ -108,7 +109,7 @@ Then use **Snippet, first-party** and change its `src` to your own path, so
 the script file also comes from your site:
 
 ```html
-<script src="/_shs/shs-1.2.0.js"
+<script src="/_shs/shs-1.3.0.js"
   integrity="sha384-..." crossorigin="anonymous"
   data-site="shs_pk_..." async></script>
 ```
@@ -142,7 +143,7 @@ page unchanged:
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
     <>
-      <script async src="/_shs/shs-1.2.0.js" data-site="shs_pk_..."
+      <script async src="/_shs/shs-1.3.0.js" data-site="shs_pk_..."
         integrity="sha384-..." crossOrigin="anonymous" />
       {children}
     </>
@@ -171,7 +172,7 @@ add_action('wp_head', function () {
 Create a **Custom HTML** tag that fires on the protected pages, with the
 snippet as its content. Some tag managers drop `data-` attributes; if the
 site key never shows **reporting**, put the key in the address instead:
-`src="https://<tag-host>/shs-1.2.0.js?k=shs_pk_..."`.
+`src="https://<tag-host>/shs-1.3.0.js?k=shs_pk_..."`.
 
 ### Single-page apps: three things to know
 
@@ -192,7 +193,7 @@ site key never shows **reporting**, put the key in the address instead:
 
    | Request | Answer |
    |---|---|
-   | `shs-1.2.0.js` | `200` |
+   | `shs-1.3.0.js` | `200` |
    | `.../t?k=...` | `200` (the hidden traps) |
    | `.../b` | `204`, once on load and again when you submit a form or leave |
 

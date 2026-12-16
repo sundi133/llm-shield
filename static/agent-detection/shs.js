@@ -1,4 +1,4 @@
-/*! shs.js @version 1.2.0 | Shield AI agent detection tag | no third-party code */
+/*! shs.js @version 1.3.0 | Shield AI agent detection tag | no third-party code */
 /* Spec: docs/specs/agent-impersonation-defense.md 2.3, 2.4, 8. Counts, timings and
  * hashes only; no key codes, field values, page text or query strings. Attributes:
  * data-site (site key), data-collector (default /_shs), data-consent="required"
@@ -34,7 +34,7 @@
       .replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/gi, '/:id')
       .replace(/\/\d+(?=\/|$)/g, '/:id').slice(0, 120);
 
-    // ── session join: first-party cookie, 30-minute idle expiry ────────────
+    // ── session join: first-party cookie, 30-minute idle expiry ──────
     function hex(len) {
       var a = new Uint8Array(len);
       (w.crypto || w.msCrypto).getRandomValues(a);
@@ -51,11 +51,12 @@
       return ('0000000' + h.toString(16)).slice(-8);
     }
 
-    // ── device (A9, device cohorts) ─────────────────────────────────────────
+    // ── device (A9, device cohorts) ───────────────────────────────────
     function renderer() {
       try {
-        var gl = d.createElement('canvas').getContext('webgl');
-        if (!gl) return ['', 'none'];
+        var c = d.createElement('canvas'), gl = c.getContext('webgl2') || c.getContext('webgl') ||
+          c.getContext('experimental-webgl');
+        if (!gl) return ['', 'unavailable'];          // blocked or off: not a signal
         var ext = gl.getExtension('WEBGL_debug_renderer_info');
         var r = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
         var cls = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(r) ? 'software'
@@ -100,7 +101,7 @@
       };
     }
 
-    // ── automation traces (A8) ──────────────────────────────────────────────
+    // ── automation traces (A8) ────────────────────────────────────────
     function automation() {
       var cdp = false;
       try {
@@ -129,7 +130,7 @@
       };
     }
 
-    // ── interaction (A7) ────────────────────────────────────────────────────
+    // ── interaction (A7) ──────────────────────────────────────────────
     var I = { keys: 0, inputs: 0, corrections: 0, clicks: 0, centre_clicks: 0, clicks_without_move: 0,
       pointer_moves: 0, untrusted_events: 0 };
     var fields = new Map(), keyTimes = [], offsets = [], straight = [], trail = [], firstInput = 0, dirty = 0;
@@ -232,11 +233,13 @@
       var sub = LAY.position ? form.querySelector('[type=submit],button:not([type=button])') : null;
       if (sub && sub.parentNode) sub.parentNode.insertBefore(b, sub); else form.insertBefore(b, form.firstChild);
     }
+    var told = new WeakMap();                       // report each value once
     function readTraps(form) {
       var ins = form && form.querySelectorAll ? form.querySelectorAll('input[data-shs]') : [];
       for (var i = 0; i < ins.length; i++) {
         var v = String(ins[i].value || '').trim().toLowerCase();
-        if (!v) continue;
+        if (!v || told.get(ins[i]) === v) continue;
+        told.set(ins[i], v);
         dirty++;
         TRAPS.hit.push(ins[i].getAttribute('data-shs') === 't1' && /^[0-9a-f]{8}$/.test(v) ? { trap: 'T1', code: v } : { trap: 'T4' });
       }
@@ -262,7 +265,7 @@
     }
     d.addEventListener('focusin', function (e) { if (LAY && e.target && e.target.form) arm(e.target.form); }, true);
 
-    // ── beacons ─────────────────────────────────────────────────────────────
+    // ── beacons ───────────────────────────────────────────────────────
     function send(kind, extra) {
       var body = { v: 1, site_key: KEY, shs: SHS, page: PAGE, t: Math.round(performance.now()),
         kind: kind, consent: CONSENT };
@@ -275,6 +278,7 @@
     }
     var sentAt = -1;
     function flush(kind) {
+      for (var i = 0; i < d.forms.length && i < 10; i++) if (d.forms[i].__shs) readTraps(d.forms[i]);
       if (dirty === sentAt) return;
       sentAt = dirty;
       send(kind, { interaction: interaction(), traps: { shown: TRAPS.shown.slice(0, 8), hit: TRAPS.hit.slice(0, 8) } });

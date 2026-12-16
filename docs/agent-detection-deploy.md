@@ -42,6 +42,7 @@ only. None of it touches the guard path (`/guardrails/*`, `cap/mint`,
 | `SHIELD_AGENT_DETECTION` | all | no | `off` hides the routes and stops the worker |
 | `SHIELD_AGENT_DETECTION_COLLECTOR` | collector | no | `off` drops every report (still answers 204) |
 | `SHIELD_AGENT_DETECTION_CYCLE_S` | worker | no | Seconds between cycles (default 30) |
+| `SHIELD_AGENT_DETECTION_PACK` | worker | no | `legacy` scores with the detection pack from before 2026-12-15 (tag 1.2.0 era), if the new one misbehaves |
 | `SHIELD_AGENT_DETECTION_FLEET_S` | worker | no | Seconds between fleet recomputes (default 120) |
 | `SHIELD_AGENT_DETECTION_FLEET_WINDOW_S` | worker | no | Sessions considered for fleets (default 21600, 6 hours) |
 
