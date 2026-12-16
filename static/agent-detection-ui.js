@@ -18,9 +18,30 @@
     return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago`
       : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
   }
-  const BAND = { clear_agent: ['badge badge-danger', 'clear agent'], grey: ['badge badge-warn', 'grey'],
-                 human_like: ['badge badge-basic', 'human-like'] };
-  function band(b) { const x = BAND[b] || BAND.human_like; return `<span class="${x[0]}">${esc(x[1])}</span>`; }
+  // Verdicts in words an analyst acts on (spec agent-detection-real-agents, task 5).
+  const BAND = { clear_agent: ['badge badge-danger', 'Likely AI agent', 'Block or challenge at your edge'],
+                 grey: ['badge badge-warn', 'Needs review', 'Challenge, or watch for repeats'],
+                 human_like: ['badge badge-basic', 'Likely human', 'None'] };
+  const BAND_HELP = 'Score from 0 to 100: 40 and above needs review, 80 and above is likely an AI agent.';
+  function bandOf(b) { return Object.prototype.hasOwnProperty.call(BAND, b) ? BAND[b] : BAND.human_like; }
+  function band(b) { const x = bandOf(b); return `<span class="${x[0]}">${esc(x[1])}</span>`; }
+  function pct(score) { const n = Number(score); return Number.isFinite(n) ? String(Math.round(n * 100)) : ''; }
+  function verdict(b, score) {
+    return `${band(b)} <span title="${esc(BAND_HELP)}" style="font-size:12px;color:var(--text-muted);">${esc(pct(score))}</span>`;
+  }
+  const GPU_CLASS = { gpu: 'real graphics card', software: 'software graphics, common in cloud browsers',
+                      vm: 'virtual machine graphics', unavailable: 'graphics blocked or off', none: 'no graphics reported' };
+  const TRAPS = { T1: 'hidden instruction', T2: 'hidden link', T4: 'hidden form field' };
+  function trapName(t) { return Object.prototype.hasOwnProperty.call(TRAPS, t) ? TRAPS[t] : String(t); }
+  function action(b) { return esc(bandOf(b)[2]); }
+  const STRENGTH = { strong: ['badge badge-danger', 'Strong'], supporting: ['badge badge-basic', 'Supporting'] };
+  function findings(list) {
+    return (list || []).map(f => {
+      const s = f.strength === 'strong' ? STRENGTH.strong : STRENGTH.supporting;
+      return `<div style="margin:0.1rem 0;" title="${esc(`${f.detector || ''}: ${f.detail || ''}`)}">` +
+        `<span class="${s[0]}" style="font-size:10px;">${esc(s[1])}</span> ${esc(f.text)}</div>`;
+    }).join('');
+  }
   function short(shs) { return `<span class="badge badge-id">${esc(String(shs || '').slice(0, 10))}</span>`; }
 
   function mount(opts) {
@@ -57,8 +78,8 @@
           : enforced.length ? `<span class="badge badge-success">enforcing ${esc(enforced.join(', '))}</span>`
           : '<span class="badge badge-basic">watch mode</span>';
         $('stats').innerHTML = [
-          ['Beacons today', d.beacons || 0], ['Sessions scored', d.sessions_scored || 0],
-          ['New clear agents', d.clear_agent || 0], ['New grey', d.grey || 0],
+          ['Page reports today', d.beacons || 0], ['Visits scored', d.sessions_scored || 0],
+          ['Likely AI agents today', d.clear_agent || 0], ['Needs review today', d.grey || 0],
           ['Active fleets', s.fleets_active || 0], ['Active indicators', s.indicators_active || 0],
         ].map(([k, v]) => `<div><div style="font-size:11px;color:var(--text-muted);">${esc(k)}</div>
           <div style="font-size:20px;font-weight:600;">${esc(v)}</div></div>`).join('') +
@@ -134,16 +155,22 @@
           <div style="display:flex;gap:0.5rem;align-items:center;margin-bottom:0.5rem;">
             <select data-ad="band">
               ${['flagged', 'clear_agent', 'grey', 'all'].map(b => `<option value="${b}" ${b === st.band ? 'selected' : ''}>${
-                { flagged: 'Clear agents and grey', clear_agent: 'Clear agents', grey: 'Grey', all: 'All sessions' }[b]}</option>`).join('')}
+                { flagged: 'Likely AI agents and needs review', clear_agent: 'Likely AI agents', grey: 'Needs review', all: 'All sessions' }[b]}</option>`).join('')}
             </select>
             <span style="font-size:12px;color:var(--text-muted);">${rows.length} shown, last 24 h</span>
           </div>
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:0.5rem;">Each visit is scored from what the
+            browser did on your pages. <b>Strong</b>: enough on its own to need review. <b>Supporting</b>: counts only
+            together with other evidence. Click a row for the details. ${esc(BAND_HELP)}</div>
           ${rows.length ? `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
-            <th>Last seen</th><th>Session</th><th>Verdict</th><th>Why</th><th>Fleet</th></tr></thead><tbody>
+            <th>Last seen</th><th>Visit</th><th>Verdict</th><th>Why</th><th>Suggested action</th><th>Fleet</th></tr></thead><tbody>
             ${rows.map(r => `<tr data-ad-act="open-session" data-shs="${esc(r.shs)}" style="cursor:pointer;">
-              <td>${esc(when(r.last))}</td><td>${short(r.shs)}</td>
-              <td>${band(r.band)} ${esc(r.score)}</td>
-              <td style="font-size:12px;">${(r.reasons || []).map(x => esc(x)).join('<br>')}</td>
+              <td>${esc(when(r.last))}</td>
+              <td style="font-size:12px;">${esc((r.pages || []).join(', ') || '(no page)')}<br>
+                <span style="color:var(--text-muted);">${esc(r.browser || 'Unknown browser')}</span></td>
+              <td style="white-space:nowrap;">${verdict(r.band, r.score)}</td>
+              <td style="font-size:12px;">${findings(r.findings) || '<span style="color:var(--text-muted);">Nothing unusual</span>'}</td>
+              <td style="font-size:12px;">${action(r.band)}</td>
               <td>${r.fleet_id ? short(r.fleet_id) : ''}</td></tr>`).join('')}
             </tbody></table></div>` : '<div style="font-size:13px;color:var(--text-muted);">Nothing flagged in the last 24 hours.</div>'}
         </div>
@@ -154,17 +181,22 @@
       const it = s.interaction || {};
       const box = $('session');
       box.style.display = '';
-      box.innerHTML = `<div style="font-weight:600;">Session ${short(s.shs)} ${band(s.band)} score ${esc(s.score)}</div>
+      box.innerHTML = `<div style="font-weight:600;">${verdict(s.band, s.score)} · ${esc(s.browser || 'Unknown browser')}
+          <span style="font-weight:400;font-size:12px;color:var(--text-muted);">session ${short(s.shs)}</span></div>
         <div style="font-size:12px;color:var(--text-muted);margin:0.25rem 0 0.5rem;">${esc(when(s.first))} to ${esc(when(s.last))}
-          · ${esc(s.beacons)} beacons · ${esc(s.clients)} client(s) · ${esc(s.networks)} network(s) · detector pack ${esc(s.pack)}</div>
-        <div style="font-size:13px;"><b>Reasons</b><br>${(s.reasons || []).map(x => esc(x)).join('<br>') || 'none'}</div>
+          · ${esc(s.beacons)} reports · ${esc(s.clients)} browser(s) · ${esc(s.networks)} network(s) · detector pack ${esc(s.pack)}</div>
+        <div style="font-size:13px;"><b>Why</b>${findings(s.findings) || ' Nothing unusual'}</div>
+        <div style="font-size:13px;margin-top:0.5rem;"><b>Suggested action</b> ${action(s.band)}</div>
+        <details style="font-size:12px;margin-top:0.5rem;"><summary>Technical detail</summary>
+          ${(s.reasons || []).map(x => esc(x)).join('<br>') || 'none'}</details>
         <div style="font-size:13px;margin-top:0.5rem;"><b>Pages</b> ${esc((s.pages || []).join(' → '))}</div>
-        <div style="font-size:13px;margin-top:0.5rem;"><b>Graphics</b> ${esc(s.renderer)} (${esc(s.renderer_class)})</div>
-        <div style="font-size:13px;margin-top:0.5rem;"><b>Interaction</b> ${esc(it.keys)} keys, ${esc(it.inputs)} inputs,
-          ${esc(it.inputs_without_keys)} fields changed with no keys, ${esc(it.clicks)} clicks
-          (${esc(it.centre_clicks)} on the exact centre, ${esc(it.clicks_without_move)} with no pointer path)</div>
-        <div style="font-size:13px;margin-top:0.5rem;"><b>Traps</b> shown ${esc(((s.traps || {}).shown || []).join(', ') || 'none')};
-          hits ${esc(((s.traps || {}).hits || []).map(h => h.trap + (h.code_match ? ' (own code)' : h.code_from ? ' (another session’s code)' : '')).join(', ') || 'none')}
+        <div style="font-size:13px;margin-top:0.5rem;"><b>Graphics card</b> ${esc(s.renderer || 'not reported')}
+          ${s.renderer_class ? `<span style="color:var(--text-muted);">(${esc(Object.prototype.hasOwnProperty.call(GPU_CLASS, s.renderer_class) ? GPU_CLASS[s.renderer_class] : s.renderer_class)})</span>` : ''}</div>
+        <div style="font-size:13px;margin-top:0.5rem;"><b>What the visitor did</b> ${esc(it.keys || 0)} key presses,
+          ${esc(it.inputs_without_keys || 0)} fields filled without a key, ${esc(it.clicks || 0)} clicks
+          (${esc(it.centre_clicks || 0)} on the exact centre, ${esc(it.clicks_without_move || 0)} with no mouse movement first)</div>
+        <div style="font-size:13px;margin-top:0.5rem;"><b>Hidden traps</b> shown: ${esc(((s.traps || {}).shown || []).map(trapName).join(', ') || 'none')};
+          set off: ${esc(((s.traps || {}).hits || []).map(h => trapName(h.trap) + (h.code_match ? ' with the code shown to this visit' : h.code_from ? ' with a code shown to another visit' : '')).join(', ') || 'none')}
           ${(s.links || []).length ? `; linked to ${s.links.map(short).join(' ')}` : ''}</div>`;
       box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
@@ -180,7 +212,7 @@
             <div style="font-size:12px;color:var(--text-muted);">${esc(when(f.first_seen))} to ${esc(when(f.last_seen))}</div>
           </div>
           <div style="font-size:13px;margin-top:0.4rem;"><b>Linked by</b> ${esc(Object.entries(f.traits || {}).map(([k, v]) => `${k} (${v} pairs)`).join(', '))}</div>
-          <div style="font-size:13px;margin-top:0.3rem;"><b>Verdicts</b> ${esc(Object.entries(f.bands || {}).map(([k, v]) => `${v} ${k.replace('_', ' ')}`).join(', '))}</div>
+          <div style="font-size:13px;margin-top:0.3rem;"><b>Verdicts</b> ${esc(Object.entries(f.bands || {}).map(([k, v]) => `${v} ${Object.prototype.hasOwnProperty.call(BAND, k) ? BAND[k][1] : k}`).join(', '))}</div>
           <div style="font-size:13px;margin-top:0.3rem;"><b>Pages</b> ${esc(Object.entries(f.pages || {}).map(([k, v]) => `${k} ×${v}`).join(', '))}</div>
           <div style="font-size:13px;margin-top:0.3rem;"><b>Shared device</b> ${(f.devices || []).map(x =>
             `${short(x.hash)} ${x.rare ? '<span class="badge badge-danger">rare</span>' : '<span class="badge badge-basic">common, not used</span>'}`).join(' ') || 'none'}</div>

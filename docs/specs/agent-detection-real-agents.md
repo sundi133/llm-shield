@@ -236,3 +236,37 @@ Unit (pytest, existing files):
 
 Tasks 1, 2 and 4 each ship behind the pack version; task 3 waits for the
 decision.
+
+5. **Detections a SecOps analyst can read** (added and approved 2026-12-16,
+   after the user asked whether the Detections page is clear to human SecOps).
+   - Problem: the page shows detector codes (`A5`, `A7`, `A8`), band names
+     (`grey`, `human-like`), a raw score (`0.766`) and browser API names
+     (`navigator.webdriver`). An analyst cannot tell what happened, how sure
+     it is, or what to do.
+   - Plane: admin only (worker scoring output, `api/routes_agent_detection.py`,
+     `static/agent-detection-ui.js`). Nothing on the guard path, the collector
+     or the tag. No new modules or dependencies.
+   - Data: `scoring.score()` adds `findings`, a list of
+     `{detector, strength, text, detail}`, strongest first. `text` is one
+     plain sentence per finding; `detail` is today's technical wording.
+     `strength` is `strong` when that finding alone would put a session in
+     Needs review (detector weight times the value the finding alone gives is
+     at least 0.5), else `supporting`; so "no typos" is never labelled strong
+     just because another typing finding sits next to it. `reasons`, `signals`, bands, scores and
+     indicator/webhook payloads are unchanged byte for byte.
+   - API: `/detections` and `/sessions/{shs}` add `findings` (for verdicts
+     stored before this change, built from `reasons` with one sentence per
+     detector), `browser` (for example "Chrome 157 on macOS", from the
+     session's first user agent) and keep every existing field.
+   - Portal: verdict words Likely AI agent / Needs review / Likely human with
+     the score as a percentage; each finding with a Strong or Supporting
+     label, technical detail on hover; a Suggested action column (block or
+     challenge / challenge or watch / none); page and browser instead of the
+     session hash in the list (the hash stays in the detail view); a one-line
+     legend; filter and header labels in the same words.
+   - Backward compatible: additive fields only; the stored data, the pack and
+     the edge feed are untouched, so no flag is needed.
+   - Tests: every finding the scorer can emit has a sentence and a strength;
+     `reasons` unchanged; old verdicts without `findings` still render; the
+     browser label for common user agents; portal renders hostile values as
+     text.
