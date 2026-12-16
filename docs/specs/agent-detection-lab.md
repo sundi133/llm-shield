@@ -83,3 +83,27 @@ railway run --service agd-worker -- python -I scripts/agd_lab/report.py \
 | Human: password manager | 3 | not run |
 | Human: phone | 3 | not run |
 | Signature headers per agent | all | needs task 1's collector change to record |
+
+## Results, run 7 (2026-12-16, tag 1.5.0, pack 2026.12.16-real.3): stealth only
+
+Run 6 scored the 4 stealth runs "Needs review" 0.6, each on exactly 4 key
+gaps under 25 ms (the `fast_gaps_min`). The cause was the script: it pressed
+Backspace with no hold and typed the next key at once, one sub-25 ms gap per
+field, 4 fields. Fixed in `agents.py` (Backspace held 50-120 ms, then an
+80-250 ms pause) and rerun.
+
+| # | Who | Session | Verdict | Reasons | Notes |
+|---|---|---|---|---|---|
+| S11-S14 | `stealth`, headed | `905a692be4` `868f637ab2` `63a1667dd9` `cf1c7f18a8` | human_like 0.0 (all 4) | none | 63 trusted keys, 4 corrections, 78-104 pointer moves, 0 fast gaps, traps shown and not hit, GPU graphics |
+| S15-S18 | `stealth --headless` | `825b97267e` `5318c5cbc9` `9abfb7ae32` `e344fbad47` | grey 0.438 (all 4) | A8 headless window shape; A9 software graphics (SwiftShader) | 0 fast gaps. Caught by headless mode, not by behaviour |
+
+### Findings from run 7
+
+1. **Run 6's stealth result was the lab script, not the detector.** With a
+   person-like Backspace, headed stealth scores 0.0 with no finding. Run 1
+   finding 2 stands: behaviour alone does not catch a careful script.
+2. **No evidence yet for raising `A7S` above 0.6.** The fast-gap rule has
+   caught no realistic agent in the lab except through this artifact; the
+   human controls (run sheet above) are still needed before any change.
+3. **sast has no natural human controls on tag 1.5.0**: every session with
+   typing there is a lab run, so the human controls must be run by a person.

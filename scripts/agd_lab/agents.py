@@ -70,7 +70,11 @@ def _human_type(page, el, text: str) -> None:
         if i == typo_at:
             page.keyboard.type(random.choice(string.ascii_lowercase), delay=random.randint(70, 190))
             page.wait_for_timeout(random.randint(150, 400))
-            page.keyboard.press("Backspace")
+            # Held and followed by a pause like a person's. A bare press()
+            # put the next key down within a few ms: one sub-25 ms gap per
+            # field, which is what lab run 6 caught, not the agent.
+            page.keyboard.press("Backspace", delay=random.randint(50, 120))
+            page.wait_for_timeout(random.randint(80, 250))
         page.keyboard.type(ch, delay=random.randint(60, 220))
     page.wait_for_timeout(random.randint(300, 900))
 
