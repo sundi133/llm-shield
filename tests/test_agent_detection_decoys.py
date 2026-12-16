@@ -10,6 +10,7 @@ falling back to 404.
 import re
 
 import json
+import time
 
 import pytest
 from starlette.testclient import TestClient
@@ -435,39 +436,65 @@ def test_a_clear_pseudo_session_is_not_published_but_a_tag_session_is(col, env):
 # ── decoys forwarded by the customer's app (spec agent-detection-real-agents, task 8) ──
 
 
-APP = "10.9.8.7"                     # the app's own address, as its proxy appends it
+APP = "10.9.8.7"                     # the app's own address: what the collector's proxy sees
 
 
 def _via_app_client(env, via_app):
-    """A key whose decoys come through an app: XFF is 'visitor, app'."""
-    key = sitekeys.create(ACME, origins=[SHOP], decoys_via_app=via_app)["site_key"]
+    key = sitekeys.create(ACME, origins=[SHOP])["site_key"]
+    if via_app:
+        sitekeys.update(ACME, key, decoys_via_app=True)
     return TestClient(collector.create_app(), base_url="https://collect.example"), key
+
+
+def _signed(key, ip, path, ts=None, secret=None):
+    """Headers the app (pepper) adds; the XFF is the app, as a replacing proxy leaves it."""
+    secret = secret or sitekeys.get(key)["forward_secret"]
+    ts = int(time.time()) if ts is None else ts
+    return {"X-Shield-Visitor": ip,
+            "X-Shield-Visitor-Sig": f"{ts}.{decoys.visitor_sig(secret, ts, key, ip, path)}"}
 
 
 def test_through_the_app_each_visitor_keeps_their_own_pseudo_session(col, env):
     c, key = _via_app_client(env, True)
-    p = decoys.plan(ACME)
-    _get(c, key, p["configs"][0], ip=f"203.0.113.7, {APP}")
-    _get(c, key, p["configs"][0], ip=f"192.0.2.44, {APP}")      # another network
-    _get(c, key, p["configs"][0], ip=f"203.0.113.7, {APP}")
+    path = decoys.plan(ACME)["configs"][0]
+    for ip in ("203.0.113.7", "192.0.2.44", "203.0.113.7"):
+        _get(c, key, path, ip=APP, headers=_signed(key, ip, path))
     a, b, d = [h["shs"] for h in _hits()]
     assert a == d != b                                   # two visitors, two pseudo-sessions
 
 
-def test_without_the_flag_everyone_behind_the_app_would_be_one_visitor(col, env):
-    """Why the flag exists: one hop short, the app's address is read for everyone."""
-    c, key = _via_app_client(env, False)
-    p = decoys.plan(ACME)
-    _get(c, key, p["configs"][0], ip=f"203.0.113.7, {APP}")
-    _get(c, key, p["configs"][0], ip=f"192.0.2.44, {APP}")
-    a, b = [h["shs"] for h in _hits()]
+def test_unsigned_forged_or_stale_visitors_fall_back_to_the_callers_address(col, env):
+    """Without a valid signature everyone behind the app is the app: nothing a caller sends is trusted."""
+    c, key = _via_app_client(env, True)
+    path = decoys.plan(ACME)["configs"][0]
+    old = int(time.time()) - 600
+    cases = [{"X-Shield-Visitor": "192.0.2.44"},                                  # unsigned
+             _signed(key, "192.0.2.44", path, secret="shs_fw_" + "0" * 48),       # wrong secret
+             _signed(key, "192.0.2.44", path, ts=old),                            # stale
+             {**_signed(key, "203.0.113.7", path), "X-Shield-Visitor": "192.0.2.44"},  # address swapped
+             _signed(key, "192.0.2.44", "/other")]                                # another path
+    _get(c, key, path, ip=APP)
+    for h in cases:
+        _get(c, key, path, ip=APP, headers=h)
+    assert len({h["shs"] for h in _hits()}) == 1
+
+
+def test_a_signature_only_counts_with_the_flag(col, env):
+    c, key = _via_app_client(env, True)
+    path = decoys.plan(ACME)["configs"][0]
+    h = _signed(key, "192.0.2.44", path)
+    sitekeys.update(ACME, key, decoys_via_app=False)
+    c = TestClient(collector.create_app(), base_url="https://collect.example")
+    _get(c, key, path, ip=APP)
+    _get(c, key, path, ip=APP, headers=h)
+    a, b = [x["shs"] for x in _hits()]
     assert a == b
 
 
 def test_the_scanner_list_matches_the_visitor_behind_the_app(col, env):
     c, key = _via_app_client(env, True)
-    p = decoys.plan(ACME)
-    assert _get(c, key, p["configs"][0], ip=f"198.51.100.20, {APP}").status_code == 200
+    path = decoys.plan(ACME)["configs"][0]
+    assert _get(c, key, path, ip=APP, headers=_signed(key, "198.51.100.20", path)).status_code == 200
     assert _hits() == []
 
 
@@ -482,6 +509,31 @@ def test_keys_stored_before_the_flag_read_the_address_as_before(col, env):
     _get(c2, key, p["configs"][0], ip="192.0.2.44, 203.0.113.7")   # a spoofed first entry is ignored
     a, b = [h["shs"] for h in _hits()]
     assert a == b
+
+
+def test_the_forward_secret_is_shown_once_and_never_listed(admin):
+    key = sitekeys.create(ACME, origins=["https://shop.acme.example"])["site_key"]
+    r = admin.patch(f"/v1/agent-detection/sitekeys/{key}", json={"decoys_via_app": True}, headers=_k(ACME_ADMIN))
+    secret = r.json()["forward_secret"]
+    assert secret.startswith("shs_fw_") and len(secret) == 7 + 48
+    again = admin.patch(f"/v1/agent-detection/sitekeys/{key}", json={"label": "x"}, headers=_k(ACME_ADMIN)).json()
+    assert "forward_secret" not in again and again["forward_secret_set"] is True
+    listed = admin.get("/v1/agent-detection/sitekeys", headers=_k(ACME_ADMIN)).text
+    assert secret not in listed and '"forward_secret_set":true' in listed.replace(" ", "")
+    assert secret not in admin.get("/v1/agent-detection/tag", headers=_k(ACME_ADMIN)).text
+
+
+def test_a_new_forward_secret_replaces_the_old_one(admin):
+    key = sitekeys.create(ACME, origins=["https://shop.acme.example"])["site_key"]
+    old = admin.patch(f"/v1/agent-detection/sitekeys/{key}", json={"decoys_via_app": True},
+                      headers=_k(ACME_ADMIN)).json()["forward_secret"]
+    r = admin.post(f"/v1/agent-detection/sitekeys/{key}/forward-secret", headers=_k(ACME_ADMIN))
+    assert r.status_code == 200 and r.json()["forward_secret"] != old
+    assert sitekeys.get(key)["forward_secret"] == r.json()["forward_secret"]
+    assert admin.post(f"/v1/agent-detection/sitekeys/{key}/forward-secret",
+                      headers=_k(ACME_RUNTIME)).status_code == 403
+    assert admin.post(f"/v1/agent-detection/sitekeys/{key}/forward-secret",
+                      headers=_k(GLOBEX_ADMIN)).status_code == 404
 
 
 def test_patch_changes_only_the_allowed_fields(admin):
