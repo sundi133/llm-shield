@@ -1,6 +1,6 @@
 # Spec: AI agent detection that works on real agents
 
-Status: draft, awaiting approval (2026-12-15).
+Status: APPROVED 2026-12-15. Task 3 decision: option (c), rotate and measure.
 Builds on: `docs/specs/agent-impersonation-defense.md` (tag-only mode, traps 2.4,
 declared agents 2.5). Planes: collector + worker (admin image, own services) and
 the portal; the guard path is untouched.
@@ -17,7 +17,7 @@ answers on the rest:
 | `81ffe1c5ce` | Gemini in Google Antigravity | human_like 0.0 | no interaction at all; user agent ends `Antigravity/2.39.0` |
 | `2b05940b04` | Playwright `fill()` | grey 0.65 | 4 fields with no keys; `navigator.webdriver` |
 | `9e46dab725` | Claude driving the desktop app's browser pane | grey 0.70 | 4 fields with no keys; 4 untrusted events; headless window shape |
-| `a03f9bd09d` | the operator, typing in real Chrome 159 | human_like 0.0 now | an earlier read of the same session scored 0.475 ("61 key presses and no corrections", "no WebGL at all"); that evidence is no longer in the stored session |
+| `a03f9bd09d` | the operator, typing in real Chrome 159 | human_like 0.0 | read 0.475 mid-session ("61 key presses and no corrections", "no WebGL at all"); back to 0 when a later report carried 2 corrections (task 0 replay: no data lost) |
 
 Root causes, from the code:
 
@@ -38,7 +38,8 @@ Root causes, from the code:
 5. **Human false-positive paths.** "N key presses and no corrections" fires on
    careful typists; `renderer()` reports `none` when `getContext('webgl')`
    returns null on a real Chrome, and A9 then adds "no WebGL at all".
-6. **Session evidence can disappear** (row 5). Not yet explained; see task 0.
+6. ~~Session evidence can disappear~~ (row 5): resolved in task 0 by replay; the
+   score changed because the person later made corrections. Not a bug.
 
 **Outcome:** on a repeatable lab run of real agents and human controls, every
 agent in the run is either a **declared agent** (named) or scored **grey or
@@ -205,7 +206,7 @@ Unit (pytest, existing files):
 0. **Lab run and evidence-loss check.**
    - Commit the read-only report (`scripts/agd_lab/report.py`, run through
      `railway run` so no credential is handled) and a run sheet
-     (`docs/agent-detection-lab.md`): agent, time, session id, ground truth.
+     (`docs/specs/agent-detection-lab.md`): agent, time, session id, ground truth.
    - Agents: ChatGPT agent, Gemini/Antigravity, Claude in Chrome, Perplexity
      Comet, Playwright, stealth Playwright (no webdriver, typed with delays,
      mouse moves). Human controls: normal typing, password-manager fill,
@@ -220,8 +221,7 @@ Unit (pytest, existing files):
    from task 0, scoring, portal chip and filter.
 2. **Interaction signals**: tag counters (`filled_no_events`,
    `fast_key_gaps`), A7 strong/weak split, A7S weight, legacy pack flag.
-3. **Agent-visible traps: decision, then build.** Options, to choose with
-   task 0 data:
+3. **Agent-visible traps: option (c) chosen (2026-12-15).** Options considered:
    - (a) keep today's hidden traps (no risk to screen-reader users; misses
      accessibility-tree agents);
    - (b) put the instruction in the accessibility tree but off-screen: agents
