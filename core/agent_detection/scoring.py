@@ -465,6 +465,31 @@ def browser_label(sess: dict) -> str:
     return f"{name} on {system}" if system else name
 
 
+def display_label(sess: dict, verdict: Optional[dict] = None) -> Optional[str]:
+    """Words for a Likely-human verdict that would mislead. Display only:
+    never changes the score, band or enforcement.
+
+    "unscored": the session only requested decoy paths and never loaded a
+    page with the tag (scanners request /.git/config on every site), so
+    nothing could be scored; it is automated, not human.
+    "no_typing": no real key was pressed in the session (a page view only,
+    or fields filled with no key presses). Autofill, password managers and
+    paste do this too, so it is not scored as an agent, but with no typing
+    there is no evidence of a person either."""
+    v = verdict if verdict is not None else (sess.get("verdict") or {})
+    if v.get("band") not in (None, "human_like"):
+        return None
+    if not (sess.get("loads") or sess.get("views") or sess.get("submits")):
+        return "unscored" if sess.get("decoys") else None
+    if not isinstance(sess.get("views"), dict):          # an older stored shape: say nothing extra
+        return None
+    c = interaction(sess)
+    keys = c["trusted_keys"] if c["trusted_keys"] is not None else c["keys"]
+    if not keys:
+        return "no_typing"
+    return None
+
+
 def device_of(sess: dict) -> Optional[str]:
     """The session's single device hash, or None when it changed mid-session."""
     return sess["device_hashes"][0] if len(sess["device_hashes"]) == 1 else None

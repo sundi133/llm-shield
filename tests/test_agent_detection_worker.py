@@ -56,6 +56,26 @@ def test_a_person_is_human_like():
     assert v["band"] == "human_like" and v["score"] == 0 and v["reasons"] == []
 
 
+def test_display_label_never_calls_a_session_with_no_typing_human():
+    """Display only: the band and score never change, only the words. A person
+    typing keeps "Likely human"; no real key press, or decoy paths only, does not."""
+    typed = _session(_e("load", device=GPU), _e("submit", t=30_000, interaction=PERSON, req={"ts": 1029.5}))
+    filled = _session(_e("load", device=GPU), _e("leave", t=9_000, interaction={
+        **PERSON, "keys": 0, "trusted_keys": 0, "inputs": 3, "inputs_without_keys": 3, "corrections": 0}))
+    looked = _session(_e("load", device=GPU))
+    synthetic = _session(_e("load", device=GPU), _e("leave", t=9_000, interaction={**PERSON, "trusted_keys": 0}))
+    scanner = _session(_e("decoy", page="/.git/config", decoy={"decoy": "D2", "pseudo": True}))
+    for sess in (typed, filled, looked, synthetic, scanner):
+        sess["verdict"] = scoring.score(sess)
+    assert [scoring.display_label(x) for x in (typed, filled, looked, synthetic, scanner)] == \
+        [None, "no_typing", "no_typing", "no_typing", "unscored"]
+    assert filled["verdict"]["band"] == "human_like" == scanner["verdict"]["band"]
+    flagged = _session(_e("load", device=SWIFT, automation={"webdriver": True}),
+                       _e("submit", t=4000, interaction=SCRIPT, req={"ts": 1004}))
+    assert scoring.display_label(flagged, scoring.score(flagged)) is None      # a real verdict keeps its words
+    assert scoring.display_label(scoring.new_session(B)) is None               # nothing at all: no label
+
+
 def test_a_scripted_browser_is_a_clear_agent_with_reasons():
     s = _session(_e("load", device=SWIFT, automation={"webdriver": True}),
                  _e("submit", t=4000, interaction=SCRIPT, req={"ts": 1003.5}))
