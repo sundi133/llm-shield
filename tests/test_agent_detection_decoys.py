@@ -185,7 +185,11 @@ def test_edge_rules_need_the_tenants_own_site_key(admin):
     assert r.status_code == 200 and f'X-Shield-Site "{mine}"' in r.text and "collect.votal.ai/decoy" in r.text
     j = admin.get("/v1/agent-detection/decoys/edge", params={"site_key": mine, "format": "json"},
                   headers=_k(ACME_ADMIN)).json()
-    assert j["add_headers"] == {"X-Shield-Site": mine}
+    assert j["add_headers"]["X-Shield-Site"] == mine
+    assert j["add_headers"]["X-Shield-Edge"] == "YOUR_FORWARD_SECRET"          # never the real secret
+    assert 'proxy_set_header X-Shield-Visitor $remote_addr;' in j["nginx"]
+    assert 'proxy_set_header X-Shield-Edge "YOUR_FORWARD_SECRET";' in j["nginx"]
+    assert "shs_fw_" not in json.dumps(j)
     assert admin.get("/v1/agent-detection/decoys/edge", params={"site_key": theirs},
                      headers=_k(ACME_ADMIN)).status_code == 404
     assert sitekeys.get(mine)["decoys"] is True and sitekeys.get(theirs)["decoys"] is False

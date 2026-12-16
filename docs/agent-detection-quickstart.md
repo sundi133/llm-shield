@@ -98,12 +98,19 @@ connect-src ... https://<collector>
 The script then talks to your own site, at `/_shs/`, and your server passes
 those requests to Shield. Do two things:
 
-1. Add a forwarding rule from the [recipes below](#forwarding-recipes):
+1. Tick **Our CDN forwards /_shs/ to the collector** when you create the
+   site key. The portal then shows the key's **forward secret** once; copy
+   it.
+2. Add a forwarding rule from the [recipes below](#forwarding-recipes):
    requests to `https://app.example.com/_shs/...` go to
-   `https://<collector>/_shs/...`, with the visitor's address added to the end
-   of `X-Forwarded-For`.
-2. Tick **Our CDN forwards /_shs/ to the collector** on the site key, so
-   Shield reads the visitor's address from the right place.
+   `https://<collector>/_shs/...` with two added headers,
+   `X-Shield-Visitor` (the visitor's address) and `X-Shield-Edge` (the
+   forward secret). Shield trusts the address only when the secret matches,
+   so nobody can claim another visitor's address by calling the collector
+   directly.
+
+For a site key made before these headers existed, press **New forward
+secret** on its card to get one.
 
 Then use **Snippet, first-party** and change its `src` to your own path, so
 the script file also comes from your site:
@@ -238,9 +245,16 @@ script then sets no cookie and sends nothing until your consent banner calls:
 ## Forwarding recipes
 
 Each recipe sends `/_shs/` on your site to `https://<collector>/_shs/` and
-adds the visitor's address as the last entry of `X-Forwarded-For`. Keep the
+adds `X-Shield-Visitor` (the visitor's address) and `X-Shield-Edge` (the
+site key's forward secret, written `YOUR_FORWARD_SECRET` below). Keep the
 `Origin`, `Referer`, `User-Agent` and `Sec-CH-UA*` headers as they are. Never
 cache `/_shs/` and never put it behind a login or a challenge.
+
+The secret only travels from your CDN to Shield, never to browsers. Keep it in
+your CDN's configuration or secret store, not in page code. Without the two
+headers Shield falls back to `X-Forwarded-For`, which works for a collector
+you host yourself, but the hosted collector's own proxy replaces that
+header, so every visitor would appear to come from your CDN.
 
 ### Nginx
 
@@ -249,9 +263,15 @@ location /_shs/ {
     proxy_pass https://<collector>/_shs/;
     proxy_set_header Host <collector>;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Shield-Visitor $remote_addr;
+    proxy_set_header X-Shield-Edge "YOUR_FORWARD_SECRET";
     proxy_ssl_server_name on;
 }
 ```
+
+If Nginx itself sits behind a load balancer, use the address the
+`realip` module resolved (`$remote_addr` after `set_real_ip_from`), not the
+load balancer's.
 
 ### Apache (mod_proxy)
 
@@ -259,9 +279,14 @@ location /_shs/ {
 SSLProxyEngine on
 ProxyPass        "/_shs/" "https://<collector>/_shs/"
 ProxyPassReverse "/_shs/" "https://<collector>/_shs/"
+<Location "/_shs/">
+    RequestHeader set X-Shield-Visitor "expr=%{REMOTE_ADDR}"
+    RequestHeader set X-Shield-Edge "YOUR_FORWARD_SECRET"
+</Location>
 ```
 
-Apache adds the visitor's address to `X-Forwarded-For` by itself.
+This needs `mod_headers`. Apache also adds the visitor's address to
+`X-Forwarded-For` by itself.
 
 ### Cloudflare
 
@@ -269,11 +294,13 @@ Create a Worker and add the route `app.example.com/_shs/*` to it:
 
 ```js
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     const url = new URL(request.url);
     const headers = new Headers(request.headers);
     headers.delete("host");
     headers.set("X-Forwarded-For", request.headers.get("CF-Connecting-IP") || "");
+    headers.set("X-Shield-Visitor", request.headers.get("CF-Connecting-IP") || "");
+    headers.set("X-Shield-Edge", env.SHIELD_FORWARD_SECRET);   // a Worker secret
     return fetch("https://<collector>" + url.pathname + url.search, {
       method: request.method, headers, body: request.body, redirect: "manual",
     });
@@ -286,10 +313,14 @@ export default {
 1. Add an origin with the domain `<collector>` (HTTPS only).
 2. Add a behavior for the path `/_shs/*` pointing at it, with:
    allowed methods `GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE`, cache
-   policy `CachingDisabled`, origin request policy
-   `AllViewerExceptHostHeader`.
+   policy `CachingDisabled`, and an origin request policy that forwards all
+   viewer headers except `Host` and adds the CloudFront header
+   `CloudFront-Viewer-Address`.
+3. On the origin, add the custom header `X-Shield-Edge` with your forward
+   secret.
 
-CloudFront adds the visitor's address to `X-Forwarded-For` by itself.
+Shield reads the visitor's address from `CloudFront-Viewer-Address`, so no
+function is needed.
 
 ### Node (Express)
 
@@ -301,6 +332,12 @@ app.use("/_shs", createProxyMiddleware({
   changeOrigin: true,
   pathRewrite: (path) => "/_shs" + path,
   xfwd: true,
+  on: {
+    proxyReq: (proxyReq, req) => {
+      proxyReq.setHeader("X-Shield-Visitor", req.ip);   // set "trust proxy" if behind a load balancer
+      proxyReq.setHeader("X-Shield-Edge", process.env.SHIELD_FORWARD_SECRET);
+    },
+  },
 }));
 ```
 

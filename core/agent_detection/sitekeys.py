@@ -158,6 +158,7 @@ def create(tenant: str, *, origins, platform: str = "web", consent: str = "none"
         "traps": bool(traps),          # rev 8: per site key (tenant config later)
         "decoys": bool(decoys),        # rev 9: the tag places D3 on this site's pages
         "decoys_via_app": bool(decoys_via_app),   # decoy paths reach the collector through the app
+        "forward_secret": (FORWARD_PREFIX + secrets.token_hex(24)) if (xff_hops == 2 or decoys_via_app) else "",
         "label": (label or "")[:80],
         "created": int(time.time()),
         "created_by": (created_by or "")[:120],

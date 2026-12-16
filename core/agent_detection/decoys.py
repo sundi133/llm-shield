@@ -242,6 +242,8 @@ def edge_nginx(p: dict, site_key: str, collector: str) -> str:
     base = (collector or "https://YOUR-COLLECTOR").rstrip("/") + "/decoy"
     common = ("        proxy_set_header X-Shield-Site \"{key}\";\n"
               "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
+              "        proxy_set_header X-Shield-Visitor $remote_addr;\n"
+              "        proxy_set_header X-Shield-Edge \"YOUR_FORWARD_SECRET\";\n"
               "        proxy_ssl_server_name on;\n"
               "        proxy_intercept_errors on;\n"
               "        error_page 500 502 503 504 =404 @shield_decoy_missing;\n").format(key=site_key)
@@ -261,7 +263,8 @@ def edge_json(p: dict, site_key: str, collector: str) -> dict:
     base = (collector or "https://YOUR-COLLECTOR").rstrip("/") + "/decoy"
     return {"forward": [{"match": ("prefix" if x.endswith("/") else "exact"), "path": x,
                          "to": base + x} for x in paths(p)],
-            "add_headers": {"X-Shield-Site": site_key},
+            "add_headers": {"X-Shield-Site": site_key, "X-Shield-Visitor": "<the visitor's address>",
+                            "X-Shield-Edge": "YOUR_FORWARD_SECRET"},
             "keep_headers": ["Cookie", "User-Agent", "Sec-CH-UA", "Sec-CH-UA-Platform", "Sec-CH-UA-Mobile",
                              "X-Forwarded-For", "Authorization", p["header"]],
             "on_error": "answer 404",
@@ -295,6 +298,30 @@ def signed_visitor(headers, site: dict, site_key: str, path: str, now: Optional[
     if not hmac.compare_digest(mac, visitor_sig(secret, int(ts), site_key, ip, path)):
         return None
     return ip
+
+
+def _ip_of(value: str) -> Optional[str]:
+    """An address from `ip`, `ip:port` or `[v6]:port`, or None."""
+    v = (value or "").strip()[:64]
+    if not v:
+        return None
+    for cand in (v, v.rpartition(":")[0]):
+        cand = cand.strip("[]")
+        try:
+            return str(ipaddress.ip_address(cand))
+        except ValueError:
+            continue
+    return None
+
+
+def edge_visitor(headers, site: dict) -> Optional[str]:
+    """The visitor address a customer CDN reported (spec task 9), or None
+    unless the key is in CDN mode and X-Shield-Edge is its forward secret."""
+    secret = site.get("forward_secret") if int(site.get("xff_hops") or 1) == 2 else None
+    token = (headers.get("x-shield-edge") or "").strip()
+    if not secret or not token or not hmac.compare_digest(token.encode(), secret.encode()):
+        return None
+    return _ip_of(headers.get("x-shield-visitor") or headers.get("cloudfront-viewer-address") or "")
 
 
 def edge_app(p: dict) -> dict:

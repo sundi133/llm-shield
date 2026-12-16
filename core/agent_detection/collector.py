@@ -96,6 +96,14 @@ class _KeyCache:
         return rec
 
 
+def visitor_ip(request: Request, site: dict, site_key: str = "", path: Optional[str] = None) -> str:
+    """The visitor's address for a site key: an app-signed visitor (decoys,
+    task 8), else a CDN-reported one with the key's edge secret (task 9),
+    else X-Forwarded-For counted from the end as before."""
+    ip = decoys.signed_visitor(request.headers, site, site_key, path) if path is not None else None
+    return ip or decoys.edge_visitor(request.headers, site) or client_ip(request, int(site.get("xff_hops") or 1))
+
+
 def client_ip(request: Request, xff_hops: int = 1) -> str:
     peer = request.client.host if request.client else ""
     if (os.environ.get("SHIELD_TRUST_PROXY_HEADERS", "") or "").strip().lower() not in _TRUTHY:
@@ -178,7 +186,7 @@ def create_app() -> FastAPI:
             return _no_content()
         if site.get("consent") == "required" and b.get("consent") != "given":
             return _no_content()          # a stale snippet without data-consent: keep nothing
-        ip = client_ip(request, int(site.get("xff_hops") or 1))
+        ip = visitor_ip(request, site)
         if not per_key.allow(b["site_key"]) or not per_ip.allow(ip):
             return _no_content()
         entry = {**b, "req": beacons.request_block(request.headers, ip, _agd.hash_salt())}
@@ -201,7 +209,7 @@ def create_app() -> FastAPI:
         site = cache.get(k) if _agd.collector_enabled() and sitekeys.looks_like_key(k) else None
         if site and origin in site.get("origins", []):
             headers["Access-Control-Allow-Origin"] = origin
-            ip = client_ip(request, int(site.get("xff_hops") or 1))
+            ip = visitor_ip(request, site)
             if re.fullmatch(r"[0-9a-f]{24}", s or "") and per_ip_layout.allow(ip):
                 tenant = site["tenant"]
                 if site.get("traps", True):
@@ -231,7 +239,7 @@ def create_app() -> FastAPI:
         site = cache.get(k) if sitekeys.looks_like_key(k) else None
         if not site:
             return _no_content()
-        ip = client_ip(request, int(site.get("xff_hops") or 1))
+        ip = visitor_ip(request, site)
         if not per_ip.allow(ip):
             return _no_content()
         tenant = site["tenant"]
@@ -307,8 +315,7 @@ def create_app() -> FastAPI:
         # Forwarded by the customer's app (no edge in front): the app signs
         # the visitor's address, since a proxy in front of the collector may
         # replace X-Forwarded-For. Unsigned or stale: read it as for tag reports.
-        ip = (decoys.signed_visitor(request.headers, site, k, path)
-              or client_ip(request, int(site.get("xff_hops") or 1)))
+        ip = visitor_ip(request, site, k, path)
         req = beacons.request_block(request.headers, ip, _agd.hash_salt())
         cookie = (request.cookies.get("_shs") or "").strip()
         pseudo = not re.fullmatch(r"[0-9a-f]{24}", cookie)
