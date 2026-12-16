@@ -134,7 +134,7 @@
           · decoys come through your app: ${k.decoys_via_app ? 'yes' : 'no'}
           <button class="small" data-ad-act="toggle-via-app" data-key="${esc(k.site_key)}"
             data-on="${k.decoys_via_app ? '1' : ''}">${k.decoys_via_app ? 'Turn off' : 'Turn on'}</button>
-          ${k.decoys_via_app ? `<button class="small" data-ad-act="rotate-forward" data-key="${esc(k.site_key)}">New forward secret</button>` : ''}</div>
+          ${k.decoys_via_app || k.xff_hops === 2 ? `<button class="small" data-ad-act="rotate-forward" data-key="${esc(k.site_key)}">New forward secret</button>` : ''}</div>
         <pre data-ad-secret="${esc(k.site_key)}" style="white-space:pre-wrap;word-break:break-all;font-size:11px;display:none;"></pre>
         <div style="font-size:13px;margin-bottom:0.5rem;">${status}</div>
         <div style="font-size:12px;font-weight:600;">Snippet, first-party (route /_shs/ on your CDN to the collector)</div>
@@ -147,16 +147,18 @@
       const box = body().querySelector(`[data-ad-secret="${CSS.escape(key)}"]`);
       if (!box) return;
       box.style.display = '';
-      box.textContent = `Set this on your app now; it is shown only once:\nSHIELD_AGD_FORWARD_SECRET=${secret}`;
+      box.textContent = `Shown only once; copy it now.\nYour CDN or proxy: add the header X-Shield-Edge: ${secret}` +
+        ` (and X-Shield-Visitor: the visitor's address).\nAn app that forwards decoys: SHIELD_AGD_FORWARD_SECRET=${secret}`;
     }
     async function createKey() {
       const origins = $('origins').value.split(/\s+/).map(s => s.trim()).filter(Boolean);
-      await call('/v1/agent-detection/sitekeys', { method: 'POST', body: JSON.stringify({
+      const made = await call('/v1/agent-detection/sitekeys', { method: 'POST', body: JSON.stringify({
         origins, consent: $('consent').checked ? 'required' : 'none', xff_hops: $('cdn').checked ? 2 : 1,
         traps: $('traps').checked, decoys: $('decoys').checked, decoys_via_app: $('via-app').checked,
         label: $('label').value }) });
       toast('Site key created', 'success');
-      loadTag();
+      await loadTag();
+      if (made && made.forward_secret) showSecret(made.site_key, made.forward_secret);
     }
 
     // ── Detections ───────────────────────────────────────────────────

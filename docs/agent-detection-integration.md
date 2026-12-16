@@ -71,7 +71,7 @@ then **Tag**, then **New site key**.
 |---|---|
 | Origins | The sites allowed to send tag data with this key. `https` only, except local development hosts |
 | Run only after consent | The tag sets no cookie and sends nothing until the page says so |
-| Our CDN forwards `/_shs/` | Tells Shield the reports arrive through one more proxy, so it reads the visitor's address correctly |
+| Our CDN forwards `/_shs/` | Tells Shield the reports arrive through your CDN. The portal shows the key's forward secret once; the CDN sends it with the visitor's address so Shield reads the right address |
 | Hidden traps | On by default. Turn off only if the site cannot tolerate hidden form elements |
 
 A site key is public, like a CAPTCHA site key. It can only send tag data for
@@ -102,13 +102,16 @@ treat it like the site's own code. Nginx:
 location /_shs/ {
     proxy_pass https://<shield-collector>/;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Shield-Visitor $remote_addr;
+    proxy_set_header X-Shield-Edge "YOUR_FORWARD_SECRET";
 }
 ```
 
 Other CDNs ([recipes for Apache, Cloudflare, CloudFront and Node]({{ "/agent-detection-quickstart/#forwarding-recipes" | relative_url }})): forward requests for `/_shs/*` to the collector host, keep the
-`Origin`, `Referer`, `User-Agent` and `Sec-CH-UA*` headers, and append the
-visitor's address to `X-Forwarded-For`. Tick **Our CDN forwards `/_shs/`** on
-the site key.
+`Origin`, `Referer`, `User-Agent` and `Sec-CH-UA*` headers, and add
+`X-Shield-Visitor` (the visitor's address) and `X-Shield-Edge` (the site
+key's forward secret). Tick **Our CDN forwards `/_shs/`** when creating the
+site key and copy the forward secret it shows once.
 
 If the edge can't forward a path, use the **direct** snippet from the Tag
 page instead: it adds `data-collector="https://<shield-collector>"` and the

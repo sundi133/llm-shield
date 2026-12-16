@@ -135,7 +135,10 @@ def create_site_key(body: SiteKeyIn, request: Request):
         raise HTTPException(status_code=409, detail=str(exc)) from None
     _audit(request, tid, "agent_detection.sitekey.create", site_key=rec["site_key"],
            origins=rec["origins"])
-    return sitekeys.public(rec)
+    out = sitekeys.public(rec)
+    if rec.get("forward_secret"):
+        out["forward_secret"] = rec["forward_secret"]          # shown once
+    return out
 
 
 @router.patch("/v1/agent-detection/sitekeys/{site_key}")

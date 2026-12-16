@@ -307,6 +307,89 @@ def test_two_hops_reads_the_entry_the_customer_cdn_appended(admin, env):
     assert _ip_of(c, chain) == beacons.net_hash("198.51.100.7", "test-salt")
 
 
+# ── CDN mode behind a replacing proxy (spec agent-detection-real-agents, task 9) ──
+
+
+CDN = "192.0.2.1"            # what a replacing proxy (Railway's edge) leaves in X-Forwarded-For
+VISITOR = "198.51.100.7"
+
+
+def _cdn_key(admin, env):
+    made = _site_key(admin, xff_hops=2)
+    env.setenv("SHIELD_TRUST_PROXY_HEADERS", "1")
+    return made, TestClient(collector.create_app(), base_url="https://collect.example")
+
+
+def test_creating_a_cdn_key_shows_its_forward_secret_once(admin, env):
+    made, _ = _cdn_key(admin, env)
+    assert made["forward_secret"].startswith("shs_fw_") and len(made["forward_secret"]) == 55
+    listed = admin.get("/v1/agent-detection/sitekeys", headers=_k(ACME_ADMIN)).json()["site_keys"]
+    assert listed[0]["forward_secret_set"] is True and "forward_secret" not in listed[0]
+    assert made["forward_secret"] not in json.dumps(listed)
+    direct = _site_key(admin)
+    assert "forward_secret" not in direct and sitekeys.get(direct["site_key"])["forward_secret"] == ""
+
+
+def test_the_cdn_reported_visitor_is_used_with_the_edge_secret(admin, env):
+    made, c = _cdn_key(admin, env)
+    h = {"x-forwarded-for": CDN, "x-shield-visitor": VISITOR, "x-shield-edge": made["forward_secret"]}
+    assert _ip_of(c, h) == beacons.net_hash(VISITOR, "test-salt")
+
+
+@pytest.mark.parametrize("value", ["198.51.100.7:46532", "198.51.100.7", " 198.51.100.7 "])
+def test_cloudfront_viewer_address_and_port_forms(admin, env, value):
+    made, c = _cdn_key(admin, env)
+    h = {"x-forwarded-for": CDN, "cloudfront-viewer-address": value, "x-shield-edge": made["forward_secret"]}
+    assert _ip_of(c, h) == beacons.net_hash(VISITOR, "test-salt")
+
+
+def test_ipv6_with_port_parses(admin, env):
+    made, c = _cdn_key(admin, env)
+    h = {"x-forwarded-for": CDN, "x-shield-visitor": "[2001:db8:1:2::1]:443", "x-shield-edge": made["forward_secret"]}
+    assert _ip_of(c, h) == beacons.net_hash("2001:db8:1:2::1", "test-salt")
+
+
+@pytest.mark.parametrize("case", ["no_secret", "wrong_secret", "bad_address", "direct_key"])
+def test_without_a_valid_edge_secret_forwarded_for_is_read_as_before(admin, env, case):
+    made, c = _cdn_key(admin, env)
+    secret = made["forward_secret"]
+    h = {"x-forwarded-for": f"{VISITOR}, {CDN}", "x-shield-visitor": "203.0.113.99", "x-shield-edge": secret}
+    if case == "no_secret":
+        h.pop("x-shield-edge")
+    elif case == "wrong_secret":
+        h["x-shield-edge"] = "shs_fw_" + "0" * 48
+    elif case == "bad_address":
+        h["x-shield-visitor"] = "not-an-ip"
+    elif case == "direct_key":                       # a direct-mode key never trusts the headers
+        sitekeys._reset_memory_for_tests()
+        _site_key(admin)
+        rec = sitekeys.list_for(ACME)[0]
+        full = sitekeys.get(rec["site_key"])
+        full["forward_secret"] = secret
+        sitekeys._mem[f"agd:sitekey:{rec['site_key']}"] = json.dumps(full)
+        c = TestClient(collector.create_app(), base_url="https://collect.example")
+        assert _ip_of(c, h) == beacons.net_hash(CDN, "test-salt")              # last hop, xff_hops 1
+        return
+    assert _ip_of(c, h) == beacons.net_hash(VISITOR, "test-salt")              # second to last, as before
+
+
+def test_layout_and_canary_use_the_cdn_visitor_for_their_rate_limits(admin, env):
+    made, c = _cdn_key(admin, env)
+    seen = []
+    orig = collector.visitor_ip
+    def spy(request, site, site_key="", path=None):
+        ip = orig(request, site, site_key, path)
+        seen.append(ip)
+        return ip
+    env.setattr(collector, "visitor_ip", spy)
+    c = TestClient(collector.create_app(), base_url="https://collect.example")
+    h = {"x-forwarded-for": CDN, "x-shield-visitor": VISITOR, "x-shield-edge": made["forward_secret"],
+         "origin": SHOP}
+    c.get("/t", params={"k": made["site_key"], "s": "a" * 24}, headers=h)
+    c.get("/v/" + "0" * 8, params={"k": made["site_key"]}, headers=h)
+    assert seen == [VISITOR, VISITOR]
+
+
 # ── the stream works on both Redis clients ───────────────────────────
 
 

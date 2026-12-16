@@ -382,3 +382,37 @@ decision.
      existing keys unchanged; PATCH changes only the three fields, needs the
      write gate, is tenant-scoped and audited; the edge JSON carries the app
      variables.
+
+9. **CDN mode behind a replacing proxy** (added and approved 2026-12-16).
+   - Problem: a site key "through your CDN" (`xff_hops` 2) reads the
+     visitor as the second-to-last `X-Forwarded-For` entry. Railway's edge
+     in front of the hosted collector replaces that header with the caller,
+     so every report, layout, canary and decoy request shows the CDN's
+     address: no "same network" links, and the per-address rate limits are
+     shared by every visitor behind a few CDN addresses.
+   - The CDN adds two headers: `X-Shield-Visitor` (the visitor's address,
+     from the CDN's own variable; `ip`, `ip:port` or `[v6]:port`) and
+     `X-Shield-Edge` (the site key's forward secret, a fixed value). For
+     CloudFront, which cannot add a per-request header without a function,
+     `CloudFront-Viewer-Address` is read instead of `X-Shield-Visitor`.
+   - The collector uses that address only for a CDN-mode key whose forward
+     secret matches `X-Shield-Edge` (constant-time compare). Otherwise it
+     reads `X-Forwarded-For` exactly as before, so self-hosted collectors
+     behind an appending proxy keep working and a forged header changes
+     nothing. One helper serves the report, layout, canary and decoy
+     routes; a signed app visitor (task 8) still wins on the decoy route.
+   - Data: creating a CDN-mode key generates its forward secret (shown once
+     in the create answer); existing CDN keys get one from the existing
+     `POST /sitekeys/{key}/forward-secret`. Never listed.
+   - Portal: the secret shown once after creating a CDN key; "New forward
+     secret" on CDN keys too; the decoy Nginx rules and JSON gain the two
+     headers with a placeholder for the secret. Docs: quickstart option B
+     and every forwarding recipe add the two headers.
+   - Plane: collector and admin API only. No guard-path, tag or worker
+     change; no new modules or dependencies. Existing CDN keys behave as
+     before until the CDN sends the headers.
+   - Tests: CDN key with the right secret uses the CDN's visitor on all four
+     routes; wrong, missing or non-CDN key falls back to `X-Forwarded-For`;
+     CloudFront-Viewer-Address and port forms parse; a bad address falls
+     back; the secret is shown once on create and never listed; the decoy
+     rules carry the headers without the secret.
