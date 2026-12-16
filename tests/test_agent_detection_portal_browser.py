@@ -135,3 +135,35 @@ def test_each_section_renders_its_parts(page):
     page.click("[data-ad-sec=tag]")
     _settle(page)
     assert page.locator("text=reporting").count() >= 1
+
+
+def test_decoys_read_in_plain_words(page):
+    """The Decoys tab used to show raw codes ('D2 followed', 'D1 admin login')."""
+    api = {"/v1/agent-detection/decoys": {"enabled": True, "key_prefix": "acme_pk_", "stack": "django",
+           "stacks": ["django"], "avoid": [], "scanners": {"cidrs": [], "uas": []}, "robots_txt_line": "Disallow: /_internal/v1/",
+           "paths": [], "decoys": {"D1 admin login": "/admin", "D2 config files": ["/.git/config"],
+                                   "D4 internal API": "/_internal/v1/", "instruction header": "X-Internal-Auth"}},
+           "/v1/agent-detection/tag": {"site_keys": []},
+           "/v1/agent-detection/detections": {"detections": [
+               {"shs": "1" * 24, "last": 1, "band": "clear_agent", "score": 0.97, "decoys": [
+                   {"decoy": "D2", "followed": True}, {"decoy": "D4", "key_presented": True, "key_match": True}]},
+               {"shs": "2" * 24, "last": 1, "band": "grey", "score": 0.5, "pseudo": True,
+                "decoys": [{"decoy": "D1"}, {"decoy": "D4", "code_from": "3" * 24}]}]}}
+    own = page.context.browser.new_page()
+    own.set_content("<!doctype html><div id=root></div>")
+    own.add_script_tag(content=(REPO / "static" / "agent-detection-ui.js").read_text())
+    own.evaluate("""api => window.AgentDetectionUI.mount({ root: document.getElementById('root'),
+        api: async p => { const k = Object.keys(api).find(k => p.startsWith(k)); return k ? JSON.parse(JSON.stringify(api[k])) : {}; },
+        toast: () => {} })""", api)
+    own.click("[data-ad-sec=decoys]")
+    _settle(own)
+    text = own.inner_text("#root")
+    for want in ("Fake staff login page", "Fake config files", "Fake internal API (listed in robots.txt)",
+                 "Header named in the planted instruction", "Fake API key in the page code",
+                 "fake config file: followed the planted instruction",
+                 "fake internal API (listed in robots.txt): used the fake API key",
+                 "fake staff login page: opened it", "used a code shown to another visit", "What it did"):
+        assert want in text, want
+    for gone in ("D1", "D2", "D4", "followed,", "key used"):
+        assert gone not in text, gone
+    own.close()
