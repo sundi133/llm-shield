@@ -419,11 +419,12 @@ def test_a_hostile_ip_value_never_reaches_the_geo_block(value):
 def test_turning_ip_off_revokes_ip_indicators_and_forgets_addresses(env):
     ind.save_settings(ACME, {"modes": {"ip": "enforce"}})
     ind.publish(ACME, [{"type": "ip", "value": "8.8.8.8"}, {"type": "shs", "value": A}])
-    ind._mem[ind._proofip_key(ACME, A)] = json.dumps({"ips": ["8.8.8.8/32"]})
-    ind._mem[ind._proofip_key(GLOBEX, A)] = json.dumps({"ips": ["1.1.1.1/32"]})
+    ind.save_settings(GLOBEX, {"modes": {"ip": "monitor"}})
+    assert ind.record_proof_ip(ACME, A, "8.8.8.8", "decoy_code", "xff")
+    assert ind.record_proof_ip(GLOBEX, A, "1.1.1.1", "decoy_code", "xff")
     ind.save_settings(ACME, {"modes": {"ip": "off"}}, who="ops")
     assert [i["type"] for i in ind.active(ACME)] == ["shs"]
-    assert ind._proofip_key(ACME, A) not in ind._mem and ind._proofip_key(GLOBEX, A) in ind._mem
+    assert ind.proof_ips(ACME, A) is None and ind.proof_ips(GLOBEX, A)["ips"] == ["1.1.1.1/32"]
     assert [e for e in ind.read_log(ACME) if e["event"] == "ip_off"][0]["revoked"] == 1
     ind.save_settings(ACME, {"modes": {"ip": "enforce"}})
     ind.publish(ACME, [{"type": "ip", "value": "8.8.8.8"}])

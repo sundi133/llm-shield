@@ -392,3 +392,9 @@ deleted key are dropped. If you have started enforcing, **Enforcement**,
 Session summaries for 24 hours: counts, timings and hashes. Your visitor's
 network only as a salted hash. Never typed values, field contents, page text,
 query strings or full addresses.
+
+One opt-in exception: if you turn on IP indicators under **Enforcement**, the
+address of a visit that used a planted decoy code, the fake key or the hidden
+trap's code is kept for at most the IP lifetime (15 minutes by default) so
+your edge can block it. It is never written to session summaries or logs.
+Turning IP indicators off deletes every kept address.

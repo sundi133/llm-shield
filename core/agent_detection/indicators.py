@@ -34,7 +34,8 @@ feed tokens):
   agd:{tenant}:indicators           sorted set id -> expiry
   agd:{tenant}:revoked              sorted set id -> not republished before (24 h)
   agd:{tenant}:enforcement          JSON settings: modes per type, action(s), paused, lifetimes
-  agd:{tenant}:proofip:{shs}        JSON {ips, why, at}, EX ip_lifetime_s: a proven visit's address
+  agd:{tenant}:proofip:{shs}        JSON {ips, why, src, at}, EX ip_lifetime_s: a proven visit's address
+  agd:{tenant}:proofips             sorted set shs -> expiry: the index of proofip keys (no SCAN)
   agd:{tenant}:enforcement_log      capped list (10,000) of publish, revoke, clear events
   agd:{tenant}:fleet_sigs           JSON {devices: {hash: fleet}, clients: {hash: fleet}}
   agd:{tenant}:fleets_published     set of fleet ids whose indicators were published
@@ -62,6 +63,9 @@ VERDICTS = ("clear_agent", "grey")
 DEFAULT_LIFETIME_S = 3600
 DEFAULT_IP_LIFETIME_S = 900
 IP_LIFETIME_RANGE = (300, 3600)
+PROOF_WHY = ("decoy_code", "decoy_code_from", "decoy_key", "trap_code")
+PROOF_SRC = ("signed", "edge", "xff", "peer")
+MAX_PROOF_IPS = 4                              # addresses kept per proven session, newest last
 REVOKE_HOLD_S = 86_400
 LOG_CAP = 10_000
 FEED_TOKEN_PREFIX = "shs_fd_"
@@ -199,26 +203,89 @@ def _proofip_key(tenant: str, shs: str) -> str:
     return f"agd:{tenant}:proofip:{shs}"
 
 
+def _proofips_index(tenant: str) -> str:
+    return f"agd:{tenant}:proofips"
+
+
 def ip_off(tenant: str, who: str = "") -> int:
     """Revoke every ip indicator and delete every stored proven address.
-    Returns how many indicators were revoked."""
+    Returns how many indicators were revoked. Reads the tenant's index of
+    proven sessions, never a SCAN of the keyspace."""
     n = sum(revoke(tenant, i["id"], who=who) for i in active(tenant) if i["type"] == "ip")
-    r, prefix = _r(), f"agd:{tenant}:proofip:"
+    r, idx = _r(), _proofips_index(tenant)
     if r is None:
         with _lock:
-            for k in [k for k in _mem if k.startswith(prefix)]:
-                _mem.pop(k, None)
+            for shs in list(_mem.pop(idx, {}) or {}):
+                _mem.pop(_proofip_key(tenant, shs), None)
     else:
-        cur = 0
-        while True:
-            res = r.scan(cur, match=prefix + "*", count=500)
-            cur, keys = res[0], [_d(x) for x in (res[1] or [])]
-            if keys:
-                r.delete(*keys)
-            if int(cur) == 0:
-                break
+        sessions = [_d(x) for x in (r.zrange(idx, 0, -1) or [])]
+        for i in range(0, len(sessions), 500):
+            r.delete(*[_proofip_key(tenant, x) for x in sessions[i:i + 500]])
+        r.delete(idx)
     log_event(tenant, "ip_off", revoked=n, by=who)
     return n
+
+
+def record_proof_ip(tenant: str, shs: str, addr: str, why: str, src: str,
+                    now: Optional[float] = None) -> bool:
+    """Collector, task 2: keep a proven visit's address for ip_lifetime_s.
+    Only while the tenant's ip mode is not off, and only a public address
+    (`ip_value`). Called on proof hits only, so the settings read is rare.
+    Returns True when something was written."""
+    if why not in PROOF_WHY or not isinstance(shs, str) or not shs or len(shs) > 64:
+        return False
+    st = settings(tenant)
+    if st["modes"]["ip"] == "off" or st["paused"]:
+        return False
+    value = ip_value(addr)
+    if not value:
+        return False
+    now = time.time() if now is None else now
+    ttl = st["ip_lifetime_s"]
+    k, idx = _proofip_key(tenant, shs), _proofips_index(tenant)
+    r = _r()
+    if r is None:
+        with _lock:
+            prev = _mem.get(k)
+            exp = _mem.get(idx, {})
+            if prev and exp.get(shs, 0) < now:        # lapsed: the in-memory store has no TTL
+                prev = None
+            ips = [i for i in (json.loads(prev)["ips"] if prev else []) if i != value][-(MAX_PROOF_IPS - 1):]
+            _mem[k] = json.dumps({"ips": ips + [value], "why": why, "src": src if src in PROOF_SRC else "peer",
+                                  "at": round(now, 3)})
+            _mem.setdefault(idx, {})[shs] = now + ttl
+        return True
+    raw = _d(r.get(k))
+    try:
+        prev = json.loads(raw)["ips"] if raw else []
+    except (ValueError, KeyError, TypeError):
+        prev = []
+    ips = [i for i in prev if i != value][-(MAX_PROOF_IPS - 1):] + [value]
+    from storage.tenant_store import run_pipeline
+    pipe = r.pipeline()                 # one round trip for the writes (Upstash is HTTP)
+    pipe.set(k, json.dumps({"ips": ips, "why": why, "src": src if src in PROOF_SRC else "peer",
+                            "at": round(now, 3)}), ex=ttl)
+    pipe.zadd(idx, {shs: now + ttl})
+    pipe.zremrangebyscore(idx, 0, now)
+    pipe.expire(idx, ttl)
+    run_pipeline(pipe)
+    return True
+
+
+def proof_ips(tenant: str, shs: str, now: Optional[float] = None) -> Optional[dict]:
+    """The stored proof for a session ({ips, why, src, at}), or None."""
+    now = time.time() if now is None else now
+    r, k = _r(), _proofip_key(tenant, shs)
+    if r is None:
+        if _mem.get(_proofips_index(tenant), {}).get(shs, 0) < now:
+            return None
+        raw = _mem.get(k)
+    else:
+        raw = _d(r.get(k))
+    try:
+        return json.loads(raw) if raw else None
+    except ValueError:
+        return None
 
 
 def log_event(tenant: str, event: str, **fields) -> None:

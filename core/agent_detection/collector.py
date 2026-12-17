@@ -26,7 +26,12 @@ Client IP: with SHIELD_TRUST_PROXY_HEADERS on, the entry of X-Forwarded-For
 that the nearest trusted proxy appended, counted `xff_hops` from the end
 (1 when browsers reach the collector directly, 2 when the customer's CDN
 forwards `/_shs/`), as set on the site key. Otherwise the TCP peer. The IP is
-only used for rate limits and the salted network hash; it is never stored.
+used for rate limits and the salted network hash, and is not stored, with one
+opt-in exception: when a tenant turns its `ip` indicator mode on, the address
+of a visit that produced proof (a planted decoy code or key, or the hidden
+trap code) is kept for at most ip_lifetime_s (default 15 min) so the edge can
+block it (docs/specs/agent-detection-proof-enforcement.md). It never goes into
+the stream, the logs or the session summary.
 """
 
 from __future__ import annotations
@@ -100,18 +105,43 @@ def visitor_ip(request: Request, site: dict, site_key: str = "", path: Optional[
     """The visitor's address for a site key: an app-signed visitor (decoys,
     task 8), else a CDN-reported one with the key's edge secret (task 9),
     else X-Forwarded-For counted from the end as before."""
+    return visitor_ip_src(request, site, site_key, path)[0]
+
+
+def visitor_ip_src(request: Request, site: dict, site_key: str = "",
+                   path: Optional[str] = None) -> tuple[str, str]:
+    """(address, where it came from: signed, edge, xff or peer). The source
+    is logged with every published ip, so a wrong xff_hops shows."""
     ip = decoys.signed_visitor(request.headers, site, site_key, path) if path is not None else None
-    return ip or decoys.edge_visitor(request.headers, site) or client_ip(request, int(site.get("xff_hops") or 1))
+    if ip:
+        return ip, "signed"
+    ip = decoys.edge_visitor(request.headers, site)
+    if ip:
+        return ip, "edge"
+    return client_ip_src(request, int(site.get("xff_hops") or 1))
 
 
 def client_ip(request: Request, xff_hops: int = 1) -> str:
+    return client_ip_src(request, xff_hops)[0]
+
+
+def client_ip_src(request: Request, xff_hops: int = 1) -> tuple[str, str]:
     peer = request.client.host if request.client else ""
     if (os.environ.get("SHIELD_TRUST_PROXY_HEADERS", "") or "").strip().lower() not in _TRUTHY:
-        return peer
+        return peer, "peer"
     parts = [p.strip() for p in (request.headers.get("x-forwarded-for") or "").split(",") if p.strip()]
     if len(parts) >= xff_hops:
-        return parts[-xff_hops]
-    return parts[0] if parts else peer
+        return parts[-xff_hops], "xff"
+    return (parts[0], "xff") if parts else (peer, "peer")
+
+
+def _record_proof_ip(tenant: str, shs: str, ip: str, why: str, src: str) -> None:
+    """Task 2 of the proof enforcement spec. Never affects the response."""
+    from core.agent_detection import indicators
+    try:
+        indicators.record_proof_ip(tenant, shs, ip, why, src)
+    except Exception as exc:            # noqa: BLE001 - fail open: no indicator, same answer
+        log.warning("proof ip not recorded: %s", type(exc).__name__)
 
 
 async def _read_capped(request: Request, cap: int) -> Optional[bytes]:
@@ -186,7 +216,7 @@ def create_app() -> FastAPI:
             return _no_content()
         if site.get("consent") == "required" and b.get("consent") != "given":
             return _no_content()          # a stale snippet without data-consent: keep nothing
-        ip = visitor_ip(request, site)
+        ip, ip_src = visitor_ip_src(request, site)
         if not per_key.allow(b["site_key"]) or not per_ip.allow(ip):
             return _no_content()
         entry = {**b, "req": beacons.request_block(request.headers, ip, _agd.hash_salt())}
@@ -201,6 +231,15 @@ def create_app() -> FastAPI:
             stream.append(site["tenant"], entry)
         except Exception as exc:          # noqa: BLE001 - fire and forget; the page is never affected
             log.warning("beacon not queued: %s", type(exc).__name__)
+        # Proof: the hidden trap's code, own or another visit's. Never the
+        # assistive placement (screen readers hear it), never the tag's claim.
+        hits = (entry.get("traps") or {}).get("hit") or []
+        if any(h.get("trap") == "T1" and (h.get("code_match") or h.get("code_from")) for h in hits):
+            tenant = site["tenant"]
+            if traps.placement_of(tenant, b["shs"], site.get("trap_placement")) == "hidden":
+                st = decoy_settings(tenant) or {}
+                if not decoys.is_scanner(st, ip, request.headers.get("user-agent") or ""):
+                    _record_proof_ip(tenant, b["shs"], ip, "trap_code", ip_src)
         return _no_content()
 
     _EMPTY = {"v": 1, "t1": None, "t2": None, "t4": None}
@@ -317,7 +356,7 @@ def create_app() -> FastAPI:
         # Forwarded by the customer's app (no edge in front): the app signs
         # the visitor's address, since a proxy in front of the collector may
         # replace X-Forwarded-For. Unsigned or stale: read it as for tag reports.
-        ip = visitor_ip(request, site, k, path)
+        ip, ip_src = visitor_ip_src(request, site, k, path)
         req = beacons.request_block(request.headers, ip, _agd.hash_salt())
         cookie = (request.cookies.get("_shs") or "").strip()
         pseudo = not re.fullmatch(r"[0-9a-f]{24}", cookie)
@@ -385,6 +424,9 @@ def create_app() -> FastAPI:
                                        "page": path[:120], "decoy": hit, "req": req})
             except Exception as exc:        # noqa: BLE001 - the response never depends on queuing
                 log.warning("decoy hit not queued: %s", type(exc).__name__)
+            if followed or key_match:       # proof: this visit's code or key, or another visit's
+                why = "decoy_key" if key_match else ("decoy_code_from" if code_from else "decoy_code")
+                _record_proof_ip(tenant, who, ip, why, ip_src)
         if request.method == "HEAD":
             body = ""
         return Response(body, status_code=status, media_type=media, headers=_DECOY_HEADERS)

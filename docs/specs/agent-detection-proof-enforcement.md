@@ -111,8 +111,12 @@ with defaults, so nothing changes until the tenant edits it:
 **New: `agd:{tenant}:proofip:{shs}`** (string JSON, `EX ip_lifetime_s`):
 
 ```json
-{"ips": ["203.0.113.7/32"], "why": "decoy_code", "at": 1797467600.1}
+{"ips": ["198.51.100.7/32"], "why": "decoy_code", "src": "xff", "at": 1797467600.1}
 ```
+
+**New: `agd:{tenant}:proofips`** (sorted set, shs to expiry, `EXPIRE
+ip_lifetime_s`): the index of a tenant's `proofip` keys, pruned on every
+write. Turning `ip` off reads it instead of scanning the keyspace.
 
 - Written by the collector only when `modes.ip != "off"` and the hit is proof.
 - `shs` is the visit id the collector already computes (the cookie, or the
@@ -120,6 +124,8 @@ with defaults, so nothing changes until the tenant edits it:
 - `ips` holds at most 4 entries, newest last; the IP is normalised to
   `a.b.c.d/32` or the `/64` prefix for IPv6.
 - `why` is one of `decoy_code | decoy_code_from | decoy_key | trap_code`.
+- `src` is where the address came from: `signed` (app-signed visitor),
+  `edge` (CDN with the edge secret), `xff` or `peer`.
 - This is the only place a raw address is kept, for at most `ip_lifetime_s`.
 
 **Changed: indicators** (`agd:{tenant}:ind`, `agd:{tenant}:indicators`):
@@ -148,8 +154,8 @@ Admin plane. Auth is unchanged: tenant admin via portal session or API key
 | 200 | otherwise. The `agent_detection.enforcement.change` audit event is written as today. |
 
 When `modes.ip` changes to `off`, every `ip` indicator is revoked and the
-tenant's `proofip:*` keys are deleted in the same request. This uses a
-per-tenant SCAN, which is acceptable because it's rare and on the admin plane.
+tenant's `proofip:*` keys are deleted in the same request, found through the
+`proofips` index (no SCAN of the keyspace).
 
 **`GET /v1/agent-detection/indicators?format=json|csv|nginx`** (the feed):
 
