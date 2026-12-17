@@ -1,6 +1,6 @@
 # Spec: exception requests for prompts blocked in coding agents
 
-Status: DRAFT 2026-12-17, awaiting approval.
+Status: APPROVED 2026-12-17 ("do request exception for desktop apps like claude, codex, for both windows and mac"); built on spec/hook-prompt-exceptions.
 
 Builds on:
 - `docs/specs/prompt-exception-requests.md`: requests, review, one-time grants.
@@ -140,8 +140,8 @@ The `/exception/{token}` page, `/blocked` list, polling and the request to Shiel
 - Monitor mode and passes do no lookup (call-count guard).
 - A request for a hook-blocked prompt is accepted via the remembered block, and via re-screen after the hour.
 
-**Agent (`tests/test_device_agent_hook_exceptions.py`, against the real Shield app):**
-- Claude Code block, page, request, approval, then the same prompt passes. Codex and Copilot as well.
+**Agent (`tests/test_device_agent_hook_exceptions.py`, the forwarder with a real `Exceptions`; the Shield side is the server file above):**
+- A Claude Code, Codex or Copilot block keeps the prompt under that coding agent and ends with the link.
 - With requests off, the answer is unchanged byte for byte.
 - An approved once-grant is sent on the next hook call only.
 - Unreachable-Shield blocks never get a link.
