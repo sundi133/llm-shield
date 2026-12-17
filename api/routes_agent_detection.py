@@ -32,7 +32,7 @@ Enforcement handoff (R6, spec section 5):
   POST   /v1/agent-detection/indicators/{id}/revoke
   POST   /v1/agent-detection/indicators/clear      kill switch: remove all, pause publishing
   POST   /v1/agent-detection/indicators/resume
-  GET|PUT /v1/agent-detection/enforcement          monitor/enforce per type, action, lifetime
+  GET|PUT /v1/agent-detection/enforcement          modes per type (ip: off/monitor/enforce), actions per verdict, lifetimes
   GET    /v1/agent-detection/enforcement/log
   GET|POST /v1/agent-detection/feed-tokens; DELETE /v1/agent-detection/feed-tokens/{id}
 
@@ -265,7 +265,10 @@ def indicator_revoke(indicator_id: str, request: Request):
 class EnforcementIn(BaseModel):
     modes: Optional[dict] = None
     action: Optional[str] = None
+    actions: Optional[dict] = None          # {"clear_agent": action|null, "grey": action}
+    publish_grey: Optional[bool] = None
     lifetime_s: Optional[int] = None
+    ip_lifetime_s: Optional[int] = None
 
 
 @router.get("/v1/agent-detection/enforcement")
@@ -281,7 +284,7 @@ def put_enforcement(body: EnforcementIn, request: Request):
     _write(request, tid, "change agent detection enforcement")
     change = {k: v for k, v in body.model_dump().items() if v is not None}
     try:
-        st = ind.save_settings(tid, change)
+        st = ind.save_settings(tid, change, who=_actor(request, tid))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     ind.log_event(tid, "settings", by=_actor(request, tid), **change)

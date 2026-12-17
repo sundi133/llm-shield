@@ -176,8 +176,13 @@ published.
 
 - **Default unchanged.** `modes.ip` is `off`, `publish_grey` is false and
   `actions.clear_agent` is null. A tenant that never opens the setting gets
-  byte-identical feeds, and the collector stores no address. Turning it on is
-  opt-in, so no escape-hatch flag is needed.
+  the same indicators with the same actions, and the collector stores no
+  address. The formats only add things:
+  - CSV is byte-identical, and so is the ETag, which is computed from it.
+  - JSON items gain `verdict`.
+  - nginx keeps its first two maps byte-identical and appends new blocks.
+
+  Turning it on is opt-in, so no escape-hatch flag is needed.
 - **Privacy promise.** Today the code says "IPs are never stored"
   (`beacons.py:149`, collector docstring, deploy doc). With `ip` on, the
   address of a *proven* session is kept for at most `ip_lifetime_s` (default
@@ -254,8 +259,8 @@ published.
 ## 8. Test plan (Definition of Done)
 
 **Unit (`tests/test_agent_detection_indicators.py`)**
-- Settings defaults and old record without new fields: the same feed bytes
-  as before, for all three formats.
+- Settings defaults and old record without new fields: the same indicators
+  and actions; CSV byte-identical; nginx's first two maps byte-identical.
 - `modes.ip` validation, `ip_lifetime_s` bounds, `actions` validation.
 - `actions.clear_agent: null` falls back to `action`.
 - The nginx output keeps the two existing maps byte-identical and adds the
