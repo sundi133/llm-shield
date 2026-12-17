@@ -1,6 +1,6 @@
 # Spec: a browser exception the device agent still blocks
 
-Status: DRAFT 2026-12-17, awaiting approval.
+Status: option A APPROVED 2026-12-17 and built (agent 0.16.0). Option B not chosen.
 
 Builds on:
 - `docs/specs/prompt-exception-requests.md`;
@@ -31,14 +31,18 @@ Reported 2026-12-17: "Browser request exception is still getting blocked by agen
 
 ## 2. Plane & latency contract
 
-- **Option A (agent and kits):** no Shield plane change. No guard-path change.
+- **Option A:** mostly the agent. Two small Shield changes, both off the guard path:
+  - data plane: the device heartbeat (`POST /v1/devices/heartbeat`) stores an optional `extension` report;
+  - admin plane: the Devices list shows it.
+
+  Nothing on `/guardrails/*`, `cap/mint` or `tools/call` changes.
 - **Option B (server):** data plane, `/guardrails/input` and `/guardrails/file`.
   - The new lookup runs only when a **device-key** call is already blocked and no rule matched: two HMGETs (directory keys, then rules for one more user id), cached 15 s like the rule lookup.
   - Passes, tenant keys and tenants without a directory do no new work. Budget: under 3 ms p50 added to a device-key block.
 
 ## 3. Data model
 
-- **Option A:** none.
+- **Option A:** one optional field in the existing per-device heartbeat record (`devices.py` seen hash): `extension: {"hosts": ["chrome", "edge", "firefox"], "last_hello_at": <server time or null>}`. The agent sends `last_hello_s_ago`, a duration, so no clock agreement is needed. Older agents send nothing and their rows are unchanged.
 - **Option B:** no new keys. It reads the existing directory keys (`core/directory/store.py`, `k_keys`) and the existing standing rules and grants (`prompt_exception_rules`).
 
 ## 4. API / interface
@@ -56,9 +60,12 @@ Reported 2026-12-17: "Browser request exception is still getting blocked by agen
 
    The extension already calls `sendNativeMessage`, which Firefox supports.
 3. **Say when it is broken.**
-   - `votal-device-agent verify` and the heartbeat report `native_host`: the browsers registered, and the time an extension last said hello.
-   - Devices shows "Extension cannot reach the agent" when the extension sent a prompt check to Shield directly from a laptop that has an agent (both identities in the same hour).
-4. **Kits.** `SHIELD_BROWSER_EXTENSION_IDS` defaults to Votal's ids, so a kit made with defaults registers them.
+   - `votal-device-agent verify` always checks "browser extension host": the browsers registered, Votal's and MDM's ids, and when an extension last reached the agent (a local API call with the secret and an extension origin).
+   - The heartbeat carries the same as `extension`. Devices shows **Extension cannot reach the agent** in the Capture column for a laptop with no browser registered.
+
+Dropped from the draft:
+- **A "both identities in the same hour" flag.** Matching a person's email to a laptop is guesswork without option B's directory lookup; "no browser registered" is the dependable signal.
+- **Defaulting `SHIELD_BROWSER_EXTENSION_IDS`.** That setting also turns on force-install policies in kits, a separate decision. Registration no longer depends on it.
 
 Agent 0.16.0. Extension: no change.
 
@@ -84,7 +91,7 @@ On a blocked device-key check with no rule or grant for `device:{device_id}`, Sh
 ## 6. Packaging & deploy
 
 - **A:** agent 0.16.0 (kits pin it); MSI and pkg unchanged apart from the agent; tag `device-agent-v0.16.0`.
-- **A:** set or default `SHIELD_BROWSER_EXTENSION_IDS` on Railway.
+- **A:** data plane and admin plane redeploy for the Devices flag (`core/dlp/devices.py`, `static/tenant.html`). No new modules or dependencies; nothing for `Dockerfile.admin`. No env flags.
 - **B:** data plane redeploy. No new modules or dependencies.
 
 ## 7. Failure modes & edge cases
@@ -103,8 +110,12 @@ On a blocked device-key check with no rule or grant for `device:{device_id}`, Sh
 - **A:**
   - `install()` with no `ExtensionIDs` registers Votal's ids;
   - Firefox manifest paths and the `allowed_extensions` shape on macOS and Windows;
-  - `verify` reports it;
-  - the Devices flag shows for a laptop with both identities in one hour.
+  - `verify` reports it, ok and broken;
+  - only a call with the secret and an extension origin counts as a hello;
+  - Shield stores the report, drops unknown browsers and bad durations, and the Devices row flags no browser;
+  - Votal's ids equal `rollout_kit.VOTAL_EXTENSION_ID` and `pack_extension.GECKO_ID`.
+
+  All in `tests/test_native_host_registration.py`.
 - **B:**
   - a SID-matched console user releases;
   - a UPN-only match does not;
