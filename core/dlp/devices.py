@@ -920,6 +920,24 @@ def _posture_state(v, now: int) -> Optional[dict]:
     return {"at": now - ago, "checks": [{"id": k, "status": checks[k]} for k in POSTURE_CHECKS if k in checks]}
 
 
+EXTENSION_BROWSERS = ("chrome", "edge", "firefox")
+
+
+def _extension_state(v, now: int) -> Optional[dict]:
+    """The heartbeat's `extension` (docs/specs/browser-exception-agent-identity.md):
+    the browsers whose native host is registered, so the extension can reach
+    the agent, and when an extension last did. Never a reason to refuse the
+    heartbeat; None when nothing usable was sent."""
+    if not isinstance(v, dict) or not isinstance(v.get("hosts"), list):
+        return None
+    hosts = [b for b in EXTENSION_BROWSERS if b in v["hosts"]]
+    out: dict = {"hosts": hosts, "last_hello_at": None}
+    ago = v.get("last_hello_s_ago")
+    if isinstance(ago, int) and not isinstance(ago, bool) and 0 <= ago <= 10 * 365 * 86400:
+        out["last_hello_at"] = now - ago
+    return out
+
+
 def _os_events_state(v) -> dict:
     """The device agent's report on its OS event collectors
     (docs/specs/agent-os-events.md section 3)."""
@@ -1014,6 +1032,9 @@ def heartbeat(tenant_id: str, device_id: str, body: dict, record: Optional[dict]
     posture = _posture_state(body.get("posture"), seen["at"])
     if posture:
         seen["posture"] = posture
+    ext = _extension_state(body.get("extension"), seen["at"])
+    if ext is not None:
+        seen["extension"] = ext
     # Agent health (docs/specs/device-block-and-stop-alerts.md): durations from
     # the agent, turned into server-clock times here, so no clock agreement is
     # needed. Bad values are dropped, never a reason to refuse the heartbeat.
@@ -1240,6 +1261,10 @@ def _row(did: str, d: dict, s: Optional[dict], now: int, limit: int,
         row["os_events"] = s["os_events"]
     if s.get("posture"):
         row["posture"] = s["posture"]
+    if s.get("extension"):
+        # No browser registered: the extension cannot reach this agent, so an
+        # exception approved in the browser does not cover the agent's check.
+        row["extension"] = {**s["extension"], "unreachable": not s["extension"].get("hosts")}
     if s.get("capture"):
         row["capture"] = s["capture"]
     if s.get("health"):

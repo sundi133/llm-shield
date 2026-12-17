@@ -26241,6 +26241,18 @@ function ddCapture(c) {
   const badge = uncovered.length && !cls ? 'badge-warn' : cls;
   return `<span class="badge ${badge}" title="${xfEsc(tips.join('\n'))}">${xfEsc(label)}</span>`;
 }
+// Agent 0.16.0+: whether the browser extension can reach this agent. With no
+// browser registered it screens on its own, so an exception approved in the
+// browser does not cover the agent's check of the same send
+// (docs/specs/browser-exception-agent-identity.md).
+function ddExtension(e) {
+  if (!e) return '';
+  const tips = [`Registered: ${(e.hosts || []).join(', ') || 'none'}`];
+  if (e.last_hello_at) tips.push(`An extension last reached the agent ${new Date(e.last_hello_at * 1000).toLocaleString()}`);
+  if (!e.unreachable) return `<div class="muted" style="font-size:var(--t-xs);" title="${xfEsc(tips.join('\n'))}">extension: ${xfEsc((e.hosts || []).join(', '))}</div>`;
+  tips.push('Run votal-device-agent install-hooks on the laptop, or reinstall the agent. Until then the person may need to ask twice for one exception.');
+  return `<div style="margin-top:2px;"><span class="badge badge-warn" title="${xfEsc(tips.join('\n'))}">Extension cannot reach the agent</span></div>`;
+}
 // The User column: who is signed in at the console now, with the UPN, the
 // other sessions and the last 30 days' users on hover. Reported by the agent
 // when the policy's privacy.capture_user is on (agent 0.11.0 or later).
@@ -26321,7 +26333,7 @@ async function ddDevices() {
         <td style="${DD_TD}">${xfEsc(r.agent_version)}${r.detectors_schema == null && r.last_seen ? '<div class="muted" style="font-size:var(--t-xs);" title="This agent build does not run the built-in financial detectors. Upgrade the agent.">no built-in detectors</div>' : ''}</td>
         <td style="${DD_TD}">${r.stale ? '<span class="badge badge-danger">stale</span> ' : ''}${xfEsc(ddAgo(r.last_seen))}</td>
         <td style="${DD_TD}"><span class="badge ${r.state === 'ok' ? '' : 'badge-warn'}">${xfEsc(r.state)}</span></td>
-        <td style="${DD_TD}">${ddCapture(r.capture)}</td>
+        <td style="${DD_TD}">${ddCapture(r.capture)}${ddExtension(r.extension)}</td>
         <td style="${DD_TD}">${ddPosture(r.posture)}</td>
         <td style="${DD_TD}">${xfEsc(r.mode || '-')}</td>
         <td style="${DD_TD}">${r.model_ok === null ? '-' : r.model_ok ? 'as pinned' : '<span class="badge badge-danger">digest differs</span>'}</td>
