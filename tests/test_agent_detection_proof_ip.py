@@ -298,3 +298,215 @@ def test_the_redis_path_sets_a_ttl_and_indexes_without_scan(env, monkeypatch):
     monkeypatch.setattr(ind, "active", lambda t: [])
     ind.ip_off(ACME)
     assert set(r.kv) == {"log"} and r.z == {}
+
+
+# ── task 3: the worker publishes ─────────────────────────────────────
+
+from core.agent_detection import beacons, worker  # noqa: E402
+
+
+@pytest.fixture
+def sent(env):
+    out = []
+
+    async def fake_dispatch(tenant, event, payload):
+        out.append((tenant, event, payload))
+    import core.webhook_dispatcher as wd
+    env.setattr(wd, "dispatch_event", fake_dispatch)
+    worker._last_fleet_run.clear()
+    return out
+
+
+def _pentest(c, key, p, ip=PUB, ua="curl/8.14.1"):
+    """The 2026-12-16 pentest: raw HTTP, no tag, the 401's code replayed."""
+    h = {"User-Agent": ua}
+    _get(c, key, p["api"] + "/deploy", ip=ip, headers=h)
+    who = [e for e in stream.memory_entries(ACME) if e["kind"] == "decoy"][-1]["shs"]
+    _get(c, key, p["api"] + "/deploy", ip=ip, headers={**h, p["header"]: _code(who)})
+    return who
+
+
+def _human(net, shs="c" * 24, keys=40):
+    stream.append(ACME, {"v": 1, "shs": shs, "kind": "submit", "page": "/signup", "t": 9000,
+                         "req": {"ts": 1.0, "net_hash": net, "ua": "Mozilla/5.0 (Macintosh) Chrome/157",
+                                 "hints": {"ua": '"Chromium";v="157"', "platform": '"macOS"', "mobile": "?0"}},
+                         "interaction": {"keys": keys, "trusted_keys": keys, "inputs": 3, "fields_touched": 3,
+                                         "corrections": 2, "clicks": 4, "centre_clicks": 0, "clicks_without_move": 0,
+                                         "untrusted_events": 0, "inputs_without_keys": 0}})
+
+
+def test_the_pentest_is_published_as_an_ip_with_the_agent_action(col, sent):
+    c, key, p = col
+    ind.save_settings(ACME, {"actions": {"clear_agent": "block"}})
+    who = _pentest(c, key, p)
+    mem = worker.MemoryStore()
+    worker.process_tenant(mem, ACME)
+    assert mem.sessions[ACME][who]["verdict"]["band"] == "clear_agent"
+    got = {(i["type"], i["value"], i["action"], i["verdict"]) for i in ind.active(ACME)}
+    assert ("ip", "8.8.8.8/32", "block", "clear_agent") in got
+    assert not any(i["type"] == "shs" for i in ind.active(ACME))        # no cookie behind a pseudo session
+    assert ind.feed(ACME) == []                                         # monitor: nothing leaves
+    [e] = [e for e in ind.read_log(ACME) if e["event"] == "ip_published"]
+    assert e["session"] == who and e["why"] == "decoy_code" and e["source"] == "xff"
+    assert "8.8.8.8" not in json.dumps(ind.read_log(ACME))              # the log never holds the address
+    assert sent == []                                                   # monitor: no event either
+
+
+def test_enforced_ip_reaches_the_feed_and_the_siem_without_the_address_by_default(col, sent):
+    c, key, p = col
+    ind.save_settings(ACME, {"modes": {"ip": "enforce"}})
+    who = _pentest(c, key, p)
+    worker.process_tenant(worker.MemoryStore(), ACME)
+    assert [i["value"] for i in ind.feed(ACME)] == ["8.8.8.8/32"]
+    [(tenant, event, payload)] = sent
+    assert (tenant, event) == (ACME, "agent_detection.indicator")
+    assert payload["session"] == who and payload["why"] == "decoy_code" and payload["ip_count"] == 1
+    assert "ips" not in payload and "8.8.8.8" not in json.dumps(payload)
+
+
+def test_with_the_setting_the_event_carries_the_address(col, sent):
+    c, key, p = col
+    ind.save_settings(ACME, {"modes": {"ip": "enforce"}, "events_include_ip": True})
+    _pentest(c, key, p)
+    worker.process_tenant(worker.MemoryStore(), ACME)
+    assert sent[0][2]["ips"] == ["8.8.8.8/32"]
+
+
+def test_renewals_do_not_announce_again_but_a_new_address_does(col, sent):
+    c, key, p = col
+    ind.save_settings(ACME, {"modes": {"ip": "enforce"}})
+    mem = worker.MemoryStore()
+    who = _pentest(c, key, p)
+    worker.process_tenant(mem, ACME)
+    _get(c, key, p["api"] + "/deploy", headers={"User-Agent": "curl/8.14.1", p["header"]: _code(who)})
+    worker.process_tenant(mem, ACME)
+    assert len(sent) == 1
+    ind.record_proof_ip(ACME, who, PUB2, "decoy_code", "xff")           # the agent moved
+    _get(c, key, p["api"] + "/deploy", headers={"User-Agent": "curl/8.14.1", p["header"]: _code(who)})
+    worker.process_tenant(mem, ACME)
+    assert len(sent) == 2 and sorted(i["value"] for i in ind.feed(ACME)) == ["1.1.1.1/32", "8.8.8.8/32"]
+
+
+def test_a_person_who_typed_on_the_same_network_keeps_the_address_out(col, sent):
+    c, key, p = col
+    ind.save_settings(ACME, {"modes": {"ip": "enforce"}})
+    _human(beacons.net_hash(PUB, "s"))
+    mem = worker.MemoryStore()
+    worker.process_tenant(mem, ACME)
+    assert mem.sessions[ACME]["c" * 24]["verdict"]["band"] == "human_like"
+    who = _pentest(c, key, p)
+    worker.process_tenant(mem, ACME)
+    assert not any(i["type"] == "ip" for i in ind.active(ACME))
+    [e] = [e for e in ind.read_log(ACME) if e["event"] == "ip_skipped_shared"]
+    assert e["session"] == who and sent == []
+
+
+def test_a_person_on_another_network_does_not(col, sent):
+    c, key, p = col
+    _human(beacons.net_hash(PUB2, "s"))
+    mem = worker.MemoryStore()
+    worker.process_tenant(mem, ACME)
+    _pentest(c, key, p)
+    worker.process_tenant(mem, ACME)
+    assert [i["value"] for i in ind.active(ACME) if i["type"] == "ip"] == ["8.8.8.8/32"]
+
+
+def test_someone_who_never_typed_is_not_evidence_of_a_person(col, sent):
+    c, key, p = col
+    _human(beacons.net_hash(PUB, "s"), keys=0)
+    mem = worker.MemoryStore()
+    worker.process_tenant(mem, ACME)
+    _pentest(c, key, p)
+    worker.process_tenant(mem, ACME)
+    assert [i["value"] for i in ind.active(ACME) if i["type"] == "ip"] == ["8.8.8.8/32"]
+
+
+def test_ip_off_publishes_no_address_even_with_a_stale_proof(col, sent):
+    c, key, p = col
+    who = _pentest(c, key, p)
+    ind._mem[f"agd:{ACME}:enforcement"] = json.dumps({"modes": {"ip": "off"}})   # off without the cleanup
+    worker.process_tenant(worker.MemoryStore(), ACME)
+    assert not any(i["type"] == "ip" for i in ind.active(ACME)) and ind.proof_ips(ACME, who)
+
+
+def test_a_declared_agent_is_never_published(col, sent, monkeypatch):
+    c, key, p = col
+    who = _pentest(c, key, p)
+    real = worker.scoring.score
+
+    def declared(sess):
+        v = real(sess)
+        return {**v, "declared": {"name": "Some agent"}} if sess["shs"] == who else v
+    monkeypatch.setattr(worker.scoring, "score", declared)
+    worker.process_tenant(worker.MemoryStore(), ACME)
+    assert ind.active(ACME) == []
+
+
+def test_the_cap_keeps_the_newest_ip_indicators(env):
+    ind.save_settings(ACME, {"modes": {"ip": "monitor"}})
+    for n in range(5):
+        ind.publish(ACME, [{"type": "ip", "value": f"8.8.{n}.1"}], now=1000.0 + n)
+    assert ind.trim_ip(ACME, cap=3, now=1010.0) == 2
+    assert sorted(i["value"] for i in ind.active(ACME, now=1010.0)) == ["8.8.2.1/32", "8.8.3.1/32", "8.8.4.1/32"]
+    assert [e for e in ind.read_log(ACME) if e["event"] == "ip_cap"][0]["dropped"] == 2
+
+
+# ── task 3: grey sessions and proven browser signatures ──────────────
+
+
+def _grey(shs="d" * 24):
+    """A tag session that lands in Needs review: words typed into the hidden
+    field (0.6), nothing else."""
+    stream.append(ACME, {"v": 1, "shs": shs, "kind": "submit", "page": "/signup", "t": 4000,
+                         "req": {"ts": 1.0, "net_hash": "nx", "ua": "UA", "hints": {}},
+                         "traps": {"hit": [{"trap": "T1", "code_match": False, "text": True}]}})
+    return shs
+
+
+def test_needs_review_is_published_only_when_asked_with_its_own_action(env, sent):
+    mem = worker.MemoryStore()
+    shs = _grey()
+    worker.process_tenant(mem, ACME)
+    assert mem.sessions[ACME][shs]["verdict"]["band"] == "grey" and ind.active(ACME) == []
+    ind.save_settings(ACME, {"publish_grey": True, "actions": {"clear_agent": "block", "grey": "challenge"}})
+    _grey()
+    worker.process_tenant(mem, ACME)
+    [i] = ind.active(ACME)
+    assert (i["value"], i["verdict"], i["action"]) == (shs, "grey", "challenge")
+
+
+def test_a_proven_sessions_rare_browser_signature_is_published(env, sent):
+    """Any ip mode: the signature is matched on headers, not addresses."""
+    mem = worker.MemoryStore()
+    stream.append(ACME, {"v": 1, "shs": A, "kind": "submit", "page": "/signup", "t": 900,
+                         "req": {"ts": 1.0, "net_hash": "n", "ua": "AgentBrowser/1.0", "hints": {}},
+                         "traps": {"hit": [{"trap": "T1", "code_match": True}]}})
+    worker.process_tenant(mem, ACME, now=200.0)                         # the fleet pass runs every 120 s
+    clients = [i for i in ind.active(ACME, now=200.0) if i["type"] == "client"]
+    assert len(clients) == 1 and clients[0]["value"].startswith("AgentBrowser/1.0|")
+    assert clients[0]["verdict"] == "clear_agent" and "proven session" in clients[0]["reason"]
+
+
+def test_a_signature_common_among_people_is_not(env, sent, monkeypatch):
+    monkeypatch.setattr(worker.fleets_mod.Prevalence, "rare_client", lambda self, c: False)
+    mem = worker.MemoryStore()
+    stream.append(ACME, {"v": 1, "shs": A, "kind": "submit", "page": "/signup", "t": 900,
+                         "req": {"ts": 1.0, "net_hash": "n", "ua": "Mozilla/5.0 Chrome/157", "hints": {}},
+                         "traps": {"hit": [{"trap": "T1", "code_match": True}]}})
+    worker.process_tenant(mem, ACME, now=200.0)
+    assert [i["type"] for i in ind.active(ACME, now=200.0)] == ["shs"]
+
+
+def test_behaviour_alone_is_not_proof():
+    assert worker.proven({"signals": {"A12": 1.0}}) and worker.proven({"signals": {"A5": 1.0}})
+    assert not worker.proven({"band": "clear_agent", "score": 0.97, "signals": {"A7": 1.0, "A8": 1.0, "A5": 0.55}})
+    assert not worker.proven(None)
+
+
+def test_the_event_can_be_subscribed_and_the_setting_saved(env):
+    from api.routes_webhooks import VALID_EVENTS
+    assert "agent_detection.indicator" in VALID_EVENTS
+    assert ind.settings(ACME)["events_include_ip"] is False
+    assert ind.save_settings(ACME, {"events_include_ip": True})["events_include_ip"] is True
+    with pytest.raises(ValueError):
+        ind.save_settings(ACME, {"events_include_ip": "yes"})

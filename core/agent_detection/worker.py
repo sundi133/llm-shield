@@ -278,9 +278,89 @@ def _webhook(tenant: str, event: str, payload: dict) -> None:
         log.warning("webhook %s not sent: %s", event, type(exc).__name__)
 
 
+def proven(verdict: Optional[dict]) -> bool:
+    """Proof (spec agent-detection-proof-enforcement): a planted decoy code or
+    key (A12 at 1.0) or a hidden trap code (A5 at 1.0; the assistive placement
+    never reaches 1.0). A high score from behaviour alone is not proof."""
+    sig = (verdict or {}).get("signals") or {}
+    return sig.get("A12", 0) >= 1.0 or sig.get("A5", 0) >= 1.0
+
+
+def _typed(s: dict) -> bool:
+    """A person who really typed: human-like with trusted key presses."""
+    if (s.get("verdict") or {}).get("band") != "human_like" or not isinstance(s.get("views"), dict):
+        return False
+    try:
+        c = scoring.interaction(s)
+    except Exception:                   # noqa: BLE001 - an older stored shape: not evidence of a person
+        return False
+    keys = c["trusted_keys"] if c.get("trusted_keys") is not None else c.get("keys")
+    return bool(keys)
+
+
+def publish_proof_ips(tenant: str, changed: dict[str, dict], st: dict, now: float) -> int:
+    """ip indicators for proven sessions whose address the collector kept.
+    An address is skipped when a person who really typed was seen on its
+    network within the ip lifetime (shared NAT, an office, a carrier)."""
+    if st["modes"]["ip"] == "off":
+        return 0
+    mark = [n for s in changed.values() if _typed(s) for n in s.get("nets") or []]
+    ind.mark_human_nets(tenant, mark, now)          # before the check: same batch counts
+    candidates = ind.proven_sessions(tenant, now) & set(changed)
+    new_total, since = 0, now - st["ip_lifetime_s"]
+    for shs in sorted(candidates):
+        s = changed[shs]
+        if (s.get("verdict") or {}).get("declared"):
+            continue
+        proof = ind.proof_ips(tenant, shs, now)
+        if not proof:
+            continue
+        nets = proof.get("nets") or {}
+        items, skipped = [], 0
+        for ip in proof.get("ips") or []:
+            if ind.human_on_net(tenant, nets.get(ip, ""), since):
+                skipped += 1
+                continue
+            items.append({"type": "ip", "value": ip, "reason": f"proof: {proof.get('why')} (session {shs[:10]})"})
+        if skipped:
+            ind.log_event(tenant, "ip_skipped_shared", session=shs, skipped=skipped)
+        new = ind.publish(tenant, items, now) if items else 0
+        if not new:
+            continue
+        new_total += new
+        ind.log_event(tenant, "ip_published", session=shs, why=proof.get("why"), source=proof.get("src"),
+                      count=new, action=ind.action_for(st, "clear_agent"))
+        _announce(tenant, shs, s, proof, [i["value"] for i in items], st, now)
+    if new_total:
+        ind.trim_ip(tenant, now=now)
+    return new_total
+
+
+def _announce(tenant: str, shs: str, s: dict, proof: dict, ips: list, st: dict, now: float) -> None:
+    """`agent_detection.indicator`: a proven agent's address was published.
+    Sent (webhooks and SIEM) only when ip is enforced. The addresses are in it
+    only with the tenant's events_include_ip setting (off by default): a SIEM
+    keeps them for its own retention, not Shield's ip lifetime."""
+    if st["modes"]["ip"] != "enforce":
+        return
+    v = s.get("verdict") or {}
+    payload = {"session": shs, "verdict": "clear_agent", "score": v.get("score"),
+               "action": ind.action_for(st, "clear_agent"), "why": proof.get("why"),
+               "address_source": proof.get("src"), "indicator_types": ["ip"], "ip_count": len(ips),
+               "expires": round(now + st["ip_lifetime_s"]), "reasons": (v.get("reasons") or [])[:5],
+               "feed": "/v1/agent-detection/indicators"}
+    if st.get("events_include_ip"):
+        payload["ips"] = list(ips)
+    _webhook(tenant, "agent_detection.indicator", payload)
+
+
 def publish_sessions(tenant: str, changed: dict[str, dict], sigs: dict, now: float) -> int:
     """Clear agents, and any session on an active fleet's rare device or client
-    (a fresh sandbox from the same image, matched on its first beacon)."""
+    (a fresh sandbox from the same image, matched on its first beacon); Needs
+    review sessions with the grey action when the tenant publishes them; and
+    the addresses of proven sessions (publish_proof_ips)."""
+    st = ind.settings(tenant)
+    publish_proof_ips(tenant, changed, st, now)
     items = []
     for shs, s in changed.items():
         if s.get("pseudo") and not s.get("loads"):
@@ -300,6 +380,9 @@ def publish_sessions(tenant: str, changed: dict[str, dict], sigs: dict, now: flo
         if fid:
             items.append({"type": "shs", "value": shs, "fleet_id": fid,
                           "reason": f"new session on the {how} of fleet {fid}"})
+        elif v.get("band") == "grey" and st["publish_grey"]:
+            items.append({"type": "shs", "value": shs, "verdict": "grey",
+                          "reason": f"needs review (score {v.get('score')})"})
     return ind.publish(tenant, items, now)
 
 
@@ -317,6 +400,18 @@ def recompute_fleets(store, tenant: str, now: Optional[float] = None) -> list[di
     lifetime = ind.settings(tenant)["lifetime_s"]
     live = [f for f in found if f["last_seen"] >= now - lifetime]
     items, sigs = [], {"devices": {}, "clients": {}}
+    # Proven sessions (any ip mode): their exact browser signature, only when
+    # it is rare among this tenant's people, renewed while the session is active.
+    prev = fleets_mod.Prevalence(sessions)
+    for s in sessions:
+        v = s.get("verdict") or {}
+        if v.get("declared") or not proven(v) or (s.get("last") or 0) < now - lifetime:
+            continue
+        for c in s.get("clients") or []:
+            value = (s.get("client_strings") or {}).get(c)
+            if value and prev.rare_client(c):
+                items.append({"type": "client", "value": value, "prevalence": round(prev.share("client", c), 5),
+                              "reason": f"browser signature of proven session {s['shs'][:10]}"})
     for f in live:
         items += [{"type": "shs", "value": m, "fleet_id": f["id"], "reason": f"member of fleet {f['id']}"}
                   for m in f["members"]]

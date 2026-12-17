@@ -295,8 +295,11 @@ def test_a_clear_agent_alone_is_published(env):
                          "req": {"ts": T0, "net_hash": "n", "ua": "UA", "hints": {}},
                          "traps": {"hit": [{"trap": "T1", "code_match": True}]}})
     worker.process_tenant(mem, ACME, now=T0 + 1)
-    [i] = ind.active(ACME, now=T0 + 1)
+    [i] = [i for i in ind.active(ACME, now=T0 + 1) if i["type"] == "shs"]
     assert i["value"] == A and i["reason"].startswith("clear agent")
+    # proven by the hidden trap code: its rare browser signature too (proof enforcement, task 3)
+    [c] = [i for i in ind.active(ACME, now=T0 + 1) if i["type"] == "client"]
+    assert "proven session" in c["reason"]
 
 
 def test_people_are_never_published(env):

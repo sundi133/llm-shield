@@ -36,6 +36,7 @@ feed tokens):
   agd:{tenant}:enforcement          JSON settings: modes per type, action(s), paused, lifetimes
   agd:{tenant}:proofip:{shs}        JSON {ips, why, src, at}, EX ip_lifetime_s: a proven visit's address
   agd:{tenant}:proofips             sorted set shs -> expiry: the index of proofip keys (no SCAN)
+  agd:{tenant}:humannets            sorted set net hash -> last seen by a person who typed (ip guard)
   agd:{tenant}:enforcement_log      capped list (10,000) of publish, revoke, clear events
   agd:{tenant}:fleet_sigs           JSON {devices: {hash: fleet}, clients: {hash: fleet}}
   agd:{tenant}:fleets_published     set of fleet ids whose indicators were published
@@ -66,6 +67,7 @@ IP_LIFETIME_RANGE = (300, 3600)
 PROOF_WHY = ("decoy_code", "decoy_code_from", "decoy_key", "trap_code")
 PROOF_SRC = ("signed", "edge", "xff", "peer")
 MAX_PROOF_IPS = 4                              # addresses kept per proven session, newest last
+MAX_IP_INDICATORS = 500                        # per tenant; above it the newest win
 REVOKE_HOLD_S = 86_400
 LOG_CAP = 10_000
 FEED_TOKEN_PREFIX = "shs_fd_"
@@ -95,7 +97,8 @@ def indicator_id(kind: str, value: str) -> str:
 def default_settings() -> dict:
     return {"modes": {"shs": "monitor", "client": "monitor", "ip": "off"}, "action": "challenge",
             "actions": {"clear_agent": None, "grey": "challenge"}, "publish_grey": False,
-            "lifetime_s": DEFAULT_LIFETIME_S, "ip_lifetime_s": DEFAULT_IP_LIFETIME_S, "paused": False}
+            "lifetime_s": DEFAULT_LIFETIME_S, "ip_lifetime_s": DEFAULT_IP_LIFETIME_S,
+            "events_include_ip": False, "paused": False}
 
 
 def _modes_for(t: str) -> tuple:
@@ -141,6 +144,7 @@ def settings(tenant: str) -> dict:
         if v in VERDICTS and (a in ACTIONS or (a is None and v == "clear_agent")):
             out["actions"][v] = a
     out["publish_grey"] = stored.get("publish_grey") is True
+    out["events_include_ip"] = stored.get("events_include_ip") is True
     if isinstance(stored.get("lifetime_s"), int) and 300 <= stored["lifetime_s"] <= 86_400:
         out["lifetime_s"] = stored["lifetime_s"]
     lo, hi = IP_LIFETIME_RANGE
@@ -173,10 +177,11 @@ def save_settings(tenant: str, new: dict, who: str = "") -> dict:
                 raise ValueError(f"actions: {v!r} must be one of {VERDICTS} set to one of {ACTIONS}"
                                  " (clear_agent may be null: use action)")
             cur["actions"][v] = a
-    if "publish_grey" in new:
-        if not isinstance(new["publish_grey"], bool):
-            raise ValueError("publish_grey must be true or false")
-        cur["publish_grey"] = new["publish_grey"]
+    for flag in ("publish_grey", "events_include_ip"):
+        if flag in new:
+            if not isinstance(new[flag], bool):
+                raise ValueError(f"{flag} must be true or false")
+            cur[flag] = new[flag]
     if "lifetime_s" in new:
         v = new["lifetime_s"]
         if not isinstance(v, int) or isinstance(v, bool) or not 300 <= v <= 86_400:
@@ -227,11 +232,13 @@ def ip_off(tenant: str, who: str = "") -> int:
 
 
 def record_proof_ip(tenant: str, shs: str, addr: str, why: str, src: str,
-                    now: Optional[float] = None) -> bool:
+                    now: Optional[float] = None, net: str = "") -> bool:
     """Collector, task 2: keep a proven visit's address for ip_lifetime_s.
     Only while the tenant's ip mode is not off, and only a public address
     (`ip_value`). Called on proof hits only, so the settings read is rare.
-    Returns True when something was written."""
+    `net` is the salted network hash the collector already computed: the
+    worker's shared-address guard reads it, so the worker never hashes an
+    address. Returns True when something was written."""
     if why not in PROOF_WHY or not isinstance(shs, str) or not shs or len(shs) > 64:
         return False
     st = settings(tenant)
@@ -250,21 +257,29 @@ def record_proof_ip(tenant: str, shs: str, addr: str, why: str, src: str,
             exp = _mem.get(idx, {})
             if prev and exp.get(shs, 0) < now:        # lapsed: the in-memory store has no TTL
                 prev = None
-            ips = [i for i in (json.loads(prev)["ips"] if prev else []) if i != value][-(MAX_PROOF_IPS - 1):]
-            _mem[k] = json.dumps({"ips": ips + [value], "why": why, "src": src if src in PROOF_SRC else "peer",
-                                  "at": round(now, 3)})
+            old = json.loads(prev) if prev else {}
+            ips = [i for i in old.get("ips", []) if i != value][-(MAX_PROOF_IPS - 1):] + [value]
+            nets = {i: n for i, n in (old.get("nets") or {}).items() if i in ips}
+            if net:
+                nets[value] = str(net)[:32]
+            _mem[k] = json.dumps({"ips": ips, "nets": nets, "why": why,
+                                  "src": src if src in PROOF_SRC else "peer", "at": round(now, 3)})
             _mem.setdefault(idx, {})[shs] = now + ttl
         return True
     raw = _d(r.get(k))
     try:
-        prev = json.loads(raw)["ips"] if raw else []
+        old = json.loads(raw) if raw else {}
+        prev = list(old["ips"]) if old else []
     except (ValueError, KeyError, TypeError):
-        prev = []
+        old, prev = {}, []
     ips = [i for i in prev if i != value][-(MAX_PROOF_IPS - 1):] + [value]
+    nets = {i: n for i, n in (old.get("nets") or {}).items() if i in ips} if isinstance(old, dict) else {}
+    if net:
+        nets[value] = str(net)[:32]
     from storage.tenant_store import run_pipeline
     pipe = r.pipeline()                 # one round trip for the writes (Upstash is HTTP)
-    pipe.set(k, json.dumps({"ips": ips, "why": why, "src": src if src in PROOF_SRC else "peer",
-                            "at": round(now, 3)}), ex=ttl)
+    pipe.set(k, json.dumps({"ips": ips, "nets": nets, "why": why,
+                            "src": src if src in PROOF_SRC else "peer", "at": round(now, 3)}), ex=ttl)
     pipe.zadd(idx, {shs: now + ttl})
     pipe.zremrangebyscore(idx, 0, now)
     pipe.expire(idx, ttl)
@@ -286,6 +301,69 @@ def proof_ips(tenant: str, shs: str, now: Optional[float] = None) -> Optional[di
         return json.loads(raw) if raw else None
     except ValueError:
         return None
+
+
+def proven_sessions(tenant: str, now: Optional[float] = None) -> set[str]:
+    """Sessions with a stored proven address right now (one read per cycle)."""
+    now = time.time() if now is None else now
+    r, idx = _r(), _proofips_index(tenant)
+    if r is None:
+        return {shs for shs, exp in (_mem.get(idx) or {}).items() if exp >= now}
+    return {_d(x) for x in (r.zrangebyscore(idx, now, "+inf") or [])}
+
+
+def mark_human_nets(tenant: str, nets, now: Optional[float] = None) -> None:
+    """Networks a person who really typed was seen on (the ip guard). Kept as
+    long as the longest ip lifetime allows, then pruned."""
+    nets = {str(n)[:32] for n in nets or () if n}
+    if not nets:
+        return
+    now = time.time() if now is None else now
+    keep = IP_LIFETIME_RANGE[1]
+    r, k = _r(), f"agd:{tenant}:humannets"
+    if r is None:
+        with _lock:
+            z = _mem.setdefault(k, {})
+            z.update(dict.fromkeys(nets, now))
+            for n in [n for n, t in z.items() if t < now - keep]:
+                z.pop(n)
+        return
+    from storage.tenant_store import run_pipeline
+    pipe = r.pipeline()
+    pipe.zadd(k, dict.fromkeys(nets, now))
+    pipe.zremrangebyscore(k, 0, now - keep)
+    pipe.expire(k, keep)
+    run_pipeline(pipe)
+
+
+def human_on_net(tenant: str, net: str, since: float) -> bool:
+    if not net:
+        return False
+    r, k = _r(), f"agd:{tenant}:humannets"
+    if r is None:
+        return (_mem.get(k) or {}).get(net, 0) >= since
+    score = r.zscore(k, net)
+    return score is not None and float(score) >= since
+
+
+def trim_ip(tenant: str, cap: int = MAX_IP_INDICATORS, now: Optional[float] = None) -> int:
+    """Keep at most `cap` live ip indicators: the newest win. The ones dropped
+    are not revoked (they may come back), only removed. Returns how many."""
+    ips = [i for i in active(tenant, now) if i["type"] == "ip"]       # newest first
+    drop = [i["id"] for i in ips[cap:]]
+    if not drop:
+        return 0
+    r = _r()
+    if r is None:
+        with _lock:
+            for iid in drop:
+                _mem.get(f"agd:{tenant}:ind", {}).pop(iid, None)
+                _mem.get(f"agd:{tenant}:indicators", {}).pop(iid, None)
+    else:
+        r.hdel(f"agd:{tenant}:ind", *drop)
+        r.zrem(f"agd:{tenant}:indicators", *drop)
+    log_event(tenant, "ip_cap", dropped=len(drop), cap=cap)
+    return len(drop)
 
 
 def log_event(tenant: str, event: str, **fields) -> None:

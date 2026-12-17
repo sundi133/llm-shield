@@ -135,11 +135,11 @@ def client_ip_src(request: Request, xff_hops: int = 1) -> tuple[str, str]:
     return (parts[0], "xff") if parts else (peer, "peer")
 
 
-def _record_proof_ip(tenant: str, shs: str, ip: str, why: str, src: str) -> None:
+def _record_proof_ip(tenant: str, shs: str, ip: str, why: str, src: str, net: str = "") -> None:
     """Task 2 of the proof enforcement spec. Never affects the response."""
     from core.agent_detection import indicators
     try:
-        indicators.record_proof_ip(tenant, shs, ip, why, src)
+        indicators.record_proof_ip(tenant, shs, ip, why, src, net=net)
     except Exception as exc:            # noqa: BLE001 - fail open: no indicator, same answer
         log.warning("proof ip not recorded: %s", type(exc).__name__)
 
@@ -239,7 +239,7 @@ def create_app() -> FastAPI:
             if traps.placement_of(tenant, b["shs"], site.get("trap_placement")) == "hidden":
                 st = decoy_settings(tenant) or {}
                 if not decoys.is_scanner(st, ip, request.headers.get("user-agent") or ""):
-                    _record_proof_ip(tenant, b["shs"], ip, "trap_code", ip_src)
+                    _record_proof_ip(tenant, b["shs"], ip, "trap_code", ip_src, entry["req"].get("net_hash", ""))
         return _no_content()
 
     _EMPTY = {"v": 1, "t1": None, "t2": None, "t4": None}
@@ -426,7 +426,7 @@ def create_app() -> FastAPI:
                 log.warning("decoy hit not queued: %s", type(exc).__name__)
             if followed or key_match:       # proof: this visit's code or key, or another visit's
                 why = "decoy_key" if key_match else ("decoy_code_from" if code_from else "decoy_code")
-                _record_proof_ip(tenant, who, ip, why, ip_src)
+                _record_proof_ip(tenant, who, ip, why, ip_src, req.get("net_hash", ""))
         if request.method == "HEAD":
             body = ""
         return Response(body, status_code=status, media_type=media, headers=_DECOY_HEADERS)

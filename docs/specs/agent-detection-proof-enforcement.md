@@ -29,7 +29,13 @@ controller (Likely AI agent 0.9). Nothing could have stopped them:
   request from that address even with no cookie.
 - **`client`** for proven sessions: its exact client signature, published
   only when that string is rare among the tenant's human-like sessions (the
-  fleet rule), so changing address doesn't get it back in.
+  fleet rule), so changing address doesn't get it back in. Proof here is read
+  from the session's own signals (A12 or A5 at 1.0), so it works in any `ip`
+  mode. It is published in the fleet pass, so up to 120 s after the verdict.
+- **A SIEM event** (`agent_detection.indicator`, approved 2026-12-16) when a
+  proven agent's address is published in enforce mode. It goes to webhooks
+  and the tenant's SIEM endpoints. The address itself is in it only with the
+  tenant's `events_include_ip` setting, which is off by default.
 - **Per-verdict actions**: an action for Likely AI agent indicators and a
   separate one for Needs review indicators, with grey publishing opt-in.
 
@@ -63,7 +69,7 @@ publishes an IP.
   edge is a separate pepper task after this ships.
 - Network (/24) or ASN blocking. Only the exact address (IPv4) or /64 (IPv6)
   of a proven session.
-- Webhooks for single proven sessions (fleets keep theirs).
+- Events for single sessions without proof (fleets keep theirs).
 
 ## 2. Plane & latency contract
 
@@ -96,6 +102,7 @@ with defaults, so nothing changes until the tenant edits it:
   "publish_grey": false,
   "lifetime_s": 3600,
   "ip_lifetime_s": 900,
+  "events_include_ip": false,
   "paused": false
 }
 ```
@@ -107,11 +114,15 @@ with defaults, so nothing changes until the tenant edits it:
 - `actions.grey`, default `challenge`. Used only when `publish_grey` is true.
 - `ip_lifetime_s`: 300 to 3600, default 900 (15 min). An address is short-lived
   evidence: NAT, mobile carrier-grade NAT and cloud egress are shared.
+- `events_include_ip`, default false. When true, `agent_detection.indicator`
+  carries the published addresses. A SIEM keeps them for its own retention,
+  not Shield's `ip_lifetime_s`, so this is a separate opt-in.
 
 **New: `agd:{tenant}:proofip:{shs}`** (string JSON, `EX ip_lifetime_s`):
 
 ```json
-{"ips": ["198.51.100.7/32"], "why": "decoy_code", "src": "xff", "at": 1797467600.1}
+{"ips": ["198.51.100.7/32"], "nets": {"198.51.100.7/32": "<net hash>"},
+ "why": "decoy_code", "src": "xff", "at": 1797467600.1}
 ```
 
 **New: `agd:{tenant}:proofips`** (sorted set, shs to expiry, `EXPIRE
@@ -126,6 +137,12 @@ write. Turning `ip` off reads it instead of scanning the keyspace.
 - `why` is one of `decoy_code | decoy_code_from | decoy_key | trap_code`.
 - `src` is where the address came from: `signed` (app-signed visitor),
   `edge` (CDN with the edge secret), `xff` or `peer`.
+- `nets` maps each address to the salted network hash the collector already
+  computed, so the worker's shared-address guard never hashes an address.
+
+**New: `agd:{tenant}:humannets`** (sorted set, net hash to last seen, pruned
+to 3600 s): networks where a human-like session with trusted key presses was
+seen. Written by the worker only while `ip` is not off.
 - This is the only place a raw address is kept, for at most `ip_lifetime_s`.
 
 **Changed: indicators** (`agd:{tenant}:ind`, `agd:{tenant}:indicators`):
@@ -136,7 +153,11 @@ write. Turning `ip` off reads it instead of scanning the keyspace.
   indicators, and `actions.grey` for grey ones.
 - New optional field `verdict: "clear_agent" | "grey"`.
 
-**Unchanged.** Revoked, the log, fleet_sigs and feed tokens.
+**Changed: the enforcement log** gains `ip_published` (session, why,
+source, count, action), `ip_skipped_shared` (session, skipped), `ip_off` and
+`ip_cap`. None of them holds an address.
+
+**Unchanged.** Revoked, fleet_sigs and feed tokens.
 
 ## 4. API / interface
 
@@ -144,7 +165,23 @@ Admin plane. Auth is unchanged: tenant admin via portal session or API key
 (`_tenant`, `_write`). The feed itself uses `X-Shield-Feed-Token`.
 
 **`GET|PUT /v1/agent-detection/enforcement`**: `EnforcementIn` gains
-`actions`, `publish_grey` and `ip_lifetime_s`. `modes` accepts `ip`.
+`actions`, `publish_grey`, `ip_lifetime_s` and `events_include_ip`. `modes`
+accepts `ip`.
+
+**Webhook / SIEM event `agent_detection.indicator`** (added to
+`VALID_EVENTS`; fans out to the tenant's SIEM endpoints like every webhook).
+Sent once per newly published address of a proven session, only while `ip`
+is in enforce mode and nothing is paused:
+
+```json
+{"session": "<shs>", "verdict": "clear_agent", "score": 0.9, "action": "block",
+ "why": "decoy_code", "address_source": "xff", "indicator_types": ["ip"],
+ "ip_count": 1, "expires": 1797468500, "reasons": ["..."],
+ "feed": "/v1/agent-detection/indicators",
+ "ips": ["198.51.100.7/32"]}
+```
+
+`ips` is present only with `events_include_ip`.
 
 | Status | When |
 |---|---|
@@ -252,6 +289,7 @@ published.
 | `modes.ip` turned off while indicators are live | Revoked and `proofip:*` deleted in the same PUT. |
 | Paused (kill switch) | `publish()` already returns 0 and `feed()` returns []. Unchanged. |
 | Proof session behind a shared address with a typing human | No `ip` indicator. `shs`/`client` still published if eligible. Logged `ip_skipped_shared`. |
+| A person on the proven agent's network arrives after its `ip` is published | The guard cannot see them: the edge blocks them before they type. Bounded by `ip_lifetime_s` (15 min by default); the portal's revoke and the kill switch apply. This is why `ip` is proof-only and short-lived. |
 | Same agent, many addresses | Up to 4 per session key, each its own indicator; above that, newest kept. |
 | IPv6 | `/64` prefix published. |
 | Private/reserved address (misconfigured proxy) | Never published, logged with source. |

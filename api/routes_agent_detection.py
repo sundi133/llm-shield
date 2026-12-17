@@ -269,6 +269,7 @@ class EnforcementIn(BaseModel):
     publish_grey: Optional[bool] = None
     lifetime_s: Optional[int] = None
     ip_lifetime_s: Optional[int] = None
+    events_include_ip: Optional[bool] = None   # webhooks/SIEM carry the address (off by default)
 
 
 @router.get("/v1/agent-detection/enforcement")
