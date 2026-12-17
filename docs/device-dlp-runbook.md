@@ -167,6 +167,25 @@ laptop's own policy (the reason names the rule) is fixed in Data Policies.
 The agent keeps blocked prompts and uploads in memory for an hour, and sends
 them to Shield only when the person submits the form.
 
+### Prompts blocked in Claude Code, Codex and Copilot (agent 0.15.0)
+
+The Code tab of the Claude desktop app, the Claude Code CLI, Codex and GitHub
+Copilot check prompts with the agent's hooks, not through the proxy. Before
+agent 0.15.0 their block message had no way to ask for an exception. From
+0.15.0, on Windows and macOS, the message ends with "Ask for an exception at
+http://127.0.0.1:47823/exception/...". The person copies the address into a
+browser, says why, and the request arrives here with the AI app named
+`claude-code`, `codex` or `copilot`.
+
+An approval for one of them applies only to that coding agent on that laptop:
+approving in Claude Code does not release the same prompt in ChatGPT, or the
+reverse. Once approved, the person submits the prompt again. A once-approval
+needs the agent to have picked up the approval, which it checks for every 30
+seconds while a request is pending; an every-time approval works from the next submit.
+
+Hooks installed without the device agent (the hooks plugin with a tenant key)
+have no page to open, so their block message is unchanged.
+
 ## Users ask to keep masked values (agent 0.14.0)
 
 Redaction is not a block, so it has its own switch: **Let users ask to keep

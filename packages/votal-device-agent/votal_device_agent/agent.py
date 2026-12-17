@@ -36,6 +36,7 @@ from votal_device_agent.platform import system as os_system
 from votal_device_agent.agent_hooks import AgentHooks, HookPaths, default_paths
 from votal_device_agent.audit import AuditLog
 from votal_device_agent.engine import Engine
+from votal_device_agent.exceptions import prompt_sha
 from votal_device_agent.local_api import LocalApi, load_or_create_secret
 from votal_device_agent.trust import TrustStore
 
@@ -426,14 +427,25 @@ class Agent:
             url = f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/{route}"
             ok = self._hook_answer_ok
         if self.creds is not None and not self.revoked:
+            headers = {"X-API-Key": self.creds.api_key, "Content-Type": "application/json",
+                       "X-Shield-User": user[:200]}
+            exceptions = getattr(self, "exceptions", None)
+            prompt = Agent._hook_prompt(event, body) if exceptions is not None else None
+            destination = Agent.HOOK_DESTINATIONS.get(coding_agent, coding_agent)
+            if prompt is not None:
+                # An approved once-exception for exactly this prompt
+                # (docs/specs/hook-prompt-exceptions.md).
+                grant = exceptions.grant_for(prompt_sha(prompt), destination)
+                if grant:
+                    headers["X-Shield-Exception-Grant"] = grant
             try:
-                status, _h, raw = self.hook_http(
-                    "POST", url,
-                    {"X-API-Key": self.creds.api_key, "Content-Type": "application/json",
-                     "X-Shield-User": user[:200]}, json.dumps(body).encode())
+                status, _h, raw = self.hook_http("POST", url, headers, json.dumps(body).encode())
                 if status == 200:
                     answer = json.loads(raw or b"{}")
                     if ok(event, answer):
+                        if prompt is not None:
+                            answer = Agent._offer_hook_exception(self, answer, destination,
+                                                                 prompt)
                         return answer
             except (OSError, ValueError):
                 pass
@@ -453,6 +465,38 @@ class Agent:
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
                 "permissionDecisionReason": reason}}
         return {}
+
+    #: The exception request's destination for each coding agent: the names
+    #: Shield's hook route remembers blocks under (api/routes_hooks.py TARGET_*).
+    HOOK_DESTINATIONS = {"claude_code": "claude-code", "codex": "codex", "copilot": "copilot"}
+    _BLOCK_PREFIX = "Blocked by Votal Shield: "
+
+    @staticmethod
+    def _hook_prompt(event: str, body) -> Optional[str]:
+        """The submitted prompt, for a prompt hook call; None otherwise."""
+        if event != "UserPromptSubmit" or not isinstance(body, dict):
+            return None
+        prompt = body.get("prompt")
+        return prompt if isinstance(prompt, str) and prompt.strip() else None
+
+    def _offer_hook_exception(self, answer: dict, destination: str, prompt: str) -> dict:
+        """A prompt Shield's hook check blocked: kept for an hour so the person
+        can ask for an exception, and the reason ends with the page's link.
+        Only when the tenant offers requests; never raises."""
+        try:
+            reason = answer.get("reason") if isinstance(answer, dict) else None
+            if answer.get("decision") != "block" or not isinstance(reason, str) \
+                    or not getattr(self.engine, "exception_base", ""):
+                return answer
+            prefix = Agent._BLOCK_PREFIX
+            why = reason[len(prefix):] if reason.startswith(prefix) else reason
+            token = self.exceptions.note_block("prompt", destination, why, text=prompt)
+            if not token:
+                return answer
+            link = f"{self.engine.exception_base.rstrip('/')}/exception/{token}"
+            return {**answer, "reason": f"{reason.rstrip()} Ask for an exception at {link}"}
+        except Exception:       # noqa: BLE001 - the block itself is never lost
+            return answer
 
     def ca_valid(self) -> bool:
         """Whether the proxy holds a CA it may intercept with right now."""

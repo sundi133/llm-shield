@@ -400,6 +400,21 @@ Each laptop's heartbeat counts `notify_shown`, `notify_coalesced`,
 `counters` in `GET /v1/tenant/me/devices`). `votal-device-agent notify-check`
 on a laptop says whether the build can show them (`api_ok`).
 
+## Exceptions in coding agents
+
+From agent 0.15.0, when Shield blocks a prompt in Claude Code (including the
+Code tab of the Claude desktop app), Codex or GitHub Copilot, and the tenant
+lets users request exceptions, the block message ends with a link to the
+agent's page:
+
+> Blocked by Votal Shield: (policy): (reason) Ask for an exception at
+> http://127.0.0.1:47823/exception/...
+
+Open the link in a browser, say why the prompt is needed, and send. When an
+administrator approves it, submit the same prompt again. The approval covers
+that coding agent on this computer only. It works the same on Windows and
+macOS.
+
 ## Keeping masked values
 
 From agent 0.14.0 a person can ask to keep values the agent masked, for
