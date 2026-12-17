@@ -46,8 +46,11 @@ API = {
         "last_seen": 2, "traits": {X: X}, "bands": {X: X}, "pages": {X: X},
         "devices": [{"hash": X, "rare": True}], "clients": [{"hash": X, "value": X, "rare": False}]}]},
     "/v1/agent-detection/indicators/preview": {"settings": {"modes": {"shs": X}, "paused": True, "action": X,
-        "lifetime_s": X}, "indicators": [{"id": X, "type": "client", "value": X, "reason": X, "mode": X,
-        "expires": 1}], "published": X, "would_publish": X},
+        "lifetime_s": X, "ip_lifetime_s": X, "actions": {"clear_agent": X, "grey": X}, "publish_grey": X,
+        "events_include_ip": X}, "indicators": [{"id": X, "type": "client", "value": X, "reason": X, "mode": X,
+        "expires": 1}, {"id": X, "type": X, "value": X, "reason": X, "mode": X, "action": X, "verdict": X,
+        "expires": 1}, {"id": X, "type": "__proto__", "value": X, "reason": X, "mode": X, "action": X,
+        "verdict": "__proto__", "expires": 1}], "published": X, "would_publish": X},
     "/v1/agent-detection/feed-tokens": {"feed_tokens": [{"id": X, "label": X, "hint": X, "created": 1}]},
     "/v1/agent-detection/enforcement/log": {"events": [{"ts": 1, "event": X, X: X}]},
 }
@@ -205,3 +208,58 @@ def test_decoy_hits_are_one_row_each_searchable_and_filterable(page):
     assert "No hits match." in own.inner_text("#root")
     own.close()
 
+
+
+ENF = {
+    "/v1/agent-detection/stats": {"days": [], "enforcement": {"modes": {"ip": "enforce"}, "paused": False}},
+    "/v1/agent-detection/indicators/preview": {"settings": {
+        "modes": {"shs": "enforce", "client": "monitor", "ip": "off"}, "action": "challenge",
+        "actions": {"clear_agent": None, "grey": "challenge"}, "publish_grey": False, "events_include_ip": False,
+        "lifetime_s": 3600, "ip_lifetime_s": 900, "paused": False},
+        "indicators": [{"id": "i1", "type": "ip", "value": "8.8.8.8/32", "reason": "proof: decoy_code",
+                        "mode": "monitor", "action": "block", "verdict": "clear_agent", "expires": 1}],
+        "published": 0, "would_publish": 1},
+    "/v1/agent-detection/feed-tokens": {"feed_tokens": []},
+    "/v1/agent-detection/enforcement/log": {"events": []},
+}
+
+
+def test_the_enforcement_tab_sets_ip_actions_and_events(page):
+    """Proof enforcement, task 4: the IP switch says what is kept, and Save
+    sends every new setting (the agent action doubles as the default action)."""
+    pg = page.context.browser.new_page()
+    try:
+        pg.set_content("<!doctype html><div id=root></div>")
+        pg.add_script_tag(content=(REPO / "static" / "agent-detection-ui.js").read_text())
+        pg.evaluate("""api => {
+            window.__puts = [];
+            const answer = (path, o) => {
+                if (o && o.method === 'PUT') { window.__puts.push([path, JSON.parse(o.body)]); return {}; }
+                const key = Object.keys(api).sort((a, b) => b.length - a.length).find(k => path.startsWith(k));
+                return key ? JSON.parse(JSON.stringify(api[key])) : {};
+            };
+            window.AgentDetectionUI.mount({ root: document.getElementById('root'),
+                api: async (path, o) => answer(path, o), apiBase: 'https://shield.example', toast: () => {} });
+        }""", ENF)
+        pg.click("[data-ad-sec=enforcement]")
+        pg.wait_for_timeout(150)
+        assert pg.input_value("[data-ad=mode-ip]") == "off"
+        note = pg.inner_text("[data-ad=ip-note]")
+        assert "caught by proof" in note and "deletes every kept address" in note
+        assert "\u2014" not in pg.inner_text("#root")                     # no em dashes
+        row = pg.inner_text("table.gov-table tbody tr")
+        assert "IP address" in row and "block" in row and "Likely AI agent" in row
+        pg.select_option("[data-ad=mode-ip]", "enforce")
+        pg.select_option("[data-ad=act-agent]", "block")
+        pg.check("[data-ad=publish-grey]")
+        pg.check("[data-ad=events-ip]")
+        pg.fill("[data-ad=ip-lifetime]", "20")
+        pg.click("[data-ad-act=save-mode]")
+        pg.wait_for_timeout(150)
+        [[path, body]] = pg.evaluate("window.__puts")
+    finally:
+        pg.close()
+    assert path == "/v1/agent-detection/enforcement"
+    assert body == {"modes": {"shs": "enforce", "client": "monitor", "ip": "enforce"}, "action": "block",
+                    "actions": {"clear_agent": None, "grey": "challenge"}, "publish_grey": True,
+                    "events_include_ip": True, "lifetime_s": 3600, "ip_lifetime_s": 1200}

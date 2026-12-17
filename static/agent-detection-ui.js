@@ -126,7 +126,7 @@
         const s = await api('/v1/agent-detection/stats?days=1');
         const d = (s.days || [])[0] || {};
         const modes = (s.enforcement || {}).modes || {};
-        const TYPE = { shs: 'session cookie', client: 'browser signature' };
+        const TYPE = { shs: 'session cookie', client: 'browser signature', ip: 'IP address' };
         const enforced = Object.keys(modes).filter(k => modes[k] === 'enforce').map(k => TYPE[k] || k);
         const mode = s.enforcement && s.enforcement.paused ? '<span class="badge badge-danger">paused (kill switch)</span>'
           : enforced.length ? `<span class="badge badge-success">enforcing ${esc(enforced.join(', '))}</span>`
@@ -304,9 +304,18 @@
         call('/v1/agent-detection/indicators/preview'), call('/v1/agent-detection/feed-tokens'),
         call('/v1/agent-detection/enforcement/log?limit=30')]);
       const s = p.settings || {};
-      const modeSel = (type, label) => `<label style="font-size:13px;">${esc(label)}
-        <select data-ad="mode-${type}">${['monitor', 'enforce'].map(m =>
-          `<option value="${m}" ${(s.modes || {})[type] === m ? 'selected' : ''}>${m === 'monitor' ? 'Watch' : 'Enforce'}</option>`).join('')}</select></label>`;
+      const MODE_LABEL = { off: 'Off', monitor: 'Watch', enforce: 'Enforce' };
+      const modeSel = (type, label, modes = ['monitor', 'enforce']) => `<label style="font-size:13px;">${esc(label)}
+        <select data-ad="mode-${type}">${modes.map(m =>
+          `<option value="${m}" ${((s.modes || {})[type] || modes[0]) === m ? 'selected' : ''}>${MODE_LABEL[m]}</option>`).join('')}</select></label>`;
+      const acts = s.actions || {};
+      const ACTIONS = ['challenge', 'block', 'log'];
+      const actSel = (key, label, value) => `<label style="font-size:13px;">${esc(label)} <select data-ad="${key}">${ACTIONS.map(a =>
+        `<option ${value === a ? 'selected' : ''}>${a}</option>`).join('')}</select></label>`;
+      const agentAction = ACTIONS.includes(acts.clear_agent) ? acts.clear_agent : s.action;
+      const greyAction = ACTIONS.includes(acts.grey) ? acts.grey : 'challenge';
+      const TYPE_LABEL = { shs: 'session', client: 'browser', ip: 'IP address' };
+      const VERDICT_LABEL = { clear_agent: 'Likely AI agent', grey: 'Needs review' };
       const items = p.indicators || [];
       body().innerHTML = `
         ${s.paused ? `<div class="card" style="border-color:var(--danger,#b91c1c);">
@@ -317,10 +326,29 @@
             below, but the feed stays empty and no webhook fires. Your edge does the challenging; Shield never blocks anything itself.</div>
           <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center;">
             ${modeSel('shs', 'Session cookie')} ${modeSel('client', 'Browser signature')}
-            <label style="font-size:13px;">Action <select data-ad="action">${['challenge', 'block', 'log'].map(a =>
-              `<option ${s.action === a ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
+            ${modeSel('ip', 'IP address', ['off', 'monitor', 'enforce'])}
             <label style="font-size:13px;">Lifetime (min) <input data-ad="lifetime" type="number" min="5" max="1440"
-              value="${esc(Math.round((s.lifetime_s || 3600) / 60))}" style="width:80px;"></label>
+              value="${esc(Math.round((Number(s.lifetime_s) || 3600) / 60))}" style="width:80px;"></label>
+            <label style="font-size:13px;">IP lifetime (min) <input data-ad="ip-lifetime" type="number" min="5" max="60"
+              value="${esc(Math.round((Number(s.ip_lifetime_s) || 900) / 60))}" style="width:70px;"></label>
+          </div>
+          <div style="font-size:12px;color:var(--text-muted);margin:0.5rem 0;" data-ad="ip-note">IP address: only for a visit
+            caught by proof (it used a planted decoy code, the fake key or the hidden trap's code). With IP on, that visit's
+            address is kept for at most the IP lifetime so your edge can block it, even without a cookie. It is never kept
+            for your own scanners or private addresses, and is skipped when a person who typed used the same network.
+            Turning IP off deletes every kept address.</div>
+          <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center;">
+            ${actSel('act-agent', 'Likely AI agent', agentAction)}
+            ${actSel('act-grey', 'Needs review', greyAction)}
+            <label style="font-size:13px;"><input type="checkbox" data-ad="publish-grey" ${s.publish_grey === true ? 'checked' : ''}>
+              Publish Needs review sessions</label>
+            <label style="font-size:13px;"><input type="checkbox" data-ad="events-ip" ${s.events_include_ip === true ? 'checked' : ''}>
+              Include the IP address in webhook and SIEM events</label>
+          </div>
+          <div style="font-size:12px;color:var(--text-muted);margin:0.5rem 0;">Needs review can include people (autofill,
+            screen readers), so keep its action at challenge. Events carry the address only with the box above ticked; your SIEM
+            then keeps it for its own retention, not Shield's IP lifetime.</div>
+          <div style="display:flex;gap:1rem;align-items:center;">
             <button class="primary small" data-ad-act="save-mode">Save</button>
             <button class="small" data-ad-act="kill" style="margin-left:auto;color:var(--danger,#b91c1c);">Kill switch: clear all</button>
           </div>
@@ -328,10 +356,12 @@
         <div class="card">
           <div style="font-weight:600;margin-bottom:0.5rem;">Indicators (${esc(items.length)}: ${esc(p.published)} published, ${esc(p.would_publish)} watch only)</div>
           ${items.length ? `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
-            <th>Type</th><th>Value</th><th>Why</th><th>Mode</th><th>Expires</th><th></th></tr></thead><tbody>
-            ${items.slice(0, 300).map(i => `<tr><td>${esc(i.type === 'shs' ? 'session' : 'browser')}</td>
+            <th>Type</th><th>Value</th><th>Why</th><th>Action</th><th>Mode</th><th>Expires</th><th></th></tr></thead><tbody>
+            ${items.slice(0, 300).map(i => `<tr><td>${esc(Object.prototype.hasOwnProperty.call(TYPE_LABEL, i.type) ? TYPE_LABEL[i.type] : i.type)}</td>
               <td style="font-size:11px;max-width:320px;word-break:break-all;">${esc(i.value)}</td>
               <td style="font-size:12px;">${esc(i.reason)}</td>
+              <td style="font-size:12px;">${esc(i.action)}${i.verdict ? `<br><span style="color:var(--text-muted);">${esc(
+                Object.prototype.hasOwnProperty.call(VERDICT_LABEL, i.verdict) ? VERDICT_LABEL[i.verdict] : i.verdict)}</span>` : ''}</td>
               <td>${i.mode === 'enforce' ? '<span class="badge badge-success">published</span>' : `<span class="badge badge-basic">${esc(i.mode)}</span>`}</td>
               <td style="font-size:12px;">${esc(when(i.expires))}</td>
               <td><button class="small" data-ad-act="revoke" data-id="${esc(i.id)}">Revoke</button></td></tr>`).join('')}
@@ -342,6 +372,9 @@
           <div style="font-size:12px;color:var(--text-muted);margin-bottom:0.5rem;">Your firewall, CDN or a cron job polls the feed
             every 60 s with a feed token. A feed token reads the feed and nothing else.</div>
           <pre style="white-space:pre-wrap;word-break:break-all;font-size:11px;">curl -s -H "X-Shield-Feed-Token: $TOKEN" "${esc(apiBase)}/v1/agent-detection/indicators?format=nginx" -o /etc/nginx/shield/agd.conf</pre>
+          <div style="font-size:12px;color:var(--text-muted);">The Nginx feed gives each match its action:
+            <code>$shield_agd_ip</code> (matched on the client address, so set <code>real_ip</code> behind a CDN),
+            <code>$shield_agd_shs_action</code> and <code>$shield_agd_client_action</code>.</div>
           ${(tokens.feed_tokens || []).map(t => `<div style="font-size:13px;display:flex;gap:0.5rem;align-items:center;margin:0.25rem 0;">
             <span class="badge badge-id">${esc(t.id)}</span> ${esc(t.label)} · ends …${esc(t.hint)} · ${esc(when(t.created))}
             <button class="small" data-ad-act="delete-token" data-id="${esc(t.id)}">Delete</button></div>`).join('')}
@@ -358,9 +391,13 @@
         </div>`;
     }
     async function saveMode() {
+      // The agent action is also the default `action`, so clear_agent goes back to null (follow it).
       await call('/v1/agent-detection/enforcement', { method: 'PUT', body: JSON.stringify({
-        modes: { shs: $('mode-shs').value, client: $('mode-client').value }, action: $('action').value,
-        lifetime_s: Math.round(Number($('lifetime').value || 60) * 60) }) });
+        modes: { shs: $('mode-shs').value, client: $('mode-client').value, ip: $('mode-ip').value },
+        action: $('act-agent').value, actions: { clear_agent: null, grey: $('act-grey').value },
+        publish_grey: $('publish-grey').checked, events_include_ip: $('events-ip').checked,
+        lifetime_s: Math.round(Number($('lifetime').value || 60) * 60),
+        ip_lifetime_s: Math.round(Number($('ip-lifetime').value || 15) * 60) }) });
       toast('Enforcement saved', 'success');
       await Promise.all([loadEnforcement(), loadStats()]);
     }

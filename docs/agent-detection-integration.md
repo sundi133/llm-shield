@@ -178,11 +178,31 @@ Plan on one to two weeks of watch mode on real traffic before enforcing.
 | Indicator | Matched by the edge on | Published for |
 |---|---|---|
 | Session cookie (`_shs`) | the `_shs` cookie | fleet members, clear agents, and any new session that shows up on a fleet's rare device (stopped once its first report arrives) |
-| Browser signature | `User-Agent` plus the `Sec-CH-UA`, `Sec-CH-UA-Platform` and `Sec-CH-UA-Mobile` headers, exactly | fleets, and only when that exact signature is rare among the customer's real visitors |
+| Browser signature | `User-Agent` plus the `Sec-CH-UA`, `Sec-CH-UA-Platform` and `Sec-CH-UA-Mobile` headers, exactly | fleets and visits caught by proof, and only when that exact signature is rare among the customer's real visitors |
+| IP address | the client address (IPv4 exactly, IPv6 by its /64) | visits caught by proof only. Off until the customer turns it on |
 
-Switch each type to **Enforce** under **Enforcement**. Choose the action the
-edge should take (challenge by default) and how long an indicator lives
-(an hour by default; it renews while the fleet is active).
+**Proof** means the visit used something only an AI agent would find and use:
+a code planted in a decoy, the fake API key, or the code in the hidden trap
+field. A high score from behaviour alone never publishes an address. The
+address type exists for agents that never load a page with the tag (raw HTTP
+clients have no cookie to match), and for agents that drop their cookie.
+
+Switch each type to **Enforce** under **Enforcement**. Then choose:
+
+- **The action for each verdict.** Likely AI agent (challenge by default,
+  block is common) and Needs review (challenge). Needs review sessions are
+  published only when **Publish Needs review sessions** is ticked: people can
+  land there (autofill, screen readers), so keep their action at challenge.
+- **How long an indicator lives.** An hour by default for session cookies and
+  browser signatures; it renews while the fleet or session is active.
+- **The IP lifetime.** 15 minutes by default, 5 to 60. Shared addresses
+  (offices, mobile carriers, cloud egress) change hands, so it is short.
+
+With **IP address** on, Shield keeps a proven visit's address for at most the
+IP lifetime and nothing else. It is never kept for the customer's own
+scanners or for private addresses, and an address is skipped when a person
+who typed on the site used the same network. Turning IP off deletes every
+kept address and removes every address indicator.
 
 ### Pull the feed
 
@@ -199,47 +219,83 @@ Poll every 60 seconds. Send the last `ETag` back as `If-None-Match` and an
 unchanged list answers `304` with no body. `format` is `json`, `csv` or
 `nginx`. The feed is empty in watch mode and while the kill switch is on.
 
-The Nginx format is two `map` blocks for the `http` context. A complete edge
-rule:
+The Nginx format is for the `http` context. It defines, for each request:
+
+| Variable | Value |
+|---|---|
+| `$shield_agd_shs`, `$shield_agd_client` | `1` on a match, else `0` (unchanged since the first release) |
+| `$shield_agd_ip` | the action for the client address, else empty (a `geo` block on `$remote_addr`) |
+| `$shield_agd_shs_action`, `$shield_agd_client_action` | the action for the cookie or the browser signature, else empty |
+
+A complete edge rule that blocks or challenges by each indicator's own action:
 
 ```nginx
 http {
-    include /etc/nginx/shield/agd.conf;          # $shield_agd_shs, $shield_agd_client
-    map "$shield_agd_shs$shield_agd_client" $shield_agd_hit {
-        default 1;
-        "00"    "";
+    include /etc/nginx/shield/agd.conf;
+    map "$shield_agd_ip|$shield_agd_shs_action|$shield_agd_client_action" $shield_agd_do {
+        default      "";
+        "~block"     block;
+        "~challenge" challenge;
     }
     server {
         location /_shs/ { proxy_pass https://<shield-collector>/; }   # never challenged
         location / {
-            if ($shield_agd_hit) { return 302 /challenge; }
+            if ($shield_agd_do = block)     { return 403; }
+            if ($shield_agd_do = challenge) { return 302 /challenge; }
             proxy_pass http://app;
         }
     }
 }
 ```
 
-Start the poller with an empty pair of maps so Nginx can load before the first
-poll. For other edges, the JSON format lists each indicator's type and exact
-value: match the `_shs` cookie, or the browser signature string built as
-`User-Agent|Sec-CH-UA|Sec-CH-UA-Platform|Sec-CH-UA-Mobile`.
+Block wins over challenge when several indicators match. Edge rules written
+for the first release (`$shield_agd_shs` and `$shield_agd_client`) keep
+working unchanged.
+
+**Behind a CDN or load balancer** `$remote_addr` is the CDN, not the visitor.
+Set `real_ip` first (for example `set_real_ip_from <CDN ranges>;` and
+`real_ip_header X-Forwarded-For;` or the CDN's own client IP header), or the
+`geo` block never matches.
+
+Before the first poll, seed the file with the feed's empty answer (fetch it
+once in watch mode: every block is there with only its default). The rule
+above uses every variable, so Nginx won't load without them. For other edges, use the JSON format. Each indicator has its `type`
+(`shs`, `client` or `ip`), exact `value`, `action`, `verdict`
+(`clear_agent` or `grey`) and `expires`. Match the `_shs` cookie, the browser
+signature string built as
+`User-Agent|Sec-CH-UA|Sec-CH-UA-Platform|Sec-CH-UA-Mobile`, or the client
+address against the `ip` value (a CIDR: `/32` for IPv4, `/64` for IPv6).
 
 ### Webhooks (SOAR and automation)
 
-Subscribe to `agent_fleet.indicators` (a fleet's indicators were published,
-with its size, traits, the pages it visited and the values) and
-`agent_fleet.ended` (the fleet went quiet and its indicators lapse). They are
-signed like every other Shield webhook and sent only when a type is enforced.
+Subscribe to:
+
+- `agent_fleet.indicators`: a fleet's indicators were published, with its
+  size, traits, the pages it visited and the values.
+- `agent_fleet.ended`: the fleet went quiet and its indicators lapse.
+- `agent_detection.indicator`: the address of a visit caught by proof was
+  published. It carries the session, score, action, what the proof was,
+  where the address came from and when it expires. It includes the address
+  itself only when **Include the IP address in webhook and SIEM events** is
+  ticked: the receiving system then keeps it for its own retention.
+
+They are signed like every other Shield webhook, also go to the SIEM
+endpoints the customer configured (Splunk, Sentinel, Elastic, Wazuh or a
+generic endpoint), and are sent only when a type is enforced.
 
 ### Safety rules the customer can rely on
 
-- **Only confident results become indicators:** fleets and clear agents.
-  Grey sessions stay in the portal for review.
+- **Only confident results become indicators:** fleets, clear agents and
+  visits caught by proof. Needs review sessions stay in the portal unless the
+  customer chooses to publish them, with their own action.
+- **An address is published only with proof,** never for the customer's own
+  scanners or a private address, and not when a person who typed on the
+  site used the same network.
 - **A popular device, browser or way of typing never links people.** Shield
   counts how common each one is among the customer's human-like visitors and
   uses only rare ones.
-- **Everything expires:** an indicator lasts an hour by default and renews
-  only while its fleet is still active.
+- **Everything expires:** an indicator lasts an hour by default (an address
+  15 minutes) and renews only while its fleet or session is still active.
 - **Revoke** one indicator in the portal; it stays out for 24 hours.
 - **Kill switch:** **Clear all** removes every indicator and pauses
   publishing until someone resumes it. The edge stops challenging at its next
