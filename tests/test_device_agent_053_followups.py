@@ -324,7 +324,8 @@ def test_install_hooks_on_macos_leaves_the_device_key(tmp_path):
         (p.state_dir / f).write_text(body)
     rec = Recorder()
     installed.install_hooks(os_name="macos", p=p, settings=SETTINGS, run=rec,
-                            mac_dirs=(tmp_path / "chrome", tmp_path / "edge"))
+                            mac_dirs=(tmp_path / "chrome", tmp_path / "edge"),
+                            firefox_mac_dir=tmp_path / "firefox")
     assert not [c for c, _ in rec.calls if c[:1] == ["security"] and "delete-generic-password" in c]
     for f, body in keep.items():
         assert (p.state_dir / f).read_text() == body

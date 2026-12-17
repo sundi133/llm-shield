@@ -205,6 +205,10 @@ class LocalApi:
                 if not hmac.compare_digest(given.encode(), api.secret.encode()):
                     self._send(401, {"error": "missing or wrong X-Votal-Local-Secret"})
                     return False
+                if origin.startswith(("chrome-extension://", "moz-extension://")):
+                    note = getattr(api.agent, "note_extension", None)
+                    if note:
+                        note()
                 return True
 
             def _body(self, limit: int = MAX_BODY) -> dict | None:

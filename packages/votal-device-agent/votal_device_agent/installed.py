@@ -53,7 +53,7 @@ def _host_path(p: Paths, os_name: str) -> str:
 
 def install_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
                   settings: Optional[dict] = None, run: Run = _run, mac_dirs=None,
-                  registry=None) -> dict:
+                  firefox_mac_dir=native_messaging.FIREFOX_MAC_DIR, registry=None) -> dict:
     """Write agent.json from MDM settings, register the browser host and, on
     Windows, set the machine policies the installer asked for (proxy, Firefox,
     extension). Safe to run again (repair, upgrades, changed settings)."""
@@ -78,7 +78,7 @@ def install_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
     kw = {"mac_dirs": mac_dirs} if mac_dirs else {}
     out["native_messaging"] = native_messaging.install(
         _host_path(p, os_name), m.get("ExtensionIDs") or [], os_name=os_name,
-        manifest_dir=p.install_dir, run=run, **kw)
+        manifest_dir=p.install_dir, firefox_mac_dir=firefox_mac_dir, run=run, **kw)
     if os_name == "windows":
         try:
             out["machine_policies"] = machine_policies.apply(m, p.state_dir, registry)
@@ -446,10 +446,18 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
     cert = p.state_dir / "ca" / "mitmproxy-ca-cert.pem"
     trusted = cert.exists() and trust_store.is_trusted(cert, os_name=os_name, run=run)
     add("device CA trusted", trusted, str(cert) if cert.exists() else "no CA yet")
-    if m.get("ExtensionIDs"):
-        present = (all((d / "ai.votal.device_agent.json").exists() for d in native_messaging.MAC_DIRS)
-                   if os_name == "macos" else (p.install_dir / "ai.votal.device_agent.json").exists())
-        add("browser extension host", present, ", ".join(m["ExtensionIDs"]))
+    if os_name in ("macos", "windows"):
+        # Votal's extension is always registered (0.16.0), so a missing host
+        # means the extension screens on its own and its exception approvals
+        # do not cover this agent (docs/specs/browser-exception-agent-identity.md).
+        browsers = native_messaging.registered(os_name=os_name, manifest_dir=p.install_dir)
+        ids = native_messaging.extension_ids(m.get("ExtensionIDs") if m else [])
+        last = (status.get("extension") or {}).get("last_hello_at")
+        add("browser extension host", {"chrome", "edge"} <= set(browsers),
+            (", ".join(browsers) or "none registered: run install-hooks")
+            + f"; ids {', '.join(ids)}"
+            + (f"; last hello {max(0, int(time.time() - last)) // 60} min ago" if last else
+               "; no extension has said hello since the agent started"))
     audit = status.get("audit") or ""
     add("audit chain", "intact" in audit, audit or "unknown")
     add("Firefox policy", *firefox_policy_check(os_name, run))

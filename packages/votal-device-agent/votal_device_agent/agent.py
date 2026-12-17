@@ -134,6 +134,12 @@ class Agent:
         self.hooks = AgentHooks(hook_paths or default_paths(os_name, plat.paths(os_name).install_dir),
                                 cfg.state_dir, local_port=cfg.local_port, os_name=os_name)
         self.hook_http = hook_http or _hook_urllib
+        # Which browsers can reach this agent, and when an extension last did
+        # (docs/specs/browser-exception-agent-identity.md): a laptop whose
+        # extension screens on its own gets exception approvals this agent's
+        # checks do not match.
+        self._os_name, self._install_dir = os_name, plat.paths(os_name).install_dir
+        self.extension_seen_at = 0.0
         self.store = TrustStore(cfg.state_dir, tenant_id=cfg.tenant_id, fleet=cfg.fleet,
                                 pinned_key_hex=cfg.pinned_public_key,
                                 fallback_path=cfg.fallback_path or None)
@@ -993,6 +999,23 @@ class Agent:
         # (heartbeat "model"), so a slow network never marks the laptop broken.
         return self.engine.trust.state
 
+    def note_extension(self) -> None:
+        """An extension called the local API with the secret: it reached us
+        through the native host."""
+        self.extension_seen_at = time.time()
+
+    def extension_report(self) -> dict:
+        """{"hosts": browsers with the native host registered, "last_hello_at"}."""
+        from votal_device_agent.platform import native_messaging
+        os_name = getattr(self, "_os_name", "")
+        try:
+            hosts = native_messaging.registered(os_name=os_name,
+                                                manifest_dir=getattr(self, "_install_dir", None))
+        except Exception:
+            hosts = []
+        seen = getattr(self, "extension_seen_at", 0.0)
+        return {"hosts": hosts, "last_hello_at": int(seen) if seen else None}
+
     def heartbeat_payload(self) -> dict:
         out = {"bundle_version": self.engine.trust.bundle_version,
                "mode": self.engine.policy.get("mode", ""),
@@ -1010,6 +1033,13 @@ class Agent:
         out.update(self.lifecycle())
         if self.hooks.report:
             out["agent_hooks"] = self.hooks.report
+        # Optional top-level key, like capture: an older server ignores it.
+        if getattr(self, "_os_name", "") in ("macos", "windows"):
+            ext = self.extension_report()
+            seen = ext.pop("last_hello_at")
+            # A duration, not a time: Shield turns it into its own clock.
+            out["extension"] = {**ext, "last_hello_s_ago": (max(0, int(time.time()) - seen)
+                                                            if seen else None)}
         # Optional top-level key, like capture: an older server ignores it.
         out["model"] = {"source": "shield", "state": self.shield.state, "p95_ms": self.shield.p95()}
         inventory = self.ai_inventory()
@@ -1116,4 +1146,5 @@ class Agent:
                             "self_check": self.capture.current,
                             "last_intercept_at": self.last_intercept_at()},
                 "audit": self.audit.verify().detail,
+                "extension": self.extension_report(),
                 "clipboard_helper": self.clipboard_state()}

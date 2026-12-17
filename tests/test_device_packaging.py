@@ -187,19 +187,21 @@ def test_native_messaging_manifests(tmp_path):
     dirs = (tmp_path / "chrome", tmp_path / "edge")
     written = native_messaging.install("/opt/votal/votal-native-host",
                                        ["abcdefghijklmnopabcdefghijklmnop"], os_name="macos",
-                                       mac_dirs=dirs)
-    assert len(written) == 2
+                                       mac_dirs=dirs, firefox_mac_dir=tmp_path / "firefox")
+    assert len(written) == 3
     m = json.loads((dirs[0] / "ai.votal.device_agent.json").read_text())
-    assert m["allowed_origins"] == ["chrome-extension://abcdefghijklmnopabcdefghijklmnop/"]
+    # Votal's own extension always, then MDM's (0.16.0).
+    assert m["allowed_origins"] == ["chrome-extension://gcbcablddjeicimnfipalnckffoiihnb/",
+                                    "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"]
     assert m["path"] == "/opt/votal/votal-native-host" and m["type"] == "stdio"
     rec = Recorder()
     native_messaging.install(r"C:\Votal\votal-native-host.cmd", ["abcdefghijklmnopabcdefghijklmnop"],
                              os_name="windows", manifest_dir=tmp_path, run=rec)
     keys = [c[0][2] for c in rec.calls]
     assert keys == [r"HKLM\SOFTWARE\Google\Chrome\NativeMessagingHosts\ai.votal.device_agent",
-                    r"HKLM\SOFTWARE\Microsoft\Edge\NativeMessagingHosts\ai.votal.device_agent"]
-    assert native_messaging.install("x", [], os_name="macos", mac_dirs=dirs) == []
-    native_messaging.uninstall(os_name="macos", mac_dirs=dirs)
+                    r"HKLM\SOFTWARE\Microsoft\Edge\NativeMessagingHosts\ai.votal.device_agent",
+                    r"HKLM\SOFTWARE\Mozilla\NativeMessagingHosts\ai.votal.device_agent"]
+    native_messaging.uninstall(os_name="macos", mac_dirs=dirs, firefox_mac_dir=tmp_path / "firefox")
     assert not (dirs[0] / "ai.votal.device_agent.json").exists()
 
 
@@ -224,8 +226,9 @@ def test_install_hooks(tmp_path):
     from votal_device_agent import installed
     p = tmp_paths(tmp_path)
     dirs = (tmp_path / "chrome", tmp_path / "edge")
-    out = installed.install_hooks(os_name="macos", p=p, settings=SETTINGS, mac_dirs=dirs)
-    assert out["config"] == str(p.config) and len(out["native_messaging"]) == 2
+    out = installed.install_hooks(os_name="macos", p=p, settings=SETTINGS, mac_dirs=dirs,
+                                  firefox_mac_dir=tmp_path / "firefox")
+    assert out["config"] == str(p.config) and len(out["native_messaging"]) == 3
     host = json.loads((dirs[0] / "ai.votal.device_agent.json").read_text())["path"]
     assert host == str(p.install_dir / "bin" / "votal-native-host")
     assert "waits" in installed.install_hooks(os_name="macos", p=p, settings={})["config"]
