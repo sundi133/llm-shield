@@ -49,6 +49,10 @@ VALID_EVENTS = [
     # Only sent when an indicator type is in enforce mode.
     "agent_fleet.indicators",
     "agent_fleet.ended",
+    # A proven agent's address was published (docs/specs/
+    # agent-detection-proof-enforcement.md). Only when ip is enforced; the
+    # addresses only with the tenant's events_include_ip setting.
+    "agent_detection.indicator",
     "guardrail_blocked",
     # A prompt or file the browser extension sent and Shield blocked
     # (core/browser_alerts.py, NDML RFP AG-47).

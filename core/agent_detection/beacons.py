@@ -146,7 +146,9 @@ def net_of(ip: str) -> str:
 
 
 def net_hash(ip: str, salt: str) -> str:
-    """Salted hash of the client's network: IPs are never stored (spec section 8)."""
+    """Salted hash of the client's network (spec section 8). The address
+    itself is not stored; the one opt-in exception is a proven visit's
+    address while the tenant's ip mode is on (indicators.record_proof_ip)."""
     net = net_of(ip)
     if not net or not salt:
         return ""

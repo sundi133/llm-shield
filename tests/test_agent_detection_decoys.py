@@ -445,7 +445,9 @@ def test_a_clear_pseudo_session_is_not_published_but_a_tag_session_is(col, env):
     worker.process_tenant(mem, ACME)
     assert mem.sessions[ACME][pseudo_id]["verdict"]["band"] == "clear_agent"
     assert mem.sessions[ACME][A]["verdict"]["band"] == "clear_agent"
-    assert [i["value"] for i in ind.active(ACME)] == [A]
+    assert [i["value"] for i in ind.active(ACME) if i["type"] == "shs"] == [A]
+    # both are proven: their rare browser signature is published too (proof enforcement, task 3)
+    assert [i["type"] for i in ind.active(ACME) if i["type"] != "shs"] == ["client"]
     ind._reset_memory_for_tests()
 
 
