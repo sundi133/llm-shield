@@ -186,6 +186,38 @@ seconds while a request is pending; an every-time approval works from the next s
 Hooks installed without the device agent (the hooks plugin with a tenant key)
 have no page to open, so their block message is unchanged.
 
+### An exception approved in the browser is still blocked (before agent 0.16.0)
+
+On a laptop with both the browser extension and the device agent, two checks
+see one browser send: the extension's, then the agent proxy's. They match
+only when the extension reaches the agent, through the browser's native
+messaging host. Then both check as the laptop (`device:dev_...`) and one
+approval covers both. When it cannot reach the agent, the extension asks
+Shield on its own, as the person's email, and an approval for that email does
+not cover the agent's check: the person approved in the browser is blocked
+again by the agent.
+
+Before agent 0.16.0 the host was registered only for the extension ids in the
+MDM setting `ExtensionIDs` (empty in a kit made without them) and never for
+Firefox. From 0.16.0 the agent always registers Votal's own extension for
+Chrome, Edge and Firefox, plus any ids MDM lists. Nothing to configure.
+
+To check a laptop:
+
+- **Devices:** the Capture column shows **Extension cannot reach the agent**
+  for a laptop with no browser registered, and on hover which browsers are
+  registered and when an extension last reached the agent.
+- **On the laptop:** `votal-device-agent verify` has a "browser extension
+  host" line with the same.
+- **Telemetry:** a browser prompt row shows the person's email when the
+  extension went to Shield on its own, and the laptop's `device:` name when it
+  went through the agent.
+
+If a laptop shows it after upgrading, run `votal-device-agent install-hooks`
+as administrator (or reinstall), then restart the browser. Until then the
+person can ask again from 127.0.0.1:47823/blocked after the agent's block; an
+every-time approval of that request covers the agent from then on.
+
 ## Users ask to keep masked values (agent 0.14.0)
 
 Redaction is not a block, so it has its own switch: **Let users ask to keep

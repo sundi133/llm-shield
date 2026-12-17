@@ -1,4 +1,4 @@
-"""Chrome and Edge native-messaging host: tells the extension where the agent is.
+"""Chrome, Edge and Firefox native-messaging host: tells the extension where the agent is.
 
 The extension cannot read files, so it asks this host (spawned by the browser,
 as the signed-in user, for the extension ids the host manifest allows) for the
@@ -53,6 +53,14 @@ def host_manifest(executable: str, extension_ids: list[str]) -> dict:
     return {"name": NAME, "description": "Votal device agent", "path": executable,
             "type": "stdio",
             "allowed_origins": [f"chrome-extension://{i}/" for i in extension_ids]}
+
+
+def firefox_manifest(executable: str, addon_ids: list[str]) -> dict:
+    """Firefox names add-ons by id, not origin (allowed_extensions). It starts
+    the host with the manifest path and add-on id as arguments, ignored here
+    as Chrome's are."""
+    return {"name": NAME, "description": "Votal device agent", "path": executable,
+            "type": "stdio", "allowed_extensions": list(addon_ids)}
 
 
 def main(stdin: BinaryIO = None, stdout: BinaryIO = None, config_path: str = "") -> int:
