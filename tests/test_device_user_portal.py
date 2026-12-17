@@ -127,7 +127,7 @@ def _list(scenario: str) -> dict:
         " ? { devices: globalThis.EMPTY ? [] : [{ ...ROW, matched_user: { key: 'local:a', name: 'a', last: 1 } }] }"
         " : { devices: [ROW], summary: SUMMARY, next_cursor: 'c1' }; };",
         "let controls = []; const ddRenderControls = s => controls.push(s);",
-        "const ddCapture = () => ''; const ddPosture = () => '';",
+        "const ddCapture = () => ''; const ddPosture = () => ''; const ddExtension = () => '';",
         # The fleet move's row selection (docs/specs/device-fleet-reassign.md).
         "const ddSel = new Set(); const ddMoveBar = () => {}; const ddSelectNone = () => ddSel.clear();",
     ])
