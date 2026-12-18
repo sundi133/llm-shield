@@ -463,3 +463,45 @@ def test_redis_shape_roundtrip(env):
     assert nt.queue_len(T, 1002) == nt.QUEUE_CAP
     items, count = nt._take_queue(T, 1003)
     assert count == nt.QUEUE_CAP + 6 and len(items) == nt.QUEUE_CAP and nt.queue_len(T, 1003) == 0
+
+
+class _UpstashLikePipeline:
+    """The upstash_redis shape: exec() runs the queued commands; execute(command)
+    only queues one, so calling it with no argument raises TypeError."""
+
+    def __init__(self, r):
+        self.r, self.calls = r, []
+
+    def __getattr__(self, name):
+        return lambda *a, **kw: self.calls.append((name, a, kw))
+
+    def execute(self, command):
+        raise AssertionError("not a way to run the pipeline")
+
+    def exec(self):
+        return [getattr(self.r, n)(*a, **kw) for n, a, kw in self.calls]
+
+
+def test_upstash_pipeline_is_run_with_exec(env, sent):
+    """Live on 2026-12-18 the worker logged `notify step failed: TypeError`
+    every cycle: the queue was taken with pipe.execute(), which upstash only
+    uses to queue a command. The digest must go out over the upstash client."""
+    r = _FakeRedis()
+    r.pipeline = lambda: _UpstashLikePipeline(r)
+    env.setattr(ts, "_get_redis", lambda: r)
+    st = on()
+    nt.consider(T, st, sess(A, signals={"A12": 1.0}), None, now=1000)
+    out = nt.flush(T, now=1000)
+    assert out["count"] == 1 and out["sent"] == {"webhook": True, "slack": True, "email": True}
+    assert nt.queue_len(T, 1000) == 0
+
+
+def test_a_test_send_updates_the_channel_status(sent):
+    st = on()
+    assert nt.status(T) == {}
+    assert nt.send_test(T, "email", st)["ok"] is True
+    assert nt.status(T)["email"]["ok_at"] > 0 and nt.status(T)["email"]["error"] == ""
+    sent["fail"]["slack"] = nt.NotifyError("Slack answered HTTP 404")
+    assert nt.send_test(T, "slack", st) == {"ok": False, "error": "Slack answered HTTP 404"}
+    assert nt.status(T)["slack"]["error"] == "Slack answered HTTP 404"
+    assert nt._state(T)["pending"] == {}                                    # a test is never retried

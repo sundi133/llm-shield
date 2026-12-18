@@ -312,11 +312,12 @@ def _take_queue(tenant: str, now: float) -> tuple[list[dict], int]:
             _mem.pop(qk, None)
             _mem.pop(ck, None)
     else:
+        from storage.tenant_store import run_pipeline     # upstash runs a pipeline with exec(), redis-py execute()
         pipe = r.pipeline()
         pipe.lrange(qk, 0, -1)
         pipe.get(ck)
         pipe.delete(qk, ck)
-        raw, count, _ = pipe.execute()
+        raw, count, _ = run_pipeline(pipe)
         raw = [ind._d(x) for x in raw or []]
         count = int(ind._d(count) or 0)
     items = []
@@ -781,4 +782,10 @@ def send_test(tenant: str, channel: str, st: Optional[dict] = None) -> dict:
     if channel != "webhook" and not channel_on(st, channel):
         return {"ok": False, "error": f"{channel} isn't set up or is turned off"}
     err = _run(_deliver(tenant, st, {channel: sample_digest()}))[channel]
+    try:                                # the channel's row shows the test's outcome too
+        state = _state(tenant)
+        _record(state, channel, err, time.time(), 1)
+        _save_state(tenant, state)
+    except Exception as exc:            # noqa: BLE001 - the answer below is what matters
+        log.warning("test status not saved: %s", type(exc).__name__)
     return {"ok": err is None, "error": str(err) if err else ""}
