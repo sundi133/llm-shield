@@ -53,6 +53,11 @@ VALID_EVENTS = [
     # agent-detection-proof-enforcement.md). Only when ip is enforced; the
     # addresses only with the tenant's events_include_ip setting.
     "agent_detection.indicator",
+    # An AI agent was detected (caught by proof, Likely AI agent, a new fleet,
+    # optionally Needs review), as one digest per window. Sent in watch mode
+    # too, only when the tenant turns notifications on; never an address.
+    # Spec: docs/specs/agent-detection-notifications.md
+    "agent_detection.detected",
     "guardrail_blocked",
     # A prompt or file the browser extension sent and Shield blocked
     # (core/browser_alerts.py, NDML RFP AG-47).
