@@ -161,7 +161,8 @@ covered; nothing breaks.
 
 Every customer starts in **watch mode**. Shield scores sessions and finds
 fleets, and the portal shows what it would challenge, but nothing reaches the
-customer's edge and no webhook fires.
+customer's edge and no enforcement webhook fires. Notifications (below) are
+the exception: they tell the team about detections in watch mode too.
 
 | Portal section | What the customer sees |
 |---|---|
@@ -170,6 +171,27 @@ customer's edge and no webhook fires.
 | Enforcement | Every indicator Shield would publish, marked **watch only** |
 
 Plan on one to two weeks of watch mode on real traffic before enforcing.
+
+### Notifications (email, Slack, webhook)
+
+On the **Notifications** section of the Agent detection page, a tenant admin
+turns on messages to the team when an AI agent is detected:
+
+- **What:** caught by proof, Likely AI agent and new fleets (on by default);
+  Needs review and self-declared bots (off by default).
+- **How often:** many detections become one message per channel every 5
+  minutes (1 minute to 1 hour). The first one after a quiet spell goes out
+  within a minute. A session is told once a day, again only if the news gets
+  stronger.
+- **Where:** a Slack incoming webhook URL (`https://hooks.slack.com/services/...`,
+  never shown again after saving), up to 10 email addresses, and the
+  `agent_detection.detected` webhook event (which also reaches the SIEM).
+- **Send test** checks each channel, and each shows its last delivery or error.
+
+Messages never include an IP address, a cookie or browser details. Email
+needs `RESEND_API_KEY` and a sender (`SHIELD_ALERTS_FROM`, else
+`SHIELD_SIGNUP_FROM`) on the scoring worker; the page says when it is not set
+up. `SHIELD_AGD_NOTIFY=off` stops all notifications.
 
 ## 4. Enforce
 

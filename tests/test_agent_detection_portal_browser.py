@@ -53,6 +53,11 @@ API = {
         "verdict": "__proto__", "expires": 1}], "published": X, "would_publish": X},
     "/v1/agent-detection/feed-tokens": {"feed_tokens": [{"id": X, "label": X, "hint": X, "created": 1}]},
     "/v1/agent-detection/enforcement/log": {"events": [{"ts": 1, "event": X, X: X}]},
+    "/v1/agent-detection/notifications": {"settings": {"enabled": True, "digest_s": X, "include_declared": False,
+        "triggers": {"proven": True}, "channels": {"webhook": True, "slack": {"set": True, "hint": X, "enabled": True},
+                                                    "email": {"to": [X], "enabled": True}}},
+        "status": {"slack": {"error": X, "error_at": 1}, "email": {"ok_at": 1}}, "email_ready": True,
+        "webhooks_subscribed": X, "event": X, "queued": X},
 }
 
 
@@ -85,7 +90,7 @@ def _settle(page):
     page.wait_for_timeout(150)
 
 
-@pytest.mark.parametrize("section", ["tag", "detections", "fleets", "enforcement", "decoys"])
+@pytest.mark.parametrize("section", ["tag", "detections", "fleets", "enforcement", "decoys", "notifications"])
 def test_hostile_values_never_become_markup(page, section):
     page.click(f"[data-ad-sec={section}]")
     _settle(page)
@@ -263,3 +268,30 @@ def test_the_enforcement_tab_sets_ip_actions_and_events(page):
     assert body == {"modes": {"shs": "enforce", "client": "monitor", "ip": "enforce"}, "action": "block",
                     "actions": {"clear_agent": None, "grey": "challenge"}, "publish_grey": True,
                     "events_include_ip": True, "lifetime_s": 3600, "ip_lifetime_s": 1200}
+
+
+
+
+def test_notifications_save_sends_the_settings_and_keeps_the_slack_url(page):
+    """Save without a new Slack URL keeps the stored one (no url field); the
+    email box splits on commas and spaces."""
+    at = chr(64)
+    page.set_content("<!doctype html><div id=root></div>")          # a fresh root: no earlier mount
+    page.add_script_tag(content=(REPO / "static" / "agent-detection-ui.js").read_text())
+    page.evaluate("""() => { window.__puts = [];
+        window.AgentDetectionUI.mount({ root: document.getElementById('root'), toast: () => {},
+          api: async (path, o) => {
+            if (o && o.method === 'PUT') window.__puts.push(JSON.parse(o.body));
+            return { settings: { enabled: true, digest_s: 300, triggers: { proven: true },
+                     channels: { webhook: true, slack: { set: true, hint: '...Q2k7', enabled: true },
+                                 email: { to: [], enabled: true } } }, status: {}, event: 'e' }; } }); }""")
+    page.click("[data-ad-sec=notifications]")
+    _settle(page)
+    page.fill('[data-ad="nt-email"]', f"a{at}x.example,  b{at}x.example")
+    page.check('[data-ad="nt-grey"]')
+    page.click("[data-ad-act=nt-save]")
+    _settle(page)
+    put = page.evaluate("window.__puts[0]")
+    assert put["enabled"] is True and put["triggers"]["grey"] is True and put["digest_s"] == 300
+    assert put["channels"]["email"]["to"] == [f"a{at}x.example", f"b{at}x.example"]
+    assert "url" not in put["channels"]["slack"] and put["channels"]["slack"]["enabled"] is True
