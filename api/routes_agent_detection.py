@@ -36,6 +36,10 @@ Enforcement handoff (R6, spec section 5):
   GET    /v1/agent-detection/enforcement/log
   GET|POST /v1/agent-detection/feed-tokens; DELETE /v1/agent-detection/feed-tokens/{id}
 
+Notifications (docs/specs/agent-detection-notifications.md, task 3):
+  GET|PUT /v1/agent-detection/notifications        what to tell and where (the Slack URL is never returned)
+  POST   /v1/agent-detection/notifications/test    one sample message on one channel, now
+
 Reads take a portal session or a tenant key. Writes also pass the
 configuration write gate (a portal admin or an admin-scoped key, per
 SHIELD_CONFIG_WRITE_SCOPE). The feed takes ONLY a feed token: it is not a
@@ -539,3 +543,82 @@ def decoy_edge_rules(request: Request, site_key: str, format: str = "nginx"):
         return {**decoys.edge_json(p, site_key, collector), "nginx": decoys.edge_nginx(p, site_key, collector),
                 "app": decoys.edge_app(p)}
     raise HTTPException(status_code=400, detail="format must be nginx or json")
+
+
+# ── notifications (docs/specs/agent-detection-notifications.md) ──────
+
+
+def _notify_on():
+    _on()
+    from core.agent_detection import notify
+    if not notify.enabled_env():
+        raise HTTPException(status_code=404, detail="Not Found")
+    return notify
+
+
+def _notify_view(notify, tid: str) -> dict:
+    try:
+        from storage.webhook_store import get_webhooks_for_event
+        hooks = len(get_webhooks_for_event(tid, notify.EVENT) or [])
+    except Exception:       # noqa: BLE001 - a count for the page only
+        hooks = 0
+    return {"settings": notify.public(notify.load(tid)), "status": notify.status(tid),
+            "email_ready": notify.email_ready(), "webhooks_subscribed": hooks, "event": notify.EVENT,
+            "queued": notify.queue_len(tid)}
+
+
+@router.get("/v1/agent-detection/notifications")
+def get_notifications(request: Request):
+    notify = _notify_on()
+    return _notify_view(notify, _tenant(request))
+
+
+def _changed_fields(before: dict, after: dict, prefix: str = "") -> list[str]:
+    """Dotted names of what changed, for the audit: never the values (the
+    Slack URL is a secret, addresses are personal data)."""
+    out = []
+    for k in sorted(set(before) | set(after)):
+        if k in ("updated_by", "updated_at"):
+            continue
+        a, b = before.get(k), after.get(k)
+        if isinstance(a, dict) and isinstance(b, dict):
+            out += _changed_fields(a, b, f"{prefix}{k}.")
+        elif a != b:
+            out.append(prefix + k)
+    return out
+
+
+@router.put("/v1/agent-detection/notifications")
+async def put_notifications(request: Request):
+    notify = _notify_on()
+    tid = _tenant(request)
+    _write(request, tid, "change agent detection notifications")
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="send a JSON object") from None
+    before = notify.load(tid)
+    try:
+        after = notify.save(tid, body, who=_actor(request, tid))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    _audit(request, tid, "agent_detection.notifications.update", fields=_changed_fields(before, after))
+    return _notify_view(notify, tid)
+
+
+class NotifyTestIn(BaseModel):
+    channel: str
+
+
+@router.post("/v1/agent-detection/notifications/test")
+def test_notification(body: NotifyTestIn, request: Request):
+    notify = _notify_on()
+    tid = _tenant(request)
+    _write(request, tid, "send a test agent detection notification")
+    if body.channel not in notify.CHANNELS:
+        raise HTTPException(status_code=400, detail=f"channel must be one of {', '.join(notify.CHANNELS)}")
+    if not notify.test_allowed(tid):
+        raise HTTPException(status_code=429, detail="Too many test messages. Try again in a minute.")
+    res = notify.send_test(tid, body.channel)
+    _audit(request, tid, "agent_detection.notifications.test", channel=body.channel, ok=res["ok"])
+    return res
