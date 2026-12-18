@@ -1,6 +1,8 @@
 # Spec: tell people when an AI agent is detected (email, Slack, webhook)
 
-Status: DRAFT, awaiting approval (2026-12-18)
+Status: APPROVED 2026-12-18 with the recommended defaults (watch mode too; proof,
+Likely AI agent and fleet on, Needs review off; 5 minute digest; email through
+Resend, SMTP later). Task 1 built.
 Builds on: `docs/specs/agent-impersonation-defense.md` (5.3, webhook events),
 `docs/specs/agent-detection-proof-enforcement.md` (proof, `agent_detection.indicator`).
 
@@ -64,17 +66,20 @@ are folded into the next message, which lists up to 10 and counts the rest.
 - **Collector and data plane: untouched.** Nothing is added to `/guardrails/*`,
   `cap/mint`, `tools/call`, or the collector's beacon path. **Off the hot path.**
 - Worker budget: delivery runs once per tenant per cycle, all channels at
-  once, each with a 5 s timeout and **no in-cycle retry sleep** (a failed
-  channel is retried on the next cycle, at most 3 attempts). A tenant's
-  delivery can add at most ~5 s to its cycle; it never blocks scoring, because
-  the cursor is already saved before the notifier runs.
+  once. Slack and email are each capped at 10 s (Slack's request itself at
+  5 s), with **no in-cycle retry sleep**: a failed channel is retried on the
+  next cycle, at most 3 attempts. Webhooks are handed to the existing
+  dispatcher (signing, SIEM fan-out, its own retries) on a background thread,
+  so a failing endpoint never holds the cycle. A tenant's delivery adds at
+  most ~10 s to its cycle and never blocks scoring: the cursor is saved
+  before the notifier runs.
 
 ## 3. Data model (Redis, tenant-scoped, via `indicators.get_json/set_json` naming)
 
 | Key | Shape | TTL | Purpose |
 |---|---|---|---|
 | `agd:{t}:notify` | JSON settings (below) | none | What and where |
-| `agd:{t}:ntf:{shs}` | `"1"` SET NX | 24 h | A session notifies once a day at most, even if it flips band and back |
+| `agd:{t}:ntf:{shs}` | rank of the strongest trigger sent (grey 1, Likely AI agent 2, proof 3) | 24 h | A session notifies once a day, again only if the news gets stronger (Likely AI agent, then caught by proof) |
 | `agd:{t}:ntf:fleet:{fleet_id}` | `"1"` SET NX | 24 h | A fleet notifies once |
 | `agd:{t}:notify_queue` | LIST of item JSON, LTRIM to 200 | 1 day | Detections waiting for the next digest |
 | `agd:{t}:notify_count` | counter (INCR), reset on send | 1 day | Exact number of detections in the window, even past the queue cap |
@@ -141,7 +146,7 @@ Webhook event `agent_detection.detected` (added to `VALID_EVENTS` in
 {"event_type": "agent_detection.detected", "tenant_id": "...", "timestamp": 0,
  "payload": {"count": 14, "shown": 10, "window_s": 300,
              "items": [ <queue items> ],
-             "portal": "<SHIELD_PUBLIC_URL>/tenant#agent-detection"}}
+             "portal": "<portal base>/tenant#page/agent-detection"}}
 ```
 
 Slack: a header line ("3 AI agents detected on your sites, 1 caught by
@@ -184,7 +189,9 @@ with the on/off switch, trigger checkboxes, digest window, the three channels,
 - Env (agd-worker): `RESEND_API_KEY` and a sender. Sender is
   `SHIELD_ALERTS_FROM`, falling back to `SHIELD_SIGNUP_FROM`. To be set on the
   Railway agd-worker service (secret piped from the admin service, never
-  printed). `SHIELD_PUBLIC_URL` for the portal link (link omitted when unset).
+  printed). `SHIELD_PORTAL_BASE_URL`, else `SHIELD_PUBLIC_URL`, for the portal
+  link (omitted when neither is set). `core/email_resend.send` gains an
+  optional `sender` argument (existing callers unchanged).
   `SHIELD_AGD_NOTIFY` kill switch on both.
 - Images: admin and agd-worker auto-deploy from main on Railway. On-prem
   bundle: works with webhook/Slack; email needs a Resend key or is reported as
@@ -196,12 +203,12 @@ with the on/off switch, trigger checkboxes, digest window, the three channels,
 |---|---|
 | Redis down | Worker already fails the tenant cycle; nothing queued, nothing sent. Fail open (no notification), never blocks scoring |
 | Burst (a scan with 500 sessions) | One digest per channel per window, 10 listed, rest counted; queue capped at 200; `notify_count` keeps the total exact |
-| Session flips grey -> agent -> grey | Notifies once per 24 h (`ntf:{shs}`), at the highest trigger seen when the digest goes out |
+| Session flips grey -> agent -> grey | Notifies once per 24 h per strength (`ntf:{shs}`); two entries for one session in one window become one, at its strongest |
 | Same session proven and Likely AI agent | One item, trigger `proven` |
 | Proven session that is also in a new fleet | Session item plus the fleet item, in the same digest |
 | Slack returns 4xx (URL revoked) | Status shows the error; after 3 attempts the items are dropped from that channel and the error stays until a successful send or a new URL |
 | Resend not configured | Email channel is skipped, status "email is not set up on this server"; other channels still send |
-| One channel slow | 5 s timeout; others unaffected (gathered concurrently) |
+| One channel slow | 10 s cap; others unaffected (gathered concurrently) |
 | Tenant paused enforcement | Notifications still go (they are not enforcement) |
 | Self-declared agent | Skipped unless `include_declared` |
 | Two worker replicas | The worker already holds the per-tenant lock (`store.lock`); the notifier runs inside it, so one digest |
@@ -214,7 +221,7 @@ with the on/off switch, trigger checkboxes, digest window, the three channels,
 Unit (`tests/test_agd_notify.py`), with a fake clock and fake senders:
 - off by default: detections queue nothing and send nothing;
 - each trigger on/off; declared filter; proven beats clear_agent for one session;
-- once per session per 24 h; once per fleet;
+- once per session per 24 h unless stronger; once per fleet;
 - digest: first goes out on the next flush, the rest wait `digest_s`, 10 shown + count;
 - queue cap 200; turning off clears the queue;
 - payloads never contain an IP, cookie, signature or UA (assert on all three
@@ -251,7 +258,7 @@ names an address.
    `SHIELD_PUBLIC_URL` on agd-worker (piped, unseen); bankco turns it on with
    the channels the user picks; one proof run; confirm all three arrive.
 
-## Decisions for approval
+## Decisions (approved 2026-12-18: all four as recommended)
 
 1. Fire in watch mode too (recommended), or only when something is enforced?
 2. Default triggers above (proof, Likely AI agent, fleet on; Needs review off)?

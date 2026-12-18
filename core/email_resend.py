@@ -27,9 +27,10 @@ def configured() -> bool:
                 and os.environ.get("SHIELD_SIGNUP_FROM", "").strip())
 
 
-async def send(to: str, subject: str, text: str, html: str) -> None:
+async def send(to: str, subject: str, text: str, html: str, sender: str = "") -> None:
+    """`sender` overrides SHIELD_SIGNUP_FROM (alerts use SHIELD_ALERTS_FROM)."""
     key = os.environ.get("RESEND_API_KEY", "").strip()
-    sender = os.environ.get("SHIELD_SIGNUP_FROM", "").strip()
+    sender = (sender or os.environ.get("SHIELD_SIGNUP_FROM", "")).strip()
     if not key or not sender:
         raise EmailError("email is not configured (RESEND_API_KEY, SHIELD_SIGNUP_FROM)")
     try:
