@@ -235,8 +235,43 @@ def test_install_hooks(tmp_path):
     rec = Recorder()
     installed.install_hooks(os_name="windows", p=p, settings=SETTINGS, run=rec)
     icacls = [c[0] for c in rec.calls if c[0][0] == "icacls"]
-    assert icacls[0][:4] == ["icacls", str(p.state_dir), "/inheritance:r", "/grant:r"]
-    assert "*S-1-5-32-545:RX" in icacls[0] and "*S-1-5-32-545:(OI)(CI)R" not in icacls[0]
+    lock = [c for c in icacls if c[1] == str(p.state_dir)]
+    assert len(lock) == 1 and lock[0][:4] == ["icacls", str(p.state_dir), "/inheritance:r", "/grant:r"]
+    assert "*S-1-5-32-545:RX" in lock[0] and "*S-1-5-32-545:(OI)(CI)R" not in lock[0]
+    assert ["icacls", str(p.config), "/grant", "*S-1-5-32-545:R"] in icacls
+
+
+# ── agent.json stays readable by the native host (0.16.1) ────────────
+# docs/specs/device-agent-json-user-read.md: the service rewrites agent.json on
+# every start; on Windows the new file lost Users read, the native host failed
+# with PermissionError, and browser exceptions had to be asked twice.
+
+USERS_READ = ["/grant", "*S-1-5-32-545:R"]
+
+
+def test_write_agent_json_grants_users_read_on_windows(tmp_path):
+    p = tmp_paths(tmp_path)
+    rec = Recorder()
+    path = managed.write_agent_json(SETTINGS, p, "windows", run=rec)
+    assert rec.calls == [(["icacls", str(p.config), *USERS_READ], None)]
+    assert path.exists() and json.loads(path.read_text())["state_dir"]     # granted after the write
+
+
+@pytest.mark.parametrize("os_name", ["macos", "other", ""])
+def test_write_agent_json_runs_no_icacls_elsewhere(tmp_path, os_name):
+    rec = Recorder()
+    managed.write_agent_json(SETTINGS, tmp_paths(tmp_path), os_name, run=rec)
+    assert rec.calls == []
+
+
+def test_service_start_keeps_agent_json_readable_on_windows(tmp_path, monkeypatch):
+    """The incident: build_agent (every service start) rewrites agent.json."""
+    from votal_device_agent import installed
+    p = tmp_paths(tmp_path)
+    monkeypatch.setattr(managed, "read", lambda os_name, **kw: SETTINGS)
+    rec = Recorder()
+    installed.build_agent("windows", p, run=rec)
+    assert (["icacls", str(p.config), *USERS_READ], None) in rec.calls
 
 
 def test_verify_reports_every_check(tmp_path, monkeypatch):

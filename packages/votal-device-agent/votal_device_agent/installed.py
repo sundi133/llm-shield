@@ -64,7 +64,7 @@ def install_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
     if not m:
         out["config"] = "no MDM settings yet: the agent waits for them"
         return out
-    out["config"] = str(managed.write_agent_json(m, p, os_name))
+    out["config"] = str(managed.write_agent_json(m, p, os_name, run=run))
     if os_name == "windows":
         # chmod means nothing on Windows, and ProgramData lets every user read
         # what the service writes: the CA key and the audit log would be
@@ -167,7 +167,7 @@ def build_agent(os_name: Optional[str] = None, p: Optional[Paths] = None, *, run
     m = managed.read(os_name)
     if m:
         try:
-            managed.write_agent_json(m, p, os_name)
+            managed.write_agent_json(m, p, os_name, run=run)
         except managed.ManagedError as e:
             if not p.config.exists():
                 raise
