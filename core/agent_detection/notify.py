@@ -715,11 +715,13 @@ def flush(tenant: str, now: Optional[float] = None, st: Optional[dict] = None) -
     state = _state(tenant)
     jobs: dict[str, dict] = {}
     tries: dict[str, int] = {}
+    dirty = False
     for name, p in list(state["pending"].items()):
         if name in CHANNELS and channel_on(st, name) and isinstance(p, dict) and p.get("digest"):
             jobs[name], tries[name] = p["digest"], int(p.get("attempts") or 0) + 1
         else:
             state["pending"].pop(name, None)
+            dirty = True
     fresh = None
     if queue_len(tenant, now) and now - float(state["last_sent"] or 0) >= st["digest_s"]:
         items, count = _take_queue(tenant, now)
@@ -731,7 +733,8 @@ def flush(tenant: str, now: Optional[float] = None, st: Optional[dict] = None) -
                 if channel_on(st, name):
                     jobs[name], tries[name] = fresh, 1      # the newest news replaces a stale retry
     if not jobs:
-        _save_state(tenant, state)
+        if dirty or fresh is not None:
+            _save_state(tenant, state)      # a quiet cycle writes nothing
         return out
     results = _run(_deliver(tenant, st, jobs))
     for name, err in results.items():

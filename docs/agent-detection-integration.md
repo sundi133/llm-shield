@@ -283,6 +283,15 @@ They are signed like every other Shield webhook, also go to the SIEM
 endpoints the customer configured (Splunk, Sentinel, Elastic, Wazuh or a
 generic endpoint), and are sent only when a type is enforced.
 
+- `agent_detection.detected`: AI agents were detected (caught by proof,
+  Likely AI agent, a new fleet, and Needs review if chosen). Unlike the events
+  above it is sent in watch mode too, once the tenant turns on notifications
+  on the Agent detection page. Many detections become one event per digest
+  window (5 minutes by default) listing up to 10, each with its verdict,
+  score, the plain-language reasons and up to 3 page paths, plus the total.
+  It never carries an IP address, a cookie or a user agent. The same digest
+  can also go to Slack and email.
+
 ### Safety rules the customer can rely on
 
 - **Only confident results become indicators:** fleets, clear agents and

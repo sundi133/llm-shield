@@ -39,6 +39,7 @@ from typing import Iterable, Optional
 from core import agent_detection as _agd
 from core.agent_detection import fleets as fleets_mod
 from core.agent_detection import indicators as ind
+from core.agent_detection import notify
 from core.agent_detection import scoring, sitekeys, stream
 
 log = logging.getLogger("shield.agent_detection.worker")
@@ -386,7 +387,8 @@ def publish_sessions(tenant: str, changed: dict[str, dict], sigs: dict, now: flo
     return ind.publish(tenant, items, now)
 
 
-def recompute_fleets(store, tenant: str, now: Optional[float] = None) -> list[dict]:
+def recompute_fleets(store, tenant: str, now: Optional[float] = None,
+                     notify_st: Optional[dict] = None) -> list[dict]:
     now = time.time() if now is None else now
     window = _env_float("SHIELD_AGENT_DETECTION_FLEET_WINDOW_S", 6 * 3600)
     sessions = store.recent_sessions(tenant, now - window, MAX_WINDOW_SESSIONS)
@@ -443,19 +445,46 @@ def recompute_fleets(store, tenant: str, now: Optional[float] = None) -> list[di
     for fid in sorted(before - now_ids):
         ind.log_event(tenant, "fleet_ended", fleet_id=fid)
         _webhook(tenant, "agent_fleet.ended", {"fleet_id": fid})
+    if notify_st:
+        for f in live:                  # active fleets only; once per fleet per day
+            _notify(lambda: notify.consider_fleet(tenant, notify_st, f, now))
     return found
+
+
+def _notify_settings(tenant: str) -> Optional[dict]:
+    """The tenant's notification settings when it has them on, else None, so
+    a tenant without notifications costs one read per cycle and nothing more."""
+    if not notify.enabled_env():
+        return None
+    try:
+        st = notify.load(tenant)
+    except Exception as exc:            # noqa: BLE001 - notifications never stop scoring
+        log.warning("notify settings for %s not read: %s", tenant, type(exc).__name__)
+        return None
+    return st if st["enabled"] else None
+
+
+def _notify(fn):
+    """Run one notifier step; a failure is logged and never stops the cycle."""
+    try:
+        return fn()
+    except Exception as exc:            # noqa: BLE001 - notifications are best effort
+        log.warning("notify step failed: %s", type(exc).__name__)
+        return None
 
 
 def process_tenant(store, tenant: str, now: Optional[float] = None, owner: str = "") -> dict:
     """One cycle for one tenant. Returns counters (for logs and tests)."""
     now = time.time() if now is None else now
     owner = owner or f"{socket.gethostname()}:{os.getpid()}"
-    done = {"entries": 0, "sessions": 0, "clear_agent": 0, "grey": 0, "skipped": 0, "fleets": None}
+    done = {"entries": 0, "sessions": 0, "clear_agent": 0, "grey": 0, "skipped": 0, "fleets": None,
+            "notified": 0}
     if not store.lock(tenant, owner):
         done["skipped"] = 1
         return done
     try:
         sigs = ind.get_json(tenant, "fleet_sigs", {})
+        nst = _notify_settings(tenant)
         for _ in range(MAX_BATCHES):
             batch = store.read(tenant, store.cursor(tenant), BATCH)
             if not batch:
@@ -468,11 +497,13 @@ def process_tenant(store, tenant: str, now: Optional[float] = None, owner: str =
             sessions = store.get_sessions(tenant, list(by_shs))
             changed: dict[str, dict] = {}
             newly = {"clear_agent": 0, "grey": 0}       # sessions that entered a band this batch
+            befores: dict[str, Optional[str]] = {}
             for shs, entries in by_shs.items():
                 sess = sessions.get(shs) or scoring.new_session(shs)
                 for e in entries:
                     scoring.add(sess, e)
                 before = (sess.get("verdict") or {}).get("band")
+                befores[shs] = before
                 sess["verdict"] = scoring.score(sess)
                 changed[shs] = sess
                 band = sess["verdict"]["band"]
@@ -481,6 +512,10 @@ def process_tenant(store, tenant: str, now: Optional[float] = None, owner: str =
             stats = {"beacons": len(batch), "sessions_scored": len(changed), **newly}
             store.put_sessions(tenant, changed, now, stats)
             publish_sessions(tenant, changed, sigs, now)
+            if nst:
+                for shs, sess in changed.items():
+                    if _notify(lambda: notify.consider(tenant, nst, sess, befores.get(shs), now)):
+                        done["notified"] += 1
             store.set_cursor(tenant, batch[-1][0])     # only after the sessions are saved
             done["entries"] += len(batch)
             done["sessions"] += len(changed)
@@ -491,7 +526,9 @@ def process_tenant(store, tenant: str, now: Optional[float] = None, owner: str =
         every = _env_float("SHIELD_AGENT_DETECTION_FLEET_S", 120)
         if now - _last_fleet_run.get(tenant, 0.0) >= every:
             _last_fleet_run[tenant] = now
-            done["fleets"] = len(recompute_fleets(store, tenant, now))
+            done["fleets"] = len(recompute_fleets(store, tenant, now, nst))
+        if nst:
+            _notify(lambda: notify.flush(tenant, now, nst))
     finally:
         store.unlock(tenant, owner)
     return done
