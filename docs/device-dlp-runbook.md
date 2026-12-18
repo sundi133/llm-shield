@@ -218,6 +218,18 @@ as administrator (or reinstall), then restart the browser. Until then the
 person can ask again from 127.0.0.1:47823/blocked after the agent's block; an
 every-time approval of that request covers the agent from then on.
 
+**Windows, agent 0.16.0: registered but still asked twice.** On 0.16.0 the
+service rewrites `agent.json` on every start and the new file is readable by
+SYSTEM and Administrators only. The browser starts the native host as the
+signed-in user, so the host cannot read it and the extension goes to Shield on
+its own. `verify` shows "no extension has said hello since the agent
+started". Fixed in 0.16.1. Until a laptop upgrades, run as administrator after
+each service start (reboot, upgrade, restart), then reload the extension:
+
+```
+icacls "%ProgramData%\Votal\DeviceAgent\state\agent.json" /grant *S-1-5-32-545:R
+```
+
 ## Users ask to keep masked values (agent 0.14.0)
 
 Redaction is not a block, so it has its own switch: **Let users ask to keep

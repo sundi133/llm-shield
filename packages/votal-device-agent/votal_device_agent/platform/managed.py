@@ -37,7 +37,10 @@ import re
 from pathlib import Path
 from typing import Callable, Optional
 
-from votal_device_agent.platform import Paths
+from votal_device_agent.platform import Paths, Run, run as _run
+
+#: BUILTIN\Users: the native host runs as the signed-in user and reads agent.json.
+USERS_SID = "*S-1-5-32-545"
 
 MAC_PLIST = Path("/Library/Managed Preferences/ai.votal.device-agent.plist")
 WIN_KEY = r"SOFTWARE\Policies\Votal\DeviceAgent"
@@ -189,15 +192,23 @@ def agent_json(m: dict, p: Paths, os_name: str = "") -> dict:
     return out
 
 
-def write_agent_json(m: dict, p: Paths, os_name: str = "") -> Path:
+def write_agent_json(m: dict, p: Paths, os_name: str = "", run: Optional[Run] = None) -> Path:
     """Write agent.json atomically, readable by local users (the native host reads
-    the port from it); it holds no secret: the enrollment token is not copied."""
+    the port from it); it holds no secret: the enrollment token is not copied.
+
+    On Windows chmod changes nothing: the new file gets only the state folder's
+    inherited SYSTEM and Administrators entries, and the native host (run by the
+    browser as the signed-in user) fails with PermissionError. The service
+    rewrites this file on every start, so Users read is granted on every write,
+    not only at install (docs/specs/device-agent-json-user-read.md)."""
     cfg = agent_json(m, p, os_name)
     p.state_dir.mkdir(parents=True, exist_ok=True)
     tmp = p.config.with_suffix(".tmp")
     tmp.write_text(json.dumps(cfg, indent=2))
     os.chmod(tmp, 0o644)
     os.replace(tmp, p.config)
+    if os_name == "windows":
+        (run or _run)(["icacls", str(p.config), "/grant", f"{USERS_SID}:R"])
     return p.config
 
 
