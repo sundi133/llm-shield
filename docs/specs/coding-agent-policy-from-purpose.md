@@ -8,7 +8,8 @@ description: Draft a least-privilege runtime profile for Claude Code, Codex and 
 
 # Spec: policy from purpose for coding agents
 
-> Status: **DRAFT 2026-12-19, awaiting approval.**
+> Status: **APPROVED 2026-12-19** with the recommended decisions: collection opt-in, one
+> profile per coding agent, removals offered but never preselected. Task 0 in progress.
 > Builds on `docs/specs/policy-from-purpose.md` (built, PR #504: registry agents through
 > `tool/check`, `cap/mint` and the MCP gateway) and `docs/specs/runtime-live-policy.md`
 > section 5.2 (the runtime advisor). Same rule as both: deterministic first, never more
@@ -72,7 +73,7 @@ All keys tenant-scoped by name. TTL 30 days (`SHIELD_POLICY_LEARNING_TTL_DAYS`, 
 
 | Key | Shape | Notes |
 |---|---|---|
-| `policylearn:hook:{tenant}:{profile}` | HASH `{kind}\|{shape}` → JSON `{calls, outcomes: {allowed, denied, asked}, first_seen, last_seen, devices: [h8...], users: [h8...], fleets: {fleet: calls}, agents: [claude_code \| codex \| copilot]}` | One field per shape. `devices`/`users`: up to 50 salted 8-character hashes each, used only to count spread. At most 2,000 fields per profile; beyond that the least-seen are dropped and `_dropped` is counted |
+| `policylearn:hook:{tenant}:{profile}` | HASH `{kind}\|{shape}` → JSON `{calls, outcomes: {allowed, denied, asked}, first_seen, last_seen, devices: [h8...], users: [h8...], fleets: {fleet: calls}, agents: [claude_code \| codex \| copilot]}` | One field per shape. `devices`/`users`: up to 50 salted 8-character hashes each, used only to count spread. Caps per kind (task 0): `exec` 1,000, `file` 1,000, `net` 2,000, `mcp` 500, other tools 200. Over a cap, shapes seen on one laptop only are dropped first, then the least seen; `_dropped` is counted |
 | `policydraft:hook:{tenant}:{profile}` | JSON `{id, created_at, created_by, window_days, base_hash, purpose, items: [...], questions: [...], model: {used, name, error}}` | One current draft per profile. `base_hash` is `profile_hash()` of the profile when drafted |
 | draft item | `{id, op: add \| ask \| remove, target, value, evidence: {calls, devices, users, fleets, from_purpose, reason}, risk, status: pending \| accepted \| rejected \| stale}` | `target` is a profile path: `network.allow`, `process.allow_binaries`, `process.ask_commands`, `filesystem.read_write`, `filesystem.read_only`, `tools` (MCP) |
 | question | `{id, text, about: [item ids], options, answer}` | Closed list of options, as in v1 |
@@ -81,10 +82,20 @@ All keys tenant-scoped by name. TTL 30 days (`SHIELD_POLICY_LEARNING_TTL_DAYS`, 
 
 | Kind | Shape kept | Never kept |
 |---|---|---|
-| `net` | host, port, method, first path segment (`api.github.com GET /repos`) | query strings, full paths, bodies |
-| `exec` | program basename plus one subcommand for known multi-command tools (`git push`, `npm install`, `kubectl apply`) | arguments, flags, file names, environment |
+| `net` | host, port, method, first path segment when it is a short word (at most 24 characters, at most 2 hyphens), otherwise `/*` (`api.github.com GET /repos`) | query strings, full paths, article slugs, bodies; URLs containing a shell variable (`$x`, `${x}`) are not recorded |
+| `exec` | program basename plus one subcommand for known multi-command tools (`git push`, `npm install`, `kubectl apply`), only when the subcommand is a lowercase word; `python3 -m <module>`, `bash -c`; a script is reduced to its extension (`script .sh`) | arguments, flags, file and script names, environment |
 | `file` | path relative to `@project` or `~`, cut to two directory levels, last segment `*` (`@project/src/*`, `~/.aws/*`), plus the operation (read or write) | file names, contents |
 | `mcp` | server and tool name (`mcp__github__create_issue`) | arguments |
+
+**Shape parser rules (task 0).** The hook's own Bash parser (`hooks._bash`) splits on every
+newline and is right to be conservative for denies, but used for shapes it turned heredoc bodies
+and multi-line strings into thousands of fake programs. The shape parser is separate and:
+strips heredoc bodies; treats a newline as a separator only outside quotes; does not split on
+redirections (`2>&1`, `>&2`, `&>`); skips `for`, `select` and `case` headers; accepts a program only
+if it has at least 2 characters and is not all capitals or digits; drops a subcommand that is not a
+lowercase word (that is what kept `git -C /some/path` out). Shell function names and `while read`
+variables still get through (about 5% of exec shapes in the sample); the spread threshold keeps
+them out of drafts.
 
 **Collection is opt-in.** This is new collection from employee laptops, so it is off by default. It is turned on per tenant by `policy_learning_hooks: true` in the tenant config, with a portal switch on the profile page. The process-wide `SHIELD_POLICY_LEARNING=off` also stops it. Turning it off deletes the profile's `policylearn:hook:*` keys.
 
@@ -180,7 +191,7 @@ Deterministic first; the model only adds and explains.
 | Profile edited after drafting | Apply returns 409 (`base_hash`); items marked `stale`; rebuild |
 | Profile bound to no coding agent, or no hook traffic | Draft says "no evidence" and offers only purpose-implied lines, unselected |
 | Model unreachable, slow or malformed | Deterministic draft, `model.error` set, no purpose lines |
-| Huge, unusual commands (minified one-liners, generated paths) | Shapes cap length and depth; more than 2,000 shapes per profile drops the least seen |
+| Huge, unusual commands (minified one-liners, generated paths) | Shapes cap length and depth; over a per-kind cap, single-laptop shapes are dropped first |
 | A shape seen in monitor mode only | Counts as allowed evidence; the draft labels it "seen in monitor" |
 | Codex and `ask` | Item notes Codex denies instead; the simulation shows Codex calls as denied |
 | Collection turned off mid-window | Keys deleted; drafts that used them stay readable, marked "evidence deleted" |
@@ -217,15 +228,50 @@ Deterministic first; the model only adds and explains.
 
 ## Tasks
 
-0. **Measure.** From one week of bankco telemetry (ASIM rows for `claude_code`), count distinct shapes per kind under the section 3 rules, to confirm the 2,000-field cap and the spread threshold. Report only; no code merged.
+0. **Measure.** DONE 2026-12-19, results below. Report only; no code merged.
 1. **Observe (data plane):** `hook_observe.py`, wired into the three hook routes' background tasks, the opt-in setting, delete on off, the benchmark.
 2. **Draft (admin plane):** deterministic draft (steps 1-3 and 5-8), simulate, routes, `Dockerfile.admin`.
 3. **Purpose:** the model step, questions and `ask` candidates (step 4).
 4. **Portal and apply:** the Suggested changes tab, apply through the profile write path, advisor reconciliation, docs (what is collected, for privacy notices).
 5. **Live check** on bankco, results in the lab doc.
 
-## Decisions for the approver
+## Decisions (approved 2026-12-19)
 
 1. **Collection opt-in** (recommended) or on by default with opt-out, as v1 does for registry agents? The recommendation is opt-in, because this is employee-laptop activity.
 2. **One profile per coding agent** (recommended for this spec), or per-fleet profiles now?
 3. **Offer removals of unused allows?** Recommended yes, never preselected, with the 14-day and 3-laptop floor.
+
+## Task 0 results (2026-12-19)
+
+**Source.** Bankco has one laptop enrolled (`mac-test`), and every Claude Code tool call on it goes
+through the hook, so its local Claude Code transcripts hold the same calls the hook judged, with
+more history than the hook has been on for. A throwaway script applied the section 3 rules to them
+on the laptop and printed counts only. Production telemetry was not read. Codex: 235 calls in
+total, none in the last 7 days, too few to conclude anything.
+
+| Window | Tool calls | exec | file | net | mcp | other tools | All shapes |
+|---|---|---|---|---|---|---|---|
+| 7 days | 4,906 | 172 | 49 | 41 | 43 | 10 | 315 |
+| 30 days | 31,712 | 325 | 163 | 147 | 63 | 13 | 711 |
+
+**What it means**
+
+- **Small and concentrated.** One heavy user produces about 300 shapes a week. 35 to 40 exec
+  shapes, about 20 file shapes and about 20 MCP tools cover 90% of uses. A draft will be dozens
+  of lines, not hundreds, which is reviewable.
+- **The long tail is network.** Half the net shapes in 30 days were seen once (76 of 147), and
+  they grow with people, not with time. A 50-person team could pass 2,000 net shapes in the
+  30-day TTL while exec and MCP overlap almost entirely across people. Hence per-kind caps, with
+  single-laptop shapes dropped first (section 3).
+- **The parser matters more than the cap.** The first pass, splitting like the hook does, gave
+  8,316 exec shapes in 7 days, almost all heredoc lines (`assert`, `const`, `if`). The rules in
+  section 3 bring it to 172. The same pass dropped 278 subcommands that were values
+  (`git -C <path>`), 122 URLs with shell variables, and 673 script names reduced to `script .<ext>`.
+- **Privacy check.** After the rules, a scan for value-like shapes (long tokens, long digit runs)
+  found only article slugs in net paths (`darkreading.com GET /<article-title>`), so the net rule
+  now keeps the first path segment only when it is a short word.
+- **Spread could not be measured** with one laptop. The fleet-of-one rule (section 4.2 step 1)
+  applies on bankco; a second tenant with several developers is needed before task 5 to check
+  the 2-laptop threshold.
+- **Load.** About 1,000 tool calls a day for one heavy user, and the distinct shapes per 30-second
+  flush are a handful, so the flush writes stay small.
