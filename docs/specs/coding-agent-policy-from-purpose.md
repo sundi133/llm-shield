@@ -264,7 +264,23 @@ Deterministic first; the model only adds and explains.
 
    Any failure (no model, 20 s timeout, malformed answer) gives the deterministic draft with
    `model.error` set. Tests: `tests/test_hook_policy_purpose.py`.
-4. **Portal and apply:** the Suggested changes tab, apply through the profile write path, advisor reconciliation, docs (what is collected, for privacy notices).
+4. **Portal and apply:** DONE 2026-12-19.
+   - `POST .../learn/draft/apply` writes the accepted lines through the profile write path:
+     - registry write gate, profile lock and validation;
+     - profile history with reason `suggested changes:{draft id}`;
+     - check cache invalidation and an admin audit (`tenant_runtime_profile_suggestions_apply`).
+   - It answers 409 when the profile changed since the build (the draft is marked stale) and 422
+     when nothing is accepted or the result is not a valid profile.
+   - Applied lines become `applied`, and the draft's `base_hash` moves to the new hash.
+   - Pending Advisor suggestions for a host:port the applied lines now allow are approved with
+     reason "covered by suggested changes".
+   - Portal: a **Suggested changes** card under Advisor in Runtime Profiles has the opt-in switch,
+     window, purpose, questions, changes, notices, Accept low-risk, Simulate and Apply. Each
+     laptop's profile in Coding agents on laptops links to it. Every laptop or model value is
+     escaped (`xfEsc`), which is pinned by a test.
+   - Customer doc: `docs/coding-agent-suggested-changes.md` ("What is collected" is written to be
+     handed to a privacy team).
+   - Tests: `tests/test_hook_policy_apply.py`.
 5. **Live check** on bankco, results in the lab doc.
 
 ## Decisions (approved 2026-12-19)

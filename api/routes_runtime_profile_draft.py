@@ -15,6 +15,7 @@ write gate, like PUT /v1/tenant/me/runtime-profiles/{name}.
     PUT  /v1/tenant/me/runtime-profiles/{name}/learn/draft/items/{id}  {status}
     POST /v1/tenant/me/runtime-profiles/{name}/learn/draft/accept-low-risk
     POST /v1/tenant/me/runtime-profiles/{name}/learn/draft/simulate
+    POST /v1/tenant/me/runtime-profiles/{name}/learn/draft/apply
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from core.auth import get_tenant_from_request, require_config_write
+from core.auth import get_tenant_from_request, require_config_write, require_registry_write
 from core.policy_learning import hook_draft, hook_observe
 from core.runtime_policy.model import valid_name
 
@@ -205,3 +206,61 @@ async def simulate(name: str, request: Request):
     obs = hook_observe.read(tenant_id, name, days=d["window_days"])
     return hook_draft.simulate(d, obs)
 
+
+@router.post("/draft/apply")
+async def apply_draft(name: str, request: Request):
+    """Write the accepted lines into the profile, through the same path as
+    PUT /v1/tenant/me/runtime-profiles/{name}: registry write gate, profile
+    lock, validation, profile history, cache invalidation, admin audit. 409
+    when the profile changed since the draft was built (rebuild it)."""
+    from api import routes_runtime_policy as rp
+    from core.runtime_policy import advisor
+    from core.runtime_policy import check as runtime_check
+    from core.runtime_policy import store as rt_store
+    from core.runtime_policy.compilers.openshell import live_change
+    from core.runtime_policy.model import ProfileError, profile_hash
+
+    tenant_id = get_tenant_from_request(request)
+    _name(name)
+    require_registry_write(request, tenant_id, "apply suggested runtime profile changes")
+    actor = rp._actor(request, tenant_id)
+    resolved: list[str] = []
+    try:
+        with advisor.profile_lock(tenant_id, name):
+            d = _draft(tenant_id, name)
+            previous = _profile(tenant_id, name)
+            if hook_draft.mark_stale_if_changed(d, previous):
+                hook_draft.save(tenant_id, name, d)
+                raise HTTPException(status_code=409, detail="the profile changed since this "
+                                    "draft was built: rebuild the draft and review it again")
+            try:
+                updated, used = hook_draft.apply_lines(previous, d["items"])
+            except ProfileError as e:
+                raise HTTPException(status_code=422, detail={
+                    "message": "the accepted lines do not make a valid profile",
+                    "errors": e.errors})
+            if not used:
+                raise HTTPException(status_code=422, detail="no accepted lines to apply")
+            normalized = rt_store.save_profile(tenant_id, name, updated, actor=actor,
+                                               reason=f"suggested changes:{d['id']}")
+            new_hash = profile_hash(normalized)
+            hook_draft.mark_applied(d, used, new_hash=new_hash, actor=actor)
+            hook_draft.save(tenant_id, name, d)
+            try:
+                pending = advisor.list_advice(tenant_id, name, normalized)["advice"]
+                for aid in hook_draft.advisor_covered(used, pending):
+                    advisor.decide(tenant_id, name, aid, status="approved", actor=actor,
+                                   reason="covered by suggested changes")
+                    resolved.append(aid)
+            except Exception:       # noqa: BLE001 - the profile is saved; the card catches up
+                pass
+    except advisor.Busy:
+        raise HTTPException(status_code=409, detail="the profile is being changed; retry")
+    runtime_check.invalidate(tenant_id)
+    rp._audit(request, "tenant_runtime_profile_suggestions_apply", tenant_id,
+              {"profile": name, "draft": d["id"], "lines": [i["id"] for i in used],
+               "hash": new_hash, "advisor_resolved": resolved})
+    return {"tenant_id": tenant_id, "name": name, "hash": new_hash, "profile": normalized,
+            "applied": [{"id": i["id"], "op": i["op"], "target": i["target"], "value": i["value"]}
+                        for i in used],
+            "advisor_resolved": resolved, "live_change": live_change(previous, normalized)}

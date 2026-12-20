@@ -43,7 +43,7 @@ from typing import Optional
 from core.policy_learning import hook_observe
 from core.policy_learning.observe import ttl_seconds
 
-STATUSES = ("pending", "accepted", "rejected", "stale")
+STATUSES = ("pending", "accepted", "rejected", "stale", "applied")
 RISKS = ("low", "medium", "high")
 OPS = ("add", "ask", "remove")
 TARGETS = ("network.allow", "filesystem.read_write", "process.allow_binaries",
@@ -560,6 +560,81 @@ def mark_stale_if_changed(draft: dict, profile: dict) -> bool:
             it["status"] = "stale"
     draft["stale"] = True
     return True
+
+
+# ── apply (task 4) ───────────────────────────────────────────────────
+
+
+def apply_lines(profile: dict, items: list[dict]) -> tuple[dict, list[dict]]:
+    """The profile with the accepted lines applied, and the lines used.
+    Validated by the same model as every profile save (raises ProfileError).
+    Nothing here writes; the route saves through the profile write path."""
+    import copy
+
+    from core.runtime_policy.model import validate_profile
+
+    out = copy.deepcopy(profile)
+    net, fs, proc = out["network"]["allow"], out["filesystem"], out["process"]
+    used = []
+    for it in items:
+        if it.get("status") != "accepted":
+            continue
+        t, v, op = it["target"], it["value"], it["op"]
+        if t == "network.allow" and op == "add":
+            same = next((a for a in net if a["host"] == v["host"] and a["port"] == v["port"]), None)
+            if same is None:
+                net.append({"host": v["host"], "port": v["port"], "methods": list(v["methods"]),
+                            "paths": list(v["paths"])})
+            else:
+                same["methods"] = ["*"] if "*" in same["methods"] + v["methods"] else \
+                    sorted(set(same["methods"]) | set(v["methods"]))
+                same["paths"] = sorted(set(same["paths"]) | set(v["paths"]))
+        elif t == "network.allow" and op == "remove":
+            net[:] = [a for a in net if not (a["host"] == v["host"] and a["port"] == v["port"]
+                                              and a["methods"] == v["methods"]
+                                              and a["paths"] == v["paths"])]
+        elif t == "filesystem.read_write" and op == "add":
+            if v not in fs["read_write"]:
+                fs["read_write"].append(v)
+            fs["read_only"] = [p for p in fs["read_only"] if p != v]
+        elif t == "process.allow_binaries" and op == "add":
+            if v not in proc["allow_binaries"]:
+                proc["allow_binaries"].append(v)
+        elif t == "process.allow_binaries" and op == "remove":
+            proc["allow_binaries"] = [b for b in proc["allow_binaries"] if b != v]
+        elif t == "process.ask_commands" and op == "ask":
+            ask = proc.setdefault("ask_commands", [])
+            if v not in ask:
+                ask.append(v)
+        else:
+            continue
+        used.append(it)
+    return validate_profile(out), used
+
+
+def mark_applied(draft: dict, used: list[dict], *, new_hash: str, actor: str) -> None:
+    ids = {i["id"] for i in used}
+    for it in draft["items"]:
+        if it["id"] in ids:
+            it["status"] = "applied"
+    draft["applied"] = {"at": int(time.time()), "by": actor[:200], "hash": new_hash,
+                        "lines": len(ids)}
+    draft["base_hash"] = new_hash
+
+
+def advisor_covered(used: list[dict], advice: list[dict]) -> list[str]:
+    """Pending runtime-advisor suggestions that the applied network lines cover,
+    so the same denial is not left waiting in the Advisor card too."""
+    from core.runtime_policy.check import _glob_re
+    out = []
+    adds = [i["value"] for i in used if i["target"] == "network.allow" and i["op"] == "add"]
+    for a in advice:
+        if a.get("status") != "pending" or a.get("kind") not in ("network_allow", "network_method"):
+            continue
+        if any(_glob_re([v["host"]]).fullmatch(str(a.get("host") or "")) and
+               v["port"] == int(a.get("port") or 0) for v in adds):
+            out.append(a["id"])
+    return out
 
 
 # ── simulation ───────────────────────────────────────────────────────
