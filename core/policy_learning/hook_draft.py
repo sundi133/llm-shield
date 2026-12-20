@@ -236,9 +236,12 @@ def profile_or_404(tenant_id: str, name: str) -> dict:
 def build(tenant_id: str, name: str, *, window_days: int = 14, actor: str = "",
           answers: Optional[dict] = None, previous: Optional[dict] = None,
           purpose: Optional[str] = None, profile: Optional[dict] = None,
-          observations: Optional[dict] = None) -> dict:
+          observations: Optional[dict] = None, model: Optional[dict] = None) -> dict:
     """Build the draft. Answers and item decisions from `previous` carry over
-    to lines and questions that still exist."""
+    to lines and questions that still exist. `model` is hook_purpose.interpret's
+    result; without it the previous draft's is reused (answering questions does
+    not ask the model again)."""
+    from core.policy_learning import hook_purpose
     from core.runtime_policy.check import compile_checks
     from core.runtime_policy.model import profile_hash
 
@@ -248,6 +251,8 @@ def build(tenant_id: str, name: str, *, window_days: int = 14, actor: str = "",
     cp = compile_checks(name, profile)
     answers = dict(answers if answers is not None else (previous or {}).get("answers") or {})
     shapes = obs["shapes"]
+    if model is None:
+        model = (previous or {}).get("purpose_result")
     questions: list[dict] = []
     notices: list[dict] = []
     items: list[dict] = []
@@ -343,9 +348,12 @@ def build(tenant_id: str, name: str, *, window_days: int = 14, actor: str = "",
                                     f"rule or a profile check on its arguments.",
                             "evidence": ev})
 
+    for q in questions:
+        q["purpose"] = hook_purpose.verdict_for(model, _question_keys(q, shapes))
     questions.sort(key=lambda q: (-q["evidence"]["devices"], -q["evidence"]["users"],
                                   -q["evidence"]["calls"], q["id"]))
     questions = questions[:QUESTIONS_MAX]
+    questions += _purpose_questions(model, shapes, cp, notices)
     notices.sort(key=lambda n: -n["evidence"]["calls"])
     notices = notices[:NOTICES_MAX]
 
@@ -378,8 +386,28 @@ def build(tenant_id: str, name: str, *, window_days: int = 14, actor: str = "",
         elif q["kind"] == "file":
             items.append(_item("add", "filesystem.read_write", q["value"]["folder"], ev, q["risk"],
                                question=qid, status="accepted"))
+        elif q["kind"] == "purpose" and answer == "ask":
+            for shape in q["value"]["shapes"]:
+                items.append(_item("ask", "process.ask_commands", f"{shape}*",
+                                   dict(ev, from_purpose=True), exec_risk(shape)[0],
+                                   question=qid, status="accepted"))
     for q in questions:
         q.setdefault("answer", None)
+
+    # Ask lines the purpose suggests, for commands seen allowed (never suggested).
+    have = {(i["op"], json.dumps(i["value"])) for i in items}
+    entries = {(e["kind"], e["shape"]): e for e in shapes}
+    for a in (model or {}).get("asks") or []:
+        e = entries.get(("exec", a["shape"]))
+        value = f"{a['shape']}*"
+        if e is None or _outcome(e) != "allowed" or _matches_ask(cp, a["shape"]) or \
+                ("ask", json.dumps(value)) in have:
+            continue
+        ev = dict(_evidence([e], a["reason"] or "the purpose suggests a person confirm it"),
+                  from_purpose=True)
+        items.append(_item("ask", "process.ask_commands", value, ev, exec_risk(a["shape"])[0],
+                           suggested=False))
+        have.add(("ask", json.dumps(value)))
 
     # Removals of allows nobody used (never suggested).
     removals_allowed = window_days >= REMOVE_MIN_DAYS and obs.get("laptops", 0) >= REMOVE_MIN_LAPTOPS
@@ -422,7 +450,65 @@ def build(tenant_id: str, name: str, *, window_days: int = 14, actor: str = "",
                          "removals": "offered" if removals_allowed else
                          f"not offered: needs a window of {REMOVE_MIN_DAYS}+ days and "
                          f"{REMOVE_MIN_LAPTOPS}+ laptops"},
-            "model": {"used": False, "name": "", "error": ""}}
+            "model": dict((model or {}).get("meta") or {"used": False, "name": "", "error": ""}),
+            "purpose_result": model}
+
+
+def _question_keys(q: dict, shapes: list) -> list:
+    """The observed shapes a deterministic question is about."""
+    if q["kind"] == "net":
+        v = q["value"]
+        return [(e["kind"], e["shape"]) for e in shapes if e["kind"] == "net"
+                and e["shape"].startswith(f"{v['host']}:{v['port']} ")]
+    if q["kind"] == "exec":
+        return [("exec", q["value"]["shape"])]
+    if q["kind"] == "file":
+        return [("file", f"write {q['value']['folder']}/*")]
+    return []
+
+
+def _purpose_questions(model: Optional[dict], shapes: list, cp, notices: list) -> list:
+    """The model's questions, and commands used that the purpose says are not
+    needed, as questions whose only answers are fixed here: ask each time, or
+    keep. Other shapes the purpose says are not needed become notices."""
+    from core.policy_learning import hook_purpose
+    if not model:
+        return []
+    entries = {(e["kind"], e["shape"]): e for e in shapes}
+    out, about = [], set()
+
+    def add(text: str, about_shapes: list, reason: str) -> None:
+        about_shapes = [s for s in about_shapes if not _matches_ask(cp, s)]
+        if not about_shapes:
+            return
+        ev = _evidence([entries[("exec", s)] for s in about_shapes], reason)
+        ev["from_purpose"] = True
+        out.append({"id": hook_purpose.question_id(text, about_shapes), "kind": "purpose",
+                    "risk": max((exec_risk(s)[0] for s in about_shapes), key=RISKS.index),
+                    "risk_reason": "from the purpose", "text": text,
+                    "value": {"shapes": about_shapes},
+                    "options": list(hook_purpose.QUESTION_OPTIONS), "evidence": ev,
+                    "warning": "", "purpose": None})
+        about.update(about_shapes)
+
+    for q in model.get("questions") or []:
+        add(q["text"], q["shapes"], "a question from the purpose step")
+    for v in model.get("shapes") or []:
+        e = entries.get((v["kind"], v["shape"]))
+        if v["needed"] != "no" or e is None or _outcome(e) == "denied":
+            continue
+        reason = v["reason"] or "no reason given"
+        if v["kind"] == "exec":
+            if v["shape"] not in about and len(out) < hook_purpose.QUESTIONS_MAX + 3:
+                add(f"`{v['shape']}` was used {_spread_text(_evidence([e], ''))}, but the "
+                    f"purpose suggests this team does not need it ({reason}). Ask each time "
+                    f"from now on?", [v["shape"]], "the purpose says not needed")
+        elif len(notices) < NOTICES_MAX:
+            notices.append({"kind": v["kind"], "shape": v["shape"],
+                            "text": f"{v['shape']} was used, but the purpose suggests this "
+                                    f"team does not need it ({reason}).",
+                            "evidence": _evidence([e], "the purpose says not needed")})
+    return out
 
 
 def _matches_ask(cp, shape: str) -> bool:

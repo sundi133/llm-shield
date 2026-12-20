@@ -252,7 +252,18 @@ Deterministic first; the model only adds and explains.
      `ask` for publish and deploy commands seen allowed, and removals, both never suggested.
 
    Tests: `tests/test_hook_policy_draft.py`.
-3. **Purpose:** the model step, questions and `ask` candidates (step 4).
+3. **Purpose:** DONE 2026-12-19. `core/policy_learning/hook_purpose.py`, called once per
+   `POST .../learn/draft` (`use_model` defaults to true; answering reuses the stored result). The
+   model gets the purpose, a profile summary and the shapes (at most 300, most used first), never
+   device or user ids. What it can do, checked against what was observed:
+   - annotate each denied question with `purpose: {needed, reason}` (shown, never answered);
+   - offer `ask` lines for commands seen allowed (`from_purpose`, never suggested);
+   - raise up to 5 questions about observed commands, plus one per command it says the team
+     does not need, with fixed answers "Ask each time" or "Keep as it is";
+   - a host, folder or MCP tool it says is not needed becomes a notice, never a removal.
+
+   Any failure (no model, 20 s timeout, malformed answer) gives the deterministic draft with
+   `model.error` set. Tests: `tests/test_hook_policy_purpose.py`.
 4. **Portal and apply:** the Suggested changes tab, apply through the profile write path, advisor reconciliation, docs (what is collected, for privacy notices).
 5. **Live check** on bankco, results in the lab doc.
 

@@ -9,7 +9,7 @@ write gate, like PUT /v1/tenant/me/runtime-profiles/{name}.
     GET  /v1/tenant/me/policy-learning/hooks                    {enabled}
     PUT  /v1/tenant/me/policy-learning/hooks                    {enabled}
     GET  /v1/tenant/me/runtime-profiles/{name}/learn/observations?days=14&fleet=
-    POST /v1/tenant/me/runtime-profiles/{name}/learn/draft      {window_days, purpose}
+    POST /v1/tenant/me/runtime-profiles/{name}/learn/draft      {window_days, use_model, purpose}
     GET  /v1/tenant/me/runtime-profiles/{name}/learn/draft
     PUT  /v1/tenant/me/runtime-profiles/{name}/learn/draft/answers     {answers}
     PUT  /v1/tenant/me/runtime-profiles/{name}/learn/draft/items/{id}  {status}
@@ -39,7 +39,7 @@ class Enabled(BaseModel):
 
 class DraftRequest(BaseModel):
     window_days: int = Field(14, ge=1, le=30)
-    use_model: bool = False          # the purpose step is task 3
+    use_model: bool = True
     purpose: Optional[str] = Field(None, max_length=2000)
 
 
@@ -134,8 +134,17 @@ async def build_draft(name: str, request: Request, body: Optional[DraftRequest] 
     body = body or DraftRequest()
     profile = _profile(tenant_id, name)
     previous = hook_draft.load(tenant_id, name)
+    obs = hook_observe.read(tenant_id, name, days=body.window_days)
+    purpose = body.purpose if body.purpose is not None else profile.get("description") or ""
+    if body.use_model:
+        from core.policy_learning import hook_purpose
+        model = await hook_purpose.interpret(purpose, obs, profile)
+    else:
+        model = {"shapes": [], "asks": [], "questions": [],
+                 "meta": {"used": False, "name": "", "error": "not asked (use_model: false)"}}
     d = hook_draft.build(tenant_id, name, window_days=body.window_days, actor=_actor(request),
-                         previous=previous, purpose=body.purpose, profile=profile)
+                         previous=previous, purpose=purpose, profile=profile,
+                         observations=obs, model=model)
     hook_draft.save(tenant_id, name, d)
     return d
 
@@ -195,3 +204,4 @@ async def simulate(name: str, request: Request):
     d = _fresh(tenant_id, name, _draft(tenant_id, name))
     obs = hook_observe.read(tenant_id, name, days=d["window_days"])
     return hook_draft.simulate(d, obs)
+

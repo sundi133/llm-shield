@@ -279,7 +279,7 @@ def test_routes_end_to_end(client):
     obs = client.get(f"{URL}/observations").json()
     assert obs["enabled"] and {s["shape"] for s in obs["shapes"]} >= {"npm publish"}
     assert client.get(f"{URL}/draft").status_code == 404
-    d = client.post(f"{URL}/draft", json={"window_days": 14}).json()
+    d = client.post(f"{URL}/draft", json={"window_days": 14, "use_model": False}).json()
     qid = d["questions"][0]["id"]
     assert client.put(f"{URL}/draft/answers", json={"answers": {qid: "bogus"}}).status_code == 422
     d = client.put(f"{URL}/draft/answers", json={"answers": {qid: "allow"}}).json()
