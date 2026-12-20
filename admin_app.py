@@ -69,6 +69,8 @@ from api.routes_data_policies import router as data_policies_router
 from api.routes_agentic_control_plane import router as agentic_control_plane_router
 from api.routes_identity_config import router as identity_config_router
 from api.routes_agent_policy_draft import router as agent_policy_draft_router
+from api.routes_runtime_profile_draft import router as runtime_profile_draft_router, \
+    settings_router as policy_learning_settings_router
 from api.routes_discovery import router as discovery_router
 from api.routes_discovery_sources import router as discovery_sources_router
 from api.routes_unknown_ai import router as unknown_ai_router
@@ -1182,6 +1184,8 @@ def create_admin_app() -> FastAPI:
     app.include_router(tool_catalog_router)           # /v1/tenant/me/tool-catalog (portal only)
     app.include_router(identity_config_router)   # /v1/tenant/me/identity/role-binding
     app.include_router(agent_policy_draft_router)  # /v1/tenant/me/agents/{id}/policy/* (suggested policy)
+    app.include_router(runtime_profile_draft_router)     # /v1/tenant/me/runtime-profiles/{name}/learn/*
+    app.include_router(policy_learning_settings_router)  # /v1/tenant/me/policy-learning/hooks
     # Before discovery_router: its /inventory/{entry_id:path} must not shadow these.
     app.include_router(unknown_ai_router)  # /v1/tenant/me/discovery/unknown-ai* (spec 4)
     app.include_router(discovery_router)  # /v1/tenant/me/discovery/* (AI inventory)

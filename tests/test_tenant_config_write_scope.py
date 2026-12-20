@@ -479,6 +479,7 @@ OPEN_BY_DESIGN = {
         ("POST", "/v1/tenant/me/compliance/evidence-pack"), ("POST", "/v1/tenant/me/hooks/claude-code/kit"),
         ("POST", "/v1/tenant/me/hooks/copilot/kit"),
         ("POST", "/v1/tenant/me/agents/{agent_id}/policy/draft/simulate"),
+        ("POST", "/v1/tenant/me/runtime-profiles/{name}/learn/draft/simulate"),
     },
     "local tools with their own checks": {
         ("POST", "/playground/llm-proxy"), ("POST", "/playground/proxy/{path:path}"),

@@ -238,7 +238,20 @@ Deterministic first; the model only adds and explains.
    and deleted with the data. Background CPU per call, median and p99 on a laptop: `git status`
    0.009 / 0.010 ms, a 5-part pipeline 0.028 / 0.033 ms, Read 0.004 / 0.005 ms, MCP
    0.002 / 0.002 ms, all under the 0.05 ms budget. Tests: `tests/test_hook_policy_learning.py`.
-2. **Draft (admin plane):** deterministic draft (steps 1-3 and 5-8), simulate, routes, `Dockerfile.admin`.
+2. **Draft (admin plane):** DONE 2026-12-19. `core/policy_learning/hook_draft.py` and
+   `api/routes_runtime_profile_draft.py` (admin plane only, in `Dockerfile.admin`), plus
+   `GET|PUT /v1/tenant/me/policy-learning/hooks {enabled}` for the opt-in switch. Building it showed
+   what the hooks actually enforce on a laptop, which narrows what a line can be:
+   - reads are denied only by `filesystem.deny`, so a read never needs a line (a denied read is a
+     notice);
+   - programs are checked only when `allow_binaries` is set, and by name, so a program line is
+     `/usr/bin/<name>` and only offered then;
+   - MCP tools have no allow-list in a profile, so an MCP deny (Tool Registry rule) is a notice;
+   - something allowed needs no line, and something denied is a question (step 2), so every
+     `add` line comes from an "allow" answer. The deterministic lines that need no answer are
+     `ask` for publish and deploy commands seen allowed, and removals, both never suggested.
+
+   Tests: `tests/test_hook_policy_draft.py`.
 3. **Purpose:** the model step, questions and `ask` candidates (step 4).
 4. **Portal and apply:** the Suggested changes tab, apply through the profile write path, advisor reconciliation, docs (what is collected, for privacy notices).
 5. **Live check** on bankco, results in the lab doc.

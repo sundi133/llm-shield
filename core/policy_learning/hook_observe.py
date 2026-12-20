@@ -571,11 +571,13 @@ def forget(tenant_id: str) -> int:
 def read(tenant_id: str, profile: str, days: int = 14, fleet: str = "") -> dict:
     """Shapes seen in the last `days` (optionally on one fleet):
     {"shapes": [{kind, shape, calls, outcomes, monitor, first_seen, last_seen,
-    devices, users, fleets, agents}], "dropped": n}. Device and user hashes are
-    returned as counts only."""
+    devices, users, fleets, agents}], "dropped": n, "laptops": n, "people": n}.
+    Device and user hashes are returned as counts only; "laptops" and "people"
+    count distinct hashes across every shape in the window."""
     raw = _store().hgetall(_key(tenant_id, profile)) or {}
     since = int(time.time()) - max(1, int(days)) * 86400
     out, dropped = [], 0
+    laptops, people = set(), set()
     for field, value in raw.items():
         field, value = _s(field), _s(value)
         if field == "_dropped":
@@ -590,10 +592,12 @@ def read(tenant_id: str, profile: str, days: int = 14, fleet: str = "") -> dict:
             continue
         if int(e.get("last_seen") or 0) < since or (fleet and fleet not in (e.get("fleets") or {})):
             continue
+        laptops.update(e.get("devices") or [])
+        people.update(e.get("users") or [])
         out.append({"kind": kind, "shape": shape, **e,
                     "devices": len(e.get("devices") or []), "users": len(e.get("users") or [])})
     out.sort(key=lambda e: (KINDS.index(e["kind"]), -int(e.get("calls") or 0), e["shape"]))
-    return {"shapes": out, "dropped": dropped}
+    return {"shapes": out, "dropped": dropped, "laptops": len(laptops), "people": len(people)}
 
 
 def reset_for_tests() -> None:
