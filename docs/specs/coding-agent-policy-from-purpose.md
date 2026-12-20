@@ -82,7 +82,7 @@ All keys tenant-scoped by name. TTL 30 days (`SHIELD_POLICY_LEARNING_TTL_DAYS`, 
 
 | Kind | Shape kept | Never kept |
 |---|---|---|
-| `net` | host, port, method, first path segment when it is a short word (at most 24 characters, at most 2 hyphens), otherwise `/*` (`api.github.com GET /repos`) | query strings, full paths, article slugs, bodies; URLs containing a shell variable (`$x`, `${x}`) are not recorded |
+| `net` | host, port, method, first path segment when it is a short word (at most 24 characters, at most 2 hyphens), otherwise `/*` (`api.github.com:443 GET /repos`) | query strings, full paths, article slugs, bodies; URLs containing a shell variable (`$x`, `${x}`) are not recorded |
 | `exec` | program basename plus one subcommand for known multi-command tools (`git push`, `npm install`, `kubectl apply`), only when the subcommand is a lowercase word; `python3 -m <module>`, `bash -c`; a script is reduced to its extension (`script .sh`) | arguments, flags, file and script names, environment |
 | `file` | path relative to `@project` or `~`, cut to two directory levels, last segment `*` (`@project/src/*`, `~/.aws/*`), plus the operation (read or write) | file names, contents |
 | `mcp` | server and tool name (`mcp__github__create_issue`) | arguments |
@@ -192,7 +192,7 @@ Deterministic first; the model only adds and explains.
 | Profile bound to no coding agent, or no hook traffic | Draft says "no evidence" and offers only purpose-implied lines, unselected |
 | Model unreachable, slow or malformed | Deterministic draft, `model.error` set, no purpose lines |
 | Huge, unusual commands (minified one-liners, generated paths) | Shapes cap length and depth; over a per-kind cap, single-laptop shapes are dropped first |
-| A shape seen in monitor mode only | Counts as allowed evidence; the draft labels it "seen in monitor" |
+| A shape seen in monitor mode only | Stored as what enforce would have decided, with a `monitor` count (task 1). The draft treats a call that went through in monitor as allowed evidence and labels it "seen in monitor"; one enforce would have denied stays a question |
 | Codex and `ask` | Item notes Codex denies instead; the simulation shows Codex calls as denied |
 | Collection turned off mid-window | Keys deleted; drafts that used them stay readable, marked "evidence deleted" |
 | Several admin planes or workers | Draft writes are last-writer-wins per profile; apply holds the existing per-profile lock (`advisor.profile_lock`) |
@@ -229,7 +229,15 @@ Deterministic first; the model only adds and explains.
 ## Tasks
 
 0. **Measure.** DONE 2026-12-19, results below. Report only; no code merged.
-1. **Observe (data plane):** `hook_observe.py`, wired into the three hook routes' background tasks, the opt-in setting, delete on off, the benchmark.
+1. **Observe (data plane):** DONE 2026-12-19. `core/policy_learning/hook_observe.py`, wired into
+   the Claude Code, Codex and Copilot PreToolUse paths as a background task (only when the agent
+   has a profile). The decision recorded is the one before Codex and Copilot turn `ask` into
+   deny, so the draft can still offer `ask`. Opt-in `policy_learning_hooks`; `set_enabled(off)`
+   deletes every profile's shapes and the salt (the portal switch and its route come in tasks 2
+   and 4). Device and user ids are stored as salted 8-character hashes; the salt is per tenant
+   and deleted with the data. Background CPU per call, median and p99 on a laptop: `git status`
+   0.009 / 0.010 ms, a 5-part pipeline 0.028 / 0.033 ms, Read 0.004 / 0.005 ms, MCP
+   0.002 / 0.002 ms, all under the 0.05 ms budget. Tests: `tests/test_hook_policy_learning.py`.
 2. **Draft (admin plane):** deterministic draft (steps 1-3 and 5-8), simulate, routes, `Dockerfile.admin`.
 3. **Purpose:** the model step, questions and `ask` candidates (step 4).
 4. **Portal and apply:** the Suggested changes tab, apply through the profile write path, advisor reconciliation, docs (what is collected, for privacy notices).
