@@ -47,7 +47,7 @@ def _main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("service", "install-hooks", "uninstall-hooks", "upgrade-restore", "verify",
                  "version", "run", "sync", "verify-audit", "claude-code-hook", "notify-check",
-                 "forcelist-check",
+                 "forcelist-check", "nss-trust",
                  "clipboard-helper"):
         sub.add_parser(name)
     st = sub.add_parser("status")
@@ -71,6 +71,13 @@ def _main(argv=None) -> int:
         # the installer smoke test checks that the OS API made it into the build.
         from votal_device_agent import notify
         print(json.dumps(notify.check(), indent=2))
+        return 0
+    if args.cmd == "nss-trust":
+        # Linux, at desktop sign-in, as the user (XDG autostart): the device CA
+        # into ~/.pki/nssdb for Chrome before its CA policy (linux-vdi-agent.md).
+        from pathlib import Path as _P
+        from votal_device_agent.platform import linux
+        print(f"votal-device-agent: {linux.nss_trust(_P.home())}")
         return 0
     if args.cmd == "forcelist-check":
         # Whether Chrome and Edge treat this PC as managed, probe by probe

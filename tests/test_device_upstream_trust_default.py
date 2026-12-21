@@ -52,9 +52,20 @@ def test_default_is_bundled_plus_os_roots(tmp_path, os_name):
     assert "(system)" in note and "2 OS roots" in note
 
 
-def test_linux_default_keeps_mitmproxy_default(tmp_path):
+def test_linux_default_is_the_distro_bundle(tmp_path, monkeypatch):
+    """Linux is a supported platform from 0.18.0 (docs/specs/linux-vdi-agent.md):
+    the system store is the distro's CA bundle, read from disk, no command run."""
+    from votal_device_agent.platform import linux
+    monkeypatch.setattr(linux, "system_roots", lambda root=linux.ROOT: _pem(1) + _pem(2))
+    run = _export([_pem(9)])
+    path, note = upstream_trust.build(tmp_path, "linux", run=run)
+    assert run.calls == [] and "(system)" in note
+    assert _count(path) == len(BUNDLED) + 2
+
+
+def test_other_systems_keep_mitmproxy_default(tmp_path):
     run = _export([_pem(1)])
-    assert upstream_trust.build(tmp_path, "linux", run=run) == (None, "")
+    assert upstream_trust.build(tmp_path, "other", run=run) == (None, "")
     assert run.calls == []
 
 

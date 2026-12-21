@@ -26,7 +26,7 @@ def run(cmd: Sequence[str], input: Optional[bytes] = None, timeout: float = 60.0
 
 
 def system() -> str:
-    return {"Darwin": "macos", "Windows": "windows"}.get(_platform.system(), "other")
+    return {"Darwin": "macos", "Windows": "windows", "Linux": "linux"}.get(_platform.system(), "other")
 
 
 @dataclass(frozen=True)
@@ -51,6 +51,12 @@ def paths(os_name: Optional[str] = None) -> Paths:
         data = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Votal" / "DeviceAgent"
         return Paths(prog, data / "state", data / "state" / "agent.json", data / "logs",
                      data / "models")
+    if os_name == "linux" and not os.environ.get("VOTAL_AGENT_HOME"):
+        # docs/specs/linux-vdi-agent.md §3; VOTAL_AGENT_HOME keeps a developer
+        # run (not root) in a folder of its own, as on other systems.
+        state = Path("/var/lib/votal/device-agent/state")
+        return Paths(Path("/opt/votal/device-agent"), state, state / "agent.json",
+                     Path("/var/log/votal"), state.parent / "models")
     base = Path(os.environ.get("VOTAL_AGENT_HOME", Path.home() / ".votal-device-agent"))
     return Paths(base, base / "state", base / "state" / "agent.json", base / "logs",
                  base / "models")

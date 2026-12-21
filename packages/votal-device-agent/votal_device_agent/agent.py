@@ -61,6 +61,11 @@ def device_info() -> dict:
     system = platform.system()
     os_name = {"Darwin": "macos", "Windows": "windows"}.get(system, system.lower())
     version = platform.mac_ver()[0] if system == "Darwin" else platform.version()
+    if system == "Linux":
+        # docs/specs/linux-vdi-agent.md §3: the distro, and the DMI serial
+        # (root-readable) or the machine id.
+        from votal_device_agent.platform import linux as linux_plat
+        version = linux_plat.os_version() or platform.release()
     serial = ""
     try:
         if system == "Darwin":
@@ -73,6 +78,8 @@ def device_info() -> dict:
             serial = subprocess.run(["powershell", "-NoProfile", "-Command",
                                      "(Get-CimInstance Win32_BIOS).SerialNumber"],
                                     capture_output=True, text=True, timeout=10).stdout.strip()
+        elif system == "Linux":
+            serial = linux_plat.serial()
     except (OSError, subprocess.SubprocessError):
         serial = ""
     return {"hostname": platform.node()[:255] or "unknown", "os": os_name,
