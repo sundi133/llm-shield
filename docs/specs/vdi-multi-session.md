@@ -1,6 +1,7 @@
 # Spec: Device agent on VDI and multi-session Windows hosts
 
-Status: approved 2026-12-08. Spec 6 of the NDML RFP "Not supported" set.
+Status: approved 2026-12-08; building 2026-12-21 on `feat/vdi-multi-session`.
+Spec 6 of the NDML RFP "Not supported" set.
 
 ## 1. Problem & outcome
 
@@ -233,6 +234,26 @@ the client socket.
    with a report in `packages/votal-device-agent/loadtest/reports/`.
 5. **Docs**: VDI deployment guide (golden image, pools, what is and is not
    covered) and the RFP POC steps for AG-59 (no em dashes).
+
+## Progress
+
+- Task 1 (server): built. Also: a reset seat spends no enrolment-token use and
+  still enrols when the token's uses are spent (a 50-seat pool resetting
+  daily would otherwise empty a kit token); pool cards come with the first
+  Devices page.
+- Task 2 (agent identity and notices): built. Owners are named whatever
+  `privacy.capture_user` says, per section 5; `vdi.mode: off` turns it off.
+  The real-API lookup runs in the Windows CI job
+  (`tests/test_vdi_sessions_windows.py`).
+- Task 3 (policy, cap, MSI, kit): built, agent 0.17.0. `ENROLLATBOOT=1`
+  remembers the first host the agent starts on as the image; a clone with
+  another host name enrols. A non-persistent seat whose key was issued to
+  another host (baked into the image) drops it and enrols as its own seat.
+- Task 4 (field validation): **owed**. Needs an AVD multi-session host, a
+  Citrix VDA on Server 2022 and the 30-session load run; the report goes in
+  `packages/votal-device-agent/loadtest/reports/`. Until then AG-59 is
+  "built and unit-tested", not "field-tested".
+- Task 5 (docs): `docs/vdi-deployment.md`, with the AG-59 POC script.
 
 ## RFP items this closes
 

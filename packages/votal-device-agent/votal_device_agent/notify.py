@@ -211,6 +211,13 @@ class WindowsSender:
             self._ts = win32ts
         return self._ts
 
+    def _signed_in(self, sid: int) -> bool:
+        ts = self.ts
+        server = getattr(ts, "WTS_CURRENT_SERVER_HANDLE", 0)
+        user = ts.WTSQuerySessionInformation(server, sid, getattr(ts, "WTSUserName",
+                                                                    WTS_USER_NAME))
+        return bool(str(user or "").strip())
+
     def console_session(self) -> Optional[int]:
         """The console session with someone signed in, or None."""
         ts = self.ts
@@ -222,9 +229,19 @@ class WindowsSender:
                                                                     WTS_USER_NAME))
         return sid if str(user or "").strip() else None     # empty: the sign-in screen
 
-    def send(self, title: str, body: str) -> str:
+    def send(self, title: str, body: str, session_id: Optional[int] = None) -> str:
+        """session_id: the session that was blocked, on a multi-session host
+        (docs/specs/vdi-multi-session.md); the console when it is None or no
+        one is signed in there any more."""
         try:
-            sid = self.console_session()
+            sid = None
+            if session_id and session_id != NO_SESSION:
+                try:
+                    sid = session_id if self._signed_in(session_id) else None
+                except Exception:
+                    sid = None
+            if sid is None:
+                sid = self.console_session()
             if sid is None:
                 return "no_user"
             server = getattr(self.ts, "WTS_CURRENT_SERVER_HANDLE", 0)
@@ -322,9 +339,14 @@ class Notifier:
             self._thread.start()
 
     # Called on the request path, after the block response is set: fast, never raises.
-    def blocked(self, d) -> None:
+    def blocked(self, d, session_id: Optional[int] = None) -> None:
+        """session_id: the Windows session that made the request, on a
+        multi-session host. 0 is a service (SYSTEM): nothing is shown."""
         try:
-            self._blocked(d)
+            if session_id == 0:
+                self.count("notify_no_user")
+                return
+            self._blocked(d, session_id)
         except Exception:
             pass
 
@@ -336,7 +358,7 @@ class Notifier:
         except Exception:
             return DEFAULT_SETTING
 
-    def _blocked(self, d) -> None:
+    def _blocked(self, d, session_id: Optional[int] = None) -> None:
         if self._stopped.is_set() or not wants(self._setting(), d):
             return
         now = self.clock()
@@ -356,7 +378,7 @@ class Notifier:
                                   and now - self._held_since < 60) else 0
             self._held, self._held_since = 0, None
             self._last_shown = now
-        item = text(d, held)
+        item = (*text(d, held), session_id)
         try:
             self._queue.put_nowait(item)
         except queue.Full:
@@ -370,12 +392,13 @@ class Notifier:
             except queue.Full:
                 self.count("notify_coalesced")
 
-    def _show(self, title: str, body: str) -> None:
+    def _show(self, title: str, body: str, session_id: Optional[int] = None) -> None:
         if self.sender is None:
             self.count("notify_unsupported")
             return
         try:
-            result = self.sender.send(title, body)
+            result = (self.sender.send(title, body) if session_id is None
+                      else self.sender.send(title, body, session_id=session_id))
         except Exception:
             result = "failed"
         self.count({"shown": "notify_shown", "no_user": "notify_no_user"}.get(result,
