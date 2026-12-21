@@ -380,6 +380,21 @@ files from task 0 (no customer data), plus synthetic ones built in tests.
 Tasks 1 and 2 are independent. Task 3 needs 2. Task 4 needs 3. Task 5 needs 1,
 2 and 3.
 
+## Progress (2026-12-20)
+
+- Tasks 1 to 6 built on `feat/purview-dlp-v2` from Microsoft's documented
+  formats, with synthetic fixtures in `tests/fixtures/purview/`.
+- Built beyond the letter of section 4: `GET /purview/export-script` (the
+  portal's download link) with its one-file COPY in `Dockerfile.admin`, and an
+  optional overall `deadline` on `floor.evaluate` (backward compatible).
+- `purview_dlp` joins a tenant's input pipeline automatically when the tenant
+  has an active import (`core/tenant_pipeline.py`), since `/guardrails/input`
+  runs only the tenant's own guardrail list.
+- **Owed: task 0.** Run the export script against a real Purview test tenant,
+  add the sanitized export and labeled samples to the fixtures, and adjust the
+  importer where field names differ. Until then the importer's field names are
+  as documented by Microsoft, not as observed.
+
 ## Follow-ups (not in this spec)
 
 - Edge bundle key `purview` so ICAP and the device agent enforce offline.
