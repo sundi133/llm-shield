@@ -168,6 +168,6 @@ def test_the_pools_route_and_pool_filter_are_mounted():
 def test_the_portal_shows_pools_escaped():
     from pathlib import Path
     html = (Path(__file__).resolve().parents[1] / "static" / "tenant.html").read_text()
-    assert "ddApi('/devices/pools')" in html
+    assert "ddPools = d.pools || [];" in html
     assert "if (ddView.pool) p.set('pool', ddView.pool);" in html
     assert "pool ${xfEsc(r.pool)}" in html and "Pool: ${p.pool} (${Number(p.live)} live)" in html

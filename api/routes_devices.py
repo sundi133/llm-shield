@@ -436,6 +436,12 @@ async def list_devices(request: Request):
     except dv.DeviceError as e:
         raise _http(e)
     _directory(tenant_id, out.get("devices") or [])
+    # VDI pools (docs/specs/vdi-multi-session.md §4), on the first page only:
+    # the Devices page's pool cards. Absent for a tenant without pools.
+    if not params.get("cursor"):
+        pools = dv.pools_summary(tenant_id, expected)
+        if pools:
+            out["pools"] = pools
     return {"tenant_id": tenant_id, **out}
 
 

@@ -26436,7 +26436,7 @@ const DD_STATES = ['ok', 'never_seen', 'no_bundle', 'stale_bundle', 'model_unava
                    'model_unsupported', 'model_mismatch', 'degraded'];
 let ddView = { fleet: '', state: '', capture: '', stale: false, q: '', pool: '', by: 'hostname', cursors: [''], page: 0 };
 // VDI pools (docs/specs/vdi-multi-session.md §4): one card per pool, from
-// GET /devices/pools; empty for a tenant without VDI, so nothing shows.
+// the first page's `pools`; empty for a tenant without VDI, so nothing shows.
 let ddPools = [];
 let ddSeq = 0;
 let ddQTimer = null;
@@ -26670,8 +26670,7 @@ async function ddDevices() {
     return xfMsg('dd-list', xfErrors(e), 'error');
   }
   if (seq !== ddSeq) return;
-  try { ddPools = (await ddApi('/devices/pools')).pools || []; } catch (e) { ddPools = []; }
-  if (seq !== ddSeq) return;
+  if (!byUser && !ddView.cursors[ddView.page]) ddPools = d.pools || [];
   if (d.summary && !ddView.pool) ddSummary = d.summary;
   const s = ddSummary || { devices: d.devices.length, stale: 0, by_fleet: {}, by_state: {} };
   ddRenderControls(s);
