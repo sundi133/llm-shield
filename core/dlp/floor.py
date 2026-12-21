@@ -24,6 +24,15 @@ Three properties the copies did not have:
   `exact_match` list matches tokens against salted SHA-256 digests of
   values the tenant never stores in clear.
 
+Two optional conditions per rule (docs/specs/purview-dlp-integration.md,
+task 2), absent means today's behavior:
+
+* `validator`: a match counts only when a named checksum passes on it
+  (`core/dlp/validators.py`).
+* `near: {terms, window, min}`: a match counts only when at least `min` of
+  `terms` (case-insensitive, whole words) occur within `window` characters
+  before or after it.
+
 Spec: docs/spec-runtime-dlp-gaps.md, PR 5 (G8).
 """
 from __future__ import annotations
@@ -37,6 +46,8 @@ from typing import Any, Optional
 
 import regex
 
+from core.dlp import validators
+
 logger = logging.getLogger(__name__)
 
 VALID_ACTIONS = {"detect", "redact", "mask", "block"}
@@ -49,6 +60,9 @@ _ACTION_RANK = {"detect": 0, "redact": 1, "mask": 1, "block": 2}
 #: that surrounds a value in JSON or prose, but not the characters a value
 #: itself may contain (- . @ _ + /).
 _TOKEN_RE = regex.compile(r"[^\s,;:\"'()\[\]{}<>]+")
+
+NEAR_WINDOW_MAX = 2000
+NEAR_TERMS_MAX = 2000
 
 
 def regex_timeout_s() -> Optional[float]:
@@ -259,6 +273,40 @@ def _apply_spans(text: str, spans: list[Span]) -> str:
     return out
 
 
+def _near_spec(near: Any) -> Optional[tuple["regex.Pattern", int, int]]:
+    """(compiled term pattern, window, min) or None when the rule has no usable
+    `near`. Compiled once per distinct spec."""
+    if not isinstance(near, dict):
+        return None
+    terms = [t.strip() for t in (near.get("terms") or []) if isinstance(t, str) and t.strip()]
+    if not terms:
+        return None
+    try:
+        window = max(1, min(NEAR_WINDOW_MAX, int(near.get("window", 300))))
+        need = max(1, int(near.get("min", 1)))
+    except (TypeError, ValueError):
+        return None
+    alt = "|".join(regex.escape(t) for t in sorted(set(terms[:NEAR_TERMS_MAX]),
+                                                   key=len, reverse=True))
+    compiled = compile_pattern(r"(?i)(?<!\w)(?:" + alt + r")(?!\w)")
+    return (compiled, window, need) if compiled is not None else None
+
+
+def _near_ok(text: str, start: int, end: int, spec, budget: Optional[float]) -> bool:
+    compiled, window, need = spec
+    lo, hi = max(0, start - window), min(len(text), end + window)
+    found = set()
+    try:
+        for m in compiled.finditer(text, lo, hi, **({"timeout": budget} if budget else {})):
+            if m.end() <= start or m.start() >= end:           # not the match itself
+                found.add(m.group(0).lower())
+                if len(found) >= need:
+                    return True
+    except TimeoutError:
+        return False
+    return False
+
+
 def evaluate(text: str, policy: Optional[dict], default_action: str = "redact") -> FloorResult:
     """Run the deterministic floor of `policy` over `text`.
 
@@ -304,8 +352,16 @@ def evaluate(text: str, policy: Optional[dict], default_action: str = "redact") 
             continue
         action = resolve_action(rule, default_action)
         replacement = rule.get("replacement") or DEFAULT_REPLACEMENT
+        check = rule.get("validator")
+        near = _near_spec(rule.get("near")) if rule.get("near") else None
+        if rule.get("near") and near is None:
+            continue                       # a near that cannot be checked never counts
         for m in matches:
             if m.end() <= m.start():
+                continue
+            if check and not validators.validate(check, m.group(0)):
+                continue
+            if near and not _near_ok(text, m.start(), m.end(), near, budget):
                 continue
             reason = _inside(m.start(), m.end(), allowed)
             if reason is not None:
@@ -382,6 +438,28 @@ def validate_policy_floor(policy: dict, *, require_known_thresholds: bool = True
             problems.append(f"allowlist regex does not compile: {rx!r}")
         if not rx and not (entry or {}).get("value"):
             problems.append("allowlist entry needs a value or a regex")
+    for rule in policy.get("sanitization_rules") or []:
+        if not isinstance(rule, dict):
+            continue
+        pid = rule.get("pattern_id")
+        if rule.get("validator") is not None:
+            problem = validators.check_spec(rule["validator"])
+            if problem:
+                problems.append(f"rule {pid!r}: {problem}")
+        near = rule.get("near")
+        if near is not None:
+            terms = near.get("terms") if isinstance(near, dict) else None
+            if not (isinstance(terms, list) and terms
+                    and all(isinstance(t, str) and t.strip() for t in terms)):
+                problems.append(f"rule {pid!r}: near needs a non-empty list of terms")
+            elif len(terms) > NEAR_TERMS_MAX:
+                problems.append(f"rule {pid!r}: near has {len(terms)} terms; the cap is "
+                                f"{NEAR_TERMS_MAX}")
+            else:
+                for k in ("window", "min"):
+                    v = near.get(k)
+                    if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < 1):
+                        problems.append(f"rule {pid!r}: near {k} must be a positive integer")
     known = {r.get("pattern_id") for r in policy.get("sanitization_rules") or []}
     for th in policy.get("thresholds") or []:
         pid = (th or {}).get("pattern_id")

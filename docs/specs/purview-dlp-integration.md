@@ -1,6 +1,7 @@
 # Spec: Microsoft Purview DLP integration (labels + rule import)
 
-Status: **draft 2026-12-01, awaiting approval.** Branch `spec/purview-dlp-integration`.
+Status: **APPROVED 2026-12-20 as written.** Branch `feat/purview-dlp-v2` (task 1 replayed from `feat/purview-dlp` onto main).
+Task 0 is owed: there is no Purview test tenant yet, so tasks 1 to 6 are built from Microsoft's documented formats with synthetic fixtures. Run task 0 as soon as a tenant is available, and revise the importer if the real export differs.
 
 A customer who already runs Microsoft Purview DLP should get the same
 deterministic DLP on AI traffic without rewriting a rule: run one export

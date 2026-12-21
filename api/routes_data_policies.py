@@ -11,7 +11,7 @@ import httpx
 logger = logging.getLogger(__name__)
 from fastapi import APIRouter, HTTPException, Request, Depends
 from pydantic import BaseModel, ValidationError
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from core.auth import get_tenant_from_request, require_config_write, require_registry_write
 from core.dlp import floor
@@ -56,6 +56,14 @@ class DataSanitizationRule(BaseModel):
     #   output → redact  (LLM/user see sanitized payload)
     # severity="critical" ALWAYS escalates to block regardless of this field.
     action: Optional[str] = None
+    # Optional conditions (docs/specs/purview-dlp-integration.md, task 2).
+    # validator: a named checksum the match must pass ("luhn", "iban_mod97",
+    # "aba", "us_ssn", "verhoeff", "credit_card", or {"name": "weighted_mod",
+    # "weights": [...], "modulus": N}). near: {"terms": [...], "window": 300,
+    # "min": 1}, supporting words within window characters. Absent means
+    # today's behavior. Checked by floor.validate_policy_floor on write.
+    validator: Optional[Union[str, Dict[str, Any]]] = None
+    near: Optional[Dict[str, Any]] = None
 
 
 class RoleDataPolicy(BaseModel):
