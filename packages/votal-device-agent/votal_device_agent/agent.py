@@ -902,6 +902,15 @@ class Agent:
 
     def start(self, *, sync_every_s: float = 300.0, capture_every_s: float = 60.0) -> int:
         """Loopback API and background sync. Returns the loopback port."""
+        # A log forked by two writes at once (before 0.16.2) is set aside and a
+        # new chain started, before anything records (docs/specs/device-agent-audit-fork.md).
+        try:
+            restart = self.audit.heal_fork()
+            if restart:
+                print(f"votal-device-agent: audit chain restarted: {restart['reason']}; "
+                      f"earlier log kept as {restart['archived']}", flush=True)
+        except Exception as e:
+            print(f"votal-device-agent: audit chain check failed: {e}", flush=True)
         self.local_api = LocalApi(self, load_or_create_secret(self.cfg.state_dir),
                                   port=self.cfg.local_port)
         port = self.local_api.start()

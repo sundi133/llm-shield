@@ -490,7 +490,8 @@ def test_loopback_input_limits(local):
 def test_the_local_api_binds_loopback_only():
     src = open(os.path.join(ROOT, "packages", "votal-device-agent", "votal_device_agent",
                             "local_api.py")).read()
-    assert 'ThreadingHTTPServer(("127.0.0.1", self.port)' in src
+    assert '_QuietServer(("127.0.0.1", self.port)' in src
+    assert "class _QuietServer(ThreadingHTTPServer)" in src
 
 
 # ── end to end against Shield ────────────────────────────────────────
