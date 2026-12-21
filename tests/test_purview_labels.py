@@ -5,6 +5,7 @@ synthetic, built to the label layout the spec describes; task 0 adds real
 samples from a Purview test tenant under tests/fixtures/purview/.
 """
 import io
+import uuid
 import zipfile
 
 import pytest
@@ -249,7 +250,7 @@ def test_unlabeled_pdf():
 
 
 def test_password_protected_pdf_is_encrypted():
-    r = pl.read_labels(_pdf(info=_info(), encrypt={"user_password": "s3cret", "owner_password": "o"}), "a.pdf")
+    r = pl.read_labels(_pdf(info=_info(), encrypt={"user_password": uuid.uuid4().hex, "owner_password": "o"}), "a.pdf")
     assert r.encrypted and r.labels == []
 
 
