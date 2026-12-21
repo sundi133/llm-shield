@@ -34,6 +34,9 @@ class AuditLog:
         # The console user at decision time, only with privacy.capture_user
         # (docs/specs/device-user-identity.md); set by the agent.
         self.user = lambda: None
+        # The Windows session that made the request, on a multi-session host
+        # (docs/specs/vdi-multi-session.md): {"os_user", "session_id"?} or None.
+        self.owner = lambda: None
 
     def record(self, d) -> dict:
         core = {"at": round(time.time(), 3), "device_id": self.device_id,
@@ -44,6 +47,12 @@ class AuditLog:
             u = None
         if u and u.get("key"):
             core["user_key"], core["user_name"] = u["key"], u.get("name", "")
+        try:
+            o = self.owner()
+        except Exception:
+            o = None
+        if o:
+            core.update(o)
         if d.excerpt:
             core["excerpt"] = d.excerpt
         return self.chain.append(core)
@@ -140,7 +149,8 @@ def to_event(r: dict) -> dict:
                                     "app", "source", "prompt_sha256", "prompt_len",
                                     "probabilities", "model_state", "justified",
                                     "justify_reason", "bundle_version", "seq", "record_hash", "kept",
-                                    "device_id", "user_key", "user_name")
+                                    "device_id", "user_key", "user_name",
+                                    "os_user", "session_id")
               if r.get(k) not in (None, "", [], {})}
     if r.get("user_key"):
         detail["user"] = r["user_key"]           # ClickHouse's user_id column

@@ -125,7 +125,7 @@ def _console_key(payload: dict) -> Optional[str]:
 class Agent:
     def __init__(self, cfg: sync.AgentConfig, *, http: sync.Http = sync._urllib, credentials=None,
                  hook_paths: Optional[HookPaths] = None, hook_http: Optional[sync.Http] = None,
-                 shield_http: Optional[model_mod.Http] = None, identity=None):
+                 shield_http: Optional[model_mod.Http] = None, identity=None, sessions=None):
         self.cfg, self.http = cfg, http
         # Coding-agent hooks (agent_hooks.py). Hook calls go to Shield with a
         # short timeout, so the agent answers before the hook script gives up.
@@ -163,12 +163,20 @@ class Agent:
         # the tenant turned on privacy.capture_user, in the identity loop.
         from votal_device_agent import identity as identity_mod
         self.identity = identity_mod.default_reader(os_name) if identity is None else identity
+        # Multi-session hosts (docs/specs/vdi-multi-session.md): which Windows
+        # session opened each proxy connection. On only when the policy's
+        # vdi.mode says so (auto: more than one session, or a multi-session SKU).
+        from votal_device_agent.platform import sessions as sessions_mod
+        self.sessions = sessions_mod.default_resolver(
+            os_name, getattr(self.identity, "impl", None)) if sessions is None else sessions
+        self.vdi_active = False
         self.shield = model_mod.ShieldModel(
             cfg.shield_url, key=lambda: self.creds.api_key if self.creds else None,
             device_id=lambda: self.creds.device_id if self.creds else "",
             user=self.current_user,
             **({"http": shield_http} if shield_http else {}))
         self.audit.user = self.current_user
+        self.audit.owner = self.decision_owner
         self.engine = Engine(self.store.load(), audit=self.audit, shield=self.shield)
         self.engine.log = lambda line: print(f"votal-device-agent: {line}", flush=True)
         # Exception requests for blocks Shield decided, offered only when the
@@ -662,7 +670,7 @@ class Agent:
         self.proxy = LocalProxy(self.engine, port=self.cfg.proxy_port, confdir=self.ca_dir,
                                 justify_base=base, intercept_ok=self.ca_valid,
                                 upstream_ca=upstream, covers=self.host_covered,
-                                notifier=self.notifier)
+                                notifier=self.notifier, owners=self.connection_owner)
         self.proxy_port = self.proxy.start()
         return self.proxy_port
 
@@ -1010,7 +1018,43 @@ class Agent:
 
     USER_BEAT_MIN_S = 10.0
 
+    def vdi_mode(self) -> str:
+        from votal_device_agent.platform.sessions import MODES
+        mode = ((self.engine.policy.get("vdi") or {}).get("mode") or "auto")
+        return mode if mode in MODES else "auto"
+
+    def refresh_sessions(self) -> bool:
+        """Whether connection owners are looked up: re-read with the identity
+        loop. The session count itself is re-read at most once a minute."""
+        if self.sessions is None:
+            self.vdi_active = False
+            return False
+        from votal_device_agent.platform.sessions import wanted
+        mode = self.vdi_mode()
+        self.vdi_active = mode != "off" and wanted(
+            mode, self.sessions.interactive_sessions(), self.sessions.multi_session_sku())
+        return self.vdi_active
+
+    def connection_owner(self, local_port: int, server_port: Optional[int] = None):
+        """For the proxy: the owner of a client connection, or None when the
+        lookup is off (a single-user laptop)."""
+        if not self.vdi_active or self.sessions is None:
+            return None
+        return self.sessions.owner_of(local_port, server_port)
+
+    @staticmethod
+    def decision_owner() -> Optional[dict]:
+        """The audit record's os_user and session_id, for a decision made for
+        a connection whose owner was looked up."""
+        from votal_device_agent.platform.sessions import current
+        o = current()
+        return o.record() if o is not None else None
+
     def refresh_identity(self) -> None:
+        try:
+            self.refresh_sessions()
+        except Exception:
+            self.vdi_active = False
         if self.identity is None:
             return
         if not self.capture_user():
@@ -1039,7 +1083,20 @@ class Agent:
             return False
 
     def current_user(self) -> Optional[dict]:
-        """The console user for an event, or None (switched off, no one there)."""
+        """The user for an event, or None (switched off, no one there).
+
+        On a multi-session host, a decision made for a proxy connection names
+        the person in the session that opened it, whatever capture_user says
+        (docs/specs/vdi-multi-session.md §3, §5): the console user would be
+        the wrong person. SYSTEM and unknown owners name no one."""
+        from votal_device_agent.identity import valid_key
+        from votal_device_agent.platform.sessions import current
+        o = current()
+        if o is not None:
+            u = o.user
+            if not u or not valid_key(u.get("key")):
+                return None
+            return {**u, "session_id": o.session_id}
         return self.identity.current() if self.capture_user() else None
 
     def state(self) -> str:

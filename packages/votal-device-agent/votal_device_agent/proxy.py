@@ -37,6 +37,7 @@ from mitmproxy.tools.dump import DumpMaster
 
 from votal_device_agent.capture import rewrite_body, screen_http, screen_upload, screen_url
 from votal_device_agent.engine import shorten
+from votal_device_agent.platform.sessions import CACHE_MAX, run_as
 from votal_device_agent.uploads import MAX_FILES_ANSWER, NameBook, is_chatgpt_files_create
 from votal_device_agent.ws import screen_ws_message
 
@@ -158,8 +159,14 @@ def _conversation_id(req) -> str:
 
 class DeviceProxyAddon:
     def __init__(self, engine, *, justify_base: str = "", clock=time.time, intercept_ok=None,
-                 covers=None, notifier=None):
+                 covers=None, notifier=None, owners=None):
         self.engine, self.justify_base, self.clock = engine, justify_base, clock
+        # Multi-session hosts (docs/specs/vdi-multi-session.md): owners(local
+        # port, proxy port) -> the Windows session that opened the client
+        # connection, or None when the lookup is off (a laptop). Looked up once
+        # per client connection.
+        self.owners = owners
+        self._conn_owner: dict = {}
         # Desktop notification for a block (docs/specs/device-agent-block-
         # notifications.md): called only after the block response is set, and
         # it only queues, so it never delays or changes the response.
@@ -186,13 +193,42 @@ class DeviceProxyAddon:
         # (docs/specs/device-agent-file-screening.md).
         self.names = NameBook()
 
-    def _notify(self, decision) -> None:
+    def _notify(self, decision, owner=None) -> None:
         if self.notifier is None or decision is None:
             return
         try:
-            self.notifier.blocked(decision)
+            if owner is not None:
+                # The session that was blocked; None (unknown) means the console.
+                self.notifier.blocked(decision, session_id=owner.session_id)
+            else:
+                self.notifier.blocked(decision)
         except Exception:
             pass
+
+    # ── who opened the connection (multi-session hosts) ────────────────
+
+    def _owner(self, flow):
+        """The connection's owner, or None when the lookup is off. Never raises."""
+        if self.owners is None:
+            return None
+        try:
+            conn = flow.client_conn
+            key = getattr(conn, "id", None)
+            hit = self._conn_owner.get(key)
+            if hit is not None:
+                return hit
+            peer, sock = conn.peername, conn.sockname
+            owner = self.owners(int(peer[1]), int(sock[1]) if sock else None)
+            if owner is not None and key is not None:
+                if len(self._conn_owner) >= CACHE_MAX:
+                    self._conn_owner.clear()
+                self._conn_owner[key] = owner
+            return owner
+        except Exception:
+            return None
+
+    def client_disconnected(self, client) -> None:
+        self._conn_owner.pop(getattr(client, "id", None), None)
 
     def _tunnel(self, host: str) -> bool:
         with self._lock:
@@ -359,16 +395,20 @@ class DeviceProxyAddon:
             flow.response = self._blocked_response(req.pretty_host)
             return
         host = req.pretty_host
+        owner = None
+        if self.owners is not None and (self.engine.reads_urls(host) or (
+                req.method.upper() in ("POST", "PUT", "PATCH") and self.engine.is_ai_host(host))):
+            owner = await asyncio.to_thread(self._owner, flow)
         if self.engine.reads_urls(host):
             # Google AI Mode: only its GETs are read, never a body of any
             # Google request (docs/specs/device-agent-google-ai-mode.md).
             out = await asyncio.to_thread(
-                screen_url, self.engine, method=req.method, host=host, path=req.path,
+                run_as, owner, screen_url, self.engine, method=req.method, host=host, path=req.path,
                 app=(req.headers.get("user-agent") or "")[:100], justify_base=self.justify_base)
             if out.kind == "block":
                 flow.response = http.Response.make(out.status, out.body, out.headers)
             if out.kind == "block" or getattr(out.decision, "warned", False):
-                self._notify(out.decision)               # a block, or a warn (AG-40)
+                self._notify(out.decision, owner)        # a block, or a warn (AG-40)
             return
         if req.method.upper() not in ("POST", "PUT", "PATCH"):
             return
@@ -380,24 +420,24 @@ class DeviceProxyAddon:
             # A file upload (docs/specs/device-agent-file-screening.md): held
             # until Shield answers, then sent or answered with a block.
             up = await asyncio.to_thread(
-                screen_upload, self.engine, method=req.method, host=host, path=req.path,
+                run_as, owner, screen_upload, self.engine, method=req.method, host=host, path=req.path,
                 headers=dict(req.headers), raw_body=req.raw_content or b"", names=self.names,
                 app=(req.headers.get("user-agent") or "")[:100])
             if up is not None:
                 if up.kind == "block":
                     flow.response = http.Response.make(up.status, up.body, up.headers)
                 if up.kind == "block" or getattr(up.decision, "warned", False):
-                    self._notify(up.decision)            # a block, or a warn (AG-40)
+                    self._notify(up.decision, owner)     # a block, or a warn (AG-40)
                 return
         out = await asyncio.to_thread(
-            screen_http, self.engine, method=req.method, host=host, path=req.path,
+            run_as, owner, screen_http, self.engine, method=req.method, host=host, path=req.path,
             headers=dict(req.headers), raw_body=req.raw_content or b"",
             app=(req.headers.get("user-agent") or "")[:100], justify_base=self.justify_base)
         if out.kind == "block":
             flow.response = http.Response.make(out.status, out.body, out.headers)
         if out.kind == "block" or getattr(out.decision, "warned", False) \
                 or (out.kind == "rewrite" and getattr(out.decision, "redaction_token", None)):
-            self._notify(out.decision)        # a block, a warn (AG-40), or masked values
+            self._notify(out.decision, owner)  # a block, a warn (AG-40), or masked values
         if out.kind == "rewrite":
             try:
                 req.content = out.new_body          # re-encoded as the request declares
@@ -482,14 +522,15 @@ class DeviceProxyAddon:
         if not self.engine.is_ai_host(host) or self.engine.reads_urls(host) \
                 or _ignores(self.engine, host, flow.request.path):
             return
-        d = await asyncio.to_thread(screen_ws_message, self.engine, host=host,
+        owner = await asyncio.to_thread(self._owner, flow) if self.owners is not None else None
+        d = await asyncio.to_thread(run_as, owner, screen_ws_message, self.engine, host=host,
                                     path=flow.request.path, content=message.content)
         if d is not None and d.action == "redact":
             new = rewrite_body(self.engine, message.content, "", "", "application/json",
                                host=host)
             if new is not None:
                 message.content = new
-                self._notify(d)                  # masked values the person may ask to keep
+                self._notify(d, owner)           # masked values the person may ask to keep
                 return
         if d is not None and d.action in ("block", "justify", "redact"):
             # A frame cannot be answered with an error body; the message is
@@ -499,7 +540,7 @@ class DeviceProxyAddon:
             # A close reason is at most 123 bytes (RFC 6455).
             ws.close_reason = shorten(d.notice or "Blocked by your company's AI data policy", 123)
             flow.kill()
-            self._notify(d)
+            self._notify(d, owner)
 
 
 class LocalProxy:
@@ -507,9 +548,9 @@ class LocalProxy:
 
     def __init__(self, engine, *, port: int, confdir: str | Path, justify_base: str = "",
                  upstream_ca: Optional[str] = None, intercept_ok=None, covers=None,
-                 notifier=None):
+                 notifier=None, owners=None):
         self.addon = DeviceProxyAddon(engine, justify_base=justify_base, intercept_ok=intercept_ok,
-                                      covers=covers, notifier=notifier)
+                                      covers=covers, notifier=notifier, owners=owners)
         self.port, self.confdir, self.upstream_ca = port, str(confdir), upstream_ca
         self.master: Optional[DumpMaster] = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None
