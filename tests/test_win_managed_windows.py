@@ -36,4 +36,8 @@ def test_every_probe_answers_on_a_real_pc():
                 print("mdm probe unavailable here:", e)
             continue
         assert isinstance(fn(), bool), name
-    print("runner join state:", wm.detect())
+    got = wm.detect()
+    print("runner join state:", got)
+    # A verdict, not None: None would force the extension on every PC and the
+    # feature would do nothing (what S_FALSE read as an error did).
+    assert got is not None

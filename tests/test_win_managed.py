@@ -54,3 +54,10 @@ def test_the_module_imports_nothing_from_the_agent():
     mods = {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
     mods |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     assert not any(m.startswith("votal_device_agent") for m in mods), mods
+
+
+def test_hresult_success_codes():
+    # S_OK and S_FALSE succeed; NetGetAadJoinInformation answers S_FALSE on a
+    # PC that is not Entra-joined (seen on the GitHub Windows runner).
+    assert wm.hresult_ok(0) and wm.hresult_ok(1)
+    assert not wm.hresult_ok(-2147024891)            # E_ACCESSDENIED as a signed long

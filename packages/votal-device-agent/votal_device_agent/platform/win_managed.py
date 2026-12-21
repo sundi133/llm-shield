@@ -41,6 +41,13 @@ CHROME_ENROLLMENT = (r"SOFTWARE\Google\Chrome\Enrollment",
                      r"SOFTWARE\WOW6432Node\Google\Chrome\Enrollment")
 
 
+def hresult_ok(hr: int) -> bool:
+    """An HRESULT succeeded: S_OK (0) and S_FALSE (1) both do. A GitHub
+    Windows runner that is not Entra-joined answers NetGetAadJoinInformation
+    with S_FALSE; treating that as an error made every PC 'unknown'."""
+    return int(hr) >= 0
+
+
 def _netapi():
     import ctypes
     return ctypes.WinDLL("netapi32.dll")
@@ -68,9 +75,10 @@ def probe_entra() -> bool:
     info = ctypes.c_void_p()
     get = api.NetGetAadJoinInformation
     get.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_void_p)]
+    get.restype = ctypes.c_long           # HRESULT
     rc = get(None, ctypes.byref(info))
-    if rc != 0:
-        raise OSError(f"NetGetAadJoinInformation returned {rc}")
+    if not hresult_ok(rc):
+        raise OSError(f"NetGetAadJoinInformation returned {rc & 0xFFFFFFFF:#010x}")
     if not info.value:
         return False                      # not joined, not registered
     try:
@@ -88,9 +96,11 @@ def probe_mdm() -> bool:
     dll = ctypes.WinDLL("mdmregistration.dll")
     registered = wintypes.BOOL()
     upn = ctypes.create_unicode_buffer(512)
-    hr = dll.IsDeviceRegisteredWithManagement(ctypes.byref(registered), 512, upn)
-    if hr != 0:
-        raise OSError(f"IsDeviceRegisteredWithManagement returned {hr:#x}")
+    fn = dll.IsDeviceRegisteredWithManagement
+    fn.restype = ctypes.c_long            # HRESULT
+    hr = fn(ctypes.byref(registered), 512, upn)
+    if not hresult_ok(hr):
+        raise OSError(f"IsDeviceRegisteredWithManagement returned {hr & 0xFFFFFFFF:#010x}")
     return bool(registered.value)
 
 
