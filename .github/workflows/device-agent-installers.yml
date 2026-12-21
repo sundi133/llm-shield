@@ -1,7 +1,8 @@
 name: Device agent installers
 
-# Builds the macOS .pkg and Windows .msi for packages/votal-device-agent on
-# every change to it, unsigned, and smoke-tests the built binary. Signing and
+# Builds the macOS .pkg, Windows .msi and Linux .deb and .rpm for
+# packages/votal-device-agent on every change to it, unsigned, and smoke-tests
+# the built binary (Linux: installed on Ubuntu and Rocky, docs/specs/linux-vdi-agent.md). Signing and
 # notarization happen only in a release run with the credentials present
 # (docs/specs/device-dlp-agent.md §10).
 on:
@@ -122,3 +123,65 @@ jobs:
         with:
           name: votal-device-agent-windows
           path: packages/votal-device-agent/dist/*.msi
+
+  linux:
+    name: Linux deb and rpm
+    runs-on: ubuntu-latest
+    container: rockylinux:8
+    steps:
+      # Rocky 8 (glibc 2.28): one build runs on RHEL 8 and 9, Rocky, Ubuntu
+      # 20.04 and later, Debian 10 and later (docs/specs/linux-vdi-agent.md §6).
+      - name: Build tools
+        run: dnf install -y python3.12 python3.12-devel python3.12-pip git binutils gcc findutils tar
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      - name: Install build dependencies
+        run: |
+          ln -sf "$(command -v python3.12)" /usr/local/bin/python3
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r packages/votal-device-agent/requirements.txt "pyinstaller>=6,<7"
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.1
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Build (unsigned)
+        env:
+          VERSION: ${{ inputs.version }}
+        run: packages/votal-device-agent/packaging/linux/build_linux.sh
+      - name: Smoke test the build
+        run: |
+          rpm -qlp packages/votal-device-agent/dist/*.rpm | grep -q /usr/lib/systemd/system/votal-device-agent.service
+          rpm -qp --scripts packages/votal-device-agent/dist/*.rpm | grep -q install-hooks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: votal-device-agent-linux
+          path: |
+            packages/votal-device-agent/dist/*.deb
+            packages/votal-device-agent/dist/*.rpm
+
+  linux-install:
+    name: Linux install (${{ matrix.image }})
+    needs: linux
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:22.04", "ubuntu:24.04", "rockylinux:9"]
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: votal-device-agent-linux
+          path: dist
+      - name: Install the package
+        run: |
+          if command -v apt-get >/dev/null; then
+            apt-get update -q
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends systemd ca-certificates "$PWD"/dist/*.deb
+          else
+            dnf install -y systemd "$PWD"/dist/*.rpm
+          fi
+      - name: Check the install
+        run: packages/votal-device-agent/packaging/linux/ci_check.sh

@@ -12,7 +12,7 @@ Citrix Linux VDA, Horizon Linux desktops, Amazon WorkSpaces and xrdp hosts.
    It downloads the agent {{version}} package for the distribution, checks its
    checksum, puts `managed.json` in `{{linux_managed_dir}}/` (root only: it
    holds the enrollment token), installs the package and starts the agent.
-3. Check: `sudo {{linux_install_dir}}/votal-device-agent verify`.
+3. Check: `sudo {{linux_install_dir}}/bin/votal-device-agent verify`.
 
 The agent sets Chrome, Chromium, Edge and Firefox to send AI services through
 it, trusts its certificate in the system store and in those browsers, and

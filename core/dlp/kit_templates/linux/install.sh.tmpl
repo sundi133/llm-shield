@@ -53,4 +53,4 @@ case "$PKG" in
   *.deb) apt-get install -y "$TMP/$PKG" || dpkg -i "$TMP/$PKG" ;;
   *.rpm) dnf install -y "$TMP/$PKG" || yum install -y "$TMP/$PKG" || rpm -Uvh "$TMP/$PKG" ;;
 esac
-{{linux_install_dir}}/votal-device-agent verify || true
+{{linux_install_dir}}/bin/votal-device-agent verify || true

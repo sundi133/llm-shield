@@ -240,8 +240,8 @@ def settings_problem(os_name: str, p: Paths) -> Optional[str]:
             return "MDM settings are invalid: " + "; ".join(e.errors)
     if p.config.exists():
         return None
-    return ("waiting for MDM settings: no configuration profile (macOS) or policy key "
-            "(Windows) has arrived yet")
+    return ("waiting for MDM settings: no configuration profile (macOS), policy key "
+            "(Windows) or managed.json (Linux, root-owned, mode 600) has arrived yet")
 
 
 def wait_for_settings(os_name: str, p: Paths, stop: threading.Event, *,
@@ -313,6 +313,13 @@ def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event]
                 pass
     if not wait_for_settings(os_name, p, done, log=lambda m: print(m, flush=True)):
         return 0
+    if os_name == "linux":
+        # Config management may drop managed.json after the package installed
+        # (its postinst found no settings): apply them now. Safe to repeat.
+        try:
+            install_hooks(os_name=os_name, p=p)
+        except Exception as e:
+            print(f"votal-device-agent: install-hooks failed: {type(e).__name__}: {e}", flush=True)
     # Off the start path: a model store can take a moment to delete.
     threading.Thread(target=remove_local_model, args=(p,),
                      kwargs={"log": lambda m: print(m, flush=True)},

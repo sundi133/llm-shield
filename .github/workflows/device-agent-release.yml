@@ -1,7 +1,8 @@
 name: Device agent release
 
-# Publishes the Votal device agent's installers as a GitHub Release, which the
-# rollout kits' get-installer scripts download and verify.
+# Publishes the Votal device agent's installers (.pkg, .msi, .deb, .rpm) as a
+# GitHub Release, which the rollout kits' get-installer and install.sh scripts
+# download and verify.
 # Spec: docs/specs/device-rollout-kit.md, task 5.
 #
 # Tag device-agent-v<version>; the version must equal
@@ -212,13 +213,54 @@ jobs:
           name: release-windows
           path: packages/votal-device-agent/dist/*.msi
 
+  linux:
+    name: Linux deb and rpm
+    needs: version
+    runs-on: ubuntu-latest
+    container: rockylinux:8
+    steps:
+      # Rocky 8 (glibc 2.28): one build runs on RHEL 8 and 9, Rocky, Ubuntu
+      # 20.04 and later, Debian 10 and later (docs/specs/linux-vdi-agent.md §6).
+      - name: Build tools
+        run: dnf install -y python3.12 python3.12-devel python3.12-pip git binutils gcc findutils tar
+      - uses: actions/checkout@v4
+        with:
+          # A hand run starts from main: build the tagged commit, not main.
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      - name: Install build dependencies
+        run: |
+          ln -sf "$(command -v python3.12)" /usr/local/bin/python3
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r packages/votal-device-agent/requirements.txt "pyinstaller>=6,<7"
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.1
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Build (unsigned)
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: packages/votal-device-agent/packaging/linux/build_linux.sh
+      - name: Smoke test the build
+        run: |
+          rpm -qlp packages/votal-device-agent/dist/*.rpm | grep -q /usr/lib/systemd/system/votal-device-agent.service
+          rpm -qp --scripts packages/votal-device-agent/dist/*.rpm | grep -q install-hooks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            packages/votal-device-agent/dist/*.deb
+            packages/votal-device-agent/dist/*.rpm
+
   release:
     name: Publish
-    needs: [version, macos, windows]
+    needs: [version, macos, windows, linux]
     # The macOS job is skipped only for a hand-run windows_only release; any
     # other skip, failure or cancel still stops the release.
     if: >-
       ${{ always() && needs.version.result == 'success' && needs.windows.result == 'success'
+          && needs.linux.result == 'success'
           && (needs.macos.result == 'success' || (inputs.windows_only && needs.macos.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
@@ -235,7 +277,7 @@ jobs:
         # Bare file names: the kits' get-installer scripts match them exactly.
         run: |
           shopt -s nullglob
-          sha256sum -- *.pkg *.msi > SHA256SUMS && cat SHA256SUMS
+          sha256sum -- *.pkg *.msi *.deb *.rpm > SHA256SUMS && cat SHA256SUMS
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -259,6 +301,7 @@ jobs:
           $STATUS
 
           - One installer per OS, with no local model: prompts the laptop rules do not settle are checked by your Shield guardrails. From 0.5.3 there is no -lite installer and no Ollama; upgrading removes the Ollama folder and model a 0.5.x full install left.
+          - Linux (from 0.18.0): .deb for Ubuntu and Debian, .rpm for RHEL, Rocky and SUSE, x86_64. Unsigned packages: verify them against SHA256SUMS (the kit's install.sh does).
           - Deploy with a rollout kit from the Votal portal (Device DLP, Rollout kits).
           - Verify downloads against SHA256SUMS.
           EOF

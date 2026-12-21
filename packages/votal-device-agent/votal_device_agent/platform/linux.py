@@ -392,7 +392,7 @@ def trust(cert_path: Path, state_dir: Path, *, install_dir: Optional[Path] = Non
     for _name, d in CHROMIUM_POLICY_DIRS:
         _write(_p(root, d) / CA_POLICY_NAME, json.dumps({"CACertificates": [der]}, indent=2) + "\n",
                state)
-    exe = str((install_dir or _p(root, INSTALL_DIR)) / "votal-device-agent")
+    exe = str((install_dir or _p(root, INSTALL_DIR)) / "bin" / "votal-device-agent")
     _write(_p(root, AUTOSTART), autostart_entry(exe), state)
     _save_state(state_dir, state)
     rc, _o, err = _refresh_store(root, run)
