@@ -11,7 +11,7 @@ import httpx
 logger = logging.getLogger(__name__)
 from fastapi import APIRouter, HTTPException, Request, Depends
 from pydantic import BaseModel, ValidationError
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from core.auth import get_tenant_from_request, require_config_write, require_registry_write
 from core.dlp import floor
@@ -56,6 +56,14 @@ class DataSanitizationRule(BaseModel):
     #   output → redact  (LLM/user see sanitized payload)
     # severity="critical" ALWAYS escalates to block regardless of this field.
     action: Optional[str] = None
+    # Optional conditions (docs/specs/purview-dlp-integration.md, task 2).
+    # validator: a named checksum the match must pass ("luhn", "iban_mod97",
+    # "aba", "us_ssn", "verhoeff", "credit_card", or {"name": "weighted_mod",
+    # "weights": [...], "modulus": N}). near: {"terms": [...], "window": 300,
+    # "min": 1}, supporting words within window characters. Absent means
+    # today's behavior. Checked by floor.validate_policy_floor on write.
+    validator: Optional[Union[str, Dict[str, Any]]] = None
+    near: Optional[Dict[str, Any]] = None
 
 
 class RoleDataPolicy(BaseModel):
@@ -1364,3 +1372,250 @@ async def validate_data_against_policies(
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── Microsoft Purview import (docs/specs/purview-dlp-integration.md §4) ──────
+# Admin plane. Off the guard path: these only read and write the tenant's
+# purview_dlp:* keys; the purview_dlp guardrail reads them through its own
+# cache. Every write goes through require_config_write.
+
+def _pv_max_bytes() -> int:
+    try:
+        return max(1, int(os.environ.get("SHIELD_PURVIEW_IMPORT_MAX_BYTES", 20 * 1024 * 1024)))
+    except ValueError:
+        return 20 * 1024 * 1024
+
+
+def _pv_actor(request: Request, tenant_id: str) -> str:
+    try:
+        from core.auth import portal_principal
+        principal = portal_principal(request)
+    except Exception:
+        principal = None
+    if principal:
+        return f"user:{principal.get('email') or principal.get('sub') or '?'}"
+    return f"tenant:{tenant_id}"
+
+
+def _pv_audit(request: Request, action: str, tenant_id: str, metadata: dict) -> None:
+    try:
+        from storage.admin_audit import log_admin_action
+        log_admin_action(action=action, actor=_pv_actor(request, tenant_id), tenant_id=tenant_id,
+                         source_ip=request.client.host if request.client else "",
+                         metadata=metadata)
+    except Exception:
+        pass
+
+
+def _pv_store_call(fn, *a, **kw):
+    from core.dlp import purview_store
+    try:
+        return fn(*a, **kw)
+    except purview_store.StoreError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+async def _pv_upload(request: Request) -> tuple[dict, dict, dict]:
+    """(files {name: bytes}, filenames {name: str}, form fields) from a
+    multipart upload, or a raw body as `file`."""
+    limit = _pv_max_bytes()
+    clen = request.headers.get("content-length")
+    if clen and clen.isdigit() and int(clen) > limit + 64 * 1024:
+        raise HTTPException(status_code=413, detail=f"the upload is over {limit} bytes")
+    ctype = (request.headers.get("content-type") or "").lower()
+    files: dict = {}
+    names: dict = {}
+    fields: dict = {}
+    if ctype.startswith("multipart/form-data"):
+        form = await request.form()
+        total = 0
+        for k, v in form.multi_items():
+            if hasattr(v, "read"):
+                data = await v.read(limit + 1)
+                total += len(data)
+                if len(data) > limit or total > limit:
+                    raise HTTPException(status_code=413, detail=f"the upload is over {limit} bytes")
+                files[k], names[k] = data, getattr(v, "filename", "") or ""
+            else:
+                fields[k] = str(v)
+    else:
+        data = await request.body()
+        if len(data) > limit:
+            raise HTTPException(status_code=413, detail=f"the upload is over {limit} bytes")
+        files["file"] = data
+    return files, names, fields
+
+
+_PV_COUNTS = ("mapped", "approximated", "skipped", "unused")
+
+
+@router.post("/purview/import")
+async def purview_import(request: Request, tenant_id: str = Depends(get_tenant_from_request)):
+    """Parse and map a Purview export into a draft. Nothing active changes.
+    Multipart `file` (the script's JSON), or `labels`, `dlp_rules` and
+    `sit_rulepack` (the three raw exports). Form field `allow_no_checksum=true`
+    imports patterns whose checksum Shield lacks, as approximated."""
+    require_config_write(request, tenant_id, "import Microsoft Purview DLP rules")
+    from core.dlp import purview_import as pi, purview_store
+    files, _names, fields = await _pv_upload(request)
+    loose = str(fields.get("allow_no_checksum", "")).lower() in ("1", "true", "yes", "on")
+    try:
+        if files.get("file"):
+            draft = pi.import_bytes(files["file"], allow_no_checksum=loose)
+        elif any(files.get(k) for k in ("labels", "dlp_rules", "sit_rulepack")):
+            draft = pi.import_parts(files.get("labels"), files.get("dlp_rules"),
+                                    files.get("sit_rulepack"), allow_no_checksum=loose)
+        else:
+            raise HTTPException(status_code=400, detail="upload the export file")
+    except pi.ImportError_ as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    draft_id = _pv_store_call(purview_store.save_draft, tenant_id, draft)
+    counts = {k: draft["report"][k] for k in _PV_COUNTS}
+    _pv_audit(request, "tenant_purview_import", tenant_id,
+              {"draft_id": draft_id, "file_sha256": draft["source"]["file_sha256"], **counts})
+    return {"draft_id": draft_id, "summary": counts, "report": draft["report"],
+            "labels": draft["labels"], "rules": draft["rules"],
+            "label_defaults": draft["label_defaults"]}
+
+
+@router.get("/purview/drafts/{draft_id}")
+async def purview_get_draft(draft_id: str, tenant_id: str = Depends(get_tenant_from_request)):
+    from core.dlp import purview_store
+    d = _pv_store_call(purview_store.get_draft, tenant_id, draft_id)
+    if d is None:
+        raise HTTPException(status_code=404,
+                            detail="draft not found or expired; re-upload the export")
+    return purview_store.summary(d)
+
+
+async def _pv_json(request: Request, *, required: bool) -> dict:
+    raw = await request.body()
+    if not raw and not required:
+        return {}
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="body must be JSON")
+    if not isinstance(body, dict) or (required and not body):
+        raise HTTPException(status_code=400, detail="body must be a non-empty JSON object")
+    return body
+
+
+@router.post("/purview/drafts/{draft_id}/apply")
+async def purview_apply(draft_id: str, request: Request,
+                        tenant_id: str = Depends(get_tenant_from_request)):
+    """Body: {mode: monitor|enforce (default monitor), label_actions:
+    {GUID: action}, label_defaults: {...}, exclude: [rule or label ids]}."""
+    require_config_write(request, tenant_id, "apply Microsoft Purview DLP rules")
+    from core.dlp import purview_store
+    body = await _pv_json(request, required=False)
+    d = _pv_store_call(purview_store.get_draft, tenant_id, draft_id)
+    if d is None:
+        raise HTTPException(status_code=404,
+                            detail="draft not found or expired; re-upload the export")
+    cfg = _pv_store_call(purview_store.apply, tenant_id, d, mode=body.get("mode") or "monitor",
+                         label_actions=body.get("label_actions"),
+                         label_defaults=body.get("label_defaults"), exclude=body.get("exclude"),
+                         actor=_pv_actor(request, tenant_id))
+    _pv_audit(request, "tenant_purview_apply", tenant_id,
+              {"draft_id": draft_id, "version": cfg["version"], "mode": cfg["mode"],
+               "rules": len(cfg["rules"]), "labels": len(cfg["labels"])})
+    return {"version": cfg["version"], "mode": cfg["mode"]}
+
+
+@router.get("/purview")
+async def purview_get(tenant_id: str = Depends(get_tenant_from_request)):
+    from core.dlp import purview_store
+    cfg = _pv_store_call(purview_store.get_active, tenant_id)
+    if cfg is None:
+        return {"exists": False}
+    return {"exists": True, **purview_store.summary(cfg)}
+
+
+@router.patch("/purview")
+async def purview_patch(request: Request, tenant_id: str = Depends(get_tenant_from_request)):
+    """Any of enabled, mode (the enforce switch), fail_closed, label_actions,
+    label_defaults."""
+    require_config_write(request, tenant_id, "change Microsoft Purview DLP settings")
+    from core.dlp import purview_store
+    body = await _pv_json(request, required=True)
+    cfg = _pv_store_call(purview_store.patch, tenant_id, body,
+                         actor=_pv_actor(request, tenant_id))
+    _pv_audit(request, "tenant_purview_patch", tenant_id,
+              {"version": cfg["version"], "changed": sorted(body)})
+    return {"version": cfg["version"], "mode": cfg["mode"], "enabled": cfg.get("enabled", True)}
+
+
+@router.post("/purview/rollback")
+async def purview_rollback(request: Request, tenant_id: str = Depends(get_tenant_from_request)):
+    require_config_write(request, tenant_id, "roll back Microsoft Purview DLP rules")
+    from core.dlp import purview_store
+    cfg = _pv_store_call(purview_store.rollback, tenant_id, actor=_pv_actor(request, tenant_id))
+    _pv_audit(request, "tenant_purview_rollback", tenant_id, {"version": cfg["version"]})
+    return {"version": cfg["version"], "mode": cfg.get("mode")}
+
+
+@router.delete("/purview")
+async def purview_delete(request: Request, tenant_id: str = Depends(get_tenant_from_request)):
+    require_config_write(request, tenant_id, "remove Microsoft Purview DLP rules")
+    from core.dlp import purview_store
+    if not _pv_store_call(purview_store.delete, tenant_id):
+        raise HTTPException(status_code=404, detail="no Purview import is active")
+    _pv_audit(request, "tenant_purview_delete", tenant_id, {})
+    return {"deleted": True}
+
+
+@router.post("/purview/test")
+async def purview_test(request: Request, tenant_id: str = Depends(get_tenant_from_request)):
+    """Dry run: what purview_dlp would decide for {text} or a multipart
+    `file`, against the active config or a draft (`draft_id`). Admin plane
+    only; never the guard path."""
+    from core.dlp import purview_eval, purview_labels, purview_store
+    ctype = (request.headers.get("content-type") or "").lower()
+    data, filename = b"", ""
+    if ctype.startswith("multipart/form-data"):
+        files, names, fields = await _pv_upload(request)
+        data, filename = files.get("file") or b"", names.get("file", "")
+        text, draft_id = fields.get("text", ""), fields.get("draft_id", "")
+    else:
+        body = await _pv_json(request, required=True)
+        text, draft_id = str(body.get("text") or ""), str(body.get("draft_id") or "")
+    cfg = (_pv_store_call(purview_store.get_draft, tenant_id, draft_id) if draft_id
+           else _pv_store_call(purview_store.get_active, tenant_id))
+    if cfg is None:
+        raise HTTPException(status_code=404, detail="no Purview import to test against")
+    out: dict = {"mode": cfg.get("mode", "monitor"), "label": None}
+    if data:
+        lab = purview_labels.read_labels(data, filename)
+        out["file"] = lab.to_details()
+        out["label"] = purview_eval.label_action(cfg, [lab.primary] if lab.primary else [],
+                                                 encrypted=lab.encrypted)
+        if not text and not lab.encrypted and lab.format is None:
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError:
+                text = ""
+    out["content"] = purview_eval.evaluate(cfg, text, deadline_s=1.0) if text else None
+    actions = [x["action"] for x in (out["label"], out["content"]) if x]
+    out["action"] = max(actions, key=lambda a: purview_eval._RANK.get(a, 0)) if actions else "allow"
+    return out
+
+
+@router.get("/purview/export-script")
+async def purview_export_script(tenant_id: str = Depends(get_tenant_from_request)):
+    """The read-only PowerShell export script, for the portal's download link."""
+    from fastapi.responses import Response
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "scripts", "purview", "Export-ShieldPurview.ps1")
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        raise HTTPException(status_code=404, detail="export script not in this image")
+    return Response(content=data, media_type="text/plain; charset=utf-8", headers={
+        "Content-Disposition": 'attachment; filename="Export-ShieldPurview.ps1"',
+        "X-Content-Type-Options": "nosniff"})

@@ -71,6 +71,15 @@ guardrails:
       decode: true
       ignore_test_values: false
 
+  # The tenant's imported Microsoft Purview DLP rules (Data Policies >
+  # Microsoft Purview). A no-op for a tenant that never imported; runs for one
+  # that did even when its guardrail list does not name it. Regex and
+  # checksums only. SHIELD_PURVIEW_DLP=off turns it off everywhere.
+  # docs/specs/purview-dlp-integration.md
+  purview_dlp:
+    enabled: true
+    action: block
+
   # The company's source code going to an AI it has not approved: git remotes
   # of its GitHub orgs, its markers, repository archives, archives Shield could
   # not fully read. Regex only, no model call. Off by default.
