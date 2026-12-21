@@ -58,6 +58,8 @@ CLEARERS: tuple[tuple[str, str, str, str], ...] = (
      "runtime profiles"),
     ("core.xflow.runtime", "invalidate", "5 s (SHIELD_XFLOW_POLICY_CACHE_S)", "flow rules"),
     ("core.dlp.agent_hooks", "invalidate", "30 s", "agent hook policy"),
+    ("core.dlp.purview_store", "invalidate", "30 s (SHIELD_PURVIEW_CACHE_TTL_S)",
+     "Purview DLP config"),
     ("core.dlp.agent_os_events", "invalidate", "30 s", "agent OS event policy"),
     ("core.cert_identity", "reset_cache", "300 s", "agent certificates and agents"),
     ("core.dlp.devices", "reset_caller_cache", "30 s", "device by key"),

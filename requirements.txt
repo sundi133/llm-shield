@@ -23,6 +23,9 @@ python-multipart
 pypdf
 python-docx
 openpyxl
+# Purview sensitivity labels (core/dlp/purview_labels.py): parses XML inside
+# files users upload, so no external entities and no entity expansion
+defusedxml
 # Image screening on /guardrails/file (core/image_normalize.py): decode any
 # popular format and re-encode one small JPEG for the vision model.
 Pillow>=11.3     # 11.3+ reads AVIF natively

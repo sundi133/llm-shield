@@ -1,6 +1,9 @@
 # Test dependencies = runtime deps + extras needed to exercise optional features.
 # Keeps runtime requirements.txt lean while letting CI run the full suite.
 -r requirements.txt
+defusedxml             # core/dlp/purview_labels.py; also in requirements.txt. Declared here
+                       # too because it is often installed transitively and a polluted
+                       # venv hides it.
 
 # Optional feature extras the tests exercise:
 mcp<2          # MCP transparent proxy (core/mcp/upstream.py) + generated MCP servers (codegen tests).

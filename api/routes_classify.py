@@ -989,11 +989,21 @@ async def screen_file(
 
     start = datetime.now()
 
+    # The file's Purview sensitivity label, before any text is read
+    # (docs/specs/purview-dlp-integration.md §1, task 5). A label that blocks
+    # skips extraction and every model call.
+    purview_label = None
+    if data and oversize_archive is None:
+        purview_label = _purview_label_check(request, data, filename, file.content_type or "")
+    label_blocks = purview_label is not None and purview_label.action == "block"
+
     # Extraction is CPU-bound (pypdf/docx/openpyxl); run it off the event loop
     # so a pathological document can't stall concurrent guard-path requests.
     import asyncio
     archive = None
-    if oversize_archive is not None:
+    if label_blocks:
+        text, note = "", "not read: blocked by its Purview label"
+    elif oversize_archive is not None:
         archive = oversize_archive
         text, note = "", note_for_archive(archive)
     elif _archives_on() and is_archive(filename, file.content_type or ""):
@@ -1015,7 +1025,7 @@ async def screen_file(
     # the OCR run together, one model round trip. OCR text joins the screened
     # text, so the tenant's text policies judge it exactly as they judge a PDF.
     image_outcome = ocr_outcome = None
-    if is_image(data):
+    if not label_blocks and is_image(data):
         image_outcome, ocr_outcome = await asyncio.gather(
             screen_image_upload(data, tenant_input), read_upload_text(data, tenant_input))
         if ocr_outcome.status == "read":
@@ -1027,10 +1037,14 @@ async def screen_file(
         note = "no extractable text"
     screened = f"filename: {filename}\n\n{text}" if text else f"filename: {filename}"
 
-    if tenant_config and "input_guardrails" in tenant_config:
+    if label_blocks:
+        result = _build_response(PipelineResult(allowed=False, results=[purview_label]), start)
+    elif tenant_config and "input_guardrails" in tenant_config:
         result = await _classify_tenant(screened, tenant_config["input_guardrails"], {}, start)
     else:
         result = await _classify_with_defaults(screened, {}, start)
+    if purview_label is not None and not label_blocks:
+        _merge_result(result, purview_label)
     # Files block only on real policy violations; LLM-judgment guardrails are
     # demoted to warn BEFORE policy mode is applied (see _file_warn_only_guardrails).
     result = _demote_file_verdicts(result)
@@ -1146,6 +1160,38 @@ async def screen_file(
         **image_file_info,
     }
     return result
+
+
+def _purview_label_check(request, data: bytes, filename: str, content_type: str):
+    """The purview_dlp verdict on an upload's Purview label, or None (no
+    import for this tenant, no label, or a label set to allow). Reads only
+    the label parts of the file; never raises."""
+    try:
+        from guardrails.input.purview_dlp import active_config, label_result
+        from storage.tenant_store import resolve_request_tenant_id
+        cfg = active_config(resolve_request_tenant_id(request))
+        if cfg is None:
+            return None
+        from core.dlp.purview_labels import read_labels
+        lab = read_labels(data, filename, content_type)
+        if lab.format is None and not lab.encrypted:
+            return None
+        gr = label_result(cfg, [lab.primary] if lab.primary else [], lab.encrypted, lab.format)
+        if gr is not None and lab.unreadable:
+            gr.details["label_unreadable"] = True
+        return gr
+    except Exception:
+        return None
+
+
+def _merge_result(result: dict, gr: GuardrailResult) -> None:
+    """Add one guardrail's result to a built response and recompute the root."""
+    result.setdefault("guardrail_results", []).append(_format_result(gr))
+    severity = {"pass": 0, "log": 1, "warn": 2, "redact": 3, "block": 4}
+    failed = [g for g in result["guardrail_results"] if not g.get("passed")]
+    root = max(failed, key=lambda g: severity.get(g.get("action"), 0)).get("action", "pass") \
+        if failed else "pass"
+    result["action"], result["safe"] = root, root != "block"
 
 
 def _build_response(pipeline_result: PipelineResult, start: datetime) -> dict:

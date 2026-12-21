@@ -4057,6 +4057,7 @@
         <div class="subtab-row">
           <button class="dpl-subtab active" data-subtab="tools" onclick="switchDPLSubtab('tools')">Tools</button>
           <button class="dpl-subtab" data-subtab="default" onclick="switchDPLSubtab('default')">Default policy</button>
+          <button class="dpl-subtab" data-subtab="purview" onclick="switchDPLSubtab('purview')">Microsoft Purview</button>
           <div style="margin-left:auto;display:flex;gap:0.5rem;padding-bottom:0.4rem;">
             <button class="small" onclick="downloadTenantBundle()">Download Config</button>
             <button class="small" onclick="triggerTenantBundleUpload()">Upload Config</button>
@@ -4081,6 +4082,34 @@
 
         <div id="dpl-pane-default" class="dpl-subtab-pane" style="display:none;">
           <div id="global-policy-card" style="margin-bottom:1rem;"></div>
+        </div>
+        <!-- Microsoft Purview import (docs/specs/purview-dlp-integration.md §4). -->
+        <div id="dpl-pane-purview" class="dpl-subtab-pane" style="display:none;">
+          <div id="pv-tab">
+            <div class="card">
+              <div class="card-title">Microsoft Purview</div>
+              <div class="card-desc">Bring your Purview sensitivity labels and DLP rules to AI traffic without retyping them. 1. Run the read-only export script in PowerShell. 2. Upload the file it writes. 3. Review what maps, then apply. Rules start in monitor (findings in Telemetry, nothing blocked); switch to enforce when they match what Purview does.</div>
+              <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-top:0.6rem;">
+                <button class="small" onclick="pvDownloadScript()">Download Export-ShieldPurview.ps1</button>
+                <input id="pv-file" type="file" accept=".json,.xml" multiple style="max-width:280px;">
+                <label style="font-size:var(--t-sm);display:flex;gap:0.3rem;align-items:center;"><input id="pv-loose" type="checkbox"> Import patterns without a checksum Shield lacks</label>
+                <button class="small" onclick="pvUpload()">Upload and preview</button>
+              </div>
+              <div id="pv-msg" style="margin-top:0.5rem;"></div>
+            </div>
+            <div id="pv-active" class="card" style="margin-top:0.75rem;"></div>
+            <div id="pv-preview" style="margin-top:0.75rem;"></div>
+            <div class="card" style="margin-top:0.75rem;">
+              <div class="card-title">Test a file or text</div>
+              <div class="card-desc">What Shield would decide, against the active import or the preview. Runs on the portal only; nothing is recorded.</div>
+              <textarea id="pv-test-text" rows="3" maxlength="20000" placeholder="Paste text to test" style="width:100%;margin-top:0.4rem;"></textarea>
+              <div style="display:flex;gap:0.5rem;align-items:center;margin-top:0.4rem;flex-wrap:wrap;">
+                <input id="pv-test-file" type="file" style="max-width:280px;">
+                <button class="small" onclick="pvTest()">Test</button>
+              </div>
+              <div id="pv-test-out" style="margin-top:0.5rem;"></div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -16284,6 +16313,172 @@ let dplRows = [];
 let dplSelected = new Set();
 let dplFrameworks = null;
 
+// ── Microsoft Purview (Data Policies) ──────────────────────────────
+// docs/specs/purview-dlp-integration.md §4. Everything the export or a test
+// result says goes through xfEsc: label and rule names come from the customer's
+// Purview, and the report quotes regexes and compile errors.
+const PV_BASE = '/v1/data-policies/purview';
+let PV_DRAFT = null;
+const PV_ACTIONS = ['block', 'warn', 'monitor', 'allow'];
+async function pvApi(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { 'X-API-Key': API_KEY, ...(opts.headers || {}) } });
+  const text = await res.text();
+  let d = {};
+  try { d = text ? JSON.parse(text) : {}; } catch (e) { d = { detail: text }; }
+  if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+  return d;
+}
+function pvMsg(id, text, kind) {
+  const el = document.getElementById(id);
+  if (el) el.innerHTML = text ? `<div style="font-size:var(--t-sm);color:${kind === 'error' ? 'var(--danger)' : 'var(--text-dim)'};">${text}</div>` : '';
+}
+async function pvDownloadScript() {
+  try {
+    const res = await fetch(PV_BASE + '/export-script', { headers: { 'X-API-Key': API_KEY } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url; a.download = 'Export-ShieldPurview.ps1'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) { pvMsg('pv-msg', xfEsc(e.message), 'error'); }
+}
+async function pvLoad() {
+  const el = document.getElementById('pv-active');
+  if (!el) return;
+  try {
+    const d = await pvApi(PV_BASE);
+    if (!d.exists) { el.innerHTML = '<div class="muted" style="font-size:var(--t-sm);">No Purview import is active. Nothing runs until you apply one.</div>'; return; }
+    const on = d.enabled !== false;
+    el.innerHTML = `
+      <div style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;">
+        <div class="card-title" style="margin:0;">Active import, version ${xfEsc(d.version)}</div>
+        <span class="badge">${on ? xfEsc(d.mode) : 'off'}</span>
+        <span class="muted" style="font-size:var(--t-sm);">${xfEsc((d.rules || []).length)} rules, ${xfEsc((d.labels || []).length)} labels, applied ${xfEsc(d.applied_at || '')} by ${xfEsc(d.applied_by || '')}</span>
+        <div style="margin-left:auto;display:flex;gap:0.4rem;flex-wrap:wrap;">
+          <button class="small" onclick="pvPatch({mode: '${d.mode === 'enforce' ? 'monitor' : 'enforce'}'})">${d.mode === 'enforce' ? 'Switch to monitor' : 'Switch to enforce'}</button>
+          <button class="small" onclick="pvPatch({enabled: ${on ? 'false' : 'true'}})">${on ? 'Turn off' : 'Turn on'}</button>
+          <button class="small" onclick="pvRollback()">Roll back</button>
+          <button class="small danger" onclick="pvDelete()">Remove</button>
+        </div>
+      </div>
+      ${pvLabelTable(d.labels || [], 'active')}
+      ${pvRuleTable(d.rules || [])}`;
+  } catch (e) { el.innerHTML = `<div style="color:var(--danger);">${xfEsc(e.message)}</div>`; }
+}
+function pvActionSelect(id, value, allowInherit) {
+  const opts = (allowInherit ? [['', 'as parent']] : []).concat(PV_ACTIONS.map(a => [a, a]));
+  return `<select data-pv-label="${xfEsc(id)}" style="width:auto;">${opts.map(([v, t]) =>
+    `<option value="${xfEsc(v)}"${(value || '') === v ? ' selected' : ''}>${xfEsc(t)}</option>`).join('')}</select>`;
+}
+function pvLabelTable(labels, where) {
+  if (!labels.length) return '';
+  return `<table class="gov-table" style="margin-top:0.6rem;"><thead><tr><th>Label</th><th>Action</th><th>Note</th></tr></thead><tbody>${
+    labels.map(lab => `<tr><td>${xfEsc(lab.name)}${lab.parent_id ? ' <span class="muted">(sublabel)</span>' : ''}</td>
+      <td>${pvActionSelect(lab.id, lab.action, !!lab.parent_id)}</td>
+      <td class="muted">${lab.encrypts ? 'Encrypts files: Shield sees them as encrypted, not by label' : ''}</td></tr>`).join('')
+  }</tbody></table>${where === 'active' ? '<button class="small" style="margin-top:0.4rem;" onclick="pvSaveLabels()">Save label actions</button>' : ''}`;
+}
+function pvRuleTable(rules) {
+  if (!rules.length) return '';
+  return `<table class="gov-table" style="margin-top:0.6rem;"><thead><tr><th>Purview rule</th><th>Action</th><th>Purview mode</th></tr></thead><tbody>${
+    rules.map(r => `<tr><td>${xfEsc(r.name)}</td><td>${xfEsc(r.action)}</td><td class="muted">${xfEsc(r.purview_mode || '')}</td></tr>`).join('')
+  }</tbody></table>`;
+}
+function pvLabelChoices(root) {
+  const out = {};
+  root.querySelectorAll('select[data-pv-label]').forEach(s => { out[s.dataset.pvLabel] = s.value || null; });
+  return out;
+}
+async function pvUpload() {
+  const input = document.getElementById('pv-file');
+  if (!input || !input.files.length) return pvMsg('pv-msg', 'Choose the export file first.', 'error');
+  const fd = new FormData();
+  if (input.files.length === 1) fd.append('file', input.files[0]);
+  else for (const f of input.files) {
+    const n = f.name.toLowerCase();
+    fd.append(n.endsWith('.xml') ? 'sit_rulepack' : (n.includes('label') ? 'labels' : 'dlp_rules'), f);
+  }
+  if (document.getElementById('pv-loose').checked) fd.append('allow_no_checksum', 'true');
+  pvMsg('pv-msg', 'Reading the export...');
+  try {
+    PV_DRAFT = await pvApi(PV_BASE + '/import', { method: 'POST', body: fd });
+    pvMsg('pv-msg', '');
+    pvRenderPreview();
+  } catch (e) { pvMsg('pv-msg', xfEsc(e.message), 'error'); }
+}
+function pvRenderPreview(filter) {
+  const el = document.getElementById('pv-preview');
+  if (!el) return;
+  if (!PV_DRAFT) { el.innerHTML = ''; return; }
+  const s = PV_DRAFT.summary;
+  const items = (PV_DRAFT.report.items || []).filter(it => !filter || it.status === filter);
+  el.innerHTML = `<div class="card">
+    <div class="card-title">Preview</div>
+    <div class="card-desc">Every rule, label and sensitive information type in the export, with what happened to it. Nothing is active until you apply.</div>
+    <div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin:0.5rem 0;">
+      ${['', 'mapped', 'approximated', 'skipped', 'unused'].map(f => `<button class="small${(filter || '') === f ? ' active' : ''}" onclick="pvRenderPreview('${f}')">${f ? xfEsc(f) + ' ' + xfEsc(s[f]) : 'All'}</button>`).join('')}
+    </div>
+    <table class="gov-table"><thead><tr><th>Kind</th><th>Name</th><th>Result</th><th>Why</th></tr></thead><tbody>${
+      items.map(it => `<tr><td>${xfEsc(it.kind)}</td><td>${xfEsc(it.name)}</td><td>${xfEsc(it.status)}</td><td class="muted">${xfEsc(it.reason || it.note || '')}</td></tr>`).join('')
+    }</tbody></table>
+    ${pvLabelTable(PV_DRAFT.labels || [], 'draft')}
+    ${pvRuleTable(PV_DRAFT.rules || [])}
+    <div style="display:flex;gap:0.5rem;margin-top:0.6rem;">
+      <button onclick="pvApply()">Apply in monitor</button>
+      <button class="small" onclick="PV_DRAFT=null;pvRenderPreview()">Discard</button>
+    </div></div>`;
+}
+async function pvApply() {
+  if (!PV_DRAFT) return;
+  const root = document.getElementById('pv-preview');
+  try {
+    const r = await pvApi(PV_BASE + '/drafts/' + encodeURIComponent(PV_DRAFT.draft_id) + '/apply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'monitor', label_actions: pvLabelChoices(root) }) });
+    showToast('Purview import applied (version ' + Number(r.version) + ', monitor)', 'success');
+    PV_DRAFT = null; pvRenderPreview(); pvLoad();
+  } catch (e) { pvMsg('pv-msg', xfEsc(e.message), 'error'); }
+}
+async function pvPatch(change) {
+  if (change.mode === 'enforce' && !confirm('Enforce Purview rules on AI traffic? Rules set to block will block prompts and uploads.')) return;
+  try {
+    await pvApi(PV_BASE, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
+    pvLoad();
+  } catch (e) { pvMsg('pv-msg', xfEsc(e.message), 'error'); }
+}
+async function pvSaveLabels() {
+  const root = document.getElementById('pv-active');
+  await pvPatch({ label_actions: pvLabelChoices(root) });
+  showToast('Label actions saved', 'success');
+}
+async function pvRollback() {
+  if (!confirm('Go back to the previous Purview import?')) return;
+  try { await pvApi(PV_BASE + '/rollback', { method: 'POST' }); pvLoad(); }
+  catch (e) { pvMsg('pv-msg', xfEsc(e.message), 'error'); }
+}
+async function pvDelete() {
+  if (!confirm('Remove the Purview import? Purview rules stop running; Roll back brings it back.')) return;
+  try { await pvApi(PV_BASE, { method: 'DELETE' }); pvLoad(); }
+  catch (e) { pvMsg('pv-msg', xfEsc(e.message), 'error'); }
+}
+async function pvTest() {
+  const out = document.getElementById('pv-test-out');
+  const text = document.getElementById('pv-test-text').value;
+  const file = document.getElementById('pv-test-file').files[0];
+  const fd = new FormData();
+  if (file) fd.append('file', file);
+  if (text) fd.append('text', text);
+  if (PV_DRAFT) fd.append('draft_id', PV_DRAFT.draft_id);
+  try {
+    const r = await pvApi(PV_BASE + '/test', { method: 'POST', body: fd });
+    const fired = (r.content && r.content.fired) || [];
+    out.innerHTML = `<div><b>${xfEsc(r.action)}</b> <span class="muted">(mode ${xfEsc(r.mode)})</span></div>
+      ${r.label ? `<div class="muted">Label: ${xfEsc(r.label.label_name || r.label.label_id || r.label.source)}, ${xfEsc(r.label.action)}</div>` : ''}
+      ${fired.map(f => `<div class="muted">Rule ${xfEsc(f.rule_name)}: ${xfEsc(f.action)} (${(f.patterns || []).map(p => xfEsc(p.name) + ' x' + xfEsc(p.count)).join(', ')})</div>`).join('')}
+      ${r.content && r.content.timeout ? '<div class="muted">Stopped at the time limit.</div>' : ''}`;
+  } catch (e) { out.innerHTML = `<div style="color:var(--danger);">${xfEsc(e.message)}</div>`; }
+}
+// ── end Microsoft Purview ─────────────────────────────────────────
 function switchDPLSubtab(name) {
   dplSub = name;
   document.querySelectorAll('.dpl-subtab').forEach(b => {
@@ -16292,11 +16487,13 @@ function switchDPLSubtab(name) {
   });
   document.querySelectorAll('.dpl-subtab-pane').forEach(p => { p.style.display = p.id === `dpl-pane-${name}` ? '' : 'none'; });
   if (name === 'default') loadGlobalDataPolicy();
+  else if (name === 'purview') pvLoad();
   else dplLoad();
 }
 // Kept by name: the sub-tab switch, Refresh and config upload all call it.
 async function loadDataPolicies() {
   if (dplSub === 'default') return loadGlobalDataPolicy();
+  if (dplSub === 'purview') return pvLoad();
   return dplLoad(true);
 }
 function dplSetFilter(change) {
