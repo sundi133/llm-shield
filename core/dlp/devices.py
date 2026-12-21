@@ -150,6 +150,84 @@ def can_follow_moves(agent_version) -> bool:
     return have is not None and have >= version_tuple(FLEET_ASSIGN_MIN)
 
 
+def vdi_enroll_on() -> bool:
+    """Pool enrolment for non-persistent VDI (docs/specs/vdi-multi-session.md
+    §3). SHIELD_DEVICE_VDI_ENROLL=off treats a pool member like a laptop."""
+    return os.environ.get("SHIELD_DEVICE_VDI_ENROLL", "on").strip().lower() not in (
+        "0", "off", "false", "no")
+
+
+def _vdi(body: dict) -> Optional[dict]:
+    """The enrolment's optional `vdi` object: {"pool", "persistent"}."""
+    v = body.get("vdi")
+    if v is None:
+        return None
+    from core.dlp.device_policy import valid_fleet
+    if not isinstance(v, dict) or not isinstance(v.get("pool"), str) or not valid_fleet(v["pool"]):
+        raise DeviceError("vdi.pool: lowercase letters, digits, . _ - (1-64 characters)")
+    persistent = v.get("persistent", False)
+    if not isinstance(persistent, bool):
+        raise DeviceError("vdi.persistent: true or false")
+    return {"pool": v["pool"], "persistent": persistent}
+
+
+def _pool_key(tenant_id: str, pool: str) -> str:
+    return f"device_pool:{tenant_id}:{pool}"
+
+
+def _pools_key(tenant_id: str) -> str:
+    return f"device_pools:{tenant_id}"
+
+
+def pool_members(tenant_id: str, pool: str) -> set[str]:
+    """Device ids in a pool, from its set (kept on every enrolment and revoke,
+    whatever SHIELD_DEVICE_INDEX says)."""
+    r = _redis()
+    if r is None:
+        return set(_mem_sets.get(_pool_key(tenant_id, pool), set()))
+    return {_decode(m) for m in (r.smembers(_pool_key(tenant_id, pool)) or [])}
+
+
+def pool_names(tenant_id: str) -> list[str]:
+    r = _redis()
+    if r is None:
+        return sorted(_mem_sets.get(_pools_key(tenant_id), set()))
+    return sorted(_decode(m) for m in (r.smembers(_pools_key(tenant_id)) or []))
+
+
+def _pool_add(tenant_id: str, pool: str, device_id: str) -> None:
+    r = _redis()
+    if r is None:
+        _mem_sets.setdefault(_pool_key(tenant_id, pool), set()).add(device_id)
+        _mem_sets.setdefault(_pools_key(tenant_id), set()).add(pool)
+        return
+    r.sadd(_pool_key(tenant_id, pool), device_id)
+    r.sadd(_pools_key(tenant_id), pool)
+
+
+def _pool_remove(tenant_id: str, pool: str, device_id: str) -> None:
+    r = _redis()
+    if r is None:
+        _mem_sets.get(_pool_key(tenant_id, pool), set()).discard(device_id)
+        return
+    r.srem(_pool_key(tenant_id, pool), device_id)
+
+
+def _pool_match(tenant_id: str, pool: str, hostname: str) -> Optional[tuple[str, dict]]:
+    """The pool member with this hostname (the same seat after a reset)."""
+    want = hostname.strip().lower()
+    ids = sorted(pool_members(tenant_id, pool))
+    records = dict(zip(ids, _hmget(_devices_key(tenant_id), ids))) if ids else {}
+    if not records:
+        # No set (an older plane enrolled it): one full read, pools only.
+        records = {did: d for did, d in _hgetall(_devices_key(tenant_id)).items()
+                   if d.get("pool") == pool}
+    for did, d in records.items():
+        if d and d.get("pool") == pool and str(d.get("hostname", "")).strip().lower() == want:
+            return did, d
+    return None
+
+
 def reenroll_live_mode() -> str:
     """reject (default) or replace: the escape hatch restoring the old rule."""
     v = os.environ.get("SHIELD_DEVICE_REENROLL_LIVE", "reject").strip().lower()
@@ -564,6 +642,10 @@ def enroll(token: str, body: dict) -> dict:
         raise DeviceError(f"os: one of {', '.join(OS_NAMES)}")
     if info["serial_hash"] and not re.match(r"^[0-9a-f]{64}$", info["serial_hash"]):
         raise DeviceError("serial_hash: SHA-256 hex of the hardware serial (never the serial)")
+    vdi = _vdi(body)
+    # A non-persistent pool member is keyed on pool + hostname, not its serial:
+    # clones share serials, and a reset VM is the same seat enrolling again.
+    pooled = bool(vdi and not vdi["persistent"] and vdi_enroll_on())
     # Checked before a use is taken: without a signing key the device could
     # never verify a bundle, so enrolling it would only burn the token.
     public_key = edge_bundle.public_key_hex()
@@ -614,7 +696,11 @@ def enroll(token: str, body: dict) -> dict:
     # its place. A device heard from in the last 24 h is therefore never
     # replaced: the enrollment is refused and raised as an alert.
     device_id, replaced = None, None
-    if info["serial_hash"]:
+    if pooled:
+        pm = _pool_match(tenant_id, vdi["pool"], info["hostname"])
+        if pm:
+            device_id, replaced = pm
+    elif info["serial_hash"]:
         match = _serial_match(tenant_id, fleet, info["serial_hash"])
         if match:
             did, d, last = match
@@ -644,10 +730,21 @@ def enroll(token: str, body: dict) -> dict:
               "enrollment_token_id": rec.get("token_id", token_sha[:16]),
               "reenrolled": int((replaced or {}).get("reenrolled", -1)) + 1,
               "enrolled_fleet": token_fleet}
+    if vdi and vdi_enroll_on():
+        record.update(pool=vdi["pool"], persistent=vdi["persistent"])
+        if pooled:
+            # Clones share a serial: never index it, or a laptop-style claim
+            # (or the next clone) would find this seat by serial.
+            record["serial_hash"] = ""
+            record["pool_serial_hash"] = info["serial_hash"]
     if fleet != token_fleet:
         record.update(fleet_assigned_at=int(assigned["at_ms"]), fleet_assigned_by=assigned["by"],
                       previous_fleet=token_fleet)
     _hset(_devices_key(tenant_id), device_id, record)
+    if record.get("pool"):
+        _pool_add(tenant_id, record["pool"], device_id)
+    if replaced and replaced.get("pool") and replaced.get("pool") != record.get("pool"):
+        _pool_remove(tenant_id, replaced["pool"], device_id)
     from core.dlp import device_index
     device_index.note_enrolled(tenant_id, device_id, record, replaced)
     out = {"device_id": device_id, "api_key": api_key, "fleet": fleet, "tenant_id": tenant_id,
@@ -1354,6 +1451,21 @@ def list_devices(tenant_id: str, expected_digest: str = "") -> dict:
     return {"summary": summary, "devices": rows}
 
 
+def pools_summary(tenant_id: str, expected_digest: str = "") -> list[dict]:
+    """One line per VDI pool for the Devices page: members and live members
+    (heard from within the stale window)."""
+    out = []
+    for pool in pool_names(tenant_id):
+        ids = sorted(pool_members(tenant_id, pool))
+        if not ids:
+            continue
+        rows = rows_for(tenant_id, ids, expected_digest)
+        live = sum(1 for r in rows.values() if not r.get("stale"))
+        persistent = any(r.get("persistent") for r in rows.values())
+        out.append({"pool": pool, "devices": len(rows), "live": live, "persistent": persistent})
+    return out
+
+
 def revoke(tenant_id: str, device_id: str) -> Optional[dict]:
     """Remove the device and its key. Returns the removed record, or None."""
     from storage.tenant_store import remove_api_key_by_hash
@@ -1369,6 +1481,8 @@ def revoke(tenant_id: str, device_id: str) -> Optional[dict]:
     recent = seen.get("recent_users") or []
     for u in recent:
         _hdel(_users_key(tenant_id), _user_field(device_id, u.get("key", "")))
+    if record.get("pool"):
+        _pool_remove(tenant_id, record["pool"], device_id)
     from core.dlp import device_index
     device_index.note_revoked(tenant_id, record, device_id)
     if recent:

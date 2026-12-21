@@ -26434,7 +26434,10 @@ async function ddPolicy() {
 const DD_PAGE = 50;
 const DD_STATES = ['ok', 'never_seen', 'no_bundle', 'stale_bundle', 'model_unavailable',
                    'model_unsupported', 'model_mismatch', 'degraded'];
-let ddView = { fleet: '', state: '', capture: '', stale: false, q: '', by: 'hostname', cursors: [''], page: 0 };
+let ddView = { fleet: '', state: '', capture: '', stale: false, q: '', pool: '', by: 'hostname', cursors: [''], page: 0 };
+// VDI pools (docs/specs/vdi-multi-session.md §4): one card per pool, from
+// GET /devices/pools; empty for a tenant without VDI, so nothing shows.
+let ddPools = [];
 let ddSeq = 0;
 let ddQTimer = null;
 // The last whole-tenant summary: a search by user returns devices only.
@@ -26516,7 +26519,7 @@ async function ddMoveOne(id, host, from) {
 }
 function ddClearFilters() {
   document.getElementById('dd-q').value = '';
-  ddSetFilter({ fleet: '', state: '', capture: '', stale: false, q: '' });
+  ddSetFilter({ fleet: '', state: '', capture: '', stale: false, q: '', pool: '' });
 }
 function ddSearch() {
   clearTimeout(ddQTimer);
@@ -26533,6 +26536,7 @@ function ddQuery() {
   if (ddView.capture) p.set('capture', ddView.capture);
   if (ddView.stale) p.set('stale', 'true');
   if (ddView.q) p.set('q', ddView.q);
+  if (ddView.pool) p.set('pool', ddView.pool);
   const c = ddView.cursors[ddView.page];
   if (c) p.set('cursor', c);
   return p.toString();
@@ -26630,13 +26634,15 @@ function ddUser(r) {
   return `<div title="${xfEsc(tips.join('\n'))}">${label}${was}</div>`;
 }
 function ddRenderControls(s) {
-  const any = ddView.fleet || ddView.state || ddView.capture || ddView.stale || ddView.q;
+  const any = ddView.fleet || ddView.state || ddView.capture || ddView.stale || ddView.q || ddView.pool;
   const cards = [ddCard('All devices', s.devices, !any, 'ddClearFilters()'),
                  ddCard('Stale', s.stale, ddView.stale, 'ddSetFilter({stale: true})', 'danger')];
   Object.entries(s.by_fleet).forEach(([f, n]) => cards.push(
     ddCard(`Fleet: ${f}`, n, ddView.fleet === f, `ddSetFilter({fleet: ${xfEsc(JSON.stringify(f))}})`)));
   Object.entries(s.by_state).filter(([st]) => st !== 'ok').forEach(([st, n]) => cards.push(
     ddCard(st, n, ddView.state === st, `ddSetFilter({state: ${xfEsc(JSON.stringify(st))}})`, 'warn')));
+  ddPools.forEach(p => cards.push(
+    ddCard(`Pool: ${p.pool} (${Number(p.live)} live)`, p.devices, ddView.pool === p.pool, `ddSetFilter({pool: ${xfEsc(JSON.stringify(p.pool))}})`)));
   document.getElementById('dd-cards').innerHTML = cards.join('');
   const fleetSel = document.getElementById('dd-f-fleet');
   const fleets = Object.keys(s.by_fleet);
@@ -26664,12 +26670,14 @@ async function ddDevices() {
     return xfMsg('dd-list', xfErrors(e), 'error');
   }
   if (seq !== ddSeq) return;
-  if (d.summary) ddSummary = d.summary;
+  try { ddPools = (await ddApi('/devices/pools')).pools || []; } catch (e) { ddPools = []; }
+  if (seq !== ddSeq) return;
+  if (d.summary && !ddView.pool) ddSummary = d.summary;
   const s = ddSummary || { devices: d.devices.length, stale: 0, by_fleet: {}, by_state: {} };
   ddRenderControls(s);
   if (byUser) d.next_cursor = null;     // one list, newest use first, no pages
   if (d.next_cursor) ddView.cursors[ddView.page + 1] = d.next_cursor;
-  const any = ddView.fleet || ddView.state || ddView.capture || ddView.stale || ddView.q;
+  const any = ddView.fleet || ddView.state || ddView.capture || ddView.stale || ddView.q || ddView.pool;
   document.getElementById('dd-list').innerHTML = !d.devices.length
     ? `<div class="muted">${byUser ? 'No laptop had a user matching this in the last 30 days. Users are recorded only when Record the signed-in user is on in the DLP policy (agent 0.11.0 or later).'
         : !s.devices ? 'No devices yet. Create an enrollment token under Enrollment and add it to your MDM install profile.'
@@ -26680,7 +26688,7 @@ async function ddDevices() {
         <td style="${DD_TD}"><input type="checkbox" class="dd-sel" data-id="${xfEsc(r.device_id)}" ${ddSel.has(r.device_id) ? 'checked' : ''} onchange="ddToggle(this.dataset.id, this.checked)"></td>
         <td style="${DD_TD}"><b>${xfEsc(r.hostname)}</b><div class="muted" style="font-size:var(--t-xs);"><code>${xfEsc(r.device_id)}</code></div></td>
         <td style="${DD_TD}">${ddUser(r)}</td>
-        <td style="${DD_TD}white-space:nowrap;">${xfEsc(r.fleet)}${ddFleetState(r)}</td>
+        <td style="${DD_TD}white-space:nowrap;">${xfEsc(r.fleet)}${ddFleetState(r)}${r.pool ? `<div class="muted" style="font-size:var(--t-xs);" title="${r.persistent ? 'Persistent VDI desktop' : 'Non-persistent VDI seat: re-enrols at each reset as the same device'}">pool ${xfEsc(r.pool)}</div>` : ''}</td>
         <td style="${DD_TD}">${xfEsc(r.os)} ${xfEsc(r.os_version)}</td>
         <td style="${DD_TD}">${xfEsc(r.agent_version)}${r.detectors_schema == null && r.last_seen ? '<div class="muted" style="font-size:var(--t-xs);" title="This agent build does not run the built-in financial detectors. Upgrade the agent.">no built-in detectors</div>' : ''}</td>
         <td style="${DD_TD}">${r.stale ? '<span class="badge badge-danger">stale</span> ' : ''}${xfEsc(ddAgo(r.last_seen))}</td>
