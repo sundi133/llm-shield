@@ -6562,6 +6562,18 @@ if __name__ == "__main__":
       </div>
 
       <div class="card">
+        <div class="card-header"><div><div class="card-title">Suggested changes</div>
+          <div class="card-desc">For coding agents on laptops (Claude Code, Codex, Copilot). Shield learns what this profile's laptops do, as shapes only: program and subcommand, folder two levels deep, host and method, MCP tool name. Never arguments, file names or contents. Anything that was denied becomes a question first; your answer is what turns it into a change. Nothing changes until you apply.</div></div></div>
+        <label style="display:flex;gap:0.4rem;align-items:center;font-size:13px;"><input type="checkbox" id="rp-learn-enabled" onchange="rpLearnToggle(this.checked)"> Learn from coding-agent hooks (every profile in this tenant; turning it off deletes what was learned)</label>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin:0.6rem 0;">
+          <select id="rp-learn-days"><option value="7">Last 7 days</option><option value="14" selected>Last 14 days</option><option value="30">Last 30 days</option></select>
+          <input id="rp-learn-purpose" type="text" maxlength="2000" placeholder="What this team does (optional; defaults to the profile description)" style="flex:1;min-width:260px;">
+          <button class="primary small" onclick="rpLearnBuild()">Build suggestions</button>
+        </div>
+        <div id="rp-learn" style="font-size:13px;" class="muted">Select a profile.</div>
+      </div>
+
+      <div class="card">
         <div class="card-header"><div><div class="card-title">Sandboxes</div>
           <div class="card-desc">Every sandbox Shield has heard from for this profile: what the sync sidecar applied (<code>shield_runtime_sync.py --watch</code>) and what agent tokens attest at capability mint. A sandbox that needs a restart, or whose policy was changed outside Shield, is shown here.</div></div></div>
         <div id="rp-drift" style="font-size:13px;" class="muted">Select a profile.</div>
@@ -24904,7 +24916,7 @@ async function rpOpen(name) {
     document.getElementById('rp-editor').value = JSON.stringify(d.profile, null, 2);
     rpMsg('rp-msg', `Loaded ${xfEsc(name)} (${xfEsc(d.hash.slice(0, 19))}...). Bound agents: ${xfEsc((d.agents || []).join(', ') || 'none')}.`);
     RP_OPEN = name;
-    rpDrift(name); rpAdvice(); rpHistory();
+    rpDrift(name); rpAdvice(); rpHistory(); rpLearn();
   } catch (e) { rpMsg('rp-msg', xfErrors(e), 'error'); }
 }
 let RP_OPEN = null;
@@ -25095,6 +25107,133 @@ async function rpApprove(id, edit) {
     rpAdvice(); rpHistory(); rpLoad();
   } catch (e) { rpMsg('rp-advice', xfErrors(e), 'error'); }
 }
+// ── Suggested changes (policy learning) ───────────────────────────
+// docs/specs/coding-agent-policy-from-purpose.md task 4. Every value that
+// came from a laptop or the model goes through xfEsc.
+let RP_LEARN = null;
+async function rpLearnSettings(options) {
+  const r = await fetch(`${BASE_URL}/v1/tenant/me/policy-learning/hooks`, {
+    ...(options || {}), headers: { 'X-API-Key': API_KEY, 'Content-Type': 'application/json' } });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error((data && data.detail) || `HTTP ${r.status}`), { errors: [] });
+  return data;
+}
+function rpLearnPath(rest) { return '/' + encodeURIComponent(RP_OPEN) + '/learn/draft' + (rest || ''); }
+async function rpLearn() {
+  if (!RP_OPEN) return;
+  const el = document.getElementById('rp-learn');
+  try {
+    const s = await rpLearnSettings();
+    document.getElementById('rp-learn-enabled').checked = !!s.enabled;
+    RP_LEARN = await rpApi(rpLearnPath()).catch(e => { if (e.status === 404) return null; throw e; });
+    if (!RP_LEARN) {
+      el.innerHTML = s.enabled ? 'No suggestions yet for this profile. Pick a window and click <b>Build suggestions</b>.'
+        : 'Learning is off. Turn it on above, let the laptops work for a few days, then build suggestions.';
+      return;
+    }
+    rpLearnRender();
+  } catch (e) { rpMsg('rp-learn', xfErrors(e), 'error'); }
+}
+async function rpLearnToggle(on) {
+  if (!on && !confirm('Turn learning off? Everything learned so far, for every profile, is deleted.')) {
+    document.getElementById('rp-learn-enabled').checked = true; return;
+  }
+  try {
+    const r = await rpLearnSettings({ method: 'PUT', body: JSON.stringify({ enabled: on }) });
+    showToast(on ? 'Learning on' : `Learning off; deleted data for ${r.deleted_profiles} profile(s)`, 'success');
+    rpLearn();
+  } catch (e) { document.getElementById('rp-learn-enabled').checked = !on; rpMsg('rp-learn', xfErrors(e), 'error'); }
+}
+async function rpLearnBuild() {
+  if (!RP_OPEN) return;
+  const purpose = document.getElementById('rp-learn-purpose').value.trim();
+  const body = { window_days: Number(document.getElementById('rp-learn-days').value) };
+  if (purpose) body.purpose = purpose;
+  rpMsg('rp-learn', 'Building suggestions (the purpose step can take a few seconds)...');
+  try { RP_LEARN = await rpApi(rpLearnPath(), { method: 'POST', body: JSON.stringify(body) }); rpLearnRender(); }
+  catch (e) { rpMsg('rp-learn', xfErrors(e), 'error'); }
+}
+const RP_LEARN_RISK = { high: 'var(--danger)', medium: 'var(--warn)', low: 'var(--text-dim)' };
+const RP_LEARN_OP = { add: 'Allow', ask: 'Ask each time', remove: 'Remove' };
+function rpLearnRisk(r) { return `<span style="color:${RP_LEARN_RISK[r] || 'inherit'};font-weight:600;">${xfEsc(r)}</span>`; }
+function rpLearnValue(it) {
+  const v = it.value;
+  if (it.target === 'network.allow') return `<code>${xfEsc(v.methods.join(','))} ${xfEsc(v.host)}:${xfEsc(v.port)} ${xfEsc(v.paths.join(' '))}</code>`;
+  return `<code>${xfEsc(v)}</code>`;
+}
+function rpLearnRender() {
+  const d = RP_LEARN, el = document.getElementById('rp-learn');
+  const ev = d.evidence || {};
+  const banners = [];
+  if (d.evidence_deleted) banners.push('Learning was turned off: the evidence behind this draft was deleted.');
+  if (d.stale) banners.push('The profile changed since this draft was built. Build it again before applying.');
+  if (d.applied) banners.push(`Applied ${xfEsc(d.applied.lines)} line(s) by ${xfEsc(d.applied.by || '?')} on ${xfEsc(rpWhen(d.applied.at))}.`);
+  const model = d.model && d.model.used ? `Purpose step: ${xfEsc(d.model.name || 'model')}.`
+    : `Purpose step not used${d.model && d.model.error ? ': ' + xfEsc(d.model.error) : ''}.`;
+  const qs = (d.questions || []).map(q => `<div style="border:1px solid var(--border);border-radius:6px;padding:0.5rem 0.6rem;margin-bottom:0.4rem;">
+      <div>${rpLearnRisk(q.risk)} ${xfEsc(q.text)}</div>
+      <div style="color:var(--text-dim);font-size:12px;">${xfEsc(q.risk_reason || '')}${q.purpose ? ' · the purpose says ' + xfEsc(q.purpose.needed) + (q.purpose.reason ? ': ' + xfEsc(q.purpose.reason) : '') : ''}</div>
+      ${q.warning ? `<div style="color:var(--danger);font-size:12px;">${xfEsc(q.warning)}</div>` : ''}
+      <div style="display:flex;gap:0.4rem;margin-top:0.35rem;">${q.options.map(o => `<button class="small${q.answer === o.id ? ' primary' : ''}" onclick="rpLearnAnswer('${xfEsc(q.id)}','${xfEsc(o.id)}')">${xfEsc(o.label)}</button>`).join('')}</div>
+    </div>`).join('');
+  const rows = (d.items || []).map(it => `<tr>
+      <td style="padding:0.35rem 0.5rem;">${xfEsc(RP_LEARN_OP[it.op] || it.op)}<br><span style="color:var(--text-dim);font-size:12px;">${xfEsc(it.target)}</span></td>
+      <td style="padding:0.35rem 0.5rem;">${rpLearnValue(it)}<div style="color:var(--text-dim);font-size:12px;">${xfEsc(it.evidence.reason || '')}${it.evidence.from_purpose ? ' (from the purpose)' : ''}</div></td>
+      <td style="padding:0.35rem 0.5rem;">${rpLearnRisk(it.risk)}</td>
+      <td style="padding:0.35rem 0.5rem;white-space:nowrap;">${['pending', 'accepted', 'rejected'].includes(it.status) && !it.question ? `
+        <button class="small${it.status === 'accepted' ? ' primary' : ''}" onclick="rpLearnItem('${xfEsc(it.id)}','accepted')">Accept</button>
+        <button class="small${it.status === 'rejected' ? ' danger' : ''}" onclick="rpLearnItem('${xfEsc(it.id)}','rejected')">Reject</button>` : xfEsc(it.question && it.status === 'accepted' ? 'accepted (your answer)' : it.status)}</td></tr>`).join('');
+  const notices = (d.notices || []).map(n => `<li>${xfEsc(n.text)}</li>`).join('');
+  const accepted = (d.items || []).filter(i => i.status === 'accepted').length;
+  el.innerHTML = `${banners.map(b => `<div style="color:var(--warn);margin-bottom:0.4rem;">${b}</div>`).join('')}
+    <div style="color:var(--text-dim);margin-bottom:0.5rem;">${xfEsc(ev.shapes || 0)} shapes, ${xfEsc(ev.calls || 0)} calls, ${xfEsc(ev.laptops || 0)} laptop(s), ${xfEsc(ev.people || 0)} people in ${xfEsc(d.window_days)} days. Removals ${xfEsc(ev.removals || '')}. ${model}</div>
+    ${qs ? `<div style="font-weight:600;margin:0.4rem 0;">Questions</div>${qs}` : ''}
+    ${rows ? `<div style="font-weight:600;margin:0.6rem 0 0.3rem;">Changes</div><table style="width:100%;border-collapse:collapse;"><tbody>${rows}</tbody></table>` : '<div>No changes to suggest.</div>'}
+    ${notices ? `<details style="margin-top:0.5rem;"><summary>Notices (${xfEsc((d.notices || []).length)})</summary><ul>${notices}</ul></details>` : ''}
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.75rem;">
+      <button class="small" onclick="rpLearnLowRisk()">Accept low-risk</button>
+      <button class="small" onclick="rpLearnSimulate()">Simulate</button>
+      <button class="primary small" onclick="rpLearnApply()" ${accepted && !d.stale ? '' : 'disabled'}>Apply ${xfEsc(accepted)} change(s)</button>
+    </div>
+    <div id="rp-learn-sim" style="margin-top:0.6rem;"></div>`;
+}
+async function rpLearnAnswer(qid, option) {
+  try { RP_LEARN = await rpApi(rpLearnPath('/answers'), { method: 'PUT', body: JSON.stringify({ answers: { [qid]: option } }) }); rpLearnRender(); }
+  catch (e) { rpMsg('rp-learn', xfErrors(e), 'error'); }
+}
+async function rpLearnItem(id, status) {
+  try { await rpApi(rpLearnPath('/items/' + encodeURIComponent(id)), { method: 'PUT', body: JSON.stringify({ status }) }); rpLearn(); }
+  catch (e) { rpMsg('rp-learn', xfErrors(e), 'error'); }
+}
+async function rpLearnLowRisk() {
+  try { const r = await rpApi(rpLearnPath('/accept-low-risk'), { method: 'POST' }); showToast(`Accepted ${r.accepted} low-risk change(s)`, 'success'); rpLearn(); }
+  catch (e) { rpMsg('rp-learn', xfErrors(e), 'error'); }
+}
+async function rpLearnSimulate() {
+  try {
+    const s = await rpApi(rpLearnPath('/simulate'), { method: 'POST' });
+    const b = s.calls_before, a = s.calls_after;
+    document.getElementById('rp-learn-sim').innerHTML = `<div>Calls in the window, before and after the accepted changes: allowed ${xfEsc(b.allowed)} to ${xfEsc(a.allowed)}, asked ${xfEsc(b.asked)} to ${xfEsc(a.asked)}, denied ${xfEsc(b.denied)} to ${xfEsc(a.denied)}.</div>
+      ${s.changed.length ? `<ul>${s.changed.map(c => `<li><code>${xfEsc(c.shape)}</code>: ${xfEsc(c.before)} to ${xfEsc(c.after)} (${xfEsc(c.calls)} calls)</li>`).join('')}</ul>` : '<div class="muted">Nothing would change.</div>'}`;
+  } catch (e) { rpMsg('rp-learn-sim', xfErrors(e), 'error'); }
+}
+async function rpLearnApply() {
+  if (!confirm('Write the accepted changes into this profile? Laptops pick them up on their next check, and History keeps the previous version.')) return;
+  try {
+    const r = await rpApi(rpLearnPath('/apply'), { method: 'POST' });
+    document.getElementById('rp-editor').value = JSON.stringify(r.profile, null, 2);
+    rpMsg('rp-msg', `Applied ${xfEsc(r.applied.length)} change(s). New hash ${xfEsc(r.hash.slice(0, 19))}...${r.advisor_resolved.length ? ` Resolved ${xfEsc(r.advisor_resolved.length)} Advisor suggestion(s).` : ''}`, 'ok');
+    showToast('Suggested changes applied', 'success');
+    rpLearn(); rpAdvice(); rpHistory(); rpLoad();
+  } catch (e) { rpMsg('rp-learn', xfErrors(e), 'error'); }
+}
+// From the Coding agents card: open the laptop's profile at its suggestions.
+async function rpLearnOpen(name) {
+  await rpOpen(name);
+  const card = document.getElementById('rp-learn');
+  if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+// ── end suggested changes ─────────────────────────────────────────
 async function rpReject(id) {
   const reason = prompt('Why reject it? (optional; it will not be suggested again)', '');
   if (reason === null) return;
@@ -25122,7 +25261,7 @@ async function rpHistory() {
         <td style="padding:0.35rem 0.5rem;"><code>${rpShort(v.hash)}</code>${v.hash === d.current_hash ? ' (current)' : ''}</td>
         <td style="padding:0.35rem 0.5rem;">${xfEsc(rpWhen(v.at))}</td>
         <td style="padding:0.35rem 0.5rem;">${xfEsc(v.actor || '-')}</td>
-        <td style="padding:0.35rem 0.5rem;">${xfEsc((v.reason || '').startsWith('advice:') ? 'approved suggestion' : 'edited')}</td>
+        <td style="padding:0.35rem 0.5rem;">${xfEsc((v.reason || '').startsWith('advice:') ? 'approved suggestion' : (v.reason || '').startsWith('suggested changes:') ? 'applied suggested changes' : 'edited')}</td>
         <td style="padding:0.35rem 0.5rem;">${verdict(v.live_change)}</td>
         <td style="padding:0.35rem 0.5rem;">${v.hash === d.current_hash ? '' : `<button class="small" onclick="rpLoadVersion(${i})">Load into editor</button>`}</td></tr>`).join('')}</tbody></table>`;
   } catch (e) { rpMsg('rp-history', xfErrors(e), 'error'); }
@@ -25426,7 +25565,7 @@ function ccRow(r) {
     <td style="${DD_TD}">${xfEsc(r.agent || '-')}</td>
     <td style="${DD_TD}"><span style="color:${inst[1]};">${inst[0]}</span></td>
     <td style="${DD_TD}">${hook}</td>
-    <td style="${DD_TD}">${r.profile ? xfEsc(r.profile) : '<span class="muted">none: not checked</span>'}</td>
+    <td style="${DD_TD}">${r.profile ? `<a href="#" title="Open this profile and its suggested changes" onclick="rpLearnOpen('${xfEsc(r.profile)}');return false;">${xfEsc(r.profile)}</a>` : '<span class="muted">none: not checked</span>'}</td>
     <td style="${DD_TD}">${xfEsc(r.tool || '-')} <span style="color:${dec[1]};">${what}</span></td>
     <td style="${DD_TD}white-space:nowrap;" title="${xfEsc(rpWhen(r.last_seen))}">${ddAgo(r.last_seen)}${stale}</td></tr>`;
 }

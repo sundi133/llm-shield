@@ -64,6 +64,8 @@ CLEARERS: tuple[tuple[str, str, str, str], ...] = (
     ("core.embodied.cache", "invalidate", "5 s (SHIELD_EMBODIED_CACHE_S)", "embodied policy"),
     ("core.directory.store", "@_graph_cache", "per sync", "directory graph"),
     ("core.directory.store", "@_has_cache", "per sync", "directory presence"),
+    ("core.policy_learning.hook_observe", "@_setting_cache", "60 s (SETTING_TTL_S)",
+     "policy learning for coding agents on or off"),
 )
 
 # Mutating routes that are machine traffic, not portal writes: they must not

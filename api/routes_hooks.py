@@ -30,6 +30,7 @@ from starlette.concurrency import run_in_threadpool
 
 from api.routes_tool import _shield_hosts
 from core.auth import get_tenant_from_request
+from core.policy_learning import hook_observe
 from core.runtime_policy import agent_formats
 from core.runtime_policy import check as runtime_check
 from core.runtime_policy import events as rt_events
@@ -199,6 +200,11 @@ async def _copilot_pre(request: Request, background: BackgroundTasks, call: agen
         if policy_check.action == hook_policies.DENY:
             decision = hooks.Decision("deny", "tool", payload.get("tool_name") or "",
                                       policy_check.reason)
+    if cp is not None and not call.unchecked:
+        background.add_task(hook_observe.record, tenant_id, profile=cp.name,
+                            target=TARGET_COPILOT, payload=payload,
+                            decision=decision.decision, monitor=monitor, device=device_id,
+                            user=user, fleet=fleet)
     if decision.decision == "ask":
         decision = hooks.Decision("deny", decision.kind, decision.value,
                                   f"{decision.reason} (needs a person's confirmation, which "
@@ -439,6 +445,12 @@ async def _handle(request: Request, background: BackgroundTasks, target: str,
                                                       settings)
         if policy_check.action == hook_policies.DENY:
             decision = hooks.Decision("deny", "tool", tool, policy_check.reason)
+    if cp is not None:
+        # Policy learning (docs/specs/coding-agent-policy-from-purpose.md): the
+        # decision before Codex turns ask into deny, after the answer is sent.
+        background.add_task(hook_observe.record, tenant_id, profile=cp.name, target=target,
+                            payload=payload, decision=decision.decision, monitor=monitor,
+                            device=device_id, user=user, fleet=fleet)
     if target == TARGET_CODEX and decision.decision == "ask":
         # Codex treats "ask" as a failed hook and runs the tool, so an action
         # that needs a person's confirmation is denied there instead.
