@@ -230,6 +230,23 @@ each service start (reboot, upgrade, restart), then reload the extension:
 icacls "%ProgramData%\Votal\DeviceAgent\state\agent.json" /grant *S-1-5-32-545:R
 ```
 
+### `verify` shows FAIL audit chain (agents before 0.16.2)
+
+Before 0.16.2 two decisions recorded at the same moment could both take the
+same place in the log ("sequence jumps to 67 at record 68"), or on Windows
+tear each other's line ("record 68 cannot be read"). The check then failed
+for good. 0.16.2 records one decision at a time. On its first start it sets
+a log broken in one of those two ways aside, unchanged, as
+`forked-<time>.jsonl` in the audit folder, and starts a new log whose first
+entry holds the old file's SHA-256. `verify` then shows "chain intact,
+restarted ... the earlier log is kept as forked-...jsonl". Shield receives a
+high-severity event for the restart, and the old log's unsent entries are
+still uploaded.
+
+Any other break (an entry changed, or entries removed) is not healed and
+stays FAIL. Treat it as possible tampering: keep the audit folder and compare
+it with what Shield received for that laptop.
+
 ## Users ask to keep masked values (agent 0.14.0)
 
 Redaction is not a block, so it has its own switch: **Let users ask to keep
