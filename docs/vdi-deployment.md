@@ -150,8 +150,8 @@ Not covered:
 - AI use on the person's own laptop that only displays the remote desktop.
   That laptop's own agent or extension covers it.
 - RDP clipboard and drive redirection. Use your VDI platform's own policy
-  (Citrix, AVD or Horizon) for those. Copy controls inside the session are on
-  [Copy and paste controls](/copy-paste-controls/).
+  (Citrix, AVD or Horizon) for those. Copy and paste controls inside the
+  session work as on a laptop.
 
 ## POC script: AG-59 (data protection over remote desktop and VDI)
 
