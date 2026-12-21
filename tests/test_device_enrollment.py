@@ -122,7 +122,7 @@ def test_a_token_for_one_tenant_cannot_enroll_into_another(app, admin):
 
 def test_enroll_validates_the_body_before_taking_a_use(app, admin):
     token = _token(admin, uses=1)
-    assert _enroll(app, token, {**LAPTOP, "os": "linux"}).status_code == 400
+    assert _enroll(app, token, {**LAPTOP, "os": "freebsd"}).status_code == 400
     assert _enroll(app, token, {**LAPTOP, "serial_hash": "C02XK0AAJG5H"}).status_code == 400
     assert _enroll(app, token).status_code == 200                   # the use was still there
 
