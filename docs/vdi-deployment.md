@@ -3,17 +3,17 @@ title: Device agent on VDI and session hosts
 layout: default
 nav_order: 89
 permalink: /vdi-deployment/
-description: "Run the Votal device agent on Azure Virtual Desktop, Windows Server RDS, Citrix and Horizon: pooled golden images, multi-session hosts, what is covered, and the AG-59 POC steps."
+description: "Run the Votal device agent on Azure Virtual Desktop, Windows Server RDS, Citrix, Horizon and Linux VDI: pooled golden images, multi-session hosts, what is covered, and the AG-59 POC steps."
 ---
 
 # Device agent on VDI and session hosts
 {: .no_toc }
 
-The Votal device agent runs on Windows virtual desktops: pooled
+The Votal device agent runs on Windows and Linux virtual desktops: pooled
 (non-persistent) and persistent desktops, and multi-session hosts where many
-people share one Windows machine. This page covers the golden image, what
-changes on a multi-session host, what is and is not covered, and a POC
-script for RFP item AG-59.
+people share one machine. This page covers the golden image, what changes on
+a multi-session host, the Linux install, what is and is not covered, and a
+POC script for RFP item AG-59.
 
 1. TOC
 {:toc}
@@ -26,10 +26,15 @@ script for RFP item AG-59.
 | Windows Server 2019, 2022, 2025 with RD Session Host | Yes | Yes | Yes |
 | Citrix Virtual Apps and Desktops (VDA on Windows) | Yes | Yes | Yes |
 | VMware Horizon (Windows desktops and RDSH farms) | Yes | Yes | Yes |
-| Linux VDI desktops | No | No | No |
+| Citrix Linux VDA (RHEL, Rocky, Ubuntu, SUSE) | Yes | Yes | Yes (hosted shared desktops) |
+| VMware Horizon Linux desktops | Yes | Yes | No (one user per desktop) |
+| Amazon WorkSpaces Linux (Ubuntu, Rocky) | Yes | Yes | No |
+| xrdp on Ubuntu or RHEL | Yes | Yes | Yes |
 
-You need **device agent 0.17.0 or later** and a Shield admin portal from the
-same release.
+You need **device agent 0.17.0 or later** on Windows, **0.18.0 or later** on
+Linux, and a Shield admin portal from the same release. Linux packages are
+for x86_64: a `.deb` for Ubuntu 20.04 or later and Debian 10 or later, and an
+`.rpm` for RHEL, Rocky and Alma 8 or later and SUSE 15.
 
 ## How it works on a session host
 
@@ -121,6 +126,74 @@ In **Devices**, a **Pool** card shows the pool's seats and how many are live.
 Click it to list only that pool. Each seat shows `pool <name>` under its
 fleet.
 
+## Linux desktops and session hosts
+
+The Linux agent works the same way as on Windows: one agent per machine, a
+local proxy the browsers are pointed at, and, on a host shared by several
+people, the request's own user named and told.
+
+### 1. Make a Linux kit
+
+In the portal, open **Devices**, then **Rollout kits**, and choose **Linux
+image or config management (Ubuntu, RHEL)**. Set **VDI pool** for a pooled
+image, as on Windows. The kit has:
+
+| File | What it is |
+|---|---|
+| `linux/managed.json` | The agent's settings, including the enrollment token. Treat it as a password. |
+| `linux/install.sh` | Downloads the `.deb` or `.rpm` for this machine, checks it against the release's `SHA256SUMS`, installs `managed.json` (root only, mode 600) and the package, then runs `verify`. |
+
+### 2. Install
+
+On one machine, or in the golden image:
+
+```bash
+sudo ./install.sh
+```
+
+With Ansible, Puppet, Packer or cloud-init, do the same two steps yourself:
+copy `managed.json` to `/etc/votal/device-agent/managed.json` (owner root,
+mode 600), then install the package. The agent refuses a `managed.json` other
+users can read. The package installs:
+
+| Path | What |
+|---|---|
+| `/opt/votal/device-agent/bin/` | The agent (also on the path as `votal-device-agent`) |
+| `votal-device-agent.service` | The systemd service, enabled and started on install |
+| `/var/lib/votal/device-agent/state/` | The device key and state, root only |
+| `/etc/opt/chrome`, `/etc/opt/edge`, `/etc/chromium` policies | The proxy, the extension and the device CA for Chrome, Edge and Chromium |
+| `/etc/firefox/policies/policies.json` | The proxy and the device CA for Firefox, HTTP/3 off. An existing file is kept and our keys added. |
+| System CA store | The device CA, through `update-ca-certificates` (Debian, Ubuntu) or `update-ca-trust` (RHEL family) |
+
+Logs: `journalctl -u votal-device-agent`. Check: `sudo votal-device-agent verify`.
+
+Removing the package (`apt-get remove` or `dnf remove`) tells Shield, then
+puts back every file the agent wrote, unless someone changed it since.
+
+For notices and older Chrome builds, install `libnotify-bin` and
+`libnss3-tools` (Debian, Ubuntu) or `libnotify` and `nss-tools` (RHEL family).
+The packages recommend them.
+
+### 3. Pooled Linux images
+
+As on Windows: install with a pool kit in the golden image. The agent sees
+`EnrollAtBoot` and does not enrol the image itself. Before sealing, clear
+`/etc/machine-id` (your platform's usual step, for example Citrix MCS and
+Horizon instant clones do it for you) so each clone gets its own. Each clone
+enrols at first boot under the pool and keeps one row per seat across resets.
+
+### 4. Multi-session Linux hosts
+
+On a Citrix Linux VDA hosted shared desktop or an xrdp host, the agent finds
+which signed-in user opened each connection from `/proc` and systemd-logind,
+names that user in **Telemetry** and shows the notice in that user's desktop
+only. `vdi.mode` `auto` turns this on with more than one user session, or when
+the Citrix Linux VDA or xrdp is installed. Directory users (for example
+`alice@corp.example` through SSSD) are shown by their full name.
+
+Shield admin plane switch: `SHIELD_DEVICE_LINUX=off` refuses Linux enrolment
+and hides Linux kits.
+
 ## Settings
 
 | Setting | Where | Default |
@@ -146,7 +219,10 @@ Covered:
 
 Not covered:
 
-- Linux VDI desktops.
+- On Linux, browsers other than Chrome, Chromium, Edge and Firefox, and
+  desktop apps that ignore both the browser policies and the proxy
+  environment variables (the opt-in terminal coverage sets those for shells).
+- Linux on ARM (aarch64). Packages are x86_64 only for now.
 - AI use on the person's own laptop that only displays the remote desktop.
   That laptop's own agent or extension covers it.
 - RDP clipboard and drive redirection. Use your VDI platform's own policy
@@ -192,6 +268,19 @@ Sign in 30 sessions on one host and send prompts from each. **Expect:**
 prompts keep being screened. If the per-host budget is reached, the skipped
 checks follow `fail_mode` and are counted on the device.
 
+### Test 4: Linux session host
+
+1. On a RHEL 9 Citrix Linux VDA host (or Ubuntu 24.04 with xrdp), run the
+   Linux kit's `sudo ./install.sh`. **Expect:** `verify` passes every
+   critical check (it says "enrolled", "agent running", "device CA trusted").
+2. Sign in as user A and user B, each in their own session.
+3. As user B, open Chrome or Firefox and send the test card number to
+   ChatGPT. **Expect:** blocked, a notice in B's desktop only.
+4. In **Telemetry**, **expect** the row to name user B and the host.
+5. Run `sudo dnf remove votal-device-agent` (or `apt-get remove`).
+   **Expect:** the browser policy files and the CA are gone, and the device
+   shows as uninstalled in **Devices**.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -201,3 +290,7 @@ checks follow `fail_mode` and are counted on the device.
 | Rows name the console user, not the session's | `vdi.mode` is `off` in the DLP policy, or the agent is older than 0.17.0. |
 | `enrollment token has no uses left` for a new seat | The kit's uses are spent by new seats. Make a new kit with more uses and update the image. Existing seats keep enrolling. |
 | Kit tokens expire | A kit token lasts at most its days setting. Refresh the image with a new kit before it expires. |
+| Linux: `verify` says "readable by other users" | `managed.json` must be owner root, mode 600: `sudo chmod 600` it. |
+| Linux: Chrome shows certificate errors | Chrome before the CA policy reads only the user's NSS database: install `libnss3-tools` or `nss-tools` and sign in again. |
+| Linux: no notice appears | `notify-send` is missing (`libnotify-bin` or `libnotify`), or the session has no desktop (ssh). The block still applies. |
+| Linux: enrolment refused with 403 | `SHIELD_DEVICE_LINUX=off` is set on the admin plane. |

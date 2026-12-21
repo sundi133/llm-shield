@@ -238,3 +238,29 @@ command works as on the other platforms.
 | Item | After this spec |
 |---|---|
 | AG-59 | Linux VDI desktops supported (Citrix Linux VDA, Horizon, WorkSpaces, xrdp), after the field run |
+
+## Progress
+
+| Task | State |
+|---|---|
+| 0. Confirm on real Linux | Folded into the field run (task 6) |
+| 1. Server: Linux enrolment, `SHIELD_DEVICE_LINUX`, Linux kits | Done |
+| 2. Agent platform layer | Done |
+| 3. Sessions, identity, notices | Done |
+| 4. Packaging, 0.18.0 | Done. CI builds in Rocky 8 and installs on Ubuntu 22.04/24.04 and Rocky 9 |
+| 5. Docs | Done (`docs/vdi-deployment.md`, Linux section and Test 4) |
+| 6. Field validation | Owed: Citrix Linux VDA (RHEL 9) with two users, Horizon or WorkSpaces Linux pooled image resets, xrdp |
+
+Notes from the build:
+
+- Shield has no downloads route: the kit's `install.sh` fetches the packages
+  from the GitHub release and checks them against `SHA256SUMS`.
+- Shield accepts only `sid:` and `local:` user keys, so a directory account
+  such as `alice@corp.example` is keyed `local:alice.corp.example`; its
+  display name is kept as is.
+- The device key stays in the existing 0600 file store (`credentials.json`
+  under the root-only state folder), not a separate `device.key`.
+- Logs go to the journal: `StandardOutput=append:` needs systemd 240 and RHEL
+  8 has 239.
+- The service runs install-hooks when settings arrive after the package, so
+  config management may lay down `managed.json` in either order.
