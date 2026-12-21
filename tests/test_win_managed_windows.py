@@ -1,0 +1,33 @@
+"""win_managed.py against the real Windows APIs (CI: the `hook script
+(windows)` job, a GitHub-hosted runner). Loaded by path: that job installs
+pytest only. Whatever the runner's join state, every probe must answer
+without raising, so a real PC gets a verdict and not the 'unknown' fallback."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows APIs only")
+
+SRC = (Path(__file__).resolve().parents[1] / "packages" / "votal-device-agent"
+       / "votal_device_agent" / "platform" / "win_managed.py")
+
+
+def _module():
+    spec = importlib.util.spec_from_file_location("win_managed_under_test", SRC)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_every_probe_answers_on_a_real_pc():
+    wm = _module()
+    for name, fn in wm.PROBES.items():
+        assert isinstance(fn(), bool), name
+    got = wm.detect()
+    assert got is not None and "unknown" not in got
+    print("runner join state:", got)

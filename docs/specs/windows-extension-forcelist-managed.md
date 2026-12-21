@@ -1,6 +1,7 @@
 # Spec: Windows agent forces the extension only where the browser honours it
 
-Status: draft, awaiting approval. Agent 0.8.5 (Windows only).
+Status: APPROVED 2026-12-20. Branch `feat/windows-forcelist-managed`. Agent
+0.16.3 (Windows only). Task 0 is owed (no test PCs yet); see Progress.
 
 ## 1. Problem & outcome
 
@@ -102,7 +103,7 @@ Task 0 confirms each cell on a real PC before any code depends on it.
   `packaging/windows/votal-device-agent.wxs` (property + registry value).
 - No new pip dependency (ctypes, winreg). No admin-plane imports, so
   `Dockerfile.admin` is unchanged.
-- Release: agent 0.8.5, tag `device-agent-v0.8.5`. Extension unchanged.
+- Release: agent 0.16.3, tag `device-agent-v0.16.3`. Extension unchanged.
 
 ## 7. Failure modes & edge cases
 
@@ -143,4 +144,4 @@ Task 0 confirms each cell on a real PC before any code depends on it.
    in the MSI, upgrade cleanup, `status()` text, tests + Windows CI e2e.
 3. Hourly re-check in the agent service (LocalSystem), tests.
 4. Kit README sentence, `docs/enterprise-install.md` Constraints, release
-   notes; agent 0.8.5.
+   notes; agent 0.16.3.
