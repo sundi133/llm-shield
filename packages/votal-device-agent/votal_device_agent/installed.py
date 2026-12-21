@@ -300,11 +300,26 @@ def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event]
                      kwargs={"log": lambda m: print(m, flush=True)},
                      name="remove-local-model", daemon=True).start()
     agent, token = build_agent(os_name, p)
-    if token and agent.creds is None:
+    from votal_device_agent import vdi
+    if vdi.baked_key(agent.cfg, agent.creds is not None):
+        # A pooled seat started with a key issued to another host: it came with
+        # the image. Drop it so this clone enrols as its own seat.
+        print("votal-device-agent: this VDI seat's key belongs to another host "
+              "(baked into the image); enrolling this seat again", flush=True)
         try:
-            agent.enroll_if_needed(token)
-        except sync.SyncError as e:
-            print(f"votal-device-agent: enrollment failed: {e}", flush=True)
+            agent.credentials.clear()
+        except Exception:
+            pass
+        agent.creds = None
+    if token and agent.creds is None:
+        if vdi.deferred(agent.cfg):
+            print(f"votal-device-agent: ENROLLATBOOT: {vdi.hostname() or 'this host'} is the "
+                  "golden image, not enrolling; each clone enrols at its first boot", flush=True)
+        else:
+            try:
+                agent.enroll_if_needed(token)
+            except sync.SyncError as e:
+                print(f"votal-device-agent: enrollment failed: {e}", flush=True)
     agent.sync_once()
     port = agent.start()
     print(f"votal-device-agent: running, loopback API 127.0.0.1:{port}, state {agent.state()}",

@@ -25,6 +25,9 @@ Keys (the same names on both):
   IncludeFirefox    optional  Windows installer: set the Firefox policy
   ExtensionUpdateURL optional Windows installer: force ExtensionIDs in Chrome and Edge from it
   ExtensionForceInstall optional Windows installer: managed (default), always or never
+  VdiPool           optional  pooled VDI image: the pool's name (vdi.py)
+  VdiPersistent     optional  true: persistent desktops (default false with VdiPool)
+  EnrollAtBoot      optional  true: never enrol the golden image, only its clones
 
 The pinned key arrives here and nowhere else: never from the network.
 """
@@ -48,7 +51,7 @@ WIN_KEY = r"SOFTWARE\Policies\Votal\DeviceAgent"
 KEYS = ("ShieldURL", "TenantID", "Fleet", "PinnedPublicKey", "EnrollmentToken", "ExtensionIDs",
         "Capture", "ModelInline", "FallbackRulesPath", "CAMode", "TerminalCoverage",
         "UpstreamTrust", "UpstreamCA", "IncludeProxy", "IncludeFirefox", "ExtensionUpdateURL",
-        "ExtensionForceInstall")
+        "ExtensionForceInstall", "VdiPool", "VdiPersistent", "EnrollAtBoot")
 #: macOS trusts a certificate silently only through MDM, so Macs use the tenant
 #: root (in the MDM profile) with a 7-day intermediate per laptop; Windows
 #: trusts the laptop's own CA silently.
@@ -150,6 +153,11 @@ def validate(m: dict) -> dict:
         errors.append("ExtensionUpdateURL: must be https")
     if str(m.get("ExtensionForceInstall") or "").strip().lower() not in ("", "managed", "always", "never"):
         errors.append("ExtensionForceInstall: managed, always or never")
+    if m.get("VdiPool") and not _FLEET.match(str(m["VdiPool"])):
+        errors.append("VdiPool: lowercase letters, digits, . _ -")
+    for k in ("VdiPersistent", "EnrollAtBoot"):
+        if flag(m, k) is None:
+            errors.append(f"{k}: true or false")
     if m.get("UpstreamTrust", "") not in ("", "system", "bundled"):
         errors.append("UpstreamTrust: system, bundled or empty")
     if m.get("UpstreamCA") and not os.path.isabs(str(m["UpstreamCA"])):
@@ -193,6 +201,11 @@ def agent_json(m: dict, p: Paths, os_name: str = "") -> dict:
         out["upstream_trust"] = m["UpstreamTrust"]
     if m.get("UpstreamCA"):
         out["upstream_ca"] = m["UpstreamCA"]
+    if m.get("VdiPool"):
+        out["vdi_pool"] = str(m["VdiPool"])
+        out["vdi_persistent"] = bool(flag(m, "VdiPersistent"))
+    if flag(m, "EnrollAtBoot"):
+        out["enroll_at_boot"] = True
     return out
 
 

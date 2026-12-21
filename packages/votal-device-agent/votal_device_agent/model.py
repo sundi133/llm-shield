@@ -89,8 +89,12 @@ class ShieldModel:
     def __init__(self, shield_url: str, key: Callable[[], Optional[str]], *,
                  device_id: Callable[[], str] = lambda: "", http: Http = _shield_http,
                  clock: Callable[[], float] = time.time,
-                 user: Callable[[], Optional[dict]] = lambda: None):
+                 user: Callable[[], Optional[dict]] = lambda: None,
+                 per_minute: Callable[[], int] = lambda: SHIELD_PER_MINUTE):
         self.url = shield_url.rstrip("/") + SHIELD_PATH
+        # Calls a minute (docs/specs/vdi-multi-session.md §4): 60 on a laptop;
+        # on a multi-session host, scaled with the signed-in sessions.
+        self.per_minute = per_minute
         # The console user, only when the tenant turned on privacy.capture_user
         # (docs/specs/device-user-identity.md): read from memory, never looked up here.
         self.user = user
@@ -177,8 +181,12 @@ class ShieldModel:
                 raise ModelUnavailable("shield_refused", "refused recently; not asking yet")
             while self._calls and now - self._calls[0] >= 60.0:
                 self._calls.popleft()
-            if len(self._calls) >= SHIELD_PER_MINUTE:
-                raise ModelUnavailable("shield_skipped_rate", f"over {SHIELD_PER_MINUTE} a minute")
+            try:
+                cap = max(1, int(self.per_minute()))
+            except Exception:
+                cap = SHIELD_PER_MINUTE
+            if len(self._calls) >= cap:
+                raise ModelUnavailable("shield_skipped_rate", f"over {cap} a minute")
             self._calls.append(now)
         headers = {"Content-Type": "application/json", "X-API-Key": key,
                    "X-Shield-Source": "device-agent", "X-Shield-Destination": destination,

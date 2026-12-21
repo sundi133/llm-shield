@@ -391,6 +391,27 @@ def _capture(raw: Any, errors: list[str]) -> dict:
     return {"allowed_pac_urls": clean, **out}
 
 
+#: Multi-session hosts (docs/specs/vdi-multi-session.md §3). Stored only when
+#: it differs from this, so an untouched policy keeps its hash and bundles.
+VDI_MODES = ("auto", "off", "on")
+DEFAULT_VDI = {"mode": "auto", "shield_per_minute_per_session": 60,
+               "shield_per_minute_max": 1200}
+
+
+def _vdi(raw: Any, errors: list[str]) -> Optional[dict]:
+    if not isinstance(raw, dict):
+        errors.append("vdi: an object")
+        return None
+    _unknown(raw, DEFAULT_VDI, "vdi.", errors)
+    v = {**DEFAULT_VDI, **raw}
+    _one_of(v["mode"], VDI_MODES, "vdi.mode", errors)
+    per = _int(v["shield_per_minute_per_session"], 1, 600, "vdi.shield_per_minute_per_session", errors)
+    top = _int(v["shield_per_minute_max"], 60, 10000, "vdi.shield_per_minute_max", errors)
+    if top < per:
+        errors.append("vdi.shield_per_minute_max: at least shield_per_minute_per_session")
+    return {"mode": v["mode"], "shield_per_minute_per_session": per, "shield_per_minute_max": top}
+
+
 def validate_policy(raw: Any) -> dict:
     """The normalized policy, with every omitted field at its default. Raises
     PolicyError listing every problem, not just the first."""
@@ -402,7 +423,7 @@ def validate_policy(raw: Any) -> dict:
     _unknown(raw, {*DEFAULT_POLICY, "agent_hooks", "agent_os_events", "discovery",
                    "builtin_detectors", "capture", "alerts", "google_ai_mode",
                    "file_screening", "file_screening_apps", "block_notifications",
-                   "m365_copilot", "ai_access"}, "", errors)
+                   "m365_copilot", "ai_access", "vdi"}, "", errors)
     p = {**default_policy(), **copy.deepcopy(raw)}
     if "agent_hooks" in p:
         from core.dlp import agent_hooks
@@ -432,6 +453,14 @@ def validate_policy(raw: Any) -> dict:
         # Optional, stored only when set (core/discovery/policy.py).
         from core.discovery import policy as discovery_policy
         p["discovery"] = discovery_policy.validate(p["discovery"], errors)
+
+    if "vdi" in p:
+        # Optional, stored only when not the default (docs/specs/vdi-multi-session.md).
+        v = _vdi(p["vdi"], errors)
+        if v is None or v == DEFAULT_VDI:
+            del p["vdi"]
+        else:
+            p["vdi"] = v
 
     if "builtin_detectors" in p:
         # Optional, stored only when set, so an untouched policy keeps its hash.

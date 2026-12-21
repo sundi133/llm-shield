@@ -6757,6 +6757,8 @@ if __name__ == "__main__":
           <label title="Leave off if your laptops already have a proxy (PAC) configuration; the kit then includes the lines to add to it."><input type="checkbox" id="dk-proxy" checked> Include the proxy setting</label>
           <label title="Firefox keeps its own proxy setting and certificate store, so it needs its own policy to send AI services to the agent and trust its certificate."><input type="checkbox" id="dk-firefox" checked> Include Firefox</label>
           <label title="Command-line tools, SDKs and CLI agents (curl, Python, Node, Codex) send AI traffic through the agent. Changes how every terminal reaches the network; other sites are never decrypted, and terminals go direct while the agent is down."><input type="checkbox" id="dk-terminal"> Cover terminals and SDKs</label>
+          <label title="Windows session hosts only (Azure Virtual Desktop, RDS, Citrix, Horizon). Install this kit in the golden image: each clone enrols at its first boot as a seat of this pool, and a reset seat re-enrols as the same device. Needs agent 0.17.0 or later.">VDI pool <input id="dk-vdi-pool" type="text" maxlength="64" placeholder="none (laptops)" style="width:140px;"></label>
+          <label title="Persistent VDI desktops keep their disk between sign-ins; leave off for pooled (non-persistent) desktops."><input type="checkbox" id="dk-vdi-persistent"> Persistent desktops</label>
           <label title="Chrome and Edge install it from the location shown under Rollout kits">Extension ids <input id="dk-ext" type="text" placeholder="none" style="width:260px;"></label>
           <label>Days <input id="dk-days" type="number" value="180" min="1" max="365" style="width:70px;"></label>
           <label>Laptops <input id="dk-uses" type="number" value="5000" min="1" max="100000" style="width:90px;"></label>
@@ -26176,6 +26178,8 @@ async function dkCreate() {
     expires_in_days: parseInt(document.getElementById('dk-days').value, 10),
     uses: parseInt(document.getElementById('dk-uses').value, 10),
     revoke_previous: document.getElementById('dk-prev').checked };
+  const vdiPool = document.getElementById('dk-vdi-pool').value.trim().toLowerCase();
+  if (vdiPool) { body.vdi_pool = vdiPool; body.vdi_persistent = document.getElementById('dk-vdi-persistent').checked; }
   try {
     const r = await fetch(`${BASE_URL}/v1/tenant/me/devices/rollout-kits`, { method: 'POST',
       headers: { 'X-API-Key': API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

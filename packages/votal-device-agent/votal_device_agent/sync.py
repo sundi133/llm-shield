@@ -63,6 +63,11 @@ class AgentConfig:
     # added to whichever is in use.
     upstream_trust: str = ""
     upstream_ca: str = ""
+    # Pooled VDI images (vdi.py, docs/specs/vdi-multi-session.md): the MSI's
+    # VDIPOOL, VDIPERSISTENT and ENROLLATBOOT.
+    vdi_pool: str = ""
+    vdi_persistent: bool = False
+    enroll_at_boot: bool = False
 
     @classmethod
     def load(cls, path: str | Path) -> "AgentConfig":
@@ -77,6 +82,9 @@ class AgentConfig:
             raise ValueError("ca_mode: device or tenant")
         if cfg.upstream_trust not in ("", "system", "bundled"):
             raise ValueError("upstream_trust: empty, system or bundled")
+        import re
+        if cfg.vdi_pool and not re.match(r"^[a-z0-9][a-z0-9._-]{0,63}$", str(cfg.vdi_pool)):
+            raise ValueError("vdi_pool: lowercase letters, digits, . _ -")
         cfg.pinned_public_key = key
         return cfg
 

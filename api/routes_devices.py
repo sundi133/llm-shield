@@ -386,6 +386,7 @@ async def create_rollout_kit(request: Request, body: dict = Body(...)):
            {k: rec[k] for k in ("kit_id", "fleet", "mdm", "platforms", "token_id",
                                 "expires_at", "uses", "include_proxy", "include_firefox",
                                 "terminal_coverage")}
+           | {k: rec[k] for k in ("vdi_pool", "vdi_persistent") if k in rec}
            | {"revoked_previous": out["revoked"]})
     name = f"votal-rollout-kit-{rec['fleet']}-{rec['mdm']}.zip"
     return Response(content=out["zip"], media_type="application/zip", headers={

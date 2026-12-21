@@ -106,6 +106,10 @@ class KitRequest:
     # (docs/specs/ai-access-allowlist.md, task 5). Windows laptops follow the
     # portal switch live; a Mac needs a newer profile.
     block_embedded_ai: bool = False
+    # A pooled VDI golden image (docs/vdi-deployment.md): adds VDIPOOL,
+    # ENROLLATBOOT=1 and, for persistent desktops, VDIPERSISTENT=1.
+    vdi_pool: str = ""
+    vdi_persistent: bool = False
     root_pem: str = ""                # the tenant root (macOS)
     root_fingerprint: str = ""
     apple_team_id: str = ""           # Votal's Apple Team ID, once the release is signed
@@ -183,6 +187,19 @@ def extension_force_text(req: KitRequest) -> str:
             else EXTENSION_FORCE_TEXT_OLD)
 
 
+#: From agent 0.17.0 the Windows installer takes the VDI properties.
+VDI_SINCE = (0, 17, 0)
+
+
+def _vdi_properties(req: KitRequest) -> str:
+    if not req.vdi_pool:
+        return ""
+    props = [f"VDIPOOL={req.vdi_pool}", "ENROLLATBOOT=1"]
+    if req.vdi_persistent:
+        props.append("VDIPERSISTENT=1")
+    return "".join(" " + p for p in props)
+
+
 def msi_policies(req: KitRequest) -> bool:
     """Whether this kit's Windows installer sets the policies from properties."""
     return _version_tuple(req.agent_version) >= MSI_POLICIES_SINCE
@@ -223,6 +240,13 @@ def validate(req: KitRequest) -> KitRequest:
             errors.append(f"ai_hosts: {str(h)[:80]!r} is not a hostname")
     if not req.ai_hosts:
         errors.append("ai_hosts: the policy lists none")
+    if req.vdi_pool:
+        if not re.match(r"^[a-z0-9][a-z0-9._-]{0,63}$", str(req.vdi_pool)):
+            errors.append("vdi_pool: lowercase letters, digits, . _ -")
+        if "windows" not in plats:
+            errors.append("vdi_pool: VDI pools are Windows session hosts")
+        if _version_tuple(req.agent_version) < VDI_SINCE:
+            errors.append("vdi_pool: needs agent 0.17.0 or later")
     if "macos" in plats and "BEGIN CERTIFICATE" not in (req.root_pem or ""):
         errors.append("root_pem: the tenant root is needed for macOS")
     if errors:
@@ -277,6 +301,7 @@ def _values(req: KitRequest) -> dict:
         "firefox_policy_ps": _firefox_policy_ps(req),
         "terminal_property": " TERMINALCOVERAGE=1" if req.terminal_coverage else "",
         "policy_properties": _msi_policy_properties(req),
+        "vdi_properties": _vdi_properties(req),
         "extension_force_text": extension_force_text(req),
         # An RMM job must not restart a laptop someone is working on.
         "msiexec_flags": "/qn /norestart" if req.mdm == "rmm" else "/qn",
@@ -574,7 +599,9 @@ def manifest(req: KitRequest) -> dict:
             "extension_update_url": req.extension_update_url, "shield_url": req.shield_url,
             "root_fingerprint_sha256": req.root_fingerprint, "token_id": req.token_id,
             "created_at": req.created_at, "expires_at": req.expires_at,
-            "installer": installer_kind(req)}
+            "installer": installer_kind(req),
+            **({"vdi_pool": req.vdi_pool, "vdi_persistent": req.vdi_persistent}
+               if req.vdi_pool else {})}
 
 
 def build(req: KitRequest) -> bytes:

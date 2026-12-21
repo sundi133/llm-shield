@@ -173,7 +173,7 @@ class Agent:
         self.shield = model_mod.ShieldModel(
             cfg.shield_url, key=lambda: self.creds.api_key if self.creds else None,
             device_id=lambda: self.creds.device_id if self.creds else "",
-            user=self.current_user,
+            user=self.current_user, per_minute=self.shield_per_minute,
             **({"http": shield_http} if shield_http else {}))
         self.audit.user = self.current_user
         self.audit.owner = self.decision_owner
@@ -248,8 +248,13 @@ class Agent:
             # unreachable, or the old install of this laptop still reporting).
             self._enroll_token, self._enroll_info = token, info
             self._enroll_tried = time.time()
+            info = dict(info or device_info())
+            from votal_device_agent import vdi
+            pool = vdi.enrol_body(self.cfg)
+            if pool:
+                info["vdi"] = pool               # a pooled VDI seat (docs/specs/vdi-multi-session.md)
             try:
-                self.creds = sync.enroll(self.cfg, token, info or device_info(), http=self.http,
+                self.creds = sync.enroll(self.cfg, token, info, http=self.http,
                                          store=self.credentials, trust=self.store)
             except sync.SyncError as e:
                 self.enroll_error = str(e)[:300]
@@ -258,6 +263,8 @@ class Agent:
             self.enroll_error = ""
             self._enroll_unreachable = False
             self.audit.device_id = self.creds.device_id
+            if pool:
+                vdi.note_seat(self.cfg)
         return self.creds
 
     def _retry_enroll(self) -> None:
@@ -1034,6 +1041,20 @@ class Agent:
         self.vdi_active = mode != "off" and wanted(
             mode, self.sessions.interactive_sessions(), self.sessions.multi_session_sku())
         return self.vdi_active
+
+    def shield_per_minute(self) -> int:
+        """Shield calls a minute: 60 on a laptop; on a multi-session host
+        min(max, per_session x interactive sessions), the count re-read at most
+        once a minute (docs/specs/vdi-multi-session.md §4)."""
+        if not self.vdi_active or self.sessions is None:
+            return model_mod.SHIELD_PER_MINUTE
+        v = self.engine.policy.get("vdi") or {}
+        try:
+            per = int(v.get("shield_per_minute_per_session") or model_mod.SHIELD_PER_MINUTE)
+            top = int(v.get("shield_per_minute_max") or 1200)
+        except (TypeError, ValueError):
+            per, top = model_mod.SHIELD_PER_MINUTE, 1200
+        return max(1, min(top, per * self.sessions.interactive_sessions()))
 
     def connection_owner(self, local_port: int, server_port: Optional[int] = None):
         """For the proxy: the owner of a client connection, or None when the
