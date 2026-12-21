@@ -542,6 +542,7 @@ and later).
 |---|---|
 | MDM settings | The profile (Mac) or install arguments (Windows) have not arrived, or a value is wrong; the line says which. Check the kit's scope in the MDM. |
 | agent.json | The settings have not been written yet. It appears once the MDM settings arrive. |
+| managed.json | Linux only: the settings file is readable by other users or not owned by root, so the agent ignores it (it holds the enrollment token). Run `sudo chmod 600` on it and `sudo chown root:root`. |
 | enrolled | The line gives the reason. "Invalid or expired enrollment token" or "no uses left": download a new kit. "Still reporting": the laptop's previous install is enrolled; revoke it and the agent enrolls within an hour. "Not in the company inventory": add the laptop's serial number to the inventory. |
 | agent running | The agent service is not running. Check `/Library/Logs/Votal/agent.log` (Mac) or the service in Windows. |
 | policy bundle | "fallback": the laptop cannot reach Shield, or the pinned key does not match this Shield. The laptop still redacts known secrets. |

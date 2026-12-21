@@ -999,7 +999,7 @@ def test_the_release_workflow():
     on = wf.get("on") or wf.get(True)
     assert on["push"]["tags"] == ["device-agent-v*"]
     assert wf["permissions"] == {"contents": "write"}
-    assert set(wf["jobs"]) == {"version", "macos", "windows", "release"}
+    assert set(wf["jobs"]) == {"version", "macos", "windows", "linux", "release"}
     assert "does not match _version.py" in text                        # a wrong tag fails
     assert "fetch_ollama" not in text and "ollama.lock" not in text     # no Ollama to fetch
     for secret in ("APPLE_APP_CERT_P12", "APPLE_INSTALLER_CERT_P12", "APPLE_CERT_PASSWORD",
@@ -1007,7 +1007,7 @@ def test_the_release_workflow():
                    "WINDOWS_SIGN_PASSWORD"):
         assert f"secrets.{secret}" in text, secret
     assert "UNSIGNED PRE-RELEASE" in text and "--prerelease" in text
-    assert "sha256sum -- *.pkg *.msi > SHA256SUMS" in text
+    assert "sha256sum -- *.pkg *.msi *.deb *.rpm > SHA256SUMS" in text   # Linux from 0.18.0
     # The kits download exactly these names from exactly this tag.
     assert "device-agent-v${VERSION}" in (Path(ROOT) / "core" / "dlp" / "kit_templates" / "macos"
                                           / "get-installer.sh.tmpl").read_text()
