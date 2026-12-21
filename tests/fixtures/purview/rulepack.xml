@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="utf-16"?>
+<RulePackage xmlns="http://schemas.microsoft.com/office/2011/mce">
+  <RulePack id="9e5382d0-1b6a-42fd-820e-44e0d3b15b6e">
+    <Version build="1" major="1" minor="0" revision="0"/>
+    <Publisher id="c3b9f7d1-1111-4b6e-9a3c-000000000001"/>
+  </RulePack>
+  <Rules>
+    <!-- Credit card: Purview function, keyword evidence at 85, none at 75 -->
+    <Entity id="50842eb7-edc8-4019-85dd-5a5c1f2bb085" patternsProximity="300" recommendedConfidence="85">
+      <Pattern confidenceLevel="85">
+        <IdMatch idRef="Func_credit_card"/>
+        <Any minMatches="1">
+          <Match idRef="Keyword_cc_verification"/>
+          <Match idRef="Keyword_cc_name"/>
+        </Any>
+      </Pattern>
+      <Pattern confidenceLevel="75">
+        <IdMatch idRef="Func_credit_card"/>
+      </Pattern>
+    </Entity>
+    <!-- Employee id: custom regex with a custom checksum validator -->
+    <Entity id="a44669fe-0d48-453d-a9b1-2cc83f2cba77" patternsProximity="100" recommendedConfidence="75">
+      <Pattern confidenceLevel="75">
+        <IdMatch idRef="Regex_employee_id"/>
+        <Match idRef="Keyword_employee"/>
+      </Pattern>
+    </Entity>
+    <!-- Project code: keyword list as the primary match -->
+    <Entity id="c1f3a4b2-5d6e-4f70-8a9b-0c1d2e3f4a5b" patternsProximity="300" recommendedConfidence="65">
+      <Pattern confidenceLevel="65">
+        <IdMatch idRef="Keyword_project_codes"/>
+      </Pattern>
+    </Entity>
+    <!-- Uses a Purview function Shield has no validator for -->
+    <Entity id="d2e4b5c3-6e7f-4081-9bac-1d2e3f4a5b6c" patternsProximity="300" recommendedConfidence="85">
+      <Pattern confidenceLevel="85">
+        <IdMatch idRef="Func_japan_my_number"/>
+      </Pattern>
+    </Entity>
+    <!-- .NET-only regex syntax -->
+    <Entity id="e3f5c6d4-7f80-4192-acbd-2e3f4a5b6c7d" patternsProximity="300" recommendedConfidence="75">
+      <Pattern confidenceLevel="75">
+        <IdMatch idRef="Regex_broken"/>
+      </Pattern>
+    </Entity>
+    <!-- Never named by a rule -->
+    <Entity id="f4a6d7e5-8091-42a3-bdce-3f4a5b6c7d8e" patternsProximity="300" recommendedConfidence="75">
+      <Pattern confidenceLevel="75">
+        <IdMatch idRef="Regex_employee_id"/>
+      </Pattern>
+    </Entity>
+
+    <Regex id="Regex_employee_id" validators="Validator_employee">\bE\d{5}\b</Regex>
+    <Regex id="Regex_broken">(?&lt;name-other&gt;x)</Regex>
+    <Validators id="Validator_employee">
+      <Validator type="Checksum">
+        <Param name="Weights">1, 2, 3, 4</Param>
+        <Param name="Mod">10</Param>
+        <Param name="CheckDigit">5</Param>
+        <Param name="AllowAlphabets">0</Param>
+      </Validator>
+    </Validators>
+    <Keyword id="Keyword_cc_verification">
+      <Group matchStyle="word">
+        <Term>card verification</Term>
+        <Term>cvv</Term>
+        <Term>expiry</Term>
+      </Group>
+    </Keyword>
+    <Keyword id="Keyword_cc_name">
+      <Group matchStyle="word">
+        <Term>visa</Term>
+        <Term>mastercard</Term>
+      </Group>
+    </Keyword>
+    <Keyword id="Keyword_employee">
+      <Group matchStyle="word">
+        <Term>employee</Term>
+        <Term>staff id</Term>
+      </Group>
+    </Keyword>
+    <Keyword id="Keyword_project_codes">
+      <Group matchStyle="word">
+        <Term>Project Falcon</Term>
+        <Term>Project Osprey</Term>
+      </Group>
+    </Keyword>
+
+    <LocalizedStrings>
+      <Resource idRef="50842eb7-edc8-4019-85dd-5a5c1f2bb085">
+        <Name default="true" langcode="en-us">Credit Card Number</Name>
+      </Resource>
+      <Resource idRef="a44669fe-0d48-453d-a9b1-2cc83f2cba77">
+        <Name default="true" langcode="en-us">Contoso Employee ID</Name>
+      </Resource>
+      <Resource idRef="c1f3a4b2-5d6e-4f70-8a9b-0c1d2e3f4a5b">
+        <Name default="true" langcode="en-us">Contoso Project Code</Name>
+      </Resource>
+      <Resource idRef="d2e4b5c3-6e7f-4081-9bac-1d2e3f4a5b6c">
+        <Name default="true" langcode="en-us">Japan My Number</Name>
+      </Resource>
+      <Resource idRef="e3f5c6d4-7f80-4192-acbd-2e3f4a5b6c7d">
+        <Name default="true" langcode="en-us">Broken Regex Type</Name>
+      </Resource>
+      <Resource idRef="f4a6d7e5-8091-42a3-bdce-3f4a5b6c7d8e">
+        <Name default="true" langcode="en-us">Unused Type</Name>
+      </Resource>
+    </LocalizedStrings>
+  </Rules>
+</RulePackage>

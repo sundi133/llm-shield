@@ -41,6 +41,7 @@ import hashlib
 import logging
 import os
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -148,6 +149,7 @@ class FloorResult:
     allowlisted: list[dict] = field(default_factory=list)
     skipped_patterns: list[str] = field(default_factory=list)
     thresholds_exceeded: list[dict] = field(default_factory=list)
+    timed_out: bool = False        # the caller's overall deadline cut the rule loop short
 
     @property
     def applied(self) -> bool:
@@ -307,7 +309,8 @@ def _near_ok(text: str, start: int, end: int, spec, budget: Optional[float]) -> 
     return False
 
 
-def evaluate(text: str, policy: Optional[dict], default_action: str = "redact") -> FloorResult:
+def evaluate(text: str, policy: Optional[dict], default_action: str = "redact",
+             deadline: Optional[float] = None) -> FloorResult:
     """Run the deterministic floor of `policy` over `text`.
 
     `policy` carries any of `sanitization_rules`, `allowlist`, `thresholds`,
@@ -315,6 +318,10 @@ def evaluate(text: str, policy: Optional[dict], default_action: str = "redact") 
     first, rules are matched (a match inside an allowlisted span is recorded
     and skipped), exact-match tokens are added, thresholds escalate rule
     spans to block, then redact/mask spans are applied to the text.
+
+    `deadline` (a time.monotonic() value), when given, stops the rule loop
+    once passed: the remaining rules are listed in skipped_patterns and
+    timed_out is set. Each search is also capped at what is left.
     """
     if not text or not policy:
         return FloorResult(sanitized=text or "")
@@ -334,6 +341,13 @@ def evaluate(text: str, policy: Optional[dict], default_action: str = "redact") 
     for rule in rules:
         if not isinstance(rule, dict) or not rule.get("enabled", True):
             continue
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                result.timed_out = True
+                result.skipped_patterns.append(rule.get("pattern_id") or "unknown")
+                continue
+            budget = left if budget is None else min(budget, left)
         pattern = rule.get("regex")
         compiled = compile_pattern(pattern) if pattern else None
         if compiled is None:
