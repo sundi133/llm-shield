@@ -9,9 +9,12 @@ the first 200 characters with every rule match masked.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import time
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, Optional
 
 from votal_device_agent._deps import OfflineAuditChain, VerifyResult
 
@@ -46,15 +49,91 @@ class AuditLog:
         return self.chain.append(core)
 
     def records(self) -> Iterator[dict]:
-        return self.chain.records()
+        """Readable records; an unreadable line is skipped (verify reports it)."""
+        return (r for r in self.chain._lines() if r is not None)
 
     def verify(self) -> VerifyResult:
-        return self.chain.verify()
+        r = self.chain.verify()
+        first = next(iter(self.records()), None)
+        if r.intact and first and first.get("kind") == RESTART:
+            return VerifyResult(True, r.records, None,
+                                f"{r.detail}, restarted {_when(first.get('at'))} after "
+                                f"{first.get('reason')}; the earlier log is kept as "
+                                f"{first.get('archived')}")
+        return r
+
+    def segments(self) -> list[Path]:
+        """Earlier logs set aside by heal_fork, oldest first."""
+        return sorted(self.dir.glob("forked-*.jsonl"))
+
+    def heal_fork(self) -> Optional[dict]:
+        """Before 0.16.2 two decisions recorded at the same moment could both
+        take the same seq, or (on Windows) tear each other's line, and the
+        chain then fails verification forever. When (and only when) the first
+        break is exactly one of those, set the log aside unchanged and start a
+        new chain whose first record names it and holds its SHA-256. Anything
+        else (an altered record, records removed) stays a failure. Returns the
+        restart record, or None."""
+        with self.chain.locked():
+            r = self.chain.verify()
+            if r.intact or not r.broken_at:
+                return None
+            recs = list(self.chain._lines())
+            b = recs[r.broken_at - 1]
+            a = recs[r.broken_at - 2] if r.broken_at >= 2 else None
+            fork = (a is not None and b is not None and b.get("seq") == a.get("seq")
+                    and b.get("prev_hash") == a.get("prev_hash"))
+            if not (fork or b is None):
+                return None
+            last = next((x for x in reversed(recs) if x is not None), {})
+            stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
+            name = f"forked-{stamp}.jsonl"
+            data = self.chain.records_path.read_bytes()
+            os.replace(self.chain.records_path, self.dir / name)
+            for src, suffix in ((self.chain.head_path, ".head.json"),
+                                (self.dir / "uploaded.json", ".uploaded.json")):
+                if src.exists():
+                    os.replace(src, self.dir / (name[:-len(".jsonl")] + suffix))
+            return self.chain._append_locked({
+                "at": round(time.time(), 3), "device_id": self.device_id, "kind": RESTART,
+                "reason": r.detail, "archived": name, "archived_records": len(recs),
+                "archived_sha256": hashlib.sha256(data).hexdigest(),
+                "archived_last_hash": last.get("record_hash", "")})
+
+
+RESTART = "chain_restart"
+
+
+def _when(at) -> str:
+    try:
+        return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(float(at)))
+    except (TypeError, ValueError):
+        return "earlier"
+
+
+def segment_records(path: Path) -> Iterator[dict]:
+    with open(path) as f:
+        for line in f:
+            if line.strip():
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict):
+                    yield rec
 
 
 def to_event(r: dict) -> dict:
     """One audit record as a runtime event (POST /v1/shield/runtime/events).
     Shield stamps device_id from the device's key whatever this says."""
+    if r.get("kind") == RESTART:
+        return {"source": "custom", "kind": "dlp", "decision": "audit", "severity": "high",
+                "agent_id": r.get("device_id") or "",
+                "agent_instance_id": r.get("device_id") or "", "at": r.get("at"),
+                "detail": {k: r.get(k) for k in ("kind", "reason", "archived",
+                                                 "archived_records", "archived_sha256",
+                                                 "archived_last_hash", "seq", "record_hash",
+                                                 "device_id") if r.get(k) not in (None, "")}}
     verdict = r.get("verdict", "allow")
     detail = {k: r.get(k) for k in ("verdict", "action", "enforced", "mode", "trust",
                                     "category", "model_verdict", "rule_ids", "destination",
