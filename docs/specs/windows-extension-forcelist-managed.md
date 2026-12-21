@@ -134,6 +134,25 @@ Task 0 confirms each cell on a real PC before any code depends on it.
   `edge://policy` for each.
 - Full suite green in a clean venv; CI `pytest` gate passes.
 
+## Progress (2026-12-20)
+
+- Tasks 1 to 4 built on `feat/windows-forcelist-managed`, one commit each.
+- **Owed: task 0.** No workgroup, Entra-only or Intune test PC yet. Until a
+  real PC confirms the table in section 3, the agent takes the reading that
+  can only err towards today's behavior: domain, Entra or MDM count as
+  managed for both browsers, and Chrome Browser Cloud Management for Chrome.
+  The extension is skipped only where none of these is seen. If task 0 shows
+  Edge needs MDM on an Entra-only PC, `decide()` narrows that one cell.
+- Windows CI, instead of a full MSI install on the runner: the join-state
+  probes run for real in the `hook script (windows)` job
+  (`tests/test_win_managed_windows.py`) and in the frozen binary in the MSI
+  build job (`votal-device-agent forcelist-check`). The runner's own join
+  state is unknown in advance, so the probes must answer; the verdict is
+  printed, not asserted. `mdmregistration.dll` may be absent on a Server
+  runner; a PC without it gets no verdict and forces, as before.
+- The portal shows the decision from the heartbeat (`extension.forcelist`,
+  fixed values only), next to the existing extension line.
+
 ## Tasks (one PR each)
 
 0. **Confirm the browser rules** on real PCs (table in section 3). Needs a
