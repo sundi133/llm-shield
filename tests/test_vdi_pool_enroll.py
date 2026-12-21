@@ -171,3 +171,14 @@ def test_the_portal_shows_pools_escaped():
     assert "ddPools = d.pools || [];" in html
     assert "if (ddView.pool) p.set('pool', ddView.pool);" in html
     assert "pool ${xfEsc(r.pool)}" in html and "Pool: ${p.pool} (${Number(p.live)} live)" in html
+
+
+def test_a_reset_seat_does_not_spend_a_token_use():
+    tid = _tenant()
+    tok = dv.create_enrollment_token(tid, "sales", uses=1)[0]
+    first = dv.enroll(tok, _seat("avd-pool-01"))
+    for _ in range(5):                                   # five resets, one use
+        assert dv.enroll(tok, _seat("avd-pool-01"))["device_id"] == first["device_id"]
+    with pytest.raises(dv.DeviceError) as e:             # a new seat needs a new use
+        dv.enroll(tok, _seat("avd-pool-02"))
+    assert "no uses left" in str(e.value)

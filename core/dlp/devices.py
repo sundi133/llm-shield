@@ -424,10 +424,12 @@ def revoke_enrollment_token(tenant_id: str, token_id: str) -> bool:
     return bool(keys)
 
 
-def _check_token(token: str) -> tuple[str, dict, str]:
+def _check_token(token: str, *, spent_ok: bool = False) -> tuple[str, dict, str]:
     """(tenant_id, token record, token_sha) for a live token, WITHOUT taking a
     use. Raises DeviceError(401) for any token that cannot enroll, with one
-    message for all of them: which part was wrong is not the caller's business."""
+    message for all of them: which part was wrong is not the caller's business.
+    spent_ok: a token with no uses left still passes (a reset VDI seat, which
+    spends no use; enroll takes one for anything else, and that refuses)."""
     from storage.tenant_store import kv_get
     bad = DeviceError("invalid or expired enrollment token", status=401)
     if not isinstance(token, str) or not token.startswith(ENROLL_TOKEN_PREFIX):
@@ -439,7 +441,7 @@ def _check_token(token: str) -> tuple[str, dict, str]:
     rec = kv_get(_token_key(tenant_id, token_sha))
     if not isinstance(rec, dict) or rec.get("expires_at", 0) <= time.time():
         raise bad
-    if _counter(_used_key(tenant_id, token_sha)) >= int(rec.get("uses", 0)):
+    if not spent_ok and _counter(_used_key(tenant_id, token_sha)) >= int(rec.get("uses", 0)):
         raise DeviceError("enrollment token has no uses left", status=401)
     return tenant_id, rec, token_sha
 
@@ -653,7 +655,7 @@ def enroll(token: str, body: dict) -> dict:
         raise DeviceError("bundle signing is not configured on this Shield "
                           "(SHIELD_RUNTIME_BUNDLE_PRIVATE_KEY)", status=503)
 
-    tenant_id, rec, token_sha = _check_token(token)
+    tenant_id, rec, token_sha = _check_token(token, spent_ok=pooled)
     fleet = rec["fleet"]
     # The install says which tenant and fleet it was configured for (agents
     # 0.3.0+; older agents send neither). A token for another fleet is refused
@@ -718,7 +720,10 @@ def enroll(token: str, body: dict) -> dict:
                            "hostname_claimed": info["hostname"],
                            "token_id": rec.get("token_id", token_sha[:16])})
             device_id, replaced = did, d
-    _take_use(tenant_id, rec, token_sha)       # checks passed: only now spend a use
+    if not (pooled and replaced):
+        # A reset VDI seat enrolling again is the same device: it spent its
+        # use the first time (docs/specs/vdi-multi-session.md §3).
+        _take_use(tenant_id, rec, token_sha)   # checks passed: only now spend a use
     if replaced:
         remove_api_key_by_hash(replaced.get("key_hash", ""))
     device_id = device_id or "dev_" + secrets.token_hex(8)
