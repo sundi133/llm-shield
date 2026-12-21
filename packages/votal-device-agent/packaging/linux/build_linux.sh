@@ -30,6 +30,12 @@ cd "$HERE"
 # The names the rollout kit's install.sh downloads (rollout_kit.linux_packages).
 DEB="votal-device-agent_${VERSION}_amd64.deb"
 RPM="votal-device-agent-${VERSION}-1.x86_64.rpm"
-VERSION="$VERSION" STAGE="$WORK/dist" nfpm pkg --config nfpm.yaml --packager deb --target "$OUT/$DEB"
-VERSION="$VERSION" STAGE="$WORK/dist" nfpm pkg --config nfpm.yaml --packager rpm --target "$OUT/$RPM"
+# nfpm expands variables in `version` but not in a file's `src`: write the
+# config with both filled in. Relative srcs resolve from here ($HERE).
+sed -e "s|\${STAGE}|$WORK/dist|g" -e "s|\${VERSION}|$VERSION|g" nfpm.yaml > "$WORK/nfpm.yaml"
+if grep -q '\${' "$WORK/nfpm.yaml"; then
+  echo "nfpm.yaml: a variable was left unfilled" >&2; exit 1
+fi
+nfpm pkg --config "$WORK/nfpm.yaml" --packager deb --target "$OUT/$DEB"
+nfpm pkg --config "$WORK/nfpm.yaml" --packager rpm --target "$OUT/$RPM"
 ls -1 "$OUT/$DEB" "$OUT/$RPM"
