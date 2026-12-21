@@ -55,7 +55,7 @@ KEYS = ("ShieldURL", "TenantID", "Fleet", "PinnedPublicKey", "EnrollmentToken", 
 #: macOS trusts a certificate silently only through MDM, so Macs use the tenant
 #: root (in the MDM profile) with a 7-day intermediate per laptop; Windows
 #: trusts the laptop's own CA silently.
-DEFAULT_CA_MODE = {"macos": "tenant", "windows": "device"}
+DEFAULT_CA_MODE = {"macos": "tenant", "windows": "device", "linux": "device"}
 _EXT_ID = re.compile(r"^[a-p]{32}$")
 _FLEET = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 #: Characters an enrollment token never contains. A token pasted from chat or
@@ -241,6 +241,14 @@ def _read(os_name: str, **kw) -> dict:
         return read_mac(kw.get("plist_path", MAC_PLIST))
     if os_name == "windows":
         return read_windows(kw.get("reader"))
+    if os_name == "linux" and "json_path" not in kw:
+        # /etc/votal/device-agent/managed.json, root-only (docs/specs/linux-vdi-agent.md)
+        from votal_device_agent.platform import linux
+        m = linux.read_managed(kw.get("root"), KEYS)
+        ids = m.get("ExtensionIDs")
+        if isinstance(ids, str):
+            m["ExtensionIDs"] = [i.strip() for i in ids.split(",") if i.strip()]
+        return m
     path = kw.get("json_path")
     try:
         return json.loads(Path(path).read_text()) if path else {}

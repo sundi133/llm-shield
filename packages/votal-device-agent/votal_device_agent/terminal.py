@@ -68,6 +68,9 @@ def export_roots(os_name: str, run: Run = _run) -> list[bytes]:
         code, out, _err = run(["/usr/bin/security", "find-certificate", "-a", "-p", *MAC_KEYCHAINS])
     elif os_name == "windows":
         code, out, _err = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _WIN_EXPORT])
+    elif os_name == "linux":
+        from votal_device_agent.platform import linux
+        code, out = 0, linux.system_roots()
     else:
         return []
     if code != 0 or not out:
@@ -302,6 +305,12 @@ def apply(p: Paths, os_name: str, port: int, *, run: Run = _run, win: Optional[W
             out["windows"] = apply_windows(p, env, win or WinEnv())
         except OSError as e:
             out["windows"] = {"error": str(e)}
+    elif os_name == "linux":
+        from votal_device_agent.platform import linux
+        try:
+            out["file"] = linux.apply_terminal(shell_block(port, env), p.state_dir)
+        except OSError as e:
+            out["error"] = str(e)
     return out
 
 
@@ -313,6 +322,12 @@ def remove(p: Paths, os_name: str, *, win: Optional[WinEnv] = None, mac_files=MA
     elif os_name == "windows":
         try:
             out["removed"] = clear_windows(p, win or WinEnv())
+        except OSError as e:
+            out["error"] = str(e)
+    elif os_name == "linux":
+        from votal_device_agent.platform import linux
+        try:
+            out["file"] = linux.remove_terminal(p.state_dir)
         except OSError as e:
             out["error"] = str(e)
     return out
@@ -346,4 +361,9 @@ def status(p: Paths, os_name: str, *, win: Optional[WinEnv] = None, mac_files=MA
         owned = _owned(p)
         ok = ok and "HTTPS_PROXY" in owned
         detail.append("variables: " + (", ".join(sorted(owned)) or "none"))
+    elif os_name == "linux":
+        from votal_device_agent.platform import linux
+        has = linux.terminal_present()
+        ok = ok and has
+        detail.append(f"{linux.PROFILE_D}: {'in place' if has else 'missing'}")
     return ok, "; ".join(detail)

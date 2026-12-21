@@ -47,7 +47,7 @@ def extension_ids(mdm_ids) -> list[str]:
 def install(host_executable: str, extension_ids_from_mdm: list[str], *,
             os_name: Optional[str] = None, manifest_dir: Optional[Path] = None,
             mac_dirs=MAC_DIRS, firefox_mac_dir: Optional[Path] = FIREFOX_MAC_DIR,
-            run: Run = _run) -> list[str]:
+            run: Run = _run, linux_root: Optional[Path] = None) -> list[str]:
     """Write the manifests; returns where. Votal's extension is always
     registered. Firefox is best effort: a failure there is listed as
     "firefox: <error>" and never stops Chrome and Edge."""
@@ -68,6 +68,9 @@ def install(host_executable: str, extension_ids_from_mdm: list[str], *,
                 written.append(str(firefox_mac_dir / f"{NAME}.json"))
             except OSError as e:
                 written.append(f"firefox: {type(e).__name__}")
+    elif os_name == "linux":
+        from votal_device_agent.platform import linux
+        written += linux.install_hosts(manifest, ff, NAME, root=linux_root)
     elif os_name == "windows":
         Path(manifest_dir).mkdir(parents=True, exist_ok=True)
         path = Path(manifest_dir) / f"{NAME}.json"
@@ -86,10 +89,14 @@ def install(host_executable: str, extension_ids_from_mdm: list[str], *,
 
 
 def registered(*, os_name: Optional[str] = None, manifest_dir: Optional[Path] = None,
-               mac_dirs=MAC_DIRS, firefox_mac_dir: Optional[Path] = FIREFOX_MAC_DIR) -> list[str]:
+               mac_dirs=MAC_DIRS, firefox_mac_dir: Optional[Path] = FIREFOX_MAC_DIR,
+               linux_root: Optional[Path] = None) -> list[str]:
     """The browsers whose host manifest is in place: chrome, edge, firefox.
     Files only (the registry keys point at these files on Windows)."""
     os_name = os_name or system()
+    if os_name == "linux":
+        from votal_device_agent.platform import linux
+        return linux.registered_hosts(NAME, root=linux_root)
     out = []
     try:
         if os_name == "macos":
@@ -110,8 +117,12 @@ def registered(*, os_name: Optional[str] = None, manifest_dir: Optional[Path] = 
 
 def uninstall(*, os_name: Optional[str] = None, manifest_dir: Optional[Path] = None,
               mac_dirs=MAC_DIRS, firefox_mac_dir: Optional[Path] = FIREFOX_MAC_DIR,
-              run: Run = _run) -> None:
+              run: Run = _run, linux_root: Optional[Path] = None) -> None:
     os_name = os_name or system()
+    if os_name == "linux":
+        from votal_device_agent.platform import linux
+        linux.uninstall_hosts(NAME, root=linux_root)
+        return
     if os_name == "macos":
         for d in mac_dirs:
             (d / f"{NAME}.json").unlink(missing_ok=True)

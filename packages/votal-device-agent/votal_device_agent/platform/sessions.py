@@ -10,6 +10,14 @@ socket instead:
   ProcessIdToSessionId                          pid -> session id
   WTSQuerySessionInformation                    session id -> DOMAIN\\name
 
+On Linux (docs/specs/linux-vdi-agent.md §4) the same answer comes from /proc
+and systemd-logind:
+
+  /proc/net/tcp{,6}             the client's local port -> uid and socket inode
+  /proc/<pid>/fd                the inode -> pid (only the uid's processes)
+  /proc/<pid>/cgroup            pid -> session-<id>.scope, or a system slice
+  loginctl show-session         session id -> user, seat, state
+
 Everything here is best effort: a lookup that fails gives UNKNOWN ("record
 os_user unknown, notify the console"), never an error and never a block.
 Session 0 (services) is SYSTEM, and its notices are dropped.
@@ -22,6 +30,8 @@ audit log and the Shield headers read it (`current()`).
 from __future__ import annotations
 
 import contextvars
+import os
+import re
 import socket
 import struct
 import sys
@@ -50,7 +60,7 @@ class Owner:
     @property
     def os_user(self) -> str:
         if self.session_id == 0:
-            return "SYSTEM"
+            return (self.user or {}).get("name") or "SYSTEM"   # Linux names the account
         return (self.user or {}).get("name") or "unknown"
 
     @property
@@ -262,9 +272,13 @@ def _win_multi_sku() -> bool:
 
 
 def default_resolver(os_name: str, identity_impl=None) -> Optional[SessionResolver]:
-    """The Windows resolver, or None elsewhere. identity_impl: the agent's
-    identity.WindowsIdentity, whose per-session reads (and SID cache) name
-    the session's user."""
+    """The Windows or Linux resolver, or None elsewhere. identity_impl: the
+    agent's identity.WindowsIdentity, whose per-session reads (and SID cache)
+    name the session's user."""
+    if os_name == "linux":
+        if not os.path.exists(os.path.join(PROC, "net", "tcp")):
+            return None
+        return LinuxSessionResolver()
     if os_name != "windows" or sys.platform != "win32":
         return None
     try:
@@ -275,3 +289,187 @@ def default_resolver(os_name: str, identity_impl=None) -> Optional[SessionResolv
     return SessionResolver(session_user=user,
                            sessions=lambda: _win_interactive_sessions(win32ts),
                            multi_sku=_win_multi_sku)
+
+
+# ── Linux (docs/specs/linux-vdi-agent.md §4) ────────────────────────────
+
+PROC = "/proc"
+#: Where a Citrix Linux VDA or xrdp lives: either means a multi-session host.
+LINUX_MULTI_MARKERS = ("/opt/Citrix/VDA", "/etc/xrdp", "/usr/sbin/xrdp")
+_SESSION_SCOPE = re.compile(r"/session-([A-Za-z0-9]+)\.scope")
+_LINUX_NAME = re.compile(r"[^A-Za-z0-9._-]")
+USER_STATES = ("active", "online")
+
+
+def parse_proc_net_tcp(text: str) -> list[tuple]:
+    """/proc/net/tcp or tcp6 rows as (local_port, remote_port, uid, inode)."""
+    out = []
+    for line in text.splitlines()[1:]:
+        f = line.split()
+        if len(f) < 10:
+            continue
+        try:
+            lp = int(f[1].rsplit(":", 1)[1], 16)
+            rp = int(f[2].rsplit(":", 1)[1], 16)
+            out.append((lp, rp, int(f[7]), int(f[9])))
+        except (ValueError, IndexError):
+            continue
+    return out
+
+
+def session_of_cgroup(text: str) -> Optional[str]:
+    """The logind session of a process from its /proc/<pid>/cgroup: the id,
+    "0" for a system slice (services), None when it says neither."""
+    m = _SESSION_SCOPE.search(text)
+    if m:
+        return m.group(1)
+    if "/system.slice/" in text or "init.scope" in text:
+        return "0"
+    return None
+
+
+def linux_key(name: str) -> str:
+    """Shield's user key for a Linux account: local:<name>, a directory
+    name (alice@corp.example, CORP\\alice) with its separators as dots."""
+    return "local:" + _LINUX_NAME.sub(".", name)[:64]
+
+
+def _session_id(sid: str):
+    return int(sid) if sid.isdigit() else sid
+
+
+def parse_show_session(text: str) -> dict:
+    out = {}
+    for line in text.splitlines():
+        k, sep, v = line.partition("=")
+        if sep:
+            out[k.strip()] = v.strip()
+    return out
+
+
+def logind_sessions(run=None) -> list[dict]:
+    """User sessions from loginctl: [{"id", "uid", "name", "seat", "state",
+    "remote"}], closing and greeter sessions left out. [] when loginctl is
+    missing or fails."""
+    from votal_device_agent.platform import run as _run
+    run = run or _run
+    rc, out, _e = run(["loginctl", "list-sessions", "--no-legend"])
+    if rc != 0:
+        return []
+    sessions = []
+    for line in (out or b"").decode("utf-8", "replace").splitlines():
+        f = line.split()
+        if not f:
+            continue
+        rc, info, _e = run(["loginctl", "show-session", f[0], "-p", "Name", "-p", "User",
+                            "-p", "Seat", "-p", "State", "-p", "Remote", "-p", "Class"])
+        if rc != 0:
+            continue
+        d = parse_show_session((info or b"").decode("utf-8", "replace"))
+        if d.get("Class", "user") != "user" or d.get("State") not in USER_STATES:
+            continue
+        try:
+            uid = int(d.get("User", ""))
+        except ValueError:
+            continue
+        sessions.append({"id": f[0], "uid": uid, "name": d.get("Name", ""),
+                         "seat": d.get("Seat", ""), "state": d.get("State", ""),
+                         "remote": d.get("Remote") == "yes"})
+    return sessions
+
+
+def _uid_name(uid: int) -> str:
+    try:
+        import pwd
+        return pwd.getpwuid(uid).pw_name
+    except (ImportError, KeyError):
+        return str(uid)
+
+
+class LinuxSessionResolver(SessionResolver):
+    """owner_of from /proc; the session count from logind.
+
+    proc:      the /proc root (a temporary folder in tests)
+    sessions:  () -> logind_sessions() shaped list
+    uid_name:  uid -> account name
+    markers:   paths whose presence means a multi-session host
+    """
+
+    def __init__(self, *, proc: str = PROC, sessions: Optional[Callable] = None,
+                 uid_name: Callable[[int], str] = _uid_name,
+                 markers=LINUX_MULTI_MARKERS, clock: Callable[[], float] = time.monotonic):
+        self.proc = proc
+        self._list = sessions or logind_sessions
+        self.uid_name = uid_name
+        self.markers = markers
+        super().__init__(tcp_rows=lambda: [], pid_session=lambda pid: None,
+                         sessions=lambda: len(self._list()),
+                         multi_sku=lambda: any(os.path.exists(m) for m in self.markers),
+                         clock=clock)
+
+    def _rows(self) -> list[tuple]:
+        rows = []
+        for name in ("tcp", "tcp6"):
+            try:
+                with open(os.path.join(self.proc, "net", name)) as f:
+                    rows += parse_proc_net_tcp(f.read())
+            except OSError:
+                continue
+        return rows
+
+    def _pid_of(self, inode: int, uid: int) -> Optional[int]:
+        """The process holding socket `inode`: only the uid's processes are
+        searched (a user's browser, not every process on the host)."""
+        want = f"socket:[{inode}]"
+        try:
+            pids = [p for p in os.listdir(self.proc) if p.isdigit()]
+        except OSError:
+            return None
+        for p in pids:
+            base = os.path.join(self.proc, p)
+            try:
+                if os.stat(base).st_uid != uid:
+                    continue
+                fds = os.listdir(os.path.join(base, "fd"))
+            except OSError:
+                continue
+            for fd in fds:
+                try:
+                    if os.readlink(os.path.join(base, "fd", fd)) == want:
+                        return int(p)
+                except OSError:
+                    continue
+        return None
+
+    def _cgroup_session(self, pid: int) -> Optional[str]:
+        try:
+            with open(os.path.join(self.proc, str(pid), "cgroup")) as f:
+                return session_of_cgroup(f.read())
+        except OSError:
+            return None
+
+    def owner_of(self, local_port: int, server_port: Optional[int] = None) -> Owner:
+        self.lookups += 1
+        try:
+            row = next(((uid, inode) for lp, rp, uid, inode in self._rows()
+                        if lp == local_port and (server_port is None or rp == server_port)), None)
+            if row is None:
+                self.unknown += 1
+                return UNKNOWN
+            uid, inode = row
+            name = self.uid_name(uid)
+            user = {"key": linux_key(name), "name": name}
+            if uid == 0:
+                return Owner(session_id=0, user=user)
+            pid = self._pid_of(inode, uid)
+            sid = self._cgroup_session(pid) if pid else None
+            if sid is None:
+                # The process is gone or hidden: the uid still names the person.
+                mine = [s for s in self._list() if s.get("uid") == uid]
+                sid = mine[0]["id"] if len(mine) == 1 else None
+            if sid is None:
+                return Owner(pid=pid or 0, session_id=None, user=user)
+            return Owner(pid=pid or 0, session_id=_session_id(sid), user=user)
+        except Exception:
+            self.unknown += 1
+            return UNKNOWN

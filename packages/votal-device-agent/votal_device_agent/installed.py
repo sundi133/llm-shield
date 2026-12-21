@@ -22,7 +22,8 @@ from votal_device_agent import sync, terminal
 from votal_device_agent.platform import Paths, Run, paths as os_paths, run as _run, system
 from votal_device_agent.platform import credentials, machine_policies, managed, native_messaging, trust_store
 
-NATIVE_HOST = {"macos": "bin/votal-native-host", "windows": "votal-native-host.cmd"}
+NATIVE_HOST = {"macos": "bin/votal-native-host", "windows": "votal-native-host.cmd",
+               "linux": "bin/votal-native-host"}
 #: The service log rolls over to agent.log.1 at start when it is bigger.
 SERVICE_LOG_ROTATE_BYTES = 10 * 1024 * 1024
 
@@ -96,6 +97,15 @@ def install_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
                     machine_policies.decide(m, found))
         except Exception as e:            # never fails the install: verify reports it
             out["machine_policies"] = f"failed: {type(e).__name__}: {e}"[:200]
+    if os_name == "linux":
+        # Browser policy files (docs/specs/linux-vdi-agent.md §4): proxy,
+        # forcelist and Firefox; the CA follows when the agent makes it.
+        from votal_device_agent.platform import linux
+        from votal_device_agent.platform.machine_policies import PAC_URL
+        try:
+            out["browser_policies"] = linux.apply(m, p.state_dir, pac_url=PAC_URL)
+        except Exception as e:
+            out["browser_policies"] = f"failed: {type(e).__name__}: {e}"[:200]
     return out
 
 
@@ -135,7 +145,15 @@ def uninstall_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
     terminal.remove(p, os_name)               # shell block / machine variables, if any
     meta = p.state_dir / "ca" / "votal-ca.json"
     cert = p.state_dir / "ca" / "mitmproxy-ca-cert.pem"
-    if cert.exists():
+    if os_name == "linux":
+        # Every file we wrote goes back as it was: browser policies, the
+        # system store copy of the CA, the sign-in entry, profile.d.
+        from votal_device_agent.platform import linux
+        try:
+            linux.remove(p.state_dir, run=run)
+        except Exception:
+            pass
+    elif cert.exists():
         trust_store.untrust(trust_store.sha1_thumbprint(cert), os_name=os_name, run=run)
     credentials.default_store(p.state_dir, os_name, run).clear()
     meta.unlink(missing_ok=True)
@@ -222,8 +240,8 @@ def settings_problem(os_name: str, p: Paths) -> Optional[str]:
             return "MDM settings are invalid: " + "; ".join(e.errors)
     if p.config.exists():
         return None
-    return ("waiting for MDM settings: no configuration profile (macOS) or policy key "
-            "(Windows) has arrived yet")
+    return ("waiting for MDM settings: no configuration profile (macOS), policy key "
+            "(Windows) or managed.json (Linux, root-owned, mode 600) has arrived yet")
 
 
 def wait_for_settings(os_name: str, p: Paths, stop: threading.Event, *,
@@ -295,6 +313,13 @@ def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event]
                 pass
     if not wait_for_settings(os_name, p, done, log=lambda m: print(m, flush=True)):
         return 0
+    if os_name == "linux":
+        # Config management may drop managed.json after the package installed
+        # (its postinst found no settings): apply them now. Safe to repeat.
+        try:
+            install_hooks(os_name=os_name, p=p)
+        except Exception as e:
+            print(f"votal-device-agent: install-hooks failed: {type(e).__name__}: {e}", flush=True)
     # Off the start path: a model store can take a moment to delete.
     threading.Thread(target=remove_local_model, args=(p,),
                      kwargs={"log": lambda m: print(m, flush=True)},
@@ -352,7 +377,9 @@ def _terminal_coverage(os_name: str, p: Paths, agent, run: Run = _run) -> bool:
 
 
 FIREFOX_APPS = {"macos": (Path("/Applications/Firefox.app"),),
-                "windows": (Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Mozilla Firefox",)}
+                "windows": (Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Mozilla Firefox",),
+                "linux": tuple(Path("/", b) for b in ("usr/bin/firefox", "usr/bin/firefox-esr",
+                                                      "snap/bin/firefox"))}
 FIREFOX_MAC_POLICY = Path("/Library/Managed Preferences/org.mozilla.firefox.plist")
 
 
@@ -364,6 +391,12 @@ def firefox_policy_check(os_name: str, run: Run = _run, apps=None,
         return True, "Firefox not installed"
     if os_name == "macos":
         present = mac_policy.exists()
+    elif os_name == "linux":
+        from votal_device_agent.platform import linux
+        try:
+            present = linux.FIREFOX_HTTP3_PREF in linux._p(None, linux.FIREFOX_POLICY).read_text()
+        except OSError:
+            present = False
     else:
         code, out, _ = run(["reg", "query", r"HKLM\SOFTWARE\Policies\Mozilla\Firefox\Certificates",
                             "/v", "ImportEnterpriseRoots"])
@@ -474,7 +507,7 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
     cert = p.state_dir / "ca" / "mitmproxy-ca-cert.pem"
     trusted = cert.exists() and trust_store.is_trusted(cert, os_name=os_name, run=run)
     add("device CA trusted", trusted, str(cert) if cert.exists() else "no CA yet")
-    if os_name in ("macos", "windows"):
+    if os_name in ("macos", "windows", "linux"):
         # Votal's extension is always registered (0.16.0), so a missing host
         # means the extension screens on its own and its exception approvals
         # do not cover this agent (docs/specs/browser-exception-agent-identity.md).
@@ -497,6 +530,14 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
                 add(*line)
         except Exception as e:            # no registry access: say so, not crash
             add("installer policies", False, f"unreadable ({type(e).__name__})")
+    if os_name == "linux":
+        from votal_device_agent.platform import linux
+        from votal_device_agent.platform.machine_policies import PAC_URL
+        problem = linux.managed_problem()
+        if problem:
+            add("managed.json", False, problem)
+        for line in linux.policy_status(m or {}, pac_url=PAC_URL):
+            add(*line)
     critical = {"MDM settings", "agent.json", "enrolled", "agent running", "policy bundle",
                 "local proxy", "device CA trusted", "audit chain"}
     return all(ok for name, ok, _ in checks if name in critical), checks

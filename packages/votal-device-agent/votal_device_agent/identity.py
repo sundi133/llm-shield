@@ -255,6 +255,53 @@ class MacIdentity:
         return []                 # fast-switched Mac users are not listed in v1
 
 
+# ── Linux ───────────────────────────────────────────────────────────────
+
+
+class LinuxIdentity:
+    """systemd-logind's user sessions (docs/specs/linux-vdi-agent.md §4). The
+    console user is the active session on seat0, else the only active
+    session; the others are the session list."""
+
+    def __init__(self, list_sessions: Optional[Callable] = None):
+        from votal_device_agent.platform import sessions as sessions_mod
+        self.list_sessions = list_sessions or sessions_mod.logind_sessions
+        self._key = sessions_mod.linux_key
+
+    def _console_session(self, sessions: list) -> Optional[dict]:
+        active = [s for s in sessions if s.get("state") == "active"]
+        seat = [s for s in active if s.get("seat") == "seat0"]
+        if seat:
+            return seat[0]
+        return active[0] if len(active) == 1 else None
+
+    def _who(self, s: dict) -> Optional[dict]:
+        name = clean_name(s.get("name"))
+        if not name or name in ("root", "gdm", "lightdm", "sddm"):
+            return None
+        return {"key": self._key(name), "name": name}
+
+    def console(self) -> Optional[dict]:
+        s = self._console_session(self.list_sessions())
+        return self._who(s) if s else None
+
+    def sessions(self, console_session=None) -> list:
+        all_ = self.list_sessions()
+        con = self._console_session(all_)
+        out = []
+        for s in all_:
+            if con is not None and s.get("id") == con.get("id"):
+                continue
+            who = self._who(s)
+            if who is None:
+                continue
+            out.append({**who, "type": "remote" if s.get("remote") else "local",
+                        "state": "active" if s.get("state") == "active" else "disconnected"})
+            if len(out) >= SESSIONS_MAX:
+                break
+        return out
+
+
 # ── the reader the agent holds ──────────────────────────────────────────
 
 
@@ -306,4 +353,6 @@ def default_reader(os_name: str) -> Optional[IdentityReader]:
         return IdentityReader(WindowsIdentity())
     if os_name == "macos":
         return IdentityReader(MacIdentity())
+    if os_name == "linux":
+        return IdentityReader(LinuxIdentity())
     return None

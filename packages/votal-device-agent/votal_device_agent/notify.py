@@ -252,6 +252,49 @@ class WindowsSender:
             return "failed"
 
 
+class LinuxSender:
+    """notify-send in the person's desktop session, run as them through
+    runuser with their session bus (docs/specs/linux-vdi-agent.md §4). Title
+    and body are argv items: no shell. To the blocked session's user on a
+    multi-session host, else the console user."""
+
+    def __init__(self, run=None, list_sessions: Optional[Callable] = None,
+                 bus_exists: Callable[[str], bool] = os.path.exists):
+        from votal_device_agent.platform import run as _run
+        from votal_device_agent.platform import sessions as sessions_mod
+        self.run = run or _run
+        self.list_sessions = list_sessions or sessions_mod.logind_sessions
+        self.bus_exists = bus_exists
+
+    def _target(self, session_id) -> Optional[dict]:
+        sessions = [s for s in self.list_sessions() if s.get("name") not in ("", "root")]
+        if session_id not in (None, 0, NO_SESSION):
+            for s in sessions:
+                if str(s.get("id")) == str(session_id):
+                    return s
+        active = [s for s in sessions if s.get("state") == "active"]
+        seat = [s for s in active if s.get("seat") == "seat0"]
+        if seat:
+            return seat[0]
+        return active[0] if len(active) == 1 else None
+
+    def send(self, title: str, body: str, session_id=None) -> str:
+        try:
+            s = self._target(session_id)
+            if s is None:
+                return "no_user"
+            bus = f"/run/user/{int(s['uid'])}/bus"
+            if not self.bus_exists(bus):
+                return "no_user"              # signed in without a desktop (ssh)
+            rc, _o, _e = self.run(["runuser", "-u", str(s["name"]), "--", "env",
+                                   f"DBUS_SESSION_BUS_ADDRESS=unix:path={bus}",
+                                   "notify-send", "--app-name=Votal", "--expire-time=20000",
+                                   "--", str(title), str(body)])
+            return "shown" if rc == 0 else "failed"
+        except Exception:
+            return "failed"
+
+
 def default_sender():
     """The sender for this OS, or None.
 
@@ -262,6 +305,8 @@ def default_sender():
         return MacSender()
     if sys.platform == "win32" and _windows_system():
         return WindowsSender()
+    if sys.platform.startswith("linux") and _euid() == 0:
+        return LinuxSender()
     return None
 
 
@@ -300,6 +345,10 @@ def check() -> dict:
     elif sys.platform == "darwin":
         api_ok = os.path.exists("/usr/bin/osascript")
         sender = "macos"
+    elif sys.platform.startswith("linux"):
+        import shutil
+        api_ok = bool(shutil.which("notify-send") and shutil.which("runuser"))
+        sender = "linux"
     else:
         api_ok, sender = False, None
     return {"sender": sender, "api_ok": api_ok, "active": default_sender() is not None}

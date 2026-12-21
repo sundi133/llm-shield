@@ -29,7 +29,7 @@ DEFAULT_RELEASE_BASE = "https://github.com/sundi133/llm-shield/releases/download
 #: The agent version kits pin by default: the device agent's own
 #: packages/votal-device-agent/votal_device_agent/_version.py (a test holds
 #: them equal; the server images do not ship the agent package).
-DEFAULT_AGENT_VERSION = "0.17.0"
+DEFAULT_AGENT_VERSION = "0.18.0"
 BODY_KEYS = ("fleet", "mdm", "platforms", "include_proxy", "include_firefox", "terminal_coverage",
              "extension_ids", "expires_in_days", "uses", "revoke_previous", "vdi_pool",
              "vdi_persistent")
@@ -78,9 +78,12 @@ def parse_body(body: dict) -> dict:
     mdm = body.get("mdm")
     if mdm not in rk.MDMS:
         errors.append(f"mdm: one of {', '.join(rk.MDMS)}")
+    elif mdm == "linux" and not dv.linux_on():
+        errors.append("mdm: Linux devices are turned off on this Shield (SHIELD_DEVICE_LINUX=off)")
     platforms = body.get("platforms") or list(rk.DEFAULT_PLATFORMS.get(mdm, ()))
-    if not isinstance(platforms, list) or not all(p in ("macos", "windows") for p in platforms):
-        errors.append("platforms: a list of macos and/or windows")
+    if not isinstance(platforms, list) or not all(p in ("macos", "windows", "linux")
+                                                  for p in platforms):
+        errors.append("platforms: a list of macos, windows and/or linux")
         platforms = []
     ids = body.get("extension_ids")
     if ids is None:

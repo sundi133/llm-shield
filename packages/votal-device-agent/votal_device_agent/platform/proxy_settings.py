@@ -139,6 +139,9 @@ def read_effective(os_name: str, *, run: Run = _run,
             return read_mac(run)
         if os_name == "windows":
             return read_windows(reader)
+        if os_name == "linux":
+            from votal_device_agent.platform import linux
+            return linux.read_effective()
     except Exception:
         return None
     return None

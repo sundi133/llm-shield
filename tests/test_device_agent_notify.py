@@ -409,7 +409,12 @@ def test_the_platform_picks_the_sender(monkeypatch):
     monkeypatch.setattr(notify, "_windows_system", lambda: False)   # a user's own run
     assert notify.default_sender() is None
     monkeypatch.setattr(notify, "_euid", lambda: 0)
-    monkeypatch.setattr(notify.sys, "platform", "linux")
+    monkeypatch.setattr(notify.sys, "platform", "linux")      # the installed service (0.18.0)
+    assert isinstance(notify.default_sender(), notify.LinuxSender)
+    monkeypatch.setattr(notify, "_euid", lambda: 1000)        # a user's own run
+    assert notify.default_sender() is None
+    monkeypatch.setattr(notify.sys, "platform", "freebsd")
+    monkeypatch.setattr(notify, "_euid", lambda: 0)
     assert notify.default_sender() is None
 
 
@@ -511,6 +516,12 @@ def test_check_reports_the_api_and_whether_this_process_would_show(monkeypatch):
     monkeypatch.setitem(_sys.modules, "win32ts", _types.ModuleType("win32ts"))
     assert notify.check()["api_ok"] is True
     monkeypatch.setattr(notify.sys, "platform", "linux")
+    import shutil as _shutil
+    monkeypatch.setattr(_shutil, "which", lambda name: f"/usr/bin/{name}")
+    assert notify.check() == {"sender": "linux", "api_ok": True, "active": False}
+    monkeypatch.setattr(_shutil, "which", lambda name: None)
+    assert notify.check()["api_ok"] is False
+    monkeypatch.setattr(notify.sys, "platform", "freebsd")
     assert notify.check() == {"sender": None, "api_ok": False, "active": False}
 
 
