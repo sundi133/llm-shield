@@ -78,9 +78,12 @@ def parse_body(body: dict) -> dict:
     mdm = body.get("mdm")
     if mdm not in rk.MDMS:
         errors.append(f"mdm: one of {', '.join(rk.MDMS)}")
+    elif mdm == "linux" and not dv.linux_on():
+        errors.append("mdm: Linux devices are turned off on this Shield (SHIELD_DEVICE_LINUX=off)")
     platforms = body.get("platforms") or list(rk.DEFAULT_PLATFORMS.get(mdm, ()))
-    if not isinstance(platforms, list) or not all(p in ("macos", "windows") for p in platforms):
-        errors.append("platforms: a list of macos and/or windows")
+    if not isinstance(platforms, list) or not all(p in ("macos", "windows", "linux")
+                                                  for p in platforms):
+        errors.append("platforms: a list of macos, windows and/or linux")
         platforms = []
     ids = body.get("extension_ids")
     if ids is None:

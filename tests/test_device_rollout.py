@@ -250,10 +250,11 @@ def test_intune_defaults_to_both_platforms(root_pem):
 def test_the_token_appears_only_where_it_must(root_pem):
     files = rk.files(kit_req(root_pem, mdm="intune"))
     carrying = {n for n, d in files.items() if TOKEN.encode() in d}
-    assert carrying == set(rk.TOKEN_FILES)
+    # An Intune kit has no Linux files; every token file it has is listed.
+    assert carrying == set(rk.TOKEN_FILES) - {"linux/managed.json"}
     assert "token" not in json.loads(files["kit.json"])
     assert TOKEN not in files["README.md"].decode() + files["SECURITY.txt"].decode()
-    assert all(f in files["SECURITY.txt"].decode() for f in rk.TOKEN_FILES)
+    assert all(f in files["SECURITY.txt"].decode() for f in carrying)
 
 
 def test_the_profile_is_everything_a_mac_needs(root_pem):

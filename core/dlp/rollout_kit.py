@@ -28,11 +28,23 @@ from pathlib import Path
 TEMPLATES = Path(__file__).resolve().parent / "kit_templates"
 #: rmm: Kaseya and other RMM or software deployment tools, Windows only (a Mac
 #: needs an MDM profile). docs/specs/rmm-kit-codex-hooks.md
-MDMS = ("jamf", "kandji", "intune", "rmm")
+#: linux: a Linux image or config management (Ansible, Packer, cloud-init, a
+#: Citrix image). docs/specs/linux-vdi-agent.md
+MDMS = ("jamf", "kandji", "intune", "rmm", "linux")
 PLATFORMS = {"jamf": ("macos",), "kandji": ("macos",), "intune": ("windows", "macos"),
-             "rmm": ("windows",)}
+             "rmm": ("windows",), "linux": ("linux",)}
 DEFAULT_PLATFORMS = {"jamf": ("macos",), "kandji": ("macos",), "intune": ("windows", "macos"),
-                     "rmm": ("windows",)}
+                     "rmm": ("windows",), "linux": ("linux",)}
+#: The first release with Linux packages, and their names on the release
+#: (held equal to the packaging config by a test).
+LINUX_SINCE = (0, 18, 0)
+LINUX_MANAGED_DIR = "/etc/votal/device-agent"
+LINUX_INSTALL_DIR = "/opt/votal/device-agent"
+
+
+def linux_packages(version: str) -> tuple:
+    """(.deb, .rpm) file names on the release."""
+    return (f"votal-device-agent_{version}_amd64.deb", f"votal-device-agent-{version}-1.x86_64.rpm")
 #: From this agent version the Windows installer sets the proxy, Firefox and
 #: extension policies itself (MSI properties), so kits need no scripts for them.
 MSI_POLICIES_SINCE = (0, 4, 0)
@@ -243,12 +255,14 @@ def validate(req: KitRequest) -> KitRequest:
     if req.vdi_pool:
         if not re.match(r"^[a-z0-9][a-z0-9._-]{0,63}$", str(req.vdi_pool)):
             errors.append("vdi_pool: lowercase letters, digits, . _ -")
-        if "windows" not in plats:
-            errors.append("vdi_pool: VDI pools are Windows session hosts")
+        if "windows" not in plats and "linux" not in plats:
+            errors.append("vdi_pool: VDI pools are Windows or Linux session hosts")
         if _version_tuple(req.agent_version) < VDI_SINCE:
             errors.append("vdi_pool: needs agent 0.17.0 or later")
     if "macos" in plats and "BEGIN CERTIFICATE" not in (req.root_pem or ""):
         errors.append("root_pem: the tenant root is needed for macOS")
+    if "linux" in plats and _version_tuple(req.agent_version) < LINUX_SINCE:
+        errors.append("platforms: Linux needs agent 0.18.0 or later")
     if errors:
         raise KitError(errors)
     return req
@@ -302,6 +316,14 @@ def _values(req: KitRequest) -> dict:
         "terminal_property": " TERMINALCOVERAGE=1" if req.terminal_coverage else "",
         "policy_properties": _msi_policy_properties(req),
         "vdi_properties": _vdi_properties(req),
+        "linux_deb": linux_packages(req.agent_version)[0],
+        "linux_rpm": linux_packages(req.agent_version)[1],
+        "linux_managed_dir": LINUX_MANAGED_DIR, "linux_install_dir": LINUX_INSTALL_DIR,
+        "linux_vdi_text": LINUX_VDI_TEXT.format(
+            pool=req.vdi_pool,
+            persist=", and keeps its device across sign-ins (persistent desktops)"
+            if req.vdi_persistent else ", and again after every reset, as the same device")
+        if req.vdi_pool else "",
         "extension_force_text": extension_force_text(req),
         # An RMM job must not restart a laptop someone is working on.
         "msiexec_flags": "/qn /norestart" if req.mdm == "rmm" else "/qn",
@@ -529,7 +551,36 @@ MAC_HEALTH = {"jamf": "jamf-extension-attribute.sh", "kandji": "kandji-audit.sh"
               "intune": "intune-macos-attribute.sh"}
 #: Files that carry the enrollment token. Nothing else may.
 TOKEN_FILES = (f"macos/{PROFILE_NAME}", f"macos/{TEST_PROFILE_NAME}",
-               "windows/install-command.txt")
+               "windows/install-command.txt", "linux/managed.json")
+
+
+def linux_managed(req: KitRequest) -> dict:
+    """linux/managed.json: the same settings keys as the MSI properties and
+    the macOS profile (the agent's platform/managed.py reads them)."""
+    m = {"ShieldURL": req.shield_url, "TenantID": req.tenant_id, "Fleet": req.fleet,
+         "PinnedPublicKey": req.pinned_public_key, "EnrollmentToken": req.token,
+         "IncludeProxy": req.include_proxy, "IncludeFirefox": req.include_firefox}
+    if req.extension_ids:
+        m["ExtensionIDs"] = list(req.extension_ids)
+        m["ExtensionUpdateURL"] = req.extension_update_url
+    if req.terminal_coverage:
+        m["TerminalCoverage"] = True
+    if req.vdi_pool:
+        m["VdiPool"] = req.vdi_pool
+        m["EnrollAtBoot"] = True
+        if req.vdi_persistent:
+            m["VdiPersistent"] = True
+    return m
+
+
+LINUX_VDI_TEXT = """
+### This kit is for VDI pool `{pool}`
+
+`managed.json` marks the image as a seat of pool `{pool}` and sets
+EnrollAtBoot: install it in the golden image, clear `/etc/machine-id` before
+sealing (your platform's usual step), then seal. Each clone enrols at its
+first boot{persist}.
+"""
 
 
 def files(req: KitRequest) -> dict[str, bytes]:
@@ -559,6 +610,9 @@ def files(req: KitRequest) -> dict[str, bytes]:
         if req.extension_ids and not msi_policies(req):
             out["windows/browser-extensions.ps1"] = render("windows/browser-extensions.ps1",
                                                            v).encode()
+    if "linux" in plats:
+        out["linux/managed.json"] = (json.dumps(linux_managed(req), indent=2) + "\n").encode()
+        out["linux/install.sh"] = render("linux/install.sh", v).encode()
     out["README.md"] = readme(req, v).encode()
     out["SECURITY.txt"] = render("common/SECURITY.txt", {
         **v, "token_files": "\n".join(f"  - {f}" for f in TOKEN_FILES if f in out)}).encode()
@@ -575,6 +629,8 @@ def readme(req: KitRequest, v: dict) -> str:
     if "windows" in plats:
         parts.append(render("windows/README-intune.md" if req.mdm == "intune"
                             else "windows/README-rmm.md", v))
+    if "linux" in plats:
+        parts.append(render("linux/README-linux.md", v))
     if not req.include_proxy:
         parts.append(render("common/README-own-pac.md", v))
         if req.include_firefox:

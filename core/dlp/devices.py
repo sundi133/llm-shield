@@ -90,7 +90,14 @@ DEVICE_PATH_PATTERNS = (
 )
 STATES = ("ok", "no_bundle", "stale_bundle", "model_unavailable", "model_unsupported",
           "model_mismatch", "degraded")
-OS_NAMES = ("macos", "windows")
+OS_NAMES = ("macos", "windows", "linux")
+
+
+def linux_on() -> bool:
+    """Linux desktops and VDI images (docs/specs/linux-vdi-agent.md).
+    SHIELD_DEVICE_LINUX=off refuses their enrolment and hides Linux kits."""
+    return os.environ.get("SHIELD_DEVICE_LINUX", "on").strip().lower() not in (
+        "0", "off", "false", "no")
 MAX_USES = 10000
 MAX_TOKEN_DAYS = 90
 # A rollout kit's token sits in MDM for the life of the rollout (new hires
@@ -98,7 +105,7 @@ MAX_TOKEN_DAYS = 90
 # still revocable, and every kit mints its own (docs/specs/device-rollout-kit.md §3).
 KIT_MAX_USES = 100_000
 KIT_MAX_DAYS = 365
-KIT_MDMS = ("jamf", "kandji", "intune", "rmm")      # = rollout_kit.MDMS (a test checks)
+KIT_MDMS = ("jamf", "kandji", "intune", "rmm", "linux")    # = rollout_kit.MDMS (a test checks)
 _KIT_ID = re.compile(r"^kit_[0-9a-f]{16}$")
 MAX_COUNTERS = 20
 
@@ -642,6 +649,9 @@ def enroll(token: str, body: dict) -> dict:
             "serial_hash": _text(body, "serial_hash", 128, required=False)}
     if info["os"] not in OS_NAMES:
         raise DeviceError(f"os: one of {', '.join(OS_NAMES)}")
+    if info["os"] == "linux" and not linux_on():
+        raise DeviceError("Linux devices are turned off on this Shield (SHIELD_DEVICE_LINUX=off)",
+                          status=403)
     if info["serial_hash"] and not re.match(r"^[0-9a-f]{64}$", info["serial_hash"]):
         raise DeviceError("serial_hash: SHA-256 hex of the hardware serial (never the serial)")
     vdi = _vdi(body)

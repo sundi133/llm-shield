@@ -6747,6 +6747,7 @@ if __name__ == "__main__":
             <option value="kandji">Kandji (Mac)</option>
             <option value="intune">Intune (Windows and Mac)</option>
             <option value="rmm">Kaseya / other RMM (Windows)</option>
+            <option value="linux">Linux image or config management (Ubuntu, RHEL)</option>
           </select>
           <span id="dk-plats" style="font-size:13px;display:none;">
             <label><input type="checkbox" id="dk-win" checked> Windows</label>
@@ -26168,7 +26169,7 @@ async function dkCreate() {
   // Intune: the boxes. Kaseya and other RMM tools: Windows. Jamf, Kandji: Mac.
   const platforms = mdm === 'intune'
     ? [document.getElementById('dk-win').checked && 'windows', document.getElementById('dk-mac').checked && 'macos'].filter(Boolean)
-    : mdm === 'rmm' ? ['windows'] : ['macos'];
+    : mdm === 'rmm' ? ['windows'] : mdm === 'linux' ? ['linux'] : ['macos'];
   const body = {
     fleet: document.getElementById('dk-fleet').value.trim(), mdm, platforms,
     include_proxy: document.getElementById('dk-proxy').checked,
