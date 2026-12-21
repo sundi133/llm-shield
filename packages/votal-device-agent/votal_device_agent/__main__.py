@@ -47,6 +47,7 @@ def _main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("service", "install-hooks", "uninstall-hooks", "upgrade-restore", "verify",
                  "version", "run", "sync", "verify-audit", "claude-code-hook", "notify-check",
+                 "forcelist-check",
                  "clipboard-helper"):
         sub.add_parser(name)
     st = sub.add_parser("status")
@@ -70,6 +71,19 @@ def _main(argv=None) -> int:
         # the installer smoke test checks that the OS API made it into the build.
         from votal_device_agent import notify
         print(json.dumps(notify.check(), indent=2))
+        return 0
+    if args.cmd == "forcelist-check":
+        # Whether Chrome and Edge treat this PC as managed, probe by probe
+        # (docs/specs/windows-extension-forcelist-managed.md): the installer
+        # smoke test checks the Windows APIs answer in the frozen build.
+        from votal_device_agent.platform import win_managed
+        probes = {}
+        for name, fn in win_managed.PROBES.items():
+            try:
+                probes[name] = bool(fn())
+            except Exception as e:
+                probes[name] = f"error: {type(e).__name__}: {e}"[:200]
+        print(json.dumps({"probes": probes, "managed": win_managed.detect()}, indent=2))
         return 0
     if args.cmd == "claude-code-hook":
         # What this build installs for Claude Code (agent_hooks.py): the hook

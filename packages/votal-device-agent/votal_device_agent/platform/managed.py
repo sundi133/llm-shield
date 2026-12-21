@@ -24,6 +24,7 @@ Keys (the same names on both):
   IncludeProxy      optional  Windows installer: set the machine PAC (machine_policies.py)
   IncludeFirefox    optional  Windows installer: set the Firefox policy
   ExtensionUpdateURL optional Windows installer: force ExtensionIDs in Chrome and Edge from it
+  ExtensionForceInstall optional Windows installer: managed (default), always or never
 
 The pinned key arrives here and nowhere else: never from the network.
 """
@@ -46,7 +47,8 @@ MAC_PLIST = Path("/Library/Managed Preferences/ai.votal.device-agent.plist")
 WIN_KEY = r"SOFTWARE\Policies\Votal\DeviceAgent"
 KEYS = ("ShieldURL", "TenantID", "Fleet", "PinnedPublicKey", "EnrollmentToken", "ExtensionIDs",
         "Capture", "ModelInline", "FallbackRulesPath", "CAMode", "TerminalCoverage",
-        "UpstreamTrust", "UpstreamCA", "IncludeProxy", "IncludeFirefox", "ExtensionUpdateURL")
+        "UpstreamTrust", "UpstreamCA", "IncludeProxy", "IncludeFirefox", "ExtensionUpdateURL",
+        "ExtensionForceInstall")
 #: macOS trusts a certificate silently only through MDM, so Macs use the tenant
 #: root (in the MDM profile) with a 7-day intermediate per laptop; Windows
 #: trusts the laptop's own CA silently.
@@ -146,6 +148,8 @@ def validate(m: dict) -> dict:
     upd = str(m.get("ExtensionUpdateURL") or "")
     if upd and not upd.startswith("https://"):
         errors.append("ExtensionUpdateURL: must be https")
+    if str(m.get("ExtensionForceInstall") or "").strip().lower() not in ("", "managed", "always", "never"):
+        errors.append("ExtensionForceInstall: managed, always or never")
     if m.get("UpstreamTrust", "") not in ("", "system", "bundled"):
         errors.append("UpstreamTrust: system, bundled or empty")
     if m.get("UpstreamCA") and not os.path.isabs(str(m["UpstreamCA"])):

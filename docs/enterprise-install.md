@@ -321,6 +321,15 @@ Other notes:
   reaches the device agent with no other setup. Do not also install a
   force-install policy for that ID on a machine that cannot honour it: the
   blocked entry stops the unpacked copy at the next browser start.
+- The Windows device agent's installer handles this itself from agent
+  0.16.3. It writes the force-install entry for a browser only on a PC that
+  browser treats as managed: AD domain-joined, Entra-joined or MDM-enrolled
+  (Chrome also counts its own cloud management). On any other PC it writes
+  nothing for that browser, so a copy loaded unpacked keeps working, and
+  `votal-device-agent verify` and the portal's Devices row say so. The agent
+  checks again every hour, so a PC enrolled later gets the extension.
+  `EXTENSIONFORCEINSTALL=always` restores the earlier behavior (force on
+  every PC); `EXTENSIONFORCEINSTALL=never` never forces it.
 - The middle path is the store's private/organization publishing: Google
   hosts the package, only approved Workspace domains see it, and IT
   force-installs by ID with no self-hosted `update.xml`. Offering both

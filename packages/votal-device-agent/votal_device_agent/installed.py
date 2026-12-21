@@ -51,9 +51,17 @@ def _host_path(p: Paths, os_name: str) -> str:
     return str(p.install_dir / NATIVE_HOST.get(os_name, "bin/votal-native-host"))
 
 
+def _detect_managed(os_name: str) -> Optional[dict]:
+    """Whether Chrome and Edge treat this PC as managed (platform/win_managed.py);
+    None when it cannot tell, which forces the extension as before 0.16.3."""
+    from votal_device_agent.platform import win_managed
+    return win_managed.detect(os_name=os_name)
+
+
 def install_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
                   settings: Optional[dict] = None, run: Run = _run, mac_dirs=None,
-                  firefox_mac_dir=native_messaging.FIREFOX_MAC_DIR, registry=None) -> dict:
+                  firefox_mac_dir=native_messaging.FIREFOX_MAC_DIR, registry=None,
+                  detect: Optional[Callable] = None) -> dict:
     """Write agent.json from MDM settings, register the browser host and, on
     Windows, set the machine policies the installer asked for (proxy, Firefox,
     extension). Safe to run again (repair, upgrades, changed settings)."""
@@ -81,7 +89,11 @@ def install_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
         manifest_dir=p.install_dir, firefox_mac_dir=firefox_mac_dir, run=run, **kw)
     if os_name == "windows":
         try:
-            out["machine_policies"] = machine_policies.apply(m, p.state_dir, registry)
+            found = (detect or _detect_managed)(os_name)
+            out["machine_policies"] = machine_policies.apply(m, p.state_dir, registry, managed=found)
+            if machine_policies.extension_asked(m):
+                out["extension_forcelist"] = machine_policies.describe(
+                    machine_policies.decide(m, found))
         except Exception as e:            # never fails the install: verify reports it
             out["machine_policies"] = f"failed: {type(e).__name__}: {e}"[:200]
     return out
@@ -389,7 +401,8 @@ def running_status(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
 
 
 def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run = _run,
-           local: Callable = _local, registry=None) -> tuple[bool, list[tuple[str, bool, str]]]:
+           local: Callable = _local, registry=None,
+           detect: Optional[Callable] = None) -> tuple[bool, list[tuple[str, bool, str]]]:
     """(all critical checks passed, [(check, ok, detail)])."""
     os_name = os_name or system()
     p = p or os_paths(os_name)
@@ -465,7 +478,7 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
         add("terminal coverage", *terminal.status(p, os_name))
     if os_name == "windows":
         try:
-            for line in machine_policies.status(m, registry):
+            for line in machine_policies.status(m, registry, managed=(detect or _detect_managed)(os_name)):
                 add(*line)
         except Exception as e:            # no registry access: say so, not crash
             add("installer policies", False, f"unreadable ({type(e).__name__})")

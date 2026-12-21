@@ -109,6 +109,15 @@ jobs:
           # (docs/specs/device-agent-block-notifications.md).
           $nc = & $exe.FullName notify-check | ConvertFrom-Json
           if (-not $nc.api_ok -or $nc.sender -ne "windows") { throw "win32ts not bundled: block notifications would not show" }
+          # The extension is forced only where the browser honours it
+          # (docs/specs/windows-extension-forcelist-managed.md): the join-state
+          # probes must answer in the frozen build. The MDM DLL may be absent
+          # on a Server runner; a PC without it forces, as before.
+          $fc = & $exe.FullName forcelist-check | ConvertFrom-Json
+          $fc | ConvertTo-Json -Depth 4
+          foreach ($p in "domain", "entra", "cbcm") {
+            if ($fc.probes.$p -isnot [bool]) { throw "join-state probe $p did not answer: $($fc.probes.$p)" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: votal-device-agent-windows

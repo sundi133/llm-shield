@@ -17,6 +17,12 @@ browser-extensions.ps1); a test keeps the two in step.
                          with ExtensionUpdateURL: older kits pass ExtensionIDs
                          for the native host alone, and may install the
                          extension from a store at another URL.
+  ExtensionForceInstall  managed (default): force in a browser only on a PC
+                         it treats as managed (win_managed.detect), since
+                         elsewhere the entry is [BLOCKED] and also removes a
+                         copy loaded by hand; always: every PC (before
+                         0.16.3); never: no forcelist, ids kept for the
+                         native host. docs/specs/windows-extension-forcelist-managed.md
 
 Embedded AI (docs/specs/ai-access-allowlist.md, task 5): the portal's
 ai_access.block_embedded_ai, applied by the running service at each bundle
@@ -95,8 +101,87 @@ def _flag(settings: dict, key: str) -> bool:
     return str(v).strip().lower() in ("1", "true", "yes")
 
 
-def wanted(settings: dict) -> list[Entry]:
-    """The policy values these installer settings ask for."""
+FORCE_MODES = ("managed", "always", "never")
+#: (browser, forcelist key, display name)
+BROWSERS = (("chrome", FORCELISTS[0], "Chrome"), ("edge", FORCELISTS[1], "Edge"))
+SKIP_REASONS = {
+    ("chrome", "unmanaged"): "PC not domain-joined, Entra-joined, MDM-enrolled or in Chrome Browser Cloud Management",
+    ("edge", "unmanaged"): "PC not domain-joined, Entra-joined or MDM-enrolled",
+    ("chrome", "never"): "EXTENSIONFORCEINSTALL=never",
+    ("edge", "never"): "EXTENSIONFORCEINSTALL=never",
+}
+DECISION_FILE = "extension_forcelist.json"
+
+
+def force_mode(settings: dict) -> str:
+    v = str(settings.get("ExtensionForceInstall") or "managed").strip().lower()
+    return v if v in FORCE_MODES else "managed"
+
+
+def _ext_ids(settings: dict) -> list[str]:
+    ids = settings.get("ExtensionIDs") or []
+    if isinstance(ids, str):
+        ids = [i.strip() for i in ids.split(",") if i.strip()]
+    return [str(i) for i in ids if _EXT_ID.match(str(i))]
+
+
+def extension_asked(settings: dict) -> bool:
+    """ExtensionUpdateURL and at least one id: the installer asks to force."""
+    return bool(str(settings.get("ExtensionUpdateURL") or "").strip()) and bool(_ext_ids(settings))
+
+
+def decide(settings: dict, managed: Optional[dict] = None) -> dict[str, str]:
+    """Per browser: "forced", "skipped:unmanaged" or "skipped:never".
+    ``managed`` is win_managed.detect()'s answer; None (could not tell, or
+    not detected) forces, as before 0.16.3."""
+    mode = force_mode(settings)
+    out = {}
+    for browser, _key, _label in BROWSERS:
+        if mode == "always" or (mode == "managed" and managed is None):
+            out[browser] = "forced"
+        elif mode == "never":
+            out[browser] = "skipped:never"
+        else:
+            ok = bool(managed.get("domain") or managed.get("entra") or managed.get("mdm")
+                      or (browser == "chrome" and managed.get("cbcm")))
+            out[browser] = "forced" if ok else "skipped:unmanaged"
+    return out
+
+
+def describe(decision: dict) -> str:
+    """'Chrome forced; Edge skipped (PC not ...)'."""
+    parts = []
+    for browser, _key, label in BROWSERS:
+        d = decision.get(browser, "forced")
+        if d == "forced":
+            parts.append(f"{label} forced")
+        else:
+            why = SKIP_REASONS.get((browser, d.split(":", 1)[-1]), d)
+            parts.append(f"{label} skipped ({why})")
+    return "; ".join(parts)
+
+
+def save_decision(state_dir: Path, decision: dict, managed: Optional[dict]) -> None:
+    import time
+    p = Path(state_dir) / DECISION_FILE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps({"decision": decision, "managed": managed, "at": int(time.time())}))
+    os.replace(tmp, p)
+
+
+def last_decision(state_dir: Path) -> Optional[dict]:
+    """What the last apply() decided for the extension, or None."""
+    try:
+        d = json.loads((Path(state_dir) / DECISION_FILE).read_text())
+        return d if isinstance(d, dict) and isinstance(d.get("decision"), dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def wanted(settings: dict, managed: Optional[dict] = None) -> list[Entry]:
+    """The policy values these installer settings ask for. ``managed``:
+    win_managed.detect()'s answer (None forces the extension, as before)."""
     out: list[Entry] = []
     proxy = _flag(settings, "IncludeProxy")
     if proxy:
@@ -118,14 +203,13 @@ def wanted(settings: dict) -> list[Entry]:
         out.append(Entry(FIREFOX, "Preferences", MULTI_SZ, [FIREFOX_PREFERENCES],
                          f"{FIREFOX}|Preferences", "firefox"))
     url = str(settings.get("ExtensionUpdateURL") or "").strip()
-    ids = settings.get("ExtensionIDs") or []
-    if isinstance(ids, str):
-        ids = [i.strip() for i in ids.split(",") if i.strip()]
     if url:
-        for key in FORCELISTS:
-            for i in ids:
-                if _EXT_ID.match(str(i)):
-                    out.append(Entry(key, "", SZ, f"{i};{url}", f"{key}|list|{i}", "extension"))
+        decision = decide(settings, managed)
+        for browser, key, _label in BROWSERS:
+            if decision[browser] != "forced":
+                continue
+            for i in _ext_ids(settings):
+                out.append(Entry(key, "", SZ, f"{i};{url}", f"{key}|list|{i}", "extension"))
     return out
 
 
@@ -395,10 +479,18 @@ def _free_name(existing: dict) -> str:
     return str(n)
 
 
-def apply(settings: dict, state_dir: Path, reg=None) -> dict:
+def apply(settings: dict, state_dir: Path, reg=None, managed: Optional[dict] = None) -> dict:
     """Make the machine policies match the installer settings. Returns
-    {"set": n, "kept": n, "removed": n}."""
-    return _reconcile(wanted(settings), state_dir, STATE_FILE, reg)
+    {"set": n, "kept": n, "removed": n}. A forcelist entry an earlier agent
+    wrote on a PC the browser does not honour it on is ours (recorded), so it
+    is taken away here like any dropped policy."""
+    out = _reconcile(wanted(settings, managed), state_dir, STATE_FILE, reg)
+    if extension_asked(settings):
+        try:
+            save_decision(state_dir, decide(settings, managed), managed)
+        except OSError:
+            pass
+    return out
 
 
 def apply_embedded_ai(on: bool, state_dir: Path, reg=None) -> dict:
@@ -502,10 +594,10 @@ def remove(state_dir: Path, reg=None) -> int:
     return n
 
 
-def status(settings: dict, reg=None) -> list[tuple[str, bool, str]]:
+def status(settings: dict, reg=None, managed: Optional[dict] = None) -> list[tuple[str, bool, str]]:
     """verify's lines, one per policy group the installer asked for."""
-    entries_all = wanted(settings)
-    if not entries_all:
+    entries_all = wanted(settings, managed)
+    if not entries_all and not extension_asked(settings):
         return []
     reg = reg or default_registry()
     groups: dict[str, list[Entry]] = {}
@@ -528,9 +620,22 @@ def status(settings: dict, reg=None) -> list[tuple[str, bool, str]]:
                 ok = any(_same(v, e.kind, e.value) for v in reg.values(e.key).values())
             if not ok:
                 missing.append(e.key.rsplit("\\", 2)[-2] + "\\" + (e.name or e.value.split(";")[0]))
+        if group == "extension":
+            continue                      # below, with the per-browser decision
         out.append((names[group], not missing,
                     "present" if not missing else "missing: " + ", ".join(missing[:4])))
+    if extension_asked(settings):
+        ext = groups.get("extension", [])
+        missing = [e.key.rsplit("\\", 2)[-2] + "\\" + e.value.split(";")[0] for e in ext
+                   if not any(_same(v, e.kind, e.value) for v in reg.values(e.key).values())]
+        text = describe(decide(settings, managed))
+        if missing:
+            text += "; missing: " + ", ".join(missing[:4])
+        elif not ext:
+            text += "; a copy loaded by hand still reaches the agent"
+        out.append((names["extension"], not missing, text))
     return out
 
 
-__all__ = ["FakeRegistry", "PAC_URL", "WinRegistry", "apply", "remove", "status", "wanted"]
+__all__ = ["FakeRegistry", "PAC_URL", "WinRegistry", "apply", "decide", "describe",
+           "last_decision", "remove", "status", "wanted"]

@@ -204,3 +204,13 @@ def test_rmm_readme_says_how_to_test_on_an_unmanaged_pc(root_pem):
     # The words the README tells you to edit are the ones the command has.
     cmd = files["windows/install-command.txt"].decode()
     assert " EXTENSIONUPDATEURL=" in cmd and " EXTENSIONIDS=" in cmd
+
+
+def test_rmm_readme_from_0_16_3_says_the_installer_checks(root_pem):
+    """docs/specs/windows-extension-forcelist-managed.md: from 0.16.3 the
+    installer skips the forcelist on a PC the browser would block it on, so
+    the line runs as it is and the README no longer says to edit it."""
+    readme = rk.files(kit_req(root_pem, mdm="rmm", agent_version="0.16.3"))["README.md"].decode()
+    assert "Run the line as it is either way" in readme and "skipped (PC not domain-joined" in readme
+    assert "remove ` EXTENSIONUPDATEURL=...`" not in readme and "dsregcmd" not in readme
+    assert "Load unpacked" in readme

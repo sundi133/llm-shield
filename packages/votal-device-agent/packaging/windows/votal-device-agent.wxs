@@ -16,6 +16,10 @@
       INCLUDEPROXY=1        the machine PAC, pointing AI services at the agent
       INCLUDEFIREFOX=1      the Firefox policy (and its proxy with INCLUDEPROXY)
       EXTENSIONUPDATEURL=https://...  force EXTENSIONIDS in Chrome and Edge
+      EXTENSIONFORCEINSTALL=managed (default): only in a browser that treats the
+                            PC as managed (domain, Entra, MDM; Chrome also its
+                            cloud management); always: every PC (before 0.16.3);
+                            never: no forcelist, ids kept for the native host
   Without them nothing new is written, as before.
       UPGRADEKEEPSTATE=0    do not carry the device key over an upgrade from
                             0.5.2 or older (the laptop then re-enrolls)
@@ -41,6 +45,7 @@
     <Property Id="INCLUDEPROXY" Secure="yes" />
     <Property Id="INCLUDEFIREFOX" Secure="yes" />
     <Property Id="EXTENSIONUPDATEURL" Secure="yes" />
+    <Property Id="EXTENSIONFORCEINSTALL" Secure="yes" />
     <!-- 0 turns off keeping the device key through an upgrade (escape hatch). -->
     <Property Id="UPGRADEKEEPSTATE" Value="1" Secure="yes" />
 
@@ -102,6 +107,7 @@
         <RegistryValue Name="IncludeProxy" Type="string" Value="[INCLUDEPROXY]" />
         <RegistryValue Name="IncludeFirefox" Type="string" Value="[INCLUDEFIREFOX]" />
         <RegistryValue Name="ExtensionUpdateURL" Type="string" Value="[EXTENSIONUPDATEURL]" />
+        <RegistryValue Name="ExtensionForceInstall" Type="string" Value="[EXTENSIONFORCEINSTALL]" />
       </RegistryKey>
     </Component>
 

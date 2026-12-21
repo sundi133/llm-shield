@@ -923,6 +923,11 @@ def _posture_state(v, now: int) -> Optional[dict]:
 EXTENSION_BROWSERS = ("chrome", "edge", "firefox")
 
 
+#: The Windows agent's per-browser forcelist decision (0.16.3+,
+#: docs/specs/windows-extension-forcelist-managed.md): fixed values only.
+FORCELIST_VALUES = ("forced", "skipped:unmanaged", "skipped:never")
+
+
 def _extension_state(v, now: int) -> Optional[dict]:
     """The heartbeat's `extension` (docs/specs/browser-exception-agent-identity.md):
     the browsers whose native host is registered, so the extension can reach
@@ -935,6 +940,11 @@ def _extension_state(v, now: int) -> Optional[dict]:
     ago = v.get("last_hello_s_ago")
     if isinstance(ago, int) and not isinstance(ago, bool) and 0 <= ago <= 10 * 365 * 86400:
         out["last_hello_at"] = now - ago
+    fl = v.get("forcelist")
+    if isinstance(fl, dict):
+        kept = {b: fl[b] for b in ("chrome", "edge") if fl.get(b) in FORCELIST_VALUES}
+        if kept:
+            out["forcelist"] = kept
     return out
 
 

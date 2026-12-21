@@ -26581,13 +26581,29 @@ function ddCapture(c) {
 // browser registered it screens on its own, so an exception approved in the
 // browser does not cover the agent's check of the same send
 // (docs/specs/browser-exception-agent-identity.md).
+// Agent 0.16.3+ on Windows: where the installer force-installs the extension.
+// Chrome and Edge honour it only on a PC they treat as managed
+// (docs/specs/windows-extension-forcelist-managed.md).
+const DD_FORCELIST_WHY = {
+  'skipped:unmanaged': 'PC not domain-joined, Entra-joined or MDM-enrolled',
+  'skipped:never': 'EXTENSIONFORCEINSTALL=never',
+};
+function ddForcelist(fl) {
+  if (!fl) return '';
+  const names = { chrome: 'Chrome', edge: 'Edge' };
+  const skipped = Object.keys(names).filter(b => fl[b] && fl[b] !== 'forced');
+  if (!skipped.length) return '';
+  const why = [...new Set(skipped.map(b => DD_FORCELIST_WHY[fl[b]] || fl[b]))].join('; ');
+  const tip = 'The installer did not force-install the extension in these browsers: they would block it on this PC and also remove a copy loaded by hand. Load it unpacked, or enroll the PC in your MDM; the agent re-checks hourly.';
+  return `<div class="muted" style="font-size:var(--t-xs);" title="${xfEsc(tip)}">not force-installed in ${xfEsc(skipped.map(b => names[b]).join(', '))}: ${xfEsc(why)}</div>`;
+}
 function ddExtension(e) {
   if (!e) return '';
   const tips = [`Registered: ${(e.hosts || []).join(', ') || 'none'}`];
   if (e.last_hello_at) tips.push(`An extension last reached the agent ${new Date(e.last_hello_at * 1000).toLocaleString()}`);
-  if (!e.unreachable) return `<div class="muted" style="font-size:var(--t-xs);" title="${xfEsc(tips.join('\n'))}">extension: ${xfEsc((e.hosts || []).join(', '))}</div>`;
+  if (!e.unreachable) return `<div class="muted" style="font-size:var(--t-xs);" title="${xfEsc(tips.join('\n'))}">extension: ${xfEsc((e.hosts || []).join(', '))}</div>${ddForcelist(e.forcelist)}`;
   tips.push('Run votal-device-agent install-hooks on the laptop, or reinstall the agent. Until then the person may need to ask twice for one exception.');
-  return `<div style="margin-top:2px;"><span class="badge badge-warn" title="${xfEsc(tips.join('\n'))}">Extension cannot reach the agent</span></div>`;
+  return `<div style="margin-top:2px;"><span class="badge badge-warn" title="${xfEsc(tips.join('\n'))}">Extension cannot reach the agent</span></div>${ddForcelist(e.forcelist)}`;
 }
 // The User column: who is signed in at the console now, with the UPN, the
 // other sessions and the last 30 days' users on hover. Reported by the agent

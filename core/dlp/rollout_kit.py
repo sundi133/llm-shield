@@ -141,6 +141,48 @@ def uses_lite(req: KitRequest) -> bool:
     return installer_kind(req) == "lite"
 
 
+#: From agent 0.16.3 the Windows installer forces the extension only in a
+#: browser that treats the PC as managed (docs/specs/windows-extension-forcelist-managed.md).
+FORCELIST_MANAGED_SINCE = (0, 16, 3)
+
+#: The RMM README's paragraph on the extension: older agents force it on every
+#: PC, so the test on a workgroup PC drops EXTENSIONUPDATEURL by hand.
+EXTENSION_FORCE_TEXT_OLD = """\
+If the line has `EXTENSIONUPDATEURL=`, the installer force-installs the
+browser extension. Chrome and Edge accept that only on a PC they treat as
+managed. Check first, in Command Prompt:
+
+    dsregcmd /status
+
+- `DomainJoined : YES`: run the line as it is. After a browser restart,
+  `chrome://extensions` shows the extension as installed by your
+  administrator.
+- Otherwise (a workgroup PC, which RMM-only PCs usually are): for the test,
+  remove ` EXTENSIONUPDATEURL=...` from the line and keep `EXTENSIONIDS=`.
+  Left in, `chrome://policy` shows the entry as `[BLOCKED]`, and the blocked
+  entry also removes a copy you load yourself. Then download
+"""
+EXTENSION_FORCE_TEXT = """\
+If the line has `EXTENSIONUPDATEURL=`, the installer force-installs the
+browser extension, but only in a browser that accepts it on this PC: Chrome
+and Edge accept it only on a PC that is domain-joined, Entra-joined or
+enrolled in an MDM. Run the line as it is either way.
+
+- On such a PC, after a browser restart `chrome://extensions` shows the
+  extension as installed by your administrator.
+- On any other PC (a workgroup PC, which RMM-only PCs usually are) the
+  installer writes no force-install entry, and
+  `votal-device-agent verify` says
+  `extension forced ... skipped (PC not domain-joined ...)`. Load the
+  extension yourself: download
+"""
+
+
+def extension_force_text(req: KitRequest) -> str:
+    return (EXTENSION_FORCE_TEXT if _version_tuple(req.agent_version) >= FORCELIST_MANAGED_SINCE
+            else EXTENSION_FORCE_TEXT_OLD)
+
+
 def msi_policies(req: KitRequest) -> bool:
     """Whether this kit's Windows installer sets the policies from properties."""
     return _version_tuple(req.agent_version) >= MSI_POLICIES_SINCE
@@ -235,6 +277,7 @@ def _values(req: KitRequest) -> dict:
         "firefox_policy_ps": _firefox_policy_ps(req),
         "terminal_property": " TERMINALCOVERAGE=1" if req.terminal_coverage else "",
         "policy_properties": _msi_policy_properties(req),
+        "extension_force_text": extension_force_text(req),
         # An RMM job must not restart a laptop someone is working on.
         "msiexec_flags": "/qn /norestart" if req.mdm == "rmm" else "/qn",
         "install_command_intro": (
