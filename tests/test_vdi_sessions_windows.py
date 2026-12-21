@@ -22,6 +22,8 @@ SRC = (Path(__file__).resolve().parents[1] / "packages" / "votal-device-agent"
 def _module():
     spec = importlib.util.spec_from_file_location("sessions_under_test", SRC)
     mod = importlib.util.module_from_spec(spec)
+    # @dataclass with postponed annotations looks its module up in sys.modules.
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 
