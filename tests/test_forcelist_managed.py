@@ -179,3 +179,77 @@ def test_forcelist_check_prints_each_probe(capsys):
     assert main(["forcelist-check"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert set(out["probes"]) == {"domain", "entra", "mdm", "cbcm"} and "managed" in out
+
+
+# ── task 3: the service re-checks, the heartbeat reports, the portal shows ──
+
+
+def _service(tmp_path):
+    from votal_device_agent.agent import Agent
+    a = Agent.__new__(Agent)
+    a.cfg = type("C", (), {"state_dir": tmp_path})()
+    a._os_name = "windows"
+    return a
+
+
+def test_the_service_applies_only_when_the_decision_changes(tmp_path):
+    from votal_device_agent.agent import Agent
+    a, reg = _service(tmp_path), mp.FakeRegistry()
+    read = lambda os_name: {**SETTINGS, **EXT_ONLY}
+    mp.apply(EXT_ONLY, tmp_path, reg, managed=_m())            # install on a workgroup PC
+    calls = []
+    real = mp.apply
+    try:
+        mp.apply = lambda *a_, **k: (calls.append(k.get("managed")), real(*a_, **k))[1]
+        assert Agent.recheck_forcelist(a, "windows", reg, lambda: _m(), read) == {
+            "chrome": "skipped:unmanaged", "edge": "skipped:unmanaged"}
+        assert calls == []                                       # steady: not touched
+        Agent.recheck_forcelist(a, "windows", reg, lambda: _m(mdm=True), read)   # enrolled later
+        assert len(calls) == 1 and reg.values(CHROME) and reg.values(EDGE)
+        Agent.recheck_forcelist(a, "windows", reg, lambda: _m(mdm=True), read)
+        assert len(calls) == 1
+    finally:
+        mp.apply = real
+    assert a.forcelist_report() == {"chrome": "forced", "edge": "forced"}
+
+
+def test_the_service_does_nothing_off_windows_or_when_not_asked(tmp_path):
+    from votal_device_agent.agent import Agent
+    a = _service(tmp_path)
+    assert Agent.recheck_forcelist(a, "macos") is None
+    assert Agent.recheck_forcelist(a, "windows", mp.FakeRegistry(), lambda: _m(),
+                                   lambda os_name: {**SETTINGS, "ExtensionIDs": [EXT]}) is None
+    assert a.forcelist_report() is None
+
+
+def test_the_service_loop_runs_the_recheck_hourly():
+    import inspect
+    from votal_device_agent.agent import Agent
+    src = inspect.getsource(Agent.start)
+    assert "(self.FORCELIST_EVERY_S, self.recheck_forcelist)" in src
+    assert Agent.FORCELIST_EVERY_S == 3600
+
+
+def test_the_heartbeat_falls_back_to_what_install_hooks_decided(tmp_path):
+    a = _service(tmp_path)
+    mp.apply(EXT_ONLY, tmp_path, mp.FakeRegistry(), managed=_m(cbcm=True))
+    assert a.forcelist_report() == {"chrome": "forced", "edge": "skipped:unmanaged"}
+
+
+def test_shield_keeps_only_known_forcelist_values():
+    from core.dlp import devices as dv
+    now = 1_800_000_000
+    got = dv._extension_state({"hosts": ["chrome"], "forcelist": {
+        "chrome": "forced", "edge": "skipped:unmanaged", "safari": "forced"}}, now)
+    assert got["forcelist"] == {"chrome": "forced", "edge": "skipped:unmanaged"}
+    got = dv._extension_state({"hosts": ["chrome"], "forcelist": {"edge": "<img src=x>"}}, now)
+    assert "forcelist" not in got
+    assert "forcelist" not in dv._extension_state({"hosts": []}, now)        # older agents
+
+
+def test_the_portal_says_where_it_was_not_forced():
+    html = (PACKAGING.parents[2] / "static" / "tenant.html").read_text()
+    fn = html[html.index("function ddForcelist"):html.index("function ddExtension")]
+    assert "xfEsc(" in fn and "skipped:unmanaged" in html
+    ext = html[html.index("function ddExtension"):html.index("function ddWhen")]
+    assert ext.count("ddForcelist(e.forcelist)") == 2

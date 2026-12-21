@@ -295,6 +295,44 @@ class Agent:
         except Exception:
             return None
 
+    FORCELIST_EVERY_S = 3600
+
+    def recheck_forcelist(self, os_name: Optional[str] = None, reg=None,
+                          detect=None, read=None) -> Optional[dict]:
+        """Windows: whether Chrome and Edge treat this PC as managed, at start
+        and hourly (docs/specs/windows-extension-forcelist-managed.md, task 3).
+        A PC joined to a domain or enrolled after install gets the forcelist;
+        one that left loses the entries we wrote. Applies again only when the
+        per-browser decision changed, so a steady PC is never touched. The
+        service runs as SYSTEM, so it can write HKLM policies."""
+        from votal_device_agent import platform as plat
+        os_name = os_name or plat.system()
+        if os_name != "windows":
+            return None
+        from votal_device_agent.platform import machine_policies as mp, managed, win_managed
+        m = (read or managed.read)(os_name) or {}
+        if not mp.extension_asked(m):
+            self.forcelist = None
+            return None
+        found = (detect or (lambda: win_managed.detect(os_name=os_name)))()
+        decision = mp.decide(m, found)
+        last = mp.last_decision(self.cfg.state_dir)
+        if not last or last.get("decision") != decision:
+            mp.apply(m, self.cfg.state_dir, reg, managed=found)
+            print(f"votal-device-agent: extension forcelist: {mp.describe(decision)}", flush=True)
+        self.forcelist = decision
+        return decision
+
+    def forcelist_report(self) -> Optional[dict]:
+        """The per-browser decision for the heartbeat, or None (not Windows,
+        or the installer does not force the extension)."""
+        d = getattr(self, "forcelist", None)
+        if d is None and getattr(self, "_os_name", "") == "windows":
+            from votal_device_agent.platform import machine_policies as mp
+            last = mp.last_decision(self.cfg.state_dir)
+            d = last.get("decision") if last else None
+        return dict(d) if isinstance(d, dict) else None
+
     def apply_hooks(self) -> None:
         """Make Claude Code's hook match the fleet, from a bundle this agent
         trusts only. On fallback (no bundle, tampered, expired past grace) the
@@ -937,7 +975,8 @@ class Agent:
         from votal_device_agent.identity import REFRESH_S
         for every, fn in ((sync_every_s, self.sync_once), (capture_every_s, self.check_capture),
                           (POLL_S, self.exceptions.poll_once), (POLL_S, self.redactions.poll_once),
-                          (REFRESH_S, self.refresh_identity)):
+                          (REFRESH_S, self.refresh_identity),
+                          (self.FORCELIST_EVERY_S, self.recheck_forcelist)):
             t = threading.Thread(target=loop, args=(every, fn), daemon=True)
             t.start()
             self._threads.append(t)
@@ -1049,6 +1088,9 @@ class Agent:
             # A duration, not a time: Shield turns it into its own clock.
             out["extension"] = {**ext, "last_hello_s_ago": (max(0, int(time.time()) - seen)
                                                             if seen else None)}
+            forcelist = self.forcelist_report()
+            if forcelist:
+                out["extension"]["forcelist"] = forcelist
         # Optional top-level key, like capture: an older server ignores it.
         out["model"] = {"source": "shield", "state": self.shield.state, "p95_ms": self.shield.p95()}
         inventory = self.ai_inventory()
