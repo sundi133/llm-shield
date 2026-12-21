@@ -237,6 +237,10 @@ COPY storage/admin_sessions.py storage/
 COPY storage/admin_credentials.py storage/
 COPY storage/tenant_models.py storage/
 COPY storage/admin_audit.py storage/
+# The read-only Purview export script, served by GET
+# /v1/data-policies/purview/export-script (docs/specs/purview-dlp-integration.md).
+# Pinned by tests/test_purview_api.py.
+COPY scripts/purview/Export-ShieldPurview.ps1 scripts/purview/
 COPY storage/policy_history.py storage/
 COPY storage/custom_policies.py storage/
 # storage/custom_policies.py validates Sigma-format policies with core/sigma.py;
