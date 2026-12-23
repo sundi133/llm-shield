@@ -13,6 +13,7 @@ disable it).
 | Gemini | `gemini.google.com` |
 | Google Search AI Mode | `www.google.com/search?udm=50` only |
 | Microsoft Copilot | `copilot.com` (and the old `copilot.microsoft.com`, which now redirects there) |
+| Microsoft 365 Copilot Chat (work account) | `copilot.cloud.microsoft` (1.11.1 and later) |
 | Perplexity | `www.perplexity.ai`, `perplexity.ai` |
 | Grok | `grok.com` (not Grok inside x.com) |
 | DeepSeek | `chat.deepseek.com` |
@@ -132,6 +133,12 @@ navigations through `ai_mode_check.html` first (spec:
   people ask to keep them, the amber banner stays up with **Request
   exception**, which opens the agent's page to pick the values and say why.
   Without the agent, or with the setting off, the banner is as before.
+- **Microsoft 365 Copilot Chat on copilot.cloud.microsoft** (1.11.1): Microsoft
+  moved the work-account Copilot Chat web app to `copilot.cloud.microsoft`, a
+  host the extension did not run on, so prompts there were not screened. 1.11.1
+  screens it with the Copilot selectors. **Release note (new permission):** the
+  new site needs site access. Force-installed copies accept it without asking;
+  a copy installed by hand is turned off by Chrome until the user accepts it.
 
   **Release note:** no new permissions.
 - **Approved AI services only** (1.10.0, docs/approved-ai-services-guide.md):
