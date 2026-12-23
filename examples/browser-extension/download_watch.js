@@ -33,7 +33,7 @@ const DownloadWatch = (() => {
   const K = typeof DownloadKind !== "undefined" ? DownloadKind : require("./download_kind.js");
 
   const AI_SITES = ["chatgpt.com", "chat.openai.com", "claude.ai", "gemini.google.com",
-                    "copilot.microsoft.com", "copilot.com", "www.perplexity.ai", "perplexity.ai",
+                    "copilot.microsoft.com", "copilot.com", "copilot.cloud.microsoft", "www.perplexity.ai", "perplexity.ai",
                     "grok.com", "chat.deepseek.com"];
   // File servers that only AI sites hand out links to.
   const FILE_HOSTS = [[/(^|\.)oaiusercontent\.com$/, "chatgpt.com"],
@@ -118,7 +118,7 @@ const DownloadWatch = (() => {
 
   const LABELS = { "chatgpt.com": "ChatGPT", "chat.openai.com": "ChatGPT", "claude.ai": "Claude",
                    "gemini.google.com": "Gemini", "copilot.microsoft.com": "Copilot",
-                   "copilot.com": "Copilot", "www.perplexity.ai": "Perplexity",
+                   "copilot.com": "Copilot", "copilot.cloud.microsoft": "Copilot", "www.perplexity.ai": "Perplexity",
                    "perplexity.ai": "Perplexity", "grok.com": "Grok", "chat.deepseek.com": "DeepSeek" };
   function siteLabel(site) { return LABELS[site] || site || "an AI site"; }
 

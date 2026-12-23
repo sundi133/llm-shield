@@ -57,6 +57,11 @@
     // Consumer Copilot moved here (copilot.microsoft.com 301s to copilot.com
     // since 2026-12). Hosts match by suffix, so it needs its own key.
     "copilot.com": COPILOT,
+    // Microsoft 365 Copilot Chat on the web (work account): Microsoft moved it
+    // to copilot.cloud.microsoft (seen 2026-12-23). Its own key, as hosts match
+    // by suffix; the Copilot selectors and generic fallbacks cover its
+    // contenteditable composer and "Send" button.
+    "copilot.cloud.microsoft": COPILOT,
     // Perplexity: a Lexical contenteditable ("Ask anything…") and a "Submit"
     // button that appears once there is text. Served on www.; the bare host
     // gets its own key so each reports its own destination.

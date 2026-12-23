@@ -125,7 +125,7 @@ DOES = {
 SITE_NAMES = {
     "chatgpt.com": "ChatGPT", "chat.openai.com": "ChatGPT", "claude.ai": "Claude",
     "gemini.google.com": "Gemini", "copilot.microsoft.com": "Copilot", "copilot.com": "Copilot",
-    "m365.cloud.microsoft": "Copilot", "perplexity.ai": "Perplexity", "www.perplexity.ai": "Perplexity",
+    "copilot.cloud.microsoft": "Copilot", "m365.cloud.microsoft": "Copilot", "perplexity.ai": "Perplexity", "www.perplexity.ai": "Perplexity",
     "grok.com": "Grok", "chat.deepseek.com": "DeepSeek",
 }
 

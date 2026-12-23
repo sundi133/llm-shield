@@ -116,3 +116,44 @@ test("an unknown host falls back to the generic selectors", () => {
   assert.ok(!known(cfg));
   assert.deepStrictEqual(cfg.composer, ['div[contenteditable="true"]', "textarea"]);
 });
+
+// Microsoft 365 Copilot Chat (work account) moved to copilot.cloud.microsoft
+// (seen 2026-12-23): a prompt there was not screened because the content
+// script never ran on that host. Same Copilot selectors, its own key, and the
+// same manifest lists as copilot.com.
+test("copilot.cloud.microsoft resolves to the Copilot selectors", () => {
+  const m365 = configFor("copilot.cloud.microsoft");
+  const consumer = configFor("copilot.com");
+  assert.ok(known(m365), "copilot.cloud.microsoft has no SITES entry");
+  assert.strictEqual(m365.name, "copilot.cloud.microsoft");
+  assert.deepStrictEqual([m365.composer, m365.send], [consumer.composer, consumer.send]);
+  // Its composer is a contenteditable and its button says "Send".
+  assert.ok(m365.composer.includes('div[contenteditable="true"]'));
+  assert.ok(m365.send.includes('button[aria-label*="send" i]'));
+});
+
+test("copilot.cloud.microsoft is in every manifest list copilot.com is in", () => {
+  const host = "https://copilot.cloud.microsoft/*";
+  const lists = [manifest.host_permissions,
+                 ...manifest.content_scripts.map((c) => c.matches),
+                 ...(manifest.web_accessible_resources || []).map((w) => w.matches || [])];
+  let n = 0;
+  for (const list of lists) {
+    if (list.includes("https://copilot.com/*")) {
+      assert.ok(list.includes(host), host + " missing beside copilot.com");
+      n += 1;
+    }
+  }
+  assert.ok(n >= 3, "copilot.com lists changed: update this test");
+  // Only Copilot on cloud.microsoft: no wildcard over Outlook, Teams or Office.
+  for (const list of lists) {
+    assert.ok(!list.some((h) => h.includes("*.cloud.microsoft")), "wildcard cloud.microsoft");
+  }
+});
+
+test("copy and download watchers know copilot.cloud.microsoft", () => {
+  for (const f of ["copy_watch.js", "download_watch.js"]) {
+    assert.ok(read(f).includes('"copilot.cloud.microsoft"'), f);
+  }
+  assert.ok(read("download_watch.js").includes('"copilot.cloud.microsoft": "Copilot"'));
+});
