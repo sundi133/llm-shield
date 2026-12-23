@@ -171,7 +171,10 @@ UPLOAD_SITES = (("chatgpt.com", "oaiusercontent.com"), ("chat.openai.com", "oaiu
 #: so saved policies whose ai_hosts predate the move keep working. Consumer
 #: Copilot moved to copilot.com (copilot.microsoft.com 301s there, 2026-12).
 #: Mirrors core/dlp/device_policy.py.
-HOST_ALIASES = {"copilot.microsoft.com": ("copilot.com",)}
+#: Microsoft 365 Copilot Chat on the web moved to copilot.cloud.microsoft
+#: (2026-12-23): a policy listing either Copilot host covers it too.
+HOST_ALIASES = {"copilot.microsoft.com": ("copilot.com", "copilot.cloud.microsoft"),
+                "copilot.com": ("copilot.cloud.microsoft",)}
 #: One laptop's own switch, whatever the bundle says: "off" turns screening of
 #: uploads off on this laptop (a broken upload flow before a release).
 FILE_SCREENING_ENV = "VOTAL_FILE_SCREENING"

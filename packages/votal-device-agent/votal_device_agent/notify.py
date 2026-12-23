@@ -43,6 +43,7 @@ SERVICES = (
     ("gemini.google.com", "Gemini"),
     ("copilot.microsoft.com", "Copilot"),
     ("copilot.com", "Copilot"),
+    ("copilot.cloud.microsoft", "Copilot"),
     ("www.google.com", "Google AI Mode"),
 )
 

@@ -300,16 +300,11 @@ Copilot is screened on `copilot.com`, where Microsoft moved it, and on the old
 the reissued root's profile. See the runbook, "Microsoft Copilot on
 copilot.com".
 
-**Microsoft 365 Copilot Chat on the web** (work account) now lives at
-`copilot.cloud.microsoft`. The browser extension screens it from version
-1.11.1, before the prompt is sent. On laptops with the agent but no extension:
-
-- turn on `m365_copilot` in the device policy, which reads Microsoft 365
-  Copilot chat on `substrate.office.com`, or
-- add `copilot.cloud.microsoft` to `ai_hosts` (Macs need a new kit profile).
-
-Which of the two carries the web app's chat has not been measured yet. Test
-with a prompt your rules block, and check Telemetry for a row naming Copilot.
+**Microsoft 365 Copilot Chat on the web** (work account) lives at
+`copilot.cloud.microsoft`. It is screened by extension 1.11.2 with agent
+0.18.1, which treat it as an AI host by default and whenever the policy lists
+another Copilot host. Older agents need the host added to `ai_hosts`. See the
+runbook, "Microsoft 365 Copilot Chat on copilot.cloud.microsoft".
 
 ## Google Search AI Mode
 
