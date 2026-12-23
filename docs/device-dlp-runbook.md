@@ -545,6 +545,29 @@ Copilot prompts were not screened.
    `copilot.com`. The block notification names Copilot, and `agent.log` shows
    `shield: copilot.com ...`.
 
+## Microsoft 365 Copilot Chat on copilot.cloud.microsoft (agent 0.18.1, extension 1.11.2)
+
+Microsoft moved the work-account Copilot Chat web app to
+`copilot.cloud.microsoft`. Prompts there were not screened: the extension did
+not run on the site, and once it did, the agent answered its checks with "not
+an AI host" without asking Shield, because the host was not in `ai_hosts`.
+
+1. **Upgrade laptops to agent 0.18.1 and the extension to 1.11.2.** Agent
+   0.18.1 screens `copilot.cloud.microsoft` whenever the policy lists
+   `copilot.com` or `copilot.microsoft.com`, so a saved policy needs no edit.
+   The default policy lists it. On an older agent, add the host to `ai_hosts`
+   yourself; that works on any agent version.
+2. **For Macs, reissue the root.** As for `copilot.com`: download a new kit and
+   upload its profile. Until it arrives, the extension's checks on the site
+   are screened, but the agent does not decrypt the site's traffic on Macs,
+   and Copilot keeps working. The agent does not renew its certificate for a
+   host the root does not list, so there is no restart loop.
+3. **Secure web gateway:** redeploy with the new `squid.conf`, which decrypts
+   `copilot.cloud.microsoft` like `copilot.com`.
+4. **Check one laptop.** Reload the Copilot tab and type a prompt your rules
+   block. The extension shows the Votal Shield banner and `agent.log` shows
+   `shield: copilot.cloud.microsoft app='browser' ... block`.
+
 ## AI sites show "502 Bad Gateway" behind a firewall that inspects TLS
 
 **Symptom:** every AI site behind the agent shows `502 Bad Gateway` with

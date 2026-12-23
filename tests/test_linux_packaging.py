@@ -29,7 +29,7 @@ def _text(name: str) -> str:
 
 
 def test_version_is_0_18_and_the_kits_default_to_it():
-    assert __version__ == "0.18.0" == kits.DEFAULT_AGENT_VERSION
+    assert __version__.startswith("0.18.") and __version__ == kits.DEFAULT_AGENT_VERSION
     assert rk.LINUX_SINCE == (0, 18, 0)
 
 

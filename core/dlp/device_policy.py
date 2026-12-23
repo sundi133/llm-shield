@@ -40,7 +40,7 @@ MAX_FLEETS = 100
 # equal to icap.config.DEFAULT_AI_HOSTS so the two cannot drift.
 DEFAULT_AI_HOSTS = (
     "chatgpt.com", "claude.ai", "gemini.google.com", "copilot.microsoft.com",
-    "copilot.com", "perplexity.ai", "grok.com", "deepseek.com", "meta.ai", "poe.com",
+    "copilot.com", "copilot.cloud.microsoft", "perplexity.ai", "grok.com", "deepseek.com", "meta.ai", "poe.com",
     "openai.com", "anthropic.com", "generativelanguage.googleapis.com",
     "githubcopilot.com", "api.cohere.ai", "mistral.ai", "api.groq.com",
     "api.x.ai", "openrouter.ai",
@@ -172,7 +172,10 @@ CLOUD_PARENT_HOSTS = ("amazonaws.com", "s3.amazonaws.com", "googleapis.com",
 #: so saved policies whose ai_hosts predate the move keep screening it. Consumer
 #: Copilot moved to copilot.com (copilot.microsoft.com 301s there, 2026-12).
 #: Mirrored in the agent's engine.py.
-HOST_ALIASES = {"copilot.microsoft.com": ("copilot.com",)}
+#: Microsoft 365 Copilot Chat on the web moved to copilot.cloud.microsoft
+#: (2026-12-23): a policy listing either Copilot host covers it too.
+HOST_ALIASES = {"copilot.microsoft.com": ("copilot.com", "copilot.cloud.microsoft"),
+                "copilot.com": ("copilot.cloud.microsoft",)}
 #: When the agent tells the person at the laptop that it blocked something
 #: (docs/specs/device-agent-block-notifications.md). "uploads", the default,
 #: is never stored, so a policy that does not set it keeps its hash.

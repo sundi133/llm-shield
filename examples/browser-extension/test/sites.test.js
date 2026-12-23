@@ -33,6 +33,49 @@ const known = (cfg) => JSON.stringify(cfg.composer) !== JSON.stringify(GENERIC);
 
 const matches = manifest.content_scripts[0].matches;
 
+// ── a tiny DOM for getComposer() ────────────────────────────────────────────
+// No jsdom here: an element with attributes and a matcher for the selector
+// forms content.js uses (tag, #id, [a], [a="v"], [a*="v" i]). No parents, and
+// document.querySelector finds nothing, so only the element itself can match.
+function fakeEl(tagName, attrs) {
+  const el = {
+    nodeType: 1, tagName, id: attrs.id || "",
+    getAttribute: (a) => (a in attrs ? attrs[a] : null),
+    matches: (sel) => matchesSel(el, sel),
+    closest: (sel) => (matchesSel(el, sel) ? el : null),
+  };
+  return el;
+}
+function matchesSel(el, sel) {
+  return sel.split(",").some((one) => {
+    const m = /^([a-zA-Z]*)(#[\w-]+)?((?:\[[^\]]+\])*)$/.exec(one.trim());
+    if (!m) return false;
+    if (m[1] && m[1].toUpperCase() !== el.tagName) return false;
+    if (m[2] && m[2].slice(1) !== el.id) return false;
+    for (const a of m[3].match(/\[[^\]]+\]/g) || []) {
+      const p = /^\[([\w-]+)(?:(\*?)="([^"]*)"(\s+i)?)?\]$/.exec(a);
+      if (!p) return false;
+      const v = el.getAttribute(p[1]);
+      if (v === null) return false;
+      if (p[3] === undefined) continue;
+      const [have, want] = p[4] ? [v.toLowerCase(), p[3].toLowerCase()] : [v, p[3]];
+      if (p[2] ? !have.includes(want) : have !== want) return false;
+    }
+    return true;
+  });
+}
+// The real getComposer() from content.js, run for one host and one element.
+const gcStart = source.indexOf("  function firstMatch(");
+const gcEnd = source.indexOf("  function getText(");
+assert.ok(gcStart > 0 && gcEnd > gcStart, "content.js layout changed: update this test");
+function composerFor(hostname, from) {
+  const ctx = { location: { hostname, href: "https://" + hostname + "/" },
+                document: { querySelector: () => null }, isAiModeUrl: () => false, from };
+  vm.runInNewContext(block + "\nconst CFG = siteConfig();\n" + source.slice(gcStart, gcEnd) +
+                     "\nthis.out = getComposer(from);", ctx);
+  return ctx.out;
+}
+
 test("copilot.com resolves to the Copilot selectors, same as the old host", () => {
   const now = configFor("copilot.com");
   const old = configFor("copilot.microsoft.com");
@@ -121,15 +164,26 @@ test("an unknown host falls back to the generic selectors", () => {
 // (seen 2026-12-23): a prompt there was not screened because the content
 // script never ran on that host. Same Copilot selectors, its own key, and the
 // same manifest lists as copilot.com.
-test("copilot.cloud.microsoft resolves to the Copilot selectors", () => {
+test("copilot.cloud.microsoft finds its real composer, a span role=textbox", () => {
   const m365 = configFor("copilot.cloud.microsoft");
-  const consumer = configFor("copilot.com");
   assert.ok(known(m365), "copilot.cloud.microsoft has no SITES entry");
   assert.strictEqual(m365.name, "copilot.cloud.microsoft");
-  assert.deepStrictEqual([m365.composer, m365.send], [consumer.composer, consumer.send]);
-  // Its composer is a contenteditable and its button says "Send".
-  assert.ok(m365.composer.includes('div[contenteditable="true"]'));
-  assert.ok(m365.send.includes('button[aria-label*="send" i]'));
+  assert.ok(m365.send.includes('button[aria-label="Send" i]'));
+  // The consumer Copilot selectors still follow, for its landing textarea.
+  assert.ok(m365.composer.includes("textarea"));
+  const box = fakeEl("SPAN", { role: "textbox", contenteditable: "true", "aria-label": "Message Copilot" });
+  assert.strictEqual(composerFor("copilot.cloud.microsoft", box), box,
+    "Enter in Copilot's message box must find the composer");
+});
+
+test("regression: 1.11.1's Copilot selectors missed that span, so Enter went unchecked", () => {
+  const box = fakeEl("SPAN", { role: "textbox", contenteditable: "true", "aria-label": "Message Copilot" });
+  assert.strictEqual(composerFor("copilot.com", box), null);
+});
+
+test("the span selector does not grab a read-only span", () => {
+  const span = fakeEl("SPAN", { role: "textbox", "aria-label": "Message Copilot" });
+  assert.strictEqual(composerFor("copilot.cloud.microsoft", span), null);
 });
 
 test("copilot.cloud.microsoft is in every manifest list copilot.com is in", () => {

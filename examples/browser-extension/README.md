@@ -13,7 +13,7 @@ disable it).
 | Gemini | `gemini.google.com` |
 | Google Search AI Mode | `www.google.com/search?udm=50` only |
 | Microsoft Copilot | `copilot.com` (and the old `copilot.microsoft.com`, which now redirects there) |
-| Microsoft 365 Copilot Chat (work account) | `copilot.cloud.microsoft` (1.11.1 and later) |
+| Microsoft 365 Copilot Chat (work account) | `copilot.cloud.microsoft` (1.11.2 and later) |
 | Perplexity | `www.perplexity.ai`, `perplexity.ai` |
 | Grok | `grok.com` (not Grok inside x.com) |
 | DeepSeek | `chat.deepseek.com` |
@@ -139,6 +139,10 @@ navigations through `ai_mode_check.html` first (spec:
   screens it with the Copilot selectors. **Release note (new permission):** the
   new site needs site access. Force-installed copies accept it without asking;
   a copy installed by hand is turned off by Chrome until the user accepts it.
+- **Copilot Chat message box** (1.11.2): on the chat page the message box is
+  an editable `<span role="textbox">`, not a div or textarea, so 1.11.1 found
+  no composer and Enter was not screened there. 1.11.2 matches it. No new
+  permissions.
 
   **Release note:** no new permissions.
 - **Approved AI services only** (1.10.0, docs/approved-ai-services-guide.md):
