@@ -82,11 +82,58 @@ def test_deployment_name_is_escaped(monkeypatch):
 
 
 def test_a_full_url_is_used_as_given(monkeypatch):
-    full = f"{BASE_OAI}/openai/v1/chat/completions"
+    full = f"{BASE_OAI}/custom/route/chat/completions"
     m = _oai(monkeypatch, LLM_BACKEND_URL=full)
     assert _url(m) == full + "?api-version=2024-10-21"
     m = _oai(monkeypatch, LLM_BACKEND_URL=full + "?api-version=preview")
     assert _url(m) == full + "?api-version=preview"
+
+
+# Azure's v1 API (the curl the Foundry portal shows) rejects any api-version
+# with HTTP 400 "API version not supported" (seen live, 2026-12-24).
+V1 = f"{BASE_OAI}/openai/v1/chat/completions"
+
+
+@pytest.mark.parametrize("backend", ["azure_openai", "azure_ai"])
+@pytest.mark.parametrize("url", [V1, V1 + "/", f"{BASE_OAI}/openai/v1", f"{BASE_OAI}/openai/v1/"])
+def test_v1_url_gets_no_api_version(monkeypatch, backend, url):
+    m = _backend(monkeypatch, LLM_BACKEND_TYPE=backend, LLM_BACKEND_URL=url,
+                 LLM_MODEL_NAME="DeepSeek-V4.1-Flash-1017", LLM_BACKEND_API_KEY="az-key-123")
+    assert _url(m) == V1
+
+
+@pytest.mark.parametrize("backend", ["azure_openai", "azure_ai"])
+def test_v1_names_the_model_in_the_body(monkeypatch, backend):
+    m = _backend(monkeypatch, LLM_BACKEND_TYPE=backend, LLM_BACKEND_URL=V1,
+                 LLM_MODEL_NAME="DeepSeek-V4.1-Flash-1017", LLM_BACKEND_API_KEY="az-key-123")
+    p = m._build_payload([dict(x) for x in MESSAGES], 10, 0, SCHEMA)
+    assert p["model"] == "DeepSeek-V4.1-Flash-1017"
+    assert p["response_format"]["json_schema"]["strict"] is True
+    assert m._auth_headers() == {"api-key": "az-key-123"}
+
+
+def test_v1_needs_the_model_and_logs_v1(monkeypatch):
+    m = _oai(monkeypatch, LLM_BACKEND_URL=V1, LLM_MODEL_NAME="")
+    assert any("LLM_MODEL_NAME" in e for e in m.backend_config_errors())
+    m = _oai(monkeypatch, LLM_BACKEND_URL=V1)
+    assert m.backend_config_errors() == []
+    assert "api-version=v1" in m.describe_backend()
+
+
+def test_v1_refusal_names_the_filter_label():
+    from core.model_providers.azure import filter_error
+    # HTTP 400 body from the v1 API when Prompt Shields refuses (seen live).
+    body = {"choices": [{"index": 0, "message": {"role": "assistant", "content": ""},
+            "finish_reason": "content_filter", "content_filter_results": {"error": {
+                "code": "content_filter",
+                "message": "Response content blocked by label 'JailbreakBlockList'."}}}]}
+    msg = filter_error(body)
+    assert "content filter" in msg and "JailbreakBlockList" in msg
+
+
+def test_a_path_that_only_contains_v1_is_not_v1(monkeypatch):
+    m = _oai(monkeypatch, LLM_BACKEND_URL=f"{BASE_OAI}/openai/v10/chat/completions")
+    assert _url(m).endswith("?api-version=2024-10-21")
 
 
 # ── body and headers ──────────────────────────────────────────────────────

@@ -11,7 +11,13 @@ Two endpoint kinds, both OpenAI-shaped, so replies need no adapter:
     POST {LLM_BACKEND_URL}/models/chat/completions?api-version=...
     The model is named in the body.
 
-A full URL ending in /chat/completions in LLM_BACKEND_URL is used as given
+``/openai/v1``    Azure's v1 API (the curl the Foundry portal shows), for either type:
+    POST https://<resource>.openai.azure.com/openai/v1/chat/completions
+    LLM_BACKEND_URL may be the full URL or end at /openai/v1. The model or
+    deployment is named in the body, and no ``api-version`` is sent: v1
+    rejects one with HTTP 400 "API version not supported".
+
+Any other full URL ending in /chat/completions is used as given
 (``api-version`` added when absent), for endpoint shapes not listed here.
 
 Sign-in: ``api-key: LLM_BACKEND_API_KEY``. Only that variable is ever sent to
@@ -48,8 +54,19 @@ def api_key() -> Optional[str]:
     return (os.getenv("LLM_BACKEND_API_KEY") or "").strip() or None
 
 
+def is_v1(base: Optional[str] = None) -> bool:
+    """True for Azure's v1 API (``.../openai/v1``), which takes no api-version
+    and names the model in the body."""
+    if base is None:
+        base = os.getenv("LLM_BACKEND_URL") or ""
+    path = urlsplit(base.strip()).path.rstrip("/")
+    return path.endswith("/openai/v1") or "/openai/v1/" in path
+
+
 def chat_url(base: str, backend: str) -> str:
     base = (base or "").strip().rstrip("/")
+    if is_v1(base):
+        return base if "/chat/completions" in base else f"{base}/chat/completions"
     if "/chat/completions" in base:
         if "api-version=" in base:
             return base
@@ -68,7 +85,7 @@ def build_payload(messages: list, max_tokens: int, temperature: float,
     chat_template_kwargs: those are for Votal's model on vLLM only. Images in
     OpenAI content parts pass through as is."""
     payload = {"messages": messages, "max_tokens": max_tokens, "temperature": temperature}
-    if backend == "azure_ai":
+    if backend == "azure_ai" or is_v1():
         payload["model"] = model_name()
     if response_format:
         payload["response_format"] = {"type": "json_schema", "json_schema": {
@@ -95,7 +112,12 @@ def filter_error(result) -> Optional[str]:
         c = choices[0]
         content = (c.get("message") or {}).get("content")
         if c.get("finish_reason") == "content_filter" and not content:
-            return f"{CONTENT_FILTER_HINT} (finish_reason=content_filter)"
+            # v1 names the filter, e.g. "Response content blocked by label
+            # 'JailbreakBlockList'" (Prompt Shields refusing a quoted attack).
+            cfr = c.get("content_filter_results") or {}
+            detail = (cfr.get("error") or {}).get("message") if isinstance(cfr, dict) else None
+            return f"{CONTENT_FILTER_HINT}: {str(detail)[:160]}" if detail else \
+                f"{CONTENT_FILTER_HINT} (finish_reason=content_filter)"
     return None
 
 
@@ -113,7 +135,8 @@ def config_errors(backend: str) -> list[str]:
             errors.append("LLM_BACKEND_URL: must be an https:// URL")
     if backend == "azure_ai" and not model_name():
         errors.append("LLM_MODEL_NAME: the Foundry model name (sent in the request body)")
-    elif backend == "azure_openai" and not model_name() and "/chat/completions" not in base:
+    elif backend == "azure_openai" and not model_name() and (
+            is_v1(base) or "/chat/completions" not in base):
         errors.append("LLM_MODEL_NAME: the Azure OpenAI deployment name")
     if auth_mode() == "key" and not api_key():
         errors.append("LLM_BACKEND_API_KEY: the Azure API key "
@@ -127,9 +150,10 @@ def config_errors(backend: str) -> list[str]:
 def describe(backend: str) -> str:
     """Startup log line: type, model, auth and endpoint host. No key, no path."""
     host = urlsplit((os.getenv("LLM_BACKEND_URL") or "").strip()).hostname or "?"
+    version = "v1" if is_v1() else api_version(backend)
     return (f"model backend: type={backend} model={model_name() or '?'} "
-            f"auth={auth_mode()} host={host} api-version={api_version(backend)}")
+            f"auth={auth_mode()} host={host} api-version={version}")
 
 
 __all__ = ["AZURE_TYPES", "DEFAULT_API_VERSION", "api_version", "auth_headers",
-           "build_payload", "chat_url", "config_errors", "describe", "filter_error"]
+           "build_payload", "chat_url", "config_errors", "describe", "filter_error", "is_v1"]

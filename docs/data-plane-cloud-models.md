@@ -41,6 +41,15 @@ instead, so the text being checked stays in your Azure tenancy.
 |---|---|---|---|
 | An Azure OpenAI model (GPT-4.1, GPT-4o) | `azure_openai` | `https://<resource>.openai.azure.com` or `https://<resource>.cognitiveservices.azure.com` | the **deployment name** |
 | Another Foundry model (DeepSeek, Llama, Mistral, Phi) | `azure_ai` | `https://<resource>.services.ai.azure.com` | the **model name** shown on the deployment |
+| Any model, copied from the portal's v1 curl | `azure_ai` | `https://<resource>.openai.azure.com/openai/v1/chat/completions` | the `model` value in that curl |
+
+The Foundry portal's sample code now shows the **v1** form:
+`.../openai/v1/chat/completions` with the model in the body. Paste that URL
+as `LLM_BACKEND_URL` as is (ending at `/openai/v1` also works). Shield sends
+no `api-version` to a v1 URL, because v1 rejects one with
+`400 API version not supported`. The portal's curl sends the key as
+`Authorization: Bearer`; Shield sends it as the `api-key` header, which v1
+accepts too.
 
 Find both values in the Foundry portal on the deployment's page (Endpoint and
 Keys), or with the Azure CLI:
@@ -83,10 +92,18 @@ Shield logs this clearly:
 Azure's content filter refused the guardrail model's request or answer ...
 ```
 
+The filter that fires most is **Prompt Shields** (jailbreak detection): Shield
+quotes the prompt it is checking, so a prompt injection being checked looks
+like an attack on the guardrail model itself. The log then names it:
+`Response content blocked by label 'JailbreakBlockList'`. With Azure's
+default filter (`Microsoft.DefaultV2`), Shield's prompt injection check
+cannot see injections at all.
+
 Give the guardrail deployment a content filter that **annotates instead of
 blocking**: in the Foundry portal, open **Guardrails + controls**, create a
-content filter with blocking turned off for each category (annotate only),
-and assign it to the deployment. Turning blocking fully off may need
+content filter with **Prompt Shields for jailbreak attacks set to annotate
+only** and blocking turned off for each harm category (annotate only), and
+assign it to the deployment. Turning blocking fully off may need
 Microsoft's approval for modified content filtering on your subscription.
 
 ## Check that it works
@@ -121,6 +138,7 @@ resource's host.
 |---|---|
 | `HTTP 401` in the log | Wrong or rotated key in `LLM_BACKEND_API_KEY` |
 | `HTTP 404` / `DeploymentNotFound` | `LLM_MODEL_NAME` is not the deployment name, or the endpoint kind is wrong (`azure_openai` vs `azure_ai`) |
+| `HTTP 400 API version not supported` | An older Shield build with a v1 URL; upgrade, or use the resource URL with `azure_ai` |
 | `HTTP 429` | The deployment's tokens-per-minute quota is too low for your traffic; raise it in the Foundry portal |
 | `content filter` in the log | See [Set the content filter](#set-the-content-filter-so-checks-are-not-blocked) |
 | Custom policies fail with a schema error | The model does not support strict JSON schema output; use an Azure OpenAI model such as `gpt-4.1-mini` |
