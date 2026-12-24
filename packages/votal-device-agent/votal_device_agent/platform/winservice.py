@@ -43,10 +43,12 @@ class VotalDeviceAgentService(win32serviceutil.ServiceFramework):
         try:
             run_installed("windows", stop=self.stop_event)
         except BaseException as e:
+            # First the variables, so nothing slow (a full disk under the log)
+            # keeps new processes pointed at a proxy that is gone.
+            release_terminals()
             # pywin32 reports it only to the Application event log (Event 7024,
             # 0x20000001): put it in agent.log too (device-agent-074-diagnostics).
             logstamp.log_crash(e)
-            release_terminals()
             raise
 
 

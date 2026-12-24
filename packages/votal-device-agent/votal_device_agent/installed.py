@@ -364,10 +364,13 @@ def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event]
         # laptop's terminals and coding agents on a dead port.
         applied = state.get("applied")
         while not done.wait(TERMINAL_RECHECK_S):
-            applied = _recheck_terminal(p, agent, applied)
+            applied = _recheck_terminal(p, agent, applied, sleep=done.wait)
         # And take them away on a clean stop so new terminals go direct
-        # (terminals fail open).
-        terminal.remove(p, os_name)
+        # (terminals fail open). A failure here must not skip agent.stop().
+        out = _safe_remove(p)
+        if out.get("error"):
+            print(f"votal-device-agent: terminal coverage: removing at stop failed: "
+                  f"{out['error']}", flush=True)
     else:
         done.wait()
     agent.stop()
@@ -377,43 +380,93 @@ def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event]
 #: How often a Windows service checks that the proxy its machine variables
 #: point at still answers.
 TERMINAL_RECHECK_S = 60.0
+#: Before removing the variables, the proxy must miss this many probes in a
+#: row, TERMINAL_PROBE_GAP_S apart: one refused connect (a backlog that is
+#: full, a moment of load) never turns terminal coverage off.
+TERMINAL_PROBES = 3
+TERMINAL_PROBE_GAP_S = 2.0
 
 
-def _live_port(agent) -> Optional[int]:
-    """The port the proxy listens on now, or None when it does not answer."""
-    port = getattr(agent, "proxy_port", None)
-    if not port or not terminal.port_answers(int(port)):
-        return None
-    return int(port)
+def _proxy_busy(agent) -> bool:
+    """True while another thread restarts or heals the proxy: `_restart_proxy`
+    holds `_proxy_lock` from stopping the old proxy until the new one listens
+    or every retry failed, so a probe in that gap says nothing."""
+    lock = getattr(agent, "_proxy_lock", None)
+    if lock is None:
+        return False
+    if not lock.acquire(blocking=False):
+        return True
+    lock.release()
+    return False
 
 
-def _windows_terminal(p: Paths, agent, applied: Optional[int], run: Run = _run) -> int:
+def _live_port(agent, probes: int = 1, sleep: Callable[[float], object] = time.sleep) -> Optional[int]:
+    """The port the proxy listens on now, or None when it missed `probes`
+    probes in a row."""
+    for i in range(max(1, probes)):
+        if i:
+            sleep(TERMINAL_PROBE_GAP_S)
+        port = getattr(agent, "proxy_port", None)
+        if port and terminal.port_answers(int(port)):
+            return int(port)
+    return None
+
+
+def _safe_remove(p: Paths) -> dict:
+    try:
+        return terminal.remove(p, "windows")
+    except Exception as e:                    # never fatal; the caller reports it
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+def _windows_terminal(p: Paths, agent, applied: Optional[int], run: Run = _run,
+                      sleep: Callable[[float], object] = time.sleep) -> Optional[int]:
     """Set the machine variables while the proxy answers, remove them while it
-    does not. `applied` is the port they point at (0: removed, None: unknown);
-    returns the new value. Writes only on a change."""
+    does not. `applied` is the port they point at (0: removed, None: unknown,
+    so the next pass writes whichever way is right); returns the new value.
+    Writes only on a change. A write that fails returns None: the registry may
+    hold anything, and the next pass tries again."""
     port = _live_port(agent)
+    if port is None and applied != 0:
+        # About to remove: never on one probe, never in the middle of a restart.
+        if _proxy_busy(agent):
+            return applied
+        port = _live_port(agent, TERMINAL_PROBES, sleep)
+        if port is None and _proxy_busy(agent):
+            return applied                    # a restart began while we probed
     if port is not None:
         if applied != port:
             out = terminal.apply(p, "windows", port, run=run)
             if out["trust"].get("reason"):
                 print(f"votal-device-agent: terminal coverage: {out['trust']['reason']}", flush=True)
+            err = (out.get("windows") or {}).get("error")
+            if err:
+                print(f"votal-device-agent: terminal coverage: setting the variables failed: {err}; "
+                      "retrying", flush=True)
+                return None
             if applied == 0:
                 print("votal-device-agent: the proxy answers again: terminal coverage on", flush=True)
         return port
     if applied != 0:
-        terminal.remove(p, "windows")
+        out = _safe_remove(p)
+        if out.get("error"):
+            print(f"votal-device-agent: terminal coverage: removing the variables failed: "
+                  f"{out['error']}; retrying", flush=True)
+            return None
         print("votal-device-agent: terminal coverage held back: the proxy is not listening",
               flush=True)
     return 0
 
 
-def _recheck_terminal(p: Paths, agent, applied: Optional[int], run: Run = _run) -> Optional[int]:
-    """One pass of the Windows check. Never fatal."""
+def _recheck_terminal(p: Paths, agent, applied: Optional[int], run: Run = _run,
+                      sleep: Callable[[float], object] = time.sleep) -> Optional[int]:
+    """One pass of the Windows check. Never fatal: an error leaves the state
+    unknown (None), so the next pass writes again."""
     try:
-        return _windows_terminal(p, agent, applied, run)
+        return _windows_terminal(p, agent, applied, run, sleep)
     except Exception as e:
         print(f"votal-device-agent: terminal coverage check failed: {e}", flush=True)
-        return applied
+        return None
 
 
 def _terminal_coverage(os_name: str, p: Paths, agent, run: Run = _run,

@@ -582,7 +582,7 @@ the service died, pointing every new process at a proxy that was gone. On
 was enough to crash the service at its next start. 0.18.2 keeps the service
 running when its first sync fails, sets the variables only while the proxy
 answers, removes them if the service fails, and lets Windows restart the
-service after 5 s, 30 s and 60 s.
+service after 5 s, 30 s and then every 60 s.
 
 1. **Get the laptop working now** (admin PowerShell), then open new terminals
    and restart the coding apps:

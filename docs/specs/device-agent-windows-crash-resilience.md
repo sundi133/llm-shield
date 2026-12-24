@@ -4,7 +4,7 @@ Status: approved 2026-12-24, implemented in the same PR. Follows `docs/specs/dev
 
 ## 1. Problem & outcome
 
-**Reported (2026-12-24, laptop Rakesh-Kariya, agent 0.16.0, fleet rk-internal).** After a reboot for a Dell update, `VotalDeviceAgent` crashed at every start, and Claude Code, Cursor, Codex, Gemini CLI and git could not connect until the user removed the agent's proxy variables by hand with admin rights.
+**Reported (2026-12-24, a customer Windows laptop on agent 0.16.0).** After a reboot for a Dell update, `VotalDeviceAgent` crashed at every start, and Claude Code, Cursor, Codex, Gemini CLI and git could not connect until the user removed the agent's proxy variables by hand with admin rights.
 
 **Root cause, from the laptop.**
 
@@ -20,8 +20,8 @@ A fifth case found while reading the code: `_terminal_coverage` uses `agent.prox
 **Outcome.**
 - An exception in any part of the first sync is logged and the service keeps running.
 - If the service ends abnormally, the machine proxy variables the agent set are removed before the process exits.
-- The variables are set only while the agent's proxy answers on its port, and removed within about a minute after it stops answering while the service runs.
-- If the service process still dies, Windows restarts it after 5 s, 30 s, then 60 s.
+- The variables are set only while the agent's proxy answers on its port, and removed within about a minute after it stops answering while the service runs. Removal needs three missed probes in a row and is held while the agent is restarting its proxy, so a restart gap or one refused connect never turns coverage off.
+- If the service process still dies, Windows restarts it after 5 s, 30 s, then every 60 s.
 
 **Non-goals (follow-up spec)**
 - A watchdog outside the process for hard kills and power loss (scheduled task that removes the variables when the service is not running). This spec cannot cover a process that is killed; it covers exceptions, failed proxy starts and proxy deaths while the service lives.
@@ -61,7 +61,7 @@ No new endpoints or CLI commands. Code changes:
 - Default behavior changes in one way only: a service that hit an error at start keeps running instead of stopping. That is the documented intent ("the agent keeps enforcing whatever sync does", `agent.py`) and the RCA's fix, so there is no escape-hatch flag. Enforcement is unchanged; the decision engine and the bundle on disk are what they were.
 - Terminal coverage still fails open, as its spec says ("terminals fail open"): when the proxy is down, terminals go direct and are not inspected, exactly as today on a clean stop. What changes is that this now also holds after a crash or a failed proxy start, instead of breaking the terminals.
 - A user cannot use this to turn coverage off: removing the variables needs the proxy to be down, and the agent is a SYSTEM service the user cannot stop. An admin who can stop the service can already remove the variables today.
-- Service restarts cap at 3 in 24 h by the reset period; a crash loop does not spin the CPU.
+- Service restarts do not stop after three: Windows repeats the last action, so a service that fails at every start is restarted every 60 s until it runs (the failure count resets after 24 h without a failure). One start a minute does not spin the CPU, and the variables are never left behind.
 - Existing installs get the failure actions at the upgrade to 0.18.2 (`OnReinstall`/major upgrade reinstalls the service). Laptops already crash-looping on 0.16.0 or 0.16.1 recover by upgrading; the runbook gives the manual steps for the meantime.
 
 ## 6. Packaging & deploy
@@ -78,15 +78,18 @@ No new endpoints or CLI commands. Code changes:
 | First sync raises (audit, bundle, CA, heartbeat, anything) | Logged, service continues, periodic sync retries in `sync_every_s` |
 | First sync raises `BaseException` (KeyboardInterrupt, SystemExit) | Not caught: those are a stop request, not an error |
 | Proxy fails to start (port taken, no CA yet, mitmproxy missing) | Variables not set; existing ones of ours removed; `heal_proxy` keeps retrying; next recheck after it answers sets them |
-| Proxy dies while the service runs | Within 60 s the recheck removes the variables; `heal_proxy` restarts the proxy; the following recheck sets them again |
+| Proxy dies while the service runs | Within about a minute the recheck removes the variables, after three missed probes 2 s apart; `heal_proxy` restarts the proxy; the following recheck sets them again |
+| Proxy restarting (CA rotation, upstream trust change, `heal_proxy`) | The recheck sees `_proxy_lock` held and keeps the variables; it checks again next pass |
+| Setting or removing a variable fails (registry access denied, locked hive) | Logged; the recheck state becomes unknown and the next pass tries again. A value that could not be deleted stays in `terminal-owned.json`, so a later stop or crash can still remove it; an apply records ownership before writing |
 | Port answers but it is not our proxy (another program took 47824) | Treated as answering. Same as today; out of scope |
 | Service crashes (exception) | Variables removed in `SvcDoRun` before exit, then SCM restart after 5 s |
-| Variable cleanup itself fails (registry error) | Swallowed; crash is still logged and re-raised; SCM still restarts |
+| Variable cleanup itself fails (registry error) | Swallowed; crash is still logged and re-raised; SCM still restarts; the values stay owned, so the next start removes them |
 | Process killed, power cut | Not covered (follow-up watchdog). Variables stay until the service starts again, which SCM recovery now does within seconds of the next boot or crash |
 | Admin set HTTP(S)_PROXY themselves | Never overwritten or removed (unchanged `terminal-owned.json` rule) |
 | Coverage off in MDM | No recheck loop; `remove` at start as today |
-| Repeated crash at start (a new, unknown bug) | 3 restarts, then stopped until the 24 h reset, and the variables are not left behind |
-| Recheck flapping (port slow to answer) | 1 s connect timeout; state changes only on a transition; `broadcast` only on change |
+| Removing the variables at a clean stop fails | Logged; `agent.stop()` still runs (stop heartbeat, proxy shutdown, audit drain), so an `sc stop` is never turned into a failure that SCM restarts |
+| Repeated crash at start (a new, unknown bug) | Restarted after 5 s, 30 s, then every 60 s; the variables are not left behind |
+| Recheck flapping (port slow to answer) | 1 s connect timeout, three probes before a removal; state changes only on a transition; `broadcast` only on change |
 
 ## 8. Test plan (Definition of Done)
 
@@ -100,10 +103,12 @@ New `tests/test_device_agent_crash_resilience.py`:
 6. `_recheck_terminal` transitions with a fake `WinEnv`: up → set once; still up → no write, no broadcast; down → removed; a foreign value is never removed.
 7. `apply_windows` broadcasts only when a value changed.
 8. `SvcDoRun` crash path (pywin32 modules faked as in the existing Windows tests): `terminal.remove` called before the exception propagates; a `remove` that raises does not mask the original exception.
+8a. Failure handling of the variables: a `WinEnv` whose `delete` or `set` raises. `clear_windows` keeps the value in `terminal-owned.json` and `remove` reports the error; `_recheck_terminal` returns the unknown state (None) and the next pass removes the value once the registry allows it; an apply that fails part way leaves every written value owned; a clean stop whose removal fails still calls `agent.stop()`.
+8b. Removal is never on one probe: a proxy that misses one probe and answers the next keeps its variables; while `_proxy_lock` is held by another thread the recheck keeps the variables without probing further; the crash path removes the variables before `log_crash`.
 9. MSI guard: parse `votal-device-agent.wxs` and assert `ServiceInstall Id="AgentSvc"` carries three `restartService` failures with delays 5000 / 30000 / 60000 and `ResetPeriod="86400"` (or the `sc.exe failure` custom action, if that fallback is taken).
 10. Existing suites unchanged: `tests/test_device_agent*.py`, terminal coverage tests.
 11. Full suite `python -m pytest tests -q` green in a clean venv; CI `pytest` gate passes.
-12. Manual on a Windows laptop before release: corrupt one line of `pending.jsonl` on 0.18.2 and reboot → service runs, git works; `Stop-Process` the proxy thread's port holder → variables gone within 60 s, back after `heal_proxy`; `sc qfailure VotalDeviceAgent` shows the three restarts.
+12. Manual on a Windows laptop before release: corrupt one line of `pending.jsonl` on 0.18.2 and reboot → service runs, git works; `Stop-Process` the proxy thread's port holder → variables gone within about a minute, back after `heal_proxy`; `sc qfailure VotalDeviceAgent` shows the three restarts.
 
 ## Tasks (one PR, reviewed as one change)
 

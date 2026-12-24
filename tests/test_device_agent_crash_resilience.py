@@ -34,6 +34,11 @@ def _listener():
     return s, s.getsockname()[1]
 
 
+@pytest.fixture(autouse=True)
+def _no_probe_gap(monkeypatch):
+    monkeypatch.setattr(installed, "TERMINAL_PROBE_GAP_S", 0.0, raising=False)
+
+
 def _closed_port():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -235,12 +240,13 @@ def test_an_admins_proxy_is_never_removed(tmp_path, monkeypatch):
     assert win.env["HTTPS_PROXY"] == "http://corp-proxy:8080"
 
 
-def test_a_recheck_that_fails_keeps_the_last_state(tmp_path, monkeypatch, capsys):
-    def boom(*a, **k):
-        raise OSError("registry")
-    monkeypatch.setattr(terminal, "remove", boom)
+def test_a_recheck_that_fails_leaves_the_state_unknown(tmp_path, monkeypatch, capsys):
+    # Unknown (None), not the last state: the registry may hold anything, so
+    # the next pass writes whichever way is right instead of trusting it.
+    monkeypatch.setattr(installed, "_windows_terminal",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("odd")))
     agent = FakeAgent(tmp_path, proxy_port=None)
-    assert installed._recheck_terminal(_paths(tmp_path), agent, 47824) == 47824
+    assert installed._recheck_terminal(_paths(tmp_path), agent, 47824) is None
     assert "terminal coverage check failed" in capsys.readouterr().out
 
 
@@ -265,7 +271,7 @@ def test_the_windows_service_rechecks_until_stopped_then_removes(tmp_path, monke
         return True
     seen, removed = [], []
 
-    def recheck(p, agent_, applied, run=None):
+    def recheck(p, agent_, applied, run=None, sleep=None):
         seen.append(applied)
         if len(seen) == 2:
             stop.set()
@@ -364,3 +370,294 @@ def test_the_msi_restarts_a_failed_service():
     assert seq["ServiceRecovery"].get("After") == "InstallServices"
     assert seq["ServiceRecoveryFlag"].get("After") == "ServiceRecovery"
     assert seq["ServiceRecovery"].get("Condition") == "NOT REMOVE"
+
+
+
+# ── 5. review fixes: a failed write is never taken for done ──────────
+
+
+class StuckWin(FakeWin):
+    """A registry that refuses some writes: `stuck` names refuse delete,
+    `refuse_set` names refuse set (access denied, a locked hive)."""
+
+    def __init__(self, env=None):
+        super().__init__(env)
+        self.stuck, self.refuse_set = set(), set()
+
+    def delete(self, name):
+        if name in self.stuck:
+            raise PermissionError(5, "Access is denied", name)
+        super().delete(name)
+
+    def set(self, name, value):
+        if name in self.refuse_set:
+            raise PermissionError(5, "Access is denied", name)
+        super().set(name, value)
+
+
+def _owned_file(p):
+    return terminal.trust_dir(p) / terminal.OWNED
+
+
+def test_a_delete_that_fails_keeps_ownership_and_is_reported(tmp_path):
+    p = _paths(tmp_path)
+    win = StuckWin()
+    terminal.apply(p, "windows", 47824, run=_run_roots(100), win=win)
+    win.stuck = {"HTTPS_PROXY"}
+    out = terminal.remove(p, "windows", win=win)
+    assert "HTTPS_PROXY" in out["error"] and "HTTP_PROXY" not in win.env
+    assert json.loads(_owned_file(p).read_text()) == {"HTTPS_PROXY": "http://127.0.0.1:47824"}
+    win.stuck = set()                                                    # the hive is free again
+    assert terminal.remove(p, "windows", win=win)["removed"] == ["HTTPS_PROXY"]
+    assert "HTTPS_PROXY" not in win.env and not _owned_file(p).exists()
+
+
+def test_the_recheck_retries_a_removal_that_failed(tmp_path, monkeypatch, capsys):
+    # The review's case: the proxy dies, DeleteValue is refused once. Before the
+    # fix the state became 0 and the ownership file was gone, so HTTPS_PROXY
+    # pointed at a dead port until someone cleared it by hand.
+    p = _paths(tmp_path)
+    win = StuckWin()
+    monkeypatch.setattr(terminal, "WinEnv", lambda: win)
+    run = _run_roots(100)
+    s, port = _listener()
+    agent = FakeAgent(tmp_path, proxy_port=port)
+    try:
+        applied = installed._recheck_terminal(p, agent, None, run=run)
+    finally:
+        s.close()
+    assert applied == port
+    win.stuck = {"HTTPS_PROXY", "NODE_USE_ENV_PROXY"}
+    applied = installed._recheck_terminal(p, agent, applied, run=run)
+    assert applied is None and win.env["HTTPS_PROXY"] == f"http://127.0.0.1:{port}"
+    assert "removing the variables failed" in capsys.readouterr().out
+    applied = installed._recheck_terminal(p, agent, applied, run=run)   # still refused
+    assert applied is None
+    win.stuck = set()
+    assert installed._recheck_terminal(p, agent, applied, run=run) == 0
+    assert "HTTPS_PROXY" not in win.env and "NODE_USE_ENV_PROXY" not in win.env
+
+
+def test_an_apply_that_fails_part_way_leaves_every_written_value_owned(tmp_path):
+    p = _paths(tmp_path)
+    win = StuckWin()
+    win.refuse_set = {"NODE_USE_ENV_PROXY"}
+    out = terminal.apply(p, "windows", 47824, run=_run_roots(100), win=win)
+    assert "error" in out["windows"]
+    assert win.env["HTTPS_PROXY"] == "http://127.0.0.1:47824" and win.broadcasts == 1
+    assert "HTTPS_PROXY" in json.loads(_owned_file(p).read_text())
+    terminal.remove(p, "windows", win=win)                               # still ours to remove
+    assert not {k for k in win.env if "PROXY" in k}
+
+
+def test_a_failed_apply_is_retried_by_the_next_recheck(tmp_path, monkeypatch, capsys):
+    p = _paths(tmp_path)
+    win = StuckWin()
+    win.refuse_set = {"HTTPS_PROXY"}
+    monkeypatch.setattr(terminal, "WinEnv", lambda: win)
+    s, port = _listener()
+    agent = FakeAgent(tmp_path, proxy_port=port)
+    try:
+        applied = installed._recheck_terminal(p, agent, 0, run=_run_roots(100))
+        assert applied is None and "setting the variables failed" in capsys.readouterr().out
+        win.refuse_set = set()
+        assert installed._recheck_terminal(p, agent, applied, run=_run_roots(100)) == port
+    finally:
+        s.close()
+    assert win.env["HTTPS_PROXY"] == f"http://127.0.0.1:{port}"
+
+
+@pytest.fixture
+def fake_winreg(monkeypatch):
+    calls = {"error": None}
+    mod = types.ModuleType("winreg")
+    mod.HKEY_LOCAL_MACHINE, mod.KEY_SET_VALUE = 0, 2
+
+    class Key:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+    mod.OpenKey = lambda *a: Key()
+
+    def delete_value(k, name):
+        if calls["error"]:
+            raise calls["error"]
+    mod.DeleteValue = delete_value
+    monkeypatch.setitem(sys.modules, "winreg", mod)
+    return calls
+
+
+def test_winenv_delete_ignores_only_a_value_already_gone(fake_winreg):
+    fake_winreg["error"] = FileNotFoundError(2, "gone")
+    terminal.WinEnv().delete("HTTPS_PROXY")                              # done, not an error
+    fake_winreg["error"] = PermissionError(5, "Access is denied")
+    with pytest.raises(PermissionError):
+        terminal.WinEnv().delete("HTTPS_PROXY")
+
+
+# ── 6. review fixes: one bad probe never turns coverage off ───────────
+
+
+def _applied_win(tmp_path, monkeypatch, port):
+    p = _paths(tmp_path)
+    win = FakeWin()
+    monkeypatch.setattr(terminal, "WinEnv", lambda: win)
+    terminal.apply(p, "windows", port, run=_run_roots(100), win=win)
+    return p, win
+
+
+def test_one_missed_probe_keeps_the_variables(tmp_path, monkeypatch):
+    p, win = _applied_win(tmp_path, monkeypatch, 47824)
+    answers = iter([False, True])                       # a refused connect, then the proxy
+    monkeypatch.setattr(terminal, "port_answers", lambda port, timeout=1.0: next(answers))
+    agent = FakeAgent(tmp_path, proxy_port=47824)
+    assert installed._recheck_terminal(p, agent, 47824, run=_run_roots(100)) == 47824
+    assert win.env["HTTPS_PROXY"] == "http://127.0.0.1:47824"
+
+
+def test_removal_needs_every_probe_to_miss(tmp_path, monkeypatch):
+    p, win = _applied_win(tmp_path, monkeypatch, 47824)
+    probes, gaps = [], []
+    monkeypatch.setattr(terminal, "port_answers",
+                        lambda port, timeout=1.0: probes.append(port) or False)
+    agent = FakeAgent(tmp_path, proxy_port=47824)
+    assert installed._recheck_terminal(p, agent, 47824, run=_run_roots(100), sleep=gaps.append) == 0
+    assert len(probes) == 1 + installed.TERMINAL_PROBES
+    assert len(gaps) == installed.TERMINAL_PROBES - 1
+    assert "HTTPS_PROXY" not in win.env
+
+
+def test_variables_stay_while_the_proxy_restarts(tmp_path, monkeypatch):
+    # _restart_proxy holds _proxy_lock from stopping the old proxy until the
+    # new one listens: a probe in that gap must not remove anything.
+    p, win = _applied_win(tmp_path, monkeypatch, 47824)
+    agent = FakeAgent(tmp_path, proxy_port=None)                         # mid-restart: no port
+    agent._proxy_lock = threading.RLock()
+    held, release = threading.Event(), threading.Event()
+
+    def restart():
+        with agent._proxy_lock:
+            held.set()
+            release.wait(5)
+    t = threading.Thread(target=restart)
+    t.start()
+    try:
+        held.wait(5)
+        assert installed._recheck_terminal(p, agent, 47824, run=_run_roots(100)) == 47824
+        assert win.env["HTTPS_PROXY"] == "http://127.0.0.1:47824"
+    finally:
+        release.set()
+        t.join(5)
+    assert installed._recheck_terminal(p, agent, 47824, run=_run_roots(100)) == 0   # truly down
+    assert "HTTPS_PROXY" not in win.env
+
+
+def test_a_restart_that_begins_while_probing_also_holds(tmp_path, monkeypatch):
+    p, win = _applied_win(tmp_path, monkeypatch, 47824)
+    busy = iter([False, True])
+    monkeypatch.setattr(installed, "_proxy_busy", lambda agent: next(busy))
+    agent = FakeAgent(tmp_path, proxy_port=_closed_port())
+    assert installed._recheck_terminal(p, agent, 47824, run=_run_roots(100)) == 47824
+    assert "HTTPS_PROXY" in win.env
+
+
+def _covered(state_port=47824):
+    def coverage(os_name, p, agent_, run=None, state=None):
+        state["applied"] = state_port
+        return True
+    return coverage
+
+
+def test_the_service_lets_a_stop_cut_the_probe_gaps_short(tmp_path, monkeypatch):
+    agent = FakeAgent(tmp_path)
+    _service(monkeypatch, tmp_path, agent)
+    stop = threading.Event()
+    sleeps = []
+
+    def recheck(p, agent_, applied, run=None, sleep=None):
+        sleeps.append(sleep)
+        stop.set()
+        return applied
+    monkeypatch.setattr(installed, "_terminal_coverage", _covered())
+    monkeypatch.setattr(installed, "_recheck_terminal", recheck)
+    monkeypatch.setattr(installed, "TERMINAL_RECHECK_S", 0.01)
+    monkeypatch.setattr(terminal, "remove", lambda p_, os_: {})
+    installed.run_installed("windows", stop=stop)
+    assert sleeps == [stop.wait]
+
+
+# ── 7. review fixes: stop and crash paths ─────────────────────────────
+
+
+@pytest.mark.parametrize("error", [RuntimeError("odd"), OSError("registry")])
+def test_a_clean_stop_whose_removal_raises_still_stops_the_agent(tmp_path, monkeypatch, capsys,
+                                                                 error):
+    agent = FakeAgent(tmp_path)
+    _service(monkeypatch, tmp_path, agent)
+    stop = threading.Event()
+    stop.set()
+    monkeypatch.setattr(installed, "_terminal_coverage", _covered())
+    monkeypatch.setattr(terminal, "remove", lambda p_, os_: (_ for _ in ()).throw(error))
+    assert installed.run_installed("windows", stop=stop) == 0
+    assert agent.calls[-1] == "stop"
+    assert "removing at stop failed" in capsys.readouterr().out
+
+
+def test_a_clean_stop_reports_a_removal_error(tmp_path, monkeypatch, capsys):
+    agent = FakeAgent(tmp_path)
+    _service(monkeypatch, tmp_path, agent)
+    stop = threading.Event()
+    stop.set()
+    monkeypatch.setattr(installed, "_terminal_coverage", _covered())
+    monkeypatch.setattr(terminal, "remove",
+                        lambda p_, os_: {"error": "could not remove HTTPS_PROXY"})
+    installed.run_installed("windows", stop=stop)
+    assert agent.calls[-1] == "stop" and "could not remove HTTPS_PROXY" in capsys.readouterr().out
+
+
+def test_the_crash_path_removes_the_variables_before_logging(winservice, monkeypatch, tmp_path):
+    order = []
+    _crash(monkeypatch, tmp_path, RuntimeError("x"))
+    monkeypatch.setattr(logstamp, "log_crash", lambda e: order.append("log"))
+    monkeypatch.setattr(terminal, "remove", lambda p_, os_: order.append("remove") or {})
+    with pytest.raises(RuntimeError):
+        winservice.VotalDeviceAgentService(["VotalDeviceAgent"]).SvcDoRun()
+    assert order == ["remove", "log"]
+
+
+# ── 8. the incident end to end: a real agent over the torn audit log ──
+
+
+def test_the_service_starts_over_the_incidents_audit_log(tmp_path, monkeypatch, capsys):
+    from votal_device_agent.agent import Agent
+    sent = []
+
+    def http(method, url, headers, body):
+        if "/runtime/events" in url:
+            sent.extend(e["detail"].get("seq") for e in json.loads(body)["events"])
+            return 202, {}, b""
+        if "heartbeat" in url:
+            return 204, {}, b""
+        return 503, {}, b""                                              # no bundle today
+    cfg = vsync.AgentConfig(shield_url="https://s.invalid", tenant_id="t", fleet="f",
+                            pinned_public_key="00" * 32, state_dir=str(tmp_path / "agent"))
+    agent = Agent(cfg, http=http)
+    agent.creds = vsync.Credentials("dev_x", "vdk_" + "x" * 43, "t", "f")
+    chain = agent.audit.chain
+    for i in range(2):
+        chain.append({"at": 1.0 + i, "device_id": "dev_x", "verdict": "allow"})
+    with open(chain.records_path, "ab") as f:
+        for t in TORN:
+            f.write(t)
+    chain.append({"at": 9.0, "device_id": "dev_x", "verdict": "block"})
+    started = []
+    monkeypatch.setattr(agent, "start", lambda: started.append(True) or 51234)
+    monkeypatch.setattr(agent, "stop", lambda: None)
+    _service(monkeypatch, tmp_path, agent)
+    stop = threading.Event()
+    stop.set()
+    assert installed.run_installed("windows", stop=stop) == 0
+    assert started == [True] and len(sent) == 3
+    assert "first sync failed" not in capsys.readouterr().out          # handled, not just survived
