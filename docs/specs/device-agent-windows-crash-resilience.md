@@ -1,6 +1,6 @@
 # Spec: a Windows agent that crashes never takes the laptop's tools with it (agent 0.18.2)
 
-Status: proposed 2026-12-24. Follows `docs/specs/device-agent-audit-fork.md` (0.16.2) and `docs/specs/device-kit-firefox-terminal.md` (terminal coverage).
+Status: approved 2026-12-24, implemented in the same PR. Follows `docs/specs/device-agent-audit-fork.md` (0.16.2) and `docs/specs/device-kit-firefox-terminal.md` (terminal coverage).
 
 ## 1. Problem & outcome
 
@@ -44,20 +44,21 @@ A fifth case found while reading the code: `_terminal_coverage` uses `agent.prox
 No new endpoints or CLI commands. Code changes:
 
 1. **`installed.run_installed`.** The first `agent.sync_once()` goes in `try / except Exception`, logged as `votal-device-agent: first sync failed: <type>: <message>; continuing` (one line, message trimmed to 300 characters). `agent.start()` and the periodic loop run as before, so the next sync is retried on the normal schedule.
-2. **`installed._terminal_coverage`.** Uses the port the proxy actually listens on, `agent.proxy_port`, never `cfg.proxy_port`. When coverage is on but `proxy_port` is `None`, or `terminal.port_answers(port)` is false, it calls `terminal.remove` instead of `apply` and logs `terminal coverage held back: the proxy is not listening`.
+2. **`installed._terminal_coverage`.** On Windows it uses the port the proxy actually listens on, `agent.proxy_port`, never `cfg.proxy_port`. When coverage is on but `proxy_port` is `None`, or `terminal.port_answers(port)` is false, it calls `terminal.remove` instead of `apply` and logs `terminal coverage held back: the proxy is not listening`. macOS and Linux are unchanged: their shell blocks probe the port themselves, and keeping the configured port there lets a proxy that starts later be used without a rewrite.
 3. **`terminal.port_answers(port, timeout=1.0) -> bool`.** A loopback `socket.create_connection(("127.0.0.1", port), timeout)`, closed at once. Never raises.
 4. **The wait in `run_installed`** becomes `while not done.wait(TERMINAL_RECHECK_S): _recheck_terminal(...)` with `TERMINAL_RECHECK_S = 60`, Windows and coverage on only. `_recheck_terminal` changes state only on a transition: port answers and variables not applied → `apply`; port silent and applied → `remove`. It does not re-export the OS trust store on every pass. `apply_windows` calls `broadcast` only when a value changed.
 5. **`winservice.SvcDoRun`.** In the existing `except BaseException` before `raise`: call `terminal.remove(os_paths("windows"), "windows")` inside its own `try / except Exception: pass`, then `logstamp.log_crash(e)` and re-raise as today.
 6. **MSI (`votal-device-agent.wxs`).** Inside `ServiceInstall Id="AgentSvc"`, the WiX v4+ core elements (no new extension):
    ```xml
-   <ServiceConfigFailureActions OnInstall="yes" OnReinstall="yes" ResetPeriod="86400">
+   <ServiceConfig FailureActionsWhen="failedToStopOrReturnedError" />
+   <ServiceConfigFailureActions ResetPeriod="86400">
      <Failure Action="restartService" Delay="5000" />
      <Failure Action="restartService" Delay="30000" />
      <Failure Action="restartService" Delay="60000" />
    </ServiceConfigFailureActions>
    ```
-   `build_msi.ps1` is unchanged (core schema). If the WiX build rejects the element, fall back to a deferred custom action running `sc.exe failure VotalDeviceAgent reset= 86400 actions= restart/5000/restart/30000/restart/60000`; the test in §8 checks the intent either way.
-7. `_version.py` 0.18.1 → 0.18.2; a runbook section in `docs/device-dlp-runbook.md` with the recovery steps for laptops on older agents.
+   `FailureActionsWhen` matters: an exception in `SvcDoRun` makes pywin32 report a stop with a service-specific error (Event 7024), not a process crash, and Windows runs failure actions for that only with this flag. `build_msi.ps1` is unchanged (core schema); the installers workflow builds the MSI on this PR. If the WiX build rejects the elements, fall back to a deferred custom action running `sc.exe failure VotalDeviceAgent reset= 86400 actions= restart/5000/restart/30000/restart/60000` and `sc.exe failureflag VotalDeviceAgent 1`; the test in §8 checks the intent either way.
+7. `_version.py` and `core/dlp/kits.py` `DEFAULT_AGENT_VERSION` 0.18.1 → 0.18.2 (a test holds them equal); a runbook section in `docs/device-dlp-runbook.md` with the recovery steps for laptops on older agents.
 
 ## 5. Security & backward compatibility
 

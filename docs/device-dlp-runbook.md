@@ -568,6 +568,42 @@ an AI host" without asking Shield, because the host was not in `ai_hosts`.
    block. The extension shows the Votal Shield banner and `agent.log` shows
    `shield: copilot.cloud.microsoft app='browser' ... block`.
 
+## A Windows agent that crashed left git and coding agents offline (agent 0.18.2)
+
+**Symptom:** after a reboot, `VotalDeviceAgent` is stopped or keeps stopping,
+`agent.log` shows `service crashed: JSONDecodeError(...)` (or any other
+`service crashed` line), and git, Claude Code, Cursor, Codex and npm fail with
+"connection refused" to `127.0.0.1:47824`. Browsers still work.
+
+**Why:** with terminal coverage on, the agent sets `HTTP_PROXY`, `HTTPS_PROXY`
+and `NODE_USE_ENV_PROXY` as machine variables. Before 0.18.2 they stayed when
+the service died, pointing every new process at a proxy that was gone. On
+0.16.0 and 0.16.1 a torn line in the audit log (two decisions written at once)
+was enough to crash the service at its next start. 0.18.2 keeps the service
+running when its first sync fails, sets the variables only while the proxy
+answers, removes them if the service fails, and lets Windows restart the
+service after 5 s, 30 s and 60 s.
+
+1. **Get the laptop working now** (admin PowerShell), then open new terminals
+   and restart the coding apps:
+
+   ```powershell
+   foreach ($v in 'HTTP_PROXY','HTTPS_PROXY','NO_PROXY','NODE_USE_ENV_PROXY') {
+     [Environment]::SetEnvironmentVariable($v, $null, 'Machine') }
+   ```
+
+2. **Upgrade to agent 0.18.2** with the laptop's original install properties
+   (through Intune or your RMM, supersede the old app). At start it skips the
+   torn lines, sets the damaged log aside as `forked-<time>.jsonl` and starts a
+   new one. The variables come back on their own once the proxy answers.
+3. **If you cannot upgrade today:** stop the service, move `pending.jsonl`,
+   `head.json` and `uploaded.json` out of
+   `C:\ProgramData\Votal\DeviceAgent\state\audit\` into a backup folder,
+   and start the service. Records not yet uploaded stay in the backup.
+4. **Check one laptop:** `sc qfailure VotalDeviceAgent` lists three restarts,
+   `agent.log` shows `running, loopback API`, and the device is not stale in
+   Endpoint DLP > Devices.
+
 ## AI sites show "502 Bad Gateway" behind a firewall that inspects TLS
 
 **Symptom:** every AI site behind the agent shows `502 Bad Gateway` with

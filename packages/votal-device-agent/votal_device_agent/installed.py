@@ -345,26 +345,91 @@ def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event]
                 agent.enroll_if_needed(token)
             except sync.SyncError as e:
                 print(f"votal-device-agent: enrollment failed: {e}", flush=True)
-    agent.sync_once()
+    try:
+        agent.sync_once()
+    except Exception as e:
+        # A damaged audit line, a bad bundle or an odd reply must never stop
+        # the service: the periodic sync retries, as it does for any other
+        # error (docs/specs/device-agent-windows-crash-resilience.md).
+        print(f"votal-device-agent: first sync failed: {type(e).__name__}: {str(e)[:300]}; "
+              "continuing", flush=True)
     port = agent.start()
     print(f"votal-device-agent: running, loopback API 127.0.0.1:{port}, state {agent.state()}",
           flush=True)
-    coverage = _terminal_coverage(os_name, p, agent)
-    done.wait()
+    state: dict = {}
+    coverage = _terminal_coverage(os_name, p, agent, state=state)
     if coverage and os_name == "windows":
-        # Machine variables are not probed like the macOS block: take them away
-        # on a clean stop so new terminals go direct (terminals fail open).
+        # Machine variables are not probed like the macOS block: keep them only
+        # while the proxy answers, so a proxy that stops never strands the
+        # laptop's terminals and coding agents on a dead port.
+        applied = state.get("applied")
+        while not done.wait(TERMINAL_RECHECK_S):
+            applied = _recheck_terminal(p, agent, applied)
+        # And take them away on a clean stop so new terminals go direct
+        # (terminals fail open).
         terminal.remove(p, os_name)
+    else:
+        done.wait()
     agent.stop()
     return 0
 
 
-def _terminal_coverage(os_name: str, p: Paths, agent, run: Run = _run) -> bool:
+#: How often a Windows service checks that the proxy its machine variables
+#: point at still answers.
+TERMINAL_RECHECK_S = 60.0
+
+
+def _live_port(agent) -> Optional[int]:
+    """The port the proxy listens on now, or None when it does not answer."""
+    port = getattr(agent, "proxy_port", None)
+    if not port or not terminal.port_answers(int(port)):
+        return None
+    return int(port)
+
+
+def _windows_terminal(p: Paths, agent, applied: Optional[int], run: Run = _run) -> int:
+    """Set the machine variables while the proxy answers, remove them while it
+    does not. `applied` is the port they point at (0: removed, None: unknown);
+    returns the new value. Writes only on a change."""
+    port = _live_port(agent)
+    if port is not None:
+        if applied != port:
+            out = terminal.apply(p, "windows", port, run=run)
+            if out["trust"].get("reason"):
+                print(f"votal-device-agent: terminal coverage: {out['trust']['reason']}", flush=True)
+            if applied == 0:
+                print("votal-device-agent: the proxy answers again: terminal coverage on", flush=True)
+        return port
+    if applied != 0:
+        terminal.remove(p, "windows")
+        print("votal-device-agent: terminal coverage held back: the proxy is not listening",
+              flush=True)
+    return 0
+
+
+def _recheck_terminal(p: Paths, agent, applied: Optional[int], run: Run = _run) -> Optional[int]:
+    """One pass of the Windows check. Never fatal."""
+    try:
+        return _windows_terminal(p, agent, applied, run)
+    except Exception as e:
+        print(f"votal-device-agent: terminal coverage check failed: {e}", flush=True)
+        return applied
+
+
+def _terminal_coverage(os_name: str, p: Paths, agent, run: Run = _run,
+                       state: Optional[dict] = None) -> bool:
     """Apply or remove terminal coverage from the MDM setting, once the proxy
-    listens (docs/specs/device-kit-firefox-terminal.md). Never fatal."""
+    listens (docs/specs/device-kit-firefox-terminal.md). Never fatal. On
+    Windows, only while the proxy answers; `state["applied"]` gets the port the
+    variables point at (0 when held back)."""
     on = bool(managed.terminal_coverage(managed.read(os_name)))
     try:
-        if on:
+        if on and os_name == "windows":
+            applied = _windows_terminal(p, agent, None, run)
+            if state is not None:
+                state["applied"] = applied
+        elif on:
+            # The macOS and Linux shell blocks probe the port themselves.
             port = getattr(agent, "proxy_port", None) or agent.cfg.proxy_port
             out = terminal.apply(p, os_name, int(port), run=run)
             if out["trust"].get("reason"):

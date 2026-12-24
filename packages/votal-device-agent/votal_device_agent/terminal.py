@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import tempfile
 from pathlib import Path
 from typing import Callable, Optional
@@ -206,6 +207,17 @@ def foreign(path: Path, names) -> list[str]:
     return [n for n in names if re.search(rf"(?m)^\s*(?:export\s+)?{re.escape(n)}=", text)]
 
 
+def port_answers(port: int, timeout: float = 1.0) -> bool:
+    """True when something accepts a connection on 127.0.0.1:port. Never raises.
+    The Windows machine variables are kept only while the proxy answers
+    (docs/specs/device-agent-windows-crash-resilience.md)."""
+    try:
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=timeout):
+            return True
+    except (OSError, ValueError, TypeError, OverflowError):
+        return False
+
+
 # ── Windows: machine environment variables ────────────────────────────
 
 class WinEnv:
@@ -253,7 +265,7 @@ def _owned(p: Paths) -> dict:
 def apply_windows(p: Paths, env: dict, win: WinEnv) -> dict:
     """Set our variables, never over a value someone else set. {set, foreign}."""
     owned = _owned(p)
-    done, skipped = {}, []
+    done, skipped, changed = {}, [], False
     for k, v in env.items():
         if k.islower():
             continue                          # Windows variable names are case-insensitive
@@ -263,12 +275,15 @@ def apply_windows(p: Paths, env: dict, win: WinEnv) -> dict:
             continue
         if cur != v:
             win.set(k, v)
+            changed = True
         done[k] = v
     for k in set(owned) - set(done):          # ours, no longer wanted
         if win.get(k) == owned[k]:
             win.delete(k)
+            changed = True
     _write(trust_dir(p) / OWNED, json.dumps(done, indent=2).encode())
-    win.broadcast()
+    if changed:                               # a broadcast wakes every top-level window
+        win.broadcast()
     return {"set": sorted(done), "foreign": sorted(skipped)}
 
 
