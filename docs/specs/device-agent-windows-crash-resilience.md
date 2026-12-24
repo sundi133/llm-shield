@@ -48,16 +48,12 @@ No new endpoints or CLI commands. Code changes:
 3. **`terminal.port_answers(port, timeout=1.0) -> bool`.** A loopback `socket.create_connection(("127.0.0.1", port), timeout)`, closed at once. Never raises.
 4. **The wait in `run_installed`** becomes `while not done.wait(TERMINAL_RECHECK_S): _recheck_terminal(...)` with `TERMINAL_RECHECK_S = 60`, Windows and coverage on only. `_recheck_terminal` changes state only on a transition: port answers and variables not applied → `apply`; port silent and applied → `remove`. It does not re-export the OS trust store on every pass. `apply_windows` calls `broadcast` only when a value changed.
 5. **`winservice.SvcDoRun`.** In the existing `except BaseException` before `raise`: call `terminal.remove(os_paths("windows"), "windows")` inside its own `try / except Exception: pass`, then `logstamp.log_crash(e)` and re-raise as today.
-6. **MSI (`votal-device-agent.wxs`).** Inside `ServiceInstall Id="AgentSvc"`, the WiX v4+ core elements (no new extension):
-   ```xml
-   <ServiceConfig FailureActionsWhen="failedToStopOrReturnedError" />
-   <ServiceConfigFailureActions ResetPeriod="86400">
-     <Failure Action="restartService" Delay="5000" />
-     <Failure Action="restartService" Delay="30000" />
-     <Failure Action="restartService" Delay="60000" />
-   </ServiceConfigFailureActions>
+6. **MSI (`votal-device-agent.wxs`).** Two deferred custom actions as SYSTEM, after `InstallServices`, on install and upgrade (`NOT REMOVE`), following the file's existing `[System64Folder]` custom actions:
    ```
-   `FailureActionsWhen` matters: an exception in `SvcDoRun` makes pywin32 report a stop with a service-specific error (Event 7024), not a process crash, and Windows runs failure actions for that only with this flag. `build_msi.ps1` is unchanged (core schema); the installers workflow builds the MSI on this PR. If the WiX build rejects the elements, fall back to a deferred custom action running `sc.exe failure VotalDeviceAgent reset= 86400 actions= restart/5000/restart/30000/restart/60000` and `sc.exe failureflag VotalDeviceAgent 1`; the test in §8 checks the intent either way.
+   "[System64Folder]sc.exe" failure VotalDeviceAgent reset= 86400 actions= restart/5000/restart/30000/restart/60000
+   "[System64Folder]sc.exe" failureflag VotalDeviceAgent 1
+   ```
+   The flag matters: an exception in `SvcDoRun` makes pywin32 report a stop with a service-specific error (Event 7024), not a process crash, and Windows runs failure actions for that only with the flag. The WiX core elements (`ServiceConfig`, `ServiceConfigFailureActions`) were tried first: WiX 5 requires install-time attributes on them and warns (WIX1149) that the underlying MSI tables "do not work as expected", and `util:ServiceConfig` has one delay for all restarts and no flag. `Return="ignore"`: a failure to set recovery must not fail the install.
 7. `_version.py` and `core/dlp/kits.py` `DEFAULT_AGENT_VERSION` 0.18.1 → 0.18.2 (a test holds them equal); a runbook section in `docs/device-dlp-runbook.md` with the recovery steps for laptops on older agents.
 
 ## 5. Security & backward compatibility

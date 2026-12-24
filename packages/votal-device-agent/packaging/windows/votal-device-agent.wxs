@@ -82,19 +82,7 @@
       <ServiceInstall Id="AgentSvc" Name="VotalDeviceAgent" DisplayName="Votal Device Agent"
                       Description="Checks prompts to AI tools on this computer against your company's policy."
                       Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem"
-                      Arguments="service">
-        <!-- A service that ends abnormally is started again after 5 s, 30 s,
-             then 60 s; the count resets after a day, so a crash at start
-             cannot spin (docs/specs/device-agent-windows-crash-resilience.md).
-             An exception in the service is a stop with an error code (Event
-             7024), not a process crash, so the actions must apply to that too. -->
-        <ServiceConfig FailureActionsWhen="failedToStopOrReturnedError" />
-        <ServiceConfigFailureActions ResetPeriod="86400">
-          <Failure Action="restartService" Delay="5000" />
-          <Failure Action="restartService" Delay="30000" />
-          <Failure Action="restartService" Delay="60000" />
-        </ServiceConfigFailureActions>
-      </ServiceInstall>
+                      Arguments="service" />
       <ServiceControl Id="AgentSvcCtl" Name="VotalDeviceAgent" Start="install" Stop="both"
                       Remove="uninstall" Wait="yes" />
     </Component>
@@ -150,7 +138,22 @@
                   Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="RestoreState" FileRef="AgentExe" ExeCommand="upgrade-restore"
                   Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- A service that ends abnormally is started again after 5 s, 30 s, then
+         60 s; the count resets after a day, so a crash at start cannot spin.
+         failureflag 1: an exception in the service is a stop with an error
+         code (Event 7024), not a process crash, and Windows runs the actions
+         for that only with the flag (docs/specs/device-agent-windows-crash-resilience.md).
+         sc.exe, because WiX warns the MSI service-config tables do not work as
+         expected. -->
+    <CustomAction Id="ServiceRecovery" Directory="INSTALLFOLDER"
+                  ExeCommand='"[System64Folder]sc.exe" failure VotalDeviceAgent reset= 86400 actions= restart/5000/restart/30000/restart/60000'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="ServiceRecoveryFlag" Directory="INSTALLFOLDER"
+                  ExeCommand='"[System64Folder]sc.exe" failureflag VotalDeviceAgent 1'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
+      <Custom Action="ServiceRecovery" After="InstallServices" Condition="NOT REMOVE" />
+      <Custom Action="ServiceRecoveryFlag" After="ServiceRecovery" Condition="NOT REMOVE" />
       <Custom Action="BackupState" Before="RemoveExistingProducts"
               Condition='WIX_UPGRADE_DETECTED AND UPGRADEKEEPSTATE&lt;&gt;"0" AND NOT REMOVE' />
       <Custom Action="RestoreState" Before="InstallHooks" Condition="NOT REMOVE" />

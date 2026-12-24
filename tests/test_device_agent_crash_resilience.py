@@ -349,12 +349,18 @@ def test_a_failing_cleanup_does_not_hide_the_crash(winservice, monkeypatch, tmp_
 def test_the_msi_restarts_a_failed_service():
     ns = {"w": "http://wixtoolset.org/schemas/v4/wxs"}
     root = ET.parse(WXS).getroot()
-    svc = root.find(".//w:ServiceInstall[@Id='AgentSvc']", ns)
-    assert svc is not None
-    cfg = svc.find("w:ServiceConfig", ns)
+    assert root.find(".//w:ServiceInstall[@Id='AgentSvc']", ns).get("Name") == "VotalDeviceAgent"
+    cas = {c.get("Id"): c for c in root.iter("{%s}CustomAction" % ns["w"])}
+    rec, flag = cas["ServiceRecovery"], cas["ServiceRecoveryFlag"]
+    for ca in (rec, flag):
+        # Deferred and as SYSTEM: sc.exe needs rights to change a service.
+        assert ca.get("Execute") == "deferred" and ca.get("Impersonate") == "no"
+        assert ca.get("ExeCommand").startswith('"[System64Folder]sc.exe" ')
+    assert rec.get("ExeCommand").endswith(
+        "failure VotalDeviceAgent reset= 86400 actions= restart/5000/restart/30000/restart/60000")
     # An exception in SvcDoRun is a stop with an error (Event 7024), not a crash.
-    assert cfg is not None and cfg.get("FailureActionsWhen") == "failedToStopOrReturnedError"
-    actions = svc.find("w:ServiceConfigFailureActions", ns)
-    assert actions is not None and actions.get("ResetPeriod") == "86400"
-    assert [(f.get("Action"), f.get("Delay")) for f in actions.findall("w:Failure", ns)] == [
-        ("restartService", "5000"), ("restartService", "30000"), ("restartService", "60000")]
+    assert flag.get("ExeCommand").endswith("failureflag VotalDeviceAgent 1")
+    seq = {c.get("Action"): c for c in root.find(".//w:InstallExecuteSequence", ns)}
+    assert seq["ServiceRecovery"].get("After") == "InstallServices"
+    assert seq["ServiceRecoveryFlag"].get("After") == "ServiceRecovery"
+    assert seq["ServiceRecovery"].get("Condition") == "NOT REMOVE"
