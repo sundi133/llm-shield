@@ -38,6 +38,9 @@ def trust(cert_path: str | Path, *, previous: Optional[str] = None,
         return "trusted" if rc == 0 else f"failed: {err[:200]!r}"
     if os_name == "macos":
         return "trusted" if is_trusted(cert_path, os_name="macos", run=run) else "needs_mdm"
+    if os_name == "linux":
+        from votal_device_agent.platform import linux
+        return linux.trust(Path(cert_path), Path(cert_path).parent.parent, run=run)
     return "unsupported"
 
 
@@ -58,4 +61,7 @@ def is_trusted(cert_path: str | Path, *, os_name: Optional[str] = None, run: Run
     if os_name == "windows":
         rc, _o, _e = run(["certutil", "-verifystore", "Root", sha1_thumbprint(cert_path)])
         return rc == 0
+    if os_name == "linux":
+        from votal_device_agent.platform import linux
+        return linux.is_trusted(Path(cert_path))
     return False

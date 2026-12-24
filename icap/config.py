@@ -22,6 +22,8 @@ DEFAULT_AI_HOSTS: tuple[str, ...] = (
     "copilot.microsoft.com",
     # Consumer Copilot moved here: copilot.microsoft.com 301s to it (2026-12).
     "copilot.com",
+    # Microsoft 365 Copilot Chat on the web moved here (2026-12).
+    "copilot.cloud.microsoft",
     "perplexity.ai",
     "grok.com",
     "deepseek.com",

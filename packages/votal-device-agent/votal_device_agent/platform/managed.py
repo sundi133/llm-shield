@@ -24,6 +24,10 @@ Keys (the same names on both):
   IncludeProxy      optional  Windows installer: set the machine PAC (machine_policies.py)
   IncludeFirefox    optional  Windows installer: set the Firefox policy
   ExtensionUpdateURL optional Windows installer: force ExtensionIDs in Chrome and Edge from it
+  ExtensionForceInstall optional Windows installer: managed (default), always or never
+  VdiPool           optional  pooled VDI image: the pool's name (vdi.py)
+  VdiPersistent     optional  true: persistent desktops (default false with VdiPool)
+  EnrollAtBoot      optional  true: never enrol the golden image, only its clones
 
 The pinned key arrives here and nowhere else: never from the network.
 """
@@ -37,17 +41,21 @@ import re
 from pathlib import Path
 from typing import Callable, Optional
 
-from votal_device_agent.platform import Paths
+from votal_device_agent.platform import Paths, Run, run as _run
+
+#: BUILTIN\Users: the native host runs as the signed-in user and reads agent.json.
+USERS_SID = "*S-1-5-32-545"
 
 MAC_PLIST = Path("/Library/Managed Preferences/ai.votal.device-agent.plist")
 WIN_KEY = r"SOFTWARE\Policies\Votal\DeviceAgent"
 KEYS = ("ShieldURL", "TenantID", "Fleet", "PinnedPublicKey", "EnrollmentToken", "ExtensionIDs",
         "Capture", "ModelInline", "FallbackRulesPath", "CAMode", "TerminalCoverage",
-        "UpstreamTrust", "UpstreamCA", "IncludeProxy", "IncludeFirefox", "ExtensionUpdateURL")
+        "UpstreamTrust", "UpstreamCA", "IncludeProxy", "IncludeFirefox", "ExtensionUpdateURL",
+        "ExtensionForceInstall", "VdiPool", "VdiPersistent", "EnrollAtBoot")
 #: macOS trusts a certificate silently only through MDM, so Macs use the tenant
 #: root (in the MDM profile) with a 7-day intermediate per laptop; Windows
 #: trusts the laptop's own CA silently.
-DEFAULT_CA_MODE = {"macos": "tenant", "windows": "device"}
+DEFAULT_CA_MODE = {"macos": "tenant", "windows": "device", "linux": "device"}
 _EXT_ID = re.compile(r"^[a-p]{32}$")
 _FLEET = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 #: Characters an enrollment token never contains. A token pasted from chat or
@@ -143,6 +151,13 @@ def validate(m: dict) -> dict:
     upd = str(m.get("ExtensionUpdateURL") or "")
     if upd and not upd.startswith("https://"):
         errors.append("ExtensionUpdateURL: must be https")
+    if str(m.get("ExtensionForceInstall") or "").strip().lower() not in ("", "managed", "always", "never"):
+        errors.append("ExtensionForceInstall: managed, always or never")
+    if m.get("VdiPool") and not _FLEET.match(str(m["VdiPool"])):
+        errors.append("VdiPool: lowercase letters, digits, . _ -")
+    for k in ("VdiPersistent", "EnrollAtBoot"):
+        if flag(m, k) is None:
+            errors.append(f"{k}: true or false")
     if m.get("UpstreamTrust", "") not in ("", "system", "bundled"):
         errors.append("UpstreamTrust: system, bundled or empty")
     if m.get("UpstreamCA") and not os.path.isabs(str(m["UpstreamCA"])):
@@ -186,18 +201,31 @@ def agent_json(m: dict, p: Paths, os_name: str = "") -> dict:
         out["upstream_trust"] = m["UpstreamTrust"]
     if m.get("UpstreamCA"):
         out["upstream_ca"] = m["UpstreamCA"]
+    if m.get("VdiPool"):
+        out["vdi_pool"] = str(m["VdiPool"])
+        out["vdi_persistent"] = bool(flag(m, "VdiPersistent"))
+    if flag(m, "EnrollAtBoot"):
+        out["enroll_at_boot"] = True
     return out
 
 
-def write_agent_json(m: dict, p: Paths, os_name: str = "") -> Path:
+def write_agent_json(m: dict, p: Paths, os_name: str = "", run: Optional[Run] = None) -> Path:
     """Write agent.json atomically, readable by local users (the native host reads
-    the port from it); it holds no secret: the enrollment token is not copied."""
+    the port from it); it holds no secret: the enrollment token is not copied.
+
+    On Windows chmod changes nothing: the new file gets only the state folder's
+    inherited SYSTEM and Administrators entries, and the native host (run by the
+    browser as the signed-in user) fails with PermissionError. The service
+    rewrites this file on every start, so Users read is granted on every write,
+    not only at install (docs/specs/device-agent-json-user-read.md)."""
     cfg = agent_json(m, p, os_name)
     p.state_dir.mkdir(parents=True, exist_ok=True)
     tmp = p.config.with_suffix(".tmp")
     tmp.write_text(json.dumps(cfg, indent=2))
     os.chmod(tmp, 0o644)
     os.replace(tmp, p.config)
+    if os_name == "windows":
+        (run or _run)(["icacls", str(p.config), "/grant", f"{USERS_SID}:R"])
     return p.config
 
 
@@ -213,6 +241,14 @@ def _read(os_name: str, **kw) -> dict:
         return read_mac(kw.get("plist_path", MAC_PLIST))
     if os_name == "windows":
         return read_windows(kw.get("reader"))
+    if os_name == "linux" and "json_path" not in kw:
+        # /etc/votal/device-agent/managed.json, root-only (docs/specs/linux-vdi-agent.md)
+        from votal_device_agent.platform import linux
+        m = linux.read_managed(kw.get("root"), KEYS)
+        ids = m.get("ExtensionIDs")
+        if isinstance(ids, str):
+            m["ExtensionIDs"] = [i.strip() for i in ids.split(",") if i.strip()]
+        return m
     path = kw.get("json_path")
     try:
         return json.loads(Path(path).read_text()) if path else {}

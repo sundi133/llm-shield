@@ -22,7 +22,8 @@ from votal_device_agent import sync, terminal
 from votal_device_agent.platform import Paths, Run, paths as os_paths, run as _run, system
 from votal_device_agent.platform import credentials, machine_policies, managed, native_messaging, trust_store
 
-NATIVE_HOST = {"macos": "bin/votal-native-host", "windows": "votal-native-host.cmd"}
+NATIVE_HOST = {"macos": "bin/votal-native-host", "windows": "votal-native-host.cmd",
+               "linux": "bin/votal-native-host"}
 #: The service log rolls over to agent.log.1 at start when it is bigger.
 SERVICE_LOG_ROTATE_BYTES = 10 * 1024 * 1024
 
@@ -51,9 +52,17 @@ def _host_path(p: Paths, os_name: str) -> str:
     return str(p.install_dir / NATIVE_HOST.get(os_name, "bin/votal-native-host"))
 
 
+def _detect_managed(os_name: str) -> Optional[dict]:
+    """Whether Chrome and Edge treat this PC as managed (platform/win_managed.py);
+    None when it cannot tell, which forces the extension as before 0.16.3."""
+    from votal_device_agent.platform import win_managed
+    return win_managed.detect(os_name=os_name)
+
+
 def install_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
                   settings: Optional[dict] = None, run: Run = _run, mac_dirs=None,
-                  registry=None) -> dict:
+                  firefox_mac_dir=native_messaging.FIREFOX_MAC_DIR, registry=None,
+                  detect: Optional[Callable] = None) -> dict:
     """Write agent.json from MDM settings, register the browser host and, on
     Windows, set the machine policies the installer asked for (proxy, Firefox,
     extension). Safe to run again (repair, upgrades, changed settings)."""
@@ -64,7 +73,7 @@ def install_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
     if not m:
         out["config"] = "no MDM settings yet: the agent waits for them"
         return out
-    out["config"] = str(managed.write_agent_json(m, p, os_name))
+    out["config"] = str(managed.write_agent_json(m, p, os_name, run=run))
     if os_name == "windows":
         # chmod means nothing on Windows, and ProgramData lets every user read
         # what the service writes: the CA key and the audit log would be
@@ -78,12 +87,25 @@ def install_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
     kw = {"mac_dirs": mac_dirs} if mac_dirs else {}
     out["native_messaging"] = native_messaging.install(
         _host_path(p, os_name), m.get("ExtensionIDs") or [], os_name=os_name,
-        manifest_dir=p.install_dir, run=run, **kw)
+        manifest_dir=p.install_dir, firefox_mac_dir=firefox_mac_dir, run=run, **kw)
     if os_name == "windows":
         try:
-            out["machine_policies"] = machine_policies.apply(m, p.state_dir, registry)
+            found = (detect or _detect_managed)(os_name)
+            out["machine_policies"] = machine_policies.apply(m, p.state_dir, registry, managed=found)
+            if machine_policies.extension_asked(m):
+                out["extension_forcelist"] = machine_policies.describe(
+                    machine_policies.decide(m, found))
         except Exception as e:            # never fails the install: verify reports it
             out["machine_policies"] = f"failed: {type(e).__name__}: {e}"[:200]
+    if os_name == "linux":
+        # Browser policy files (docs/specs/linux-vdi-agent.md §4): proxy,
+        # forcelist and Firefox; the CA follows when the agent makes it.
+        from votal_device_agent.platform import linux
+        from votal_device_agent.platform.machine_policies import PAC_URL
+        try:
+            out["browser_policies"] = linux.apply(m, p.state_dir, pac_url=PAC_URL)
+        except Exception as e:
+            out["browser_policies"] = f"failed: {type(e).__name__}: {e}"[:200]
     return out
 
 
@@ -123,7 +145,15 @@ def uninstall_hooks(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
     terminal.remove(p, os_name)               # shell block / machine variables, if any
     meta = p.state_dir / "ca" / "votal-ca.json"
     cert = p.state_dir / "ca" / "mitmproxy-ca-cert.pem"
-    if cert.exists():
+    if os_name == "linux":
+        # Every file we wrote goes back as it was: browser policies, the
+        # system store copy of the CA, the sign-in entry, profile.d.
+        from votal_device_agent.platform import linux
+        try:
+            linux.remove(p.state_dir, run=run)
+        except Exception:
+            pass
+    elif cert.exists():
         trust_store.untrust(trust_store.sha1_thumbprint(cert), os_name=os_name, run=run)
     credentials.default_store(p.state_dir, os_name, run).clear()
     meta.unlink(missing_ok=True)
@@ -167,7 +197,7 @@ def build_agent(os_name: Optional[str] = None, p: Optional[Paths] = None, *, run
     m = managed.read(os_name)
     if m:
         try:
-            managed.write_agent_json(m, p, os_name)
+            managed.write_agent_json(m, p, os_name, run=run)
         except managed.ManagedError as e:
             if not p.config.exists():
                 raise
@@ -210,8 +240,8 @@ def settings_problem(os_name: str, p: Paths) -> Optional[str]:
             return "MDM settings are invalid: " + "; ".join(e.errors)
     if p.config.exists():
         return None
-    return ("waiting for MDM settings: no configuration profile (macOS) or policy key "
-            "(Windows) has arrived yet")
+    return ("waiting for MDM settings: no configuration profile (macOS), policy key "
+            "(Windows) or managed.json (Linux, root-owned, mode 600) has arrived yet")
 
 
 def wait_for_settings(os_name: str, p: Paths, stop: threading.Event, *,
@@ -283,36 +313,176 @@ def run_installed(os_name: Optional[str] = None, stop: Optional[threading.Event]
                 pass
     if not wait_for_settings(os_name, p, done, log=lambda m: print(m, flush=True)):
         return 0
+    if os_name == "linux":
+        # Config management may drop managed.json after the package installed
+        # (its postinst found no settings): apply them now. Safe to repeat.
+        try:
+            install_hooks(os_name=os_name, p=p)
+        except Exception as e:
+            print(f"votal-device-agent: install-hooks failed: {type(e).__name__}: {e}", flush=True)
     # Off the start path: a model store can take a moment to delete.
     threading.Thread(target=remove_local_model, args=(p,),
                      kwargs={"log": lambda m: print(m, flush=True)},
                      name="remove-local-model", daemon=True).start()
     agent, token = build_agent(os_name, p)
-    if token and agent.creds is None:
+    from votal_device_agent import vdi
+    if vdi.baked_key(agent.cfg, agent.creds is not None):
+        # A pooled seat started with a key issued to another host: it came with
+        # the image. Drop it so this clone enrols as its own seat.
+        print("votal-device-agent: this VDI seat's key belongs to another host "
+              "(baked into the image); enrolling this seat again", flush=True)
         try:
-            agent.enroll_if_needed(token)
-        except sync.SyncError as e:
-            print(f"votal-device-agent: enrollment failed: {e}", flush=True)
-    agent.sync_once()
+            agent.credentials.clear()
+        except Exception:
+            pass
+        agent.creds = None
+    if token and agent.creds is None:
+        if vdi.deferred(agent.cfg):
+            print(f"votal-device-agent: ENROLLATBOOT: {vdi.hostname() or 'this host'} is the "
+                  "golden image, not enrolling; each clone enrols at its first boot", flush=True)
+        else:
+            try:
+                agent.enroll_if_needed(token)
+            except sync.SyncError as e:
+                print(f"votal-device-agent: enrollment failed: {e}", flush=True)
+    try:
+        agent.sync_once()
+    except Exception as e:
+        # A damaged audit line, a bad bundle or an odd reply must never stop
+        # the service: the periodic sync retries, as it does for any other
+        # error (docs/specs/device-agent-windows-crash-resilience.md).
+        print(f"votal-device-agent: first sync failed: {type(e).__name__}: {str(e)[:300]}; "
+              "continuing", flush=True)
     port = agent.start()
     print(f"votal-device-agent: running, loopback API 127.0.0.1:{port}, state {agent.state()}",
           flush=True)
-    coverage = _terminal_coverage(os_name, p, agent)
-    done.wait()
+    state: dict = {}
+    coverage = _terminal_coverage(os_name, p, agent, state=state)
     if coverage and os_name == "windows":
-        # Machine variables are not probed like the macOS block: take them away
-        # on a clean stop so new terminals go direct (terminals fail open).
-        terminal.remove(p, os_name)
+        # Machine variables are not probed like the macOS block: keep them only
+        # while the proxy answers, so a proxy that stops never strands the
+        # laptop's terminals and coding agents on a dead port.
+        applied = state.get("applied")
+        while not done.wait(TERMINAL_RECHECK_S):
+            applied = _recheck_terminal(p, agent, applied, sleep=done.wait)
+        # And take them away on a clean stop so new terminals go direct
+        # (terminals fail open). A failure here must not skip agent.stop().
+        out = _safe_remove(p)
+        if out.get("error"):
+            print(f"votal-device-agent: terminal coverage: removing at stop failed: "
+                  f"{out['error']}", flush=True)
+    else:
+        done.wait()
     agent.stop()
     return 0
 
 
-def _terminal_coverage(os_name: str, p: Paths, agent, run: Run = _run) -> bool:
+#: How often a Windows service checks that the proxy its machine variables
+#: point at still answers.
+TERMINAL_RECHECK_S = 60.0
+#: Before removing the variables, the proxy must miss this many probes in a
+#: row, TERMINAL_PROBE_GAP_S apart: one refused connect (a backlog that is
+#: full, a moment of load) never turns terminal coverage off.
+TERMINAL_PROBES = 3
+TERMINAL_PROBE_GAP_S = 2.0
+
+
+def _proxy_busy(agent) -> bool:
+    """True while another thread restarts or heals the proxy: `_restart_proxy`
+    holds `_proxy_lock` from stopping the old proxy until the new one listens
+    or every retry failed, so a probe in that gap says nothing."""
+    lock = getattr(agent, "_proxy_lock", None)
+    if lock is None:
+        return False
+    if not lock.acquire(blocking=False):
+        return True
+    lock.release()
+    return False
+
+
+def _live_port(agent, probes: int = 1, sleep: Callable[[float], object] = time.sleep) -> Optional[int]:
+    """The port the proxy listens on now, or None when it missed `probes`
+    probes in a row."""
+    for i in range(max(1, probes)):
+        if i:
+            sleep(TERMINAL_PROBE_GAP_S)
+        port = getattr(agent, "proxy_port", None)
+        if port and terminal.port_answers(int(port)):
+            return int(port)
+    return None
+
+
+def _safe_remove(p: Paths) -> dict:
+    try:
+        return terminal.remove(p, "windows")
+    except Exception as e:                    # never fatal; the caller reports it
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+def _windows_terminal(p: Paths, agent, applied: Optional[int], run: Run = _run,
+                      sleep: Callable[[float], object] = time.sleep) -> Optional[int]:
+    """Set the machine variables while the proxy answers, remove them while it
+    does not. `applied` is the port they point at (0: removed, None: unknown,
+    so the next pass writes whichever way is right); returns the new value.
+    Writes only on a change. A write that fails returns None: the registry may
+    hold anything, and the next pass tries again."""
+    port = _live_port(agent)
+    if port is None and applied != 0:
+        # About to remove: never on one probe, never in the middle of a restart.
+        if _proxy_busy(agent):
+            return applied
+        port = _live_port(agent, TERMINAL_PROBES, sleep)
+        if port is None and _proxy_busy(agent):
+            return applied                    # a restart began while we probed
+    if port is not None:
+        if applied != port:
+            out = terminal.apply(p, "windows", port, run=run)
+            if out["trust"].get("reason"):
+                print(f"votal-device-agent: terminal coverage: {out['trust']['reason']}", flush=True)
+            err = (out.get("windows") or {}).get("error")
+            if err:
+                print(f"votal-device-agent: terminal coverage: setting the variables failed: {err}; "
+                      "retrying", flush=True)
+                return None
+            if applied == 0:
+                print("votal-device-agent: the proxy answers again: terminal coverage on", flush=True)
+        return port
+    if applied != 0:
+        out = _safe_remove(p)
+        if out.get("error"):
+            print(f"votal-device-agent: terminal coverage: removing the variables failed: "
+                  f"{out['error']}; retrying", flush=True)
+            return None
+        print("votal-device-agent: terminal coverage held back: the proxy is not listening",
+              flush=True)
+    return 0
+
+
+def _recheck_terminal(p: Paths, agent, applied: Optional[int], run: Run = _run,
+                      sleep: Callable[[float], object] = time.sleep) -> Optional[int]:
+    """One pass of the Windows check. Never fatal: an error leaves the state
+    unknown (None), so the next pass writes again."""
+    try:
+        return _windows_terminal(p, agent, applied, run, sleep)
+    except Exception as e:
+        print(f"votal-device-agent: terminal coverage check failed: {e}", flush=True)
+        return None
+
+
+def _terminal_coverage(os_name: str, p: Paths, agent, run: Run = _run,
+                       state: Optional[dict] = None) -> bool:
     """Apply or remove terminal coverage from the MDM setting, once the proxy
-    listens (docs/specs/device-kit-firefox-terminal.md). Never fatal."""
+    listens (docs/specs/device-kit-firefox-terminal.md). Never fatal. On
+    Windows, only while the proxy answers; `state["applied"]` gets the port the
+    variables point at (0 when held back)."""
     on = bool(managed.terminal_coverage(managed.read(os_name)))
     try:
-        if on:
+        if on and os_name == "windows":
+            applied = _windows_terminal(p, agent, None, run)
+            if state is not None:
+                state["applied"] = applied
+        elif on:
+            # The macOS and Linux shell blocks probe the port themselves.
             port = getattr(agent, "proxy_port", None) or agent.cfg.proxy_port
             out = terminal.apply(p, os_name, int(port), run=run)
             if out["trust"].get("reason"):
@@ -325,7 +495,9 @@ def _terminal_coverage(os_name: str, p: Paths, agent, run: Run = _run) -> bool:
 
 
 FIREFOX_APPS = {"macos": (Path("/Applications/Firefox.app"),),
-                "windows": (Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Mozilla Firefox",)}
+                "windows": (Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Mozilla Firefox",),
+                "linux": tuple(Path("/", b) for b in ("usr/bin/firefox", "usr/bin/firefox-esr",
+                                                      "snap/bin/firefox"))}
 FIREFOX_MAC_POLICY = Path("/Library/Managed Preferences/org.mozilla.firefox.plist")
 
 
@@ -337,6 +509,12 @@ def firefox_policy_check(os_name: str, run: Run = _run, apps=None,
         return True, "Firefox not installed"
     if os_name == "macos":
         present = mac_policy.exists()
+    elif os_name == "linux":
+        from votal_device_agent.platform import linux
+        try:
+            present = linux.FIREFOX_HTTP3_PREF in linux._p(None, linux.FIREFOX_POLICY).read_text()
+        except OSError:
+            present = False
     else:
         code, out, _ = run(["reg", "query", r"HKLM\SOFTWARE\Policies\Mozilla\Firefox\Certificates",
                             "/v", "ImportEnterpriseRoots"])
@@ -389,7 +567,8 @@ def running_status(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
 
 
 def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run = _run,
-           local: Callable = _local, registry=None) -> tuple[bool, list[tuple[str, bool, str]]]:
+           local: Callable = _local, registry=None,
+           detect: Optional[Callable] = None) -> tuple[bool, list[tuple[str, bool, str]]]:
     """(all critical checks passed, [(check, ok, detail)])."""
     os_name = os_name or system()
     p = p or os_paths(os_name)
@@ -446,10 +625,18 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
     cert = p.state_dir / "ca" / "mitmproxy-ca-cert.pem"
     trusted = cert.exists() and trust_store.is_trusted(cert, os_name=os_name, run=run)
     add("device CA trusted", trusted, str(cert) if cert.exists() else "no CA yet")
-    if m.get("ExtensionIDs"):
-        present = (all((d / "ai.votal.device_agent.json").exists() for d in native_messaging.MAC_DIRS)
-                   if os_name == "macos" else (p.install_dir / "ai.votal.device_agent.json").exists())
-        add("browser extension host", present, ", ".join(m["ExtensionIDs"]))
+    if os_name in ("macos", "windows", "linux"):
+        # Votal's extension is always registered (0.16.0), so a missing host
+        # means the extension screens on its own and its exception approvals
+        # do not cover this agent (docs/specs/browser-exception-agent-identity.md).
+        browsers = native_messaging.registered(os_name=os_name, manifest_dir=p.install_dir)
+        ids = native_messaging.extension_ids(m.get("ExtensionIDs") if m else [])
+        last = (status.get("extension") or {}).get("last_hello_at")
+        add("browser extension host", {"chrome", "edge"} <= set(browsers),
+            (", ".join(browsers) or "none registered: run install-hooks")
+            + f"; ids {', '.join(ids)}"
+            + (f"; last hello {max(0, int(time.time() - last)) // 60} min ago" if last else
+               "; no extension has said hello since the agent started"))
     audit = status.get("audit") or ""
     add("audit chain", "intact" in audit, audit or "unknown")
     add("Firefox policy", *firefox_policy_check(os_name, run))
@@ -457,10 +644,18 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
         add("terminal coverage", *terminal.status(p, os_name))
     if os_name == "windows":
         try:
-            for line in machine_policies.status(m, registry):
+            for line in machine_policies.status(m, registry, managed=(detect or _detect_managed)(os_name)):
                 add(*line)
         except Exception as e:            # no registry access: say so, not crash
             add("installer policies", False, f"unreadable ({type(e).__name__})")
+    if os_name == "linux":
+        from votal_device_agent.platform import linux
+        from votal_device_agent.platform.machine_policies import PAC_URL
+        problem = linux.managed_problem()
+        if problem:
+            add("managed.json", False, problem)
+        for line in linux.policy_status(m or {}, pac_url=PAC_URL):
+            add(*line)
     critical = {"MDM settings", "agent.json", "enrolled", "agent running", "policy bundle",
                 "local proxy", "device CA trusted", "audit chain"}
     return all(ok for name, ok, _ in checks if name in critical), checks

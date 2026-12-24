@@ -167,6 +167,86 @@ laptop's own policy (the reason names the rule) is fixed in Data Policies.
 The agent keeps blocked prompts and uploads in memory for an hour, and sends
 them to Shield only when the person submits the form.
 
+### Prompts blocked in Claude Code, Codex and Copilot (agent 0.15.0)
+
+The Code tab of the Claude desktop app, the Claude Code CLI, Codex and GitHub
+Copilot check prompts with the agent's hooks, not through the proxy. Before
+agent 0.15.0 their block message had no way to ask for an exception. From
+0.15.0, on Windows and macOS, the message ends with "Ask for an exception at
+http://127.0.0.1:47823/exception/...". The person copies the address into a
+browser, says why, and the request arrives here with the AI app named
+`claude-code`, `codex` or `copilot`.
+
+An approval for one of them applies only to that coding agent on that laptop:
+approving in Claude Code does not release the same prompt in ChatGPT, or the
+reverse. Once approved, the person submits the prompt again. A once-approval
+needs the agent to have picked up the approval, which it checks for every 30
+seconds while a request is pending; an every-time approval works from the next submit.
+
+Hooks installed without the device agent (the hooks plugin with a tenant key)
+have no page to open, so their block message is unchanged.
+
+### An exception approved in the browser is still blocked (before agent 0.16.0)
+
+On a laptop with both the browser extension and the device agent, two checks
+see one browser send: the extension's, then the agent proxy's. They match
+only when the extension reaches the agent, through the browser's native
+messaging host. Then both check as the laptop (`device:dev_...`) and one
+approval covers both. When it cannot reach the agent, the extension asks
+Shield on its own, as the person's email, and an approval for that email does
+not cover the agent's check: the person approved in the browser is blocked
+again by the agent.
+
+Before agent 0.16.0 the host was registered only for the extension ids in the
+MDM setting `ExtensionIDs` (empty in a kit made without them) and never for
+Firefox. From 0.16.0 the agent always registers Votal's own extension for
+Chrome, Edge and Firefox, plus any ids MDM lists. Nothing to configure.
+
+To check a laptop:
+
+- **Devices:** the Capture column shows **Extension cannot reach the agent**
+  for a laptop with no browser registered, and on hover which browsers are
+  registered and when an extension last reached the agent.
+- **On the laptop:** `votal-device-agent verify` has a "browser extension
+  host" line with the same.
+- **Telemetry:** a browser prompt row shows the person's email when the
+  extension went to Shield on its own, and the laptop's `device:` name when it
+  went through the agent.
+
+If a laptop shows it after upgrading, run `votal-device-agent install-hooks`
+as administrator (or reinstall), then restart the browser. Until then the
+person can ask again from 127.0.0.1:47823/blocked after the agent's block; an
+every-time approval of that request covers the agent from then on.
+
+**Windows, agent 0.16.0: registered but still asked twice.** On 0.16.0 the
+service rewrites `agent.json` on every start and the new file is readable by
+SYSTEM and Administrators only. The browser starts the native host as the
+signed-in user, so the host cannot read it and the extension goes to Shield on
+its own. `verify` shows "no extension has said hello since the agent
+started". Fixed in 0.16.1. Until a laptop upgrades, run as administrator after
+each service start (reboot, upgrade, restart), then reload the extension:
+
+```
+icacls "%ProgramData%\Votal\DeviceAgent\state\agent.json" /grant *S-1-5-32-545:R
+```
+
+### `verify` shows FAIL audit chain (agents before 0.16.2)
+
+Before 0.16.2 two decisions recorded at the same moment could both take the
+same place in the log ("sequence jumps to 67 at record 68"), or on Windows
+tear each other's line ("record 68 cannot be read"). The check then failed
+for good. 0.16.2 records one decision at a time. On its first start it sets
+a log broken in one of those two ways aside, unchanged, as
+`forked-<time>.jsonl` in the audit folder, and starts a new log whose first
+entry holds the old file's SHA-256. `verify` then shows "chain intact,
+restarted ... the earlier log is kept as forked-...jsonl". Shield receives a
+high-severity event for the restart, and the old log's unsent entries are
+still uploaded.
+
+Any other break (an entry changed, or entries removed) is not healed and
+stays FAIL. Treat it as possible tampering: keep the audit folder and compare
+it with what Shield received for that laptop.
+
 ## Users ask to keep masked values (agent 0.14.0)
 
 Redaction is not a block, so it has its own switch: **Let users ask to keep
@@ -464,6 +544,65 @@ Copilot prompts were not screened.
 3. **Check one laptop.** Type a prompt your rules block into Copilot on
    `copilot.com`. The block notification names Copilot, and `agent.log` shows
    `shield: copilot.com ...`.
+
+## Microsoft 365 Copilot Chat on copilot.cloud.microsoft (agent 0.18.1, extension 1.11.2)
+
+Microsoft moved the work-account Copilot Chat web app to
+`copilot.cloud.microsoft`. Prompts there were not screened: the extension did
+not run on the site, and once it did, the agent answered its checks with "not
+an AI host" without asking Shield, because the host was not in `ai_hosts`.
+
+1. **Upgrade laptops to agent 0.18.1 and the extension to 1.11.2.** Agent
+   0.18.1 screens `copilot.cloud.microsoft` whenever the policy lists
+   `copilot.com` or `copilot.microsoft.com`, so a saved policy needs no edit.
+   The default policy lists it. On an older agent, add the host to `ai_hosts`
+   yourself; that works on any agent version.
+2. **For Macs, reissue the root.** As for `copilot.com`: download a new kit and
+   upload its profile. Until it arrives, the extension's checks on the site
+   are screened, but the agent does not decrypt the site's traffic on Macs,
+   and Copilot keeps working. The agent does not renew its certificate for a
+   host the root does not list, so there is no restart loop.
+3. **Secure web gateway:** redeploy with the new `squid.conf`, which decrypts
+   `copilot.cloud.microsoft` like `copilot.com`.
+4. **Check one laptop.** Reload the Copilot tab and type a prompt your rules
+   block. The extension shows the Votal Shield banner and `agent.log` shows
+   `shield: copilot.cloud.microsoft app='browser' ... block`.
+
+## A Windows agent that crashed left git and coding agents offline (agent 0.18.2)
+
+**Symptom:** after a reboot, `VotalDeviceAgent` is stopped or keeps stopping,
+`agent.log` shows `service crashed: JSONDecodeError(...)` (or any other
+`service crashed` line), and git, Claude Code, Cursor, Codex and npm fail with
+"connection refused" to `127.0.0.1:47824`. Browsers still work.
+
+**Why:** with terminal coverage on, the agent sets `HTTP_PROXY`, `HTTPS_PROXY`
+and `NODE_USE_ENV_PROXY` as machine variables. Before 0.18.2 they stayed when
+the service died, pointing every new process at a proxy that was gone. On
+0.16.0 and 0.16.1 a torn line in the audit log (two decisions written at once)
+was enough to crash the service at its next start. 0.18.2 keeps the service
+running when its first sync fails, sets the variables only while the proxy
+answers, removes them if the service fails, and lets Windows restart the
+service after 5 s, 30 s and then every 60 s.
+
+1. **Get the laptop working now** (admin PowerShell), then open new terminals
+   and restart the coding apps:
+
+   ```powershell
+   foreach ($v in 'HTTP_PROXY','HTTPS_PROXY','NO_PROXY','NODE_USE_ENV_PROXY') {
+     [Environment]::SetEnvironmentVariable($v, $null, 'Machine') }
+   ```
+
+2. **Upgrade to agent 0.18.2** with the laptop's original install properties
+   (through Intune or your RMM, supersede the old app). At start it skips the
+   torn lines, sets the damaged log aside as `forked-<time>.jsonl` and starts a
+   new one. The variables come back on their own once the proxy answers.
+3. **If you cannot upgrade today:** stop the service, move `pending.jsonl`,
+   `head.json` and `uploaded.json` out of
+   `C:\ProgramData\Votal\DeviceAgent\state\audit\` into a backup folder,
+   and start the service. Records not yet uploaded stay in the backup.
+4. **Check one laptop:** `sc qfailure VotalDeviceAgent` lists three restarts,
+   `agent.log` shows `running, loopback API`, and the device is not stale in
+   Endpoint DLP > Devices.
 
 ## AI sites show "502 Bad Gateway" behind a firewall that inspects TLS
 

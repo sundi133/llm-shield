@@ -152,6 +152,7 @@ CLEARED_BY_FN = {
     "core.runtime_policy.check": {"_cache"},
     "core.xflow.runtime": {"_cache"},
     "core.dlp.agent_hooks": {"_cache"},
+    "core.dlp.purview_store": {"_cache"},
     "core.dlp.agent_os_events": {"_cache"},
     "core.cert_identity": {"_cache", "_agents_cache"},
     "core.dlp.devices": {"_caller_cache"},

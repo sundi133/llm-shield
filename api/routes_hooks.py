@@ -30,6 +30,7 @@ from starlette.concurrency import run_in_threadpool
 
 from api.routes_tool import _shield_hosts
 from core.auth import get_tenant_from_request
+from core.policy_learning import hook_observe
 from core.runtime_policy import agent_formats
 from core.runtime_policy import check as runtime_check
 from core.runtime_policy import events as rt_events
@@ -199,6 +200,11 @@ async def _copilot_pre(request: Request, background: BackgroundTasks, call: agen
         if policy_check.action == hook_policies.DENY:
             decision = hooks.Decision("deny", "tool", payload.get("tool_name") or "",
                                       policy_check.reason)
+    if cp is not None and not call.unchecked:
+        background.add_task(hook_observe.record, tenant_id, profile=cp.name,
+                            target=TARGET_COPILOT, payload=payload,
+                            decision=decision.decision, monitor=monitor, device=device_id,
+                            user=user, fleet=fleet)
     if decision.decision == "ask":
         decision = hooks.Decision("deny", decision.kind, decision.value,
                                   f"{decision.reason} (needs a person's confirmation, which "
@@ -439,6 +445,12 @@ async def _handle(request: Request, background: BackgroundTasks, target: str,
                                                       settings)
         if policy_check.action == hook_policies.DENY:
             decision = hooks.Decision("deny", "tool", tool, policy_check.reason)
+    if cp is not None:
+        # Policy learning (docs/specs/coding-agent-policy-from-purpose.md): the
+        # decision before Codex turns ask into deny, after the answer is sent.
+        background.add_task(hook_observe.record, tenant_id, profile=cp.name, target=target,
+                            payload=payload, decision=decision.decision, monitor=monitor,
+                            device=device_id, user=user, fleet=fleet)
     if target == TARGET_CODEX and decision.decision == "ask":
         # Codex treats "ask" as a failed hook and runs the tool, so an action
         # that needs a person's confirmation is denied there instead.
@@ -541,6 +553,8 @@ async def _user_prompt_submit(request: Request, background: BackgroundTasks, *, 
             tenant_config, config_error = None, True
     d = await hook_policies.check_prompt(tenant_id, payload.get("prompt"), tenant_config,
                                          settings, config_error=config_error)
+    if not monitor and d.action == hook_policies.BLOCK:
+        d = await _prompt_exception(request, background, tenant_id, target, payload, d)
     background.add_task(_record_prompt_event, request, tenant_id, agent, cp, payload, d,
                         user=user, device_id=device_id, fleet=fleet, monitor=monitor)
     if monitor or d.action == hook_policies.ALLOW:
@@ -558,6 +572,58 @@ async def _user_prompt_submit(request: Request, background: BackgroundTasks, *, 
         "hookEventName": "UserPromptSubmit",
         "additionalContext": f"Votal Shield: this request falls under your organization's "
                              f"policy ({names}). Follow that policy."}}
+
+
+def _prompt_exception_sync(tenant_id: str, user_id: str, destination: str, prompt: str,
+                            result: dict, grant: str) -> Optional[dict]:
+    """The approval that releases this blocked prompt: a one-time grant the
+    agent sent, else a standing exception. None: still blocked. Raises when
+    the store cannot be read (the caller keeps the block)."""
+    from core import prompt_exception_rules as pxr
+    from core import prompt_exceptions as pe
+    if grant:
+        rec, _why = pe.redeem(grant, tenant_id=tenant_id, user_id=user_id,
+                              destination=destination, message=prompt, result=result)
+        if rec is not None:
+            return {"request_id": rec["request_id"], "scope": "once"}
+    rule = pxr.match(tenant_id, user_id, destination, prompt, result)
+    if rule is None:
+        return None
+    try:
+        pxr.record_use(tenant_id, rule["rule_id"])
+    except Exception:       # noqa: BLE001 - a missed count never undoes the release
+        pass
+    return {"rule_id": rule["rule_id"], "request_id": rule.get("request_id", ""),
+            "scope": rule.get("scope", "")}
+
+
+async def _prompt_exception(request: Request, background: BackgroundTasks, tenant_id: str,
+                            target: str, payload: dict, d):
+    """A prompt the hook check blocked (docs/specs/hook-prompt-exceptions.md):
+    released by an approved exception for this laptop and coding agent, or
+    remembered so the person can ask for one. The destination is the coding
+    agent (claude-code, codex, copilot), never something the caller sent.
+    Fails closed: a store error keeps the block."""
+    from core import prompt_exceptions as pe
+    prompt = payload.get("prompt")
+    result = d.blocked_result()
+    if not isinstance(prompt, str) or not pe.blocking_results(result):
+        return d
+    user_id, _device = pe.requester(request)
+    if not user_id:
+        return d
+    grant = (request.headers.get(pe.GRANT_HEADER) or "").strip()
+    try:
+        released = await run_in_threadpool(_prompt_exception_sync, tenant_id, user_id, target,
+                                           prompt, result, grant)
+    except Exception as e:      # noqa: BLE001 - store down: the block stands
+        logger.warning("prompt exception check failed (%s)", type(e).__name__)
+        released = None
+    if released:
+        return dataclasses.replace(d, action=hook_policies.ALLOW, exception=released)
+    background.add_task(run_in_threadpool, pe.remember_block, tenant_id, user_id, target,
+                        prompt, pe.blocking_results(result))
+    return d
 
 
 async def _record_prompt_event(request: Request, tenant_id: str, agent: str, cp, payload: dict,

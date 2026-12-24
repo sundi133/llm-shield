@@ -16,6 +16,10 @@
       INCLUDEPROXY=1        the machine PAC, pointing AI services at the agent
       INCLUDEFIREFOX=1      the Firefox policy (and its proxy with INCLUDEPROXY)
       EXTENSIONUPDATEURL=https://...  force EXTENSIONIDS in Chrome and Edge
+      EXTENSIONFORCEINSTALL=managed (default): only in a browser that treats the
+                            PC as managed (domain, Entra, MDM; Chrome also its
+                            cloud management); always: every PC (before 0.16.3);
+                            never: no forcelist, ids kept for the native host
   Without them nothing new is written, as before.
       UPGRADEKEEPSTATE=0    do not carry the device key over an upgrade from
                             0.5.2 or older (the laptop then re-enrolls)
@@ -41,6 +45,13 @@
     <Property Id="INCLUDEPROXY" Secure="yes" />
     <Property Id="INCLUDEFIREFOX" Secure="yes" />
     <Property Id="EXTENSIONUPDATEURL" Secure="yes" />
+    <Property Id="EXTENSIONFORCEINSTALL" Secure="yes" />
+    <!-- Pooled VDI images (docs/vdi-deployment.md): VDIPOOL=<pool> marks the
+         golden image, VDIPERSISTENT=1 for persistent desktops, ENROLLATBOOT=1
+         stops the image itself from enrolling (its clones enrol at first boot). -->
+    <Property Id="VDIPOOL" Secure="yes" />
+    <Property Id="VDIPERSISTENT" Secure="yes" />
+    <Property Id="ENROLLATBOOT" Secure="yes" />
     <!-- 0 turns off keeping the device key through an upgrade (escape hatch). -->
     <Property Id="UPGRADEKEEPSTATE" Value="1" Secure="yes" />
 
@@ -102,6 +113,10 @@
         <RegistryValue Name="IncludeProxy" Type="string" Value="[INCLUDEPROXY]" />
         <RegistryValue Name="IncludeFirefox" Type="string" Value="[INCLUDEFIREFOX]" />
         <RegistryValue Name="ExtensionUpdateURL" Type="string" Value="[EXTENSIONUPDATEURL]" />
+        <RegistryValue Name="ExtensionForceInstall" Type="string" Value="[EXTENSIONFORCEINSTALL]" />
+        <RegistryValue Name="VdiPool" Type="string" Value="[VDIPOOL]" />
+        <RegistryValue Name="VdiPersistent" Type="string" Value="[VDIPERSISTENT]" />
+        <RegistryValue Name="EnrollAtBoot" Type="string" Value="[ENROLLATBOOT]" />
       </RegistryKey>
     </Component>
 
@@ -123,7 +138,22 @@
                   Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="RestoreState" FileRef="AgentExe" ExeCommand="upgrade-restore"
                   Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- A service that ends abnormally is started again after 5 s, 30 s, then
+         60 s; the count resets after a day, so a crash at start cannot spin.
+         failureflag 1: an exception in the service is a stop with an error
+         code (Event 7024), not a process crash, and Windows runs the actions
+         for that only with the flag (docs/specs/device-agent-windows-crash-resilience.md).
+         sc.exe, because WiX warns the MSI service-config tables do not work as
+         expected. -->
+    <CustomAction Id="ServiceRecovery" Directory="INSTALLFOLDER"
+                  ExeCommand='"[System64Folder]sc.exe" failure VotalDeviceAgent reset= 86400 actions= restart/5000/restart/30000/restart/60000'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="ServiceRecoveryFlag" Directory="INSTALLFOLDER"
+                  ExeCommand='"[System64Folder]sc.exe" failureflag VotalDeviceAgent 1'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
+      <Custom Action="ServiceRecovery" After="InstallServices" Condition="NOT REMOVE" />
+      <Custom Action="ServiceRecoveryFlag" After="ServiceRecovery" Condition="NOT REMOVE" />
       <Custom Action="BackupState" Before="RemoveExistingProducts"
               Condition='WIX_UPGRADE_DETECTED AND UPGRADEKEEPSTATE&lt;&gt;"0" AND NOT REMOVE' />
       <Custom Action="RestoreState" Before="InstallHooks" Condition="NOT REMOVE" />

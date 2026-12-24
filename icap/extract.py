@@ -390,7 +390,11 @@ def _gemini_web(body: bytes, host: str, path: str, max_chars: int) -> Extracted 
 #: a buffer can hold several (the turn, then a Metrics frame). Splitting on it is
 #: the whole "parser" -- no signalr client library.
 _SIGNALR_RS = b"\x1e"
-_COPILOT_HOSTS = ("copilot.microsoft.com", "copilot.com", "substrate.office.com")
+#: copilot.cloud.microsoft: Microsoft 365 Copilot Chat on the web (2026-12), a
+#: default AI host. Its turns may also travel on substrate.office.com (the
+#: m365_copilot switch).
+_COPILOT_HOSTS = ("copilot.microsoft.com", "copilot.com", "copilot.cloud.microsoft",
+                  "substrate.office.com")
 
 
 def _copilot_signalr(body: bytes, host: str, path: str, max_chars: int) -> Extracted | None:

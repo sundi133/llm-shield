@@ -1,0 +1,62 @@
+# .deb and .rpm for the Votal device agent (docs/specs/linux-vdi-agent.md §6).
+# build_linux.sh sets VERSION and STAGE (the PyInstaller onedir output) and
+# runs `nfpm pkg` once per packager. The file names on the release are
+# core/dlp/rollout_kit.linux_packages(); a test holds them equal.
+name: votal-device-agent
+arch: amd64
+platform: linux
+version: ${VERSION}
+release: "1"
+section: net
+priority: optional
+maintainer: Votal AI <support@votal.ai>
+vendor: Votal AI
+homepage: https://votal.ai
+license: Proprietary
+description: |
+  Votal device agent: screens prompts and uploads to AI apps on this machine
+  against your Shield guardrails. One agent serves every signed-in user on a
+  multi-session host (Citrix Linux VDA, Horizon, WorkSpaces, xrdp).
+recommends:
+  - libnotify-bin
+overrides:
+  deb:
+    recommends:
+      - libnotify-bin
+      - libnss3-tools
+      - ca-certificates
+  rpm:
+    recommends:
+      - libnotify
+      - nss-tools
+      - ca-certificates
+contents:
+  - src: ${STAGE}/votal-device-agent
+    dst: /opt/votal/device-agent/bin
+    type: tree
+  - src: ./votal-native-host
+    dst: /opt/votal/device-agent/bin/votal-native-host
+    file_info:
+      mode: 0755
+  - src: ./votal-device-agent.service
+    dst: /usr/lib/systemd/system/votal-device-agent.service
+    file_info:
+      mode: 0644
+  - src: /opt/votal/device-agent/bin/votal-device-agent
+    dst: /usr/bin/votal-device-agent
+    type: symlink
+  - dst: /etc/votal/device-agent
+    type: dir
+    file_info:
+      mode: 0755
+  - dst: /var/lib/votal/device-agent/state
+    type: dir
+    file_info:
+      mode: 0755
+  - dst: /var/log/votal
+    type: dir
+    file_info:
+      mode: 0755
+scripts:
+  postinstall: ./scripts/postinstall.sh
+  preremove: ./scripts/preremove.sh

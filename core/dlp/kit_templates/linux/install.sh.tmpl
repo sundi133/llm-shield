@@ -1,0 +1,56 @@
+#!/bin/sh
+# Installs the Votal device agent {{version}} on a Linux desktop or VDI image
+# (Ubuntu 22.04/24.04, RHEL 9 and compatible). Run as root, from this folder:
+#
+#   sudo ./install.sh
+#
+# It downloads the .deb or .rpm, checks its SHA-256 against the release's
+# SHA256SUMS, puts managed.json (which holds the enrollment token) in
+# {{linux_managed_dir}}/ readable by root only, then installs the package.
+# The package starts the agent. On a VDI golden image, managed.json says
+# EnrollAtBoot, so the image itself never enrols: each clone enrols at its
+# first boot.
+set -eu
+VERSION="{{version}}"
+BASE="{{release_base}}/device-agent-v$VERSION"
+HERE=$(cd "$(dirname "$0")" && pwd)
+CONF_DIR="{{linux_managed_dir}}"
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Run as root: sudo $0" >&2
+  exit 1
+fi
+if [ ! -f "$HERE/managed.json" ]; then
+  echo "managed.json is missing: run this from the unzipped kit's linux folder." >&2
+  exit 1
+fi
+if command -v dpkg >/dev/null 2>&1; then
+  PKG="{{linux_deb}}"
+elif command -v rpm >/dev/null 2>&1; then
+  PKG="{{linux_rpm}}"
+else
+  echo "Neither dpkg nor rpm found: this distribution is not supported." >&2
+  exit 1
+fi
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+fetch() {
+  if command -v curl >/dev/null 2>&1; then curl -fsSL -o "$2" "$1"; else wget -q -O "$2" "$1"; fi
+}
+if ! fetch "$BASE/$PKG" "$TMP/$PKG" || ! fetch "$BASE/SHA256SUMS" "$TMP/SHA256SUMS"; then
+  echo "Could not download the release device-agent-v$VERSION. Check that it exists: {{release_page}}" >&2
+  exit 1
+fi
+WANT=$(grep " $PKG\$" "$TMP/SHA256SUMS" | awk '{print $1}' | head -n 1)
+HAVE=$(sha256sum "$TMP/$PKG" | awk '{print $1}')
+if [ -z "$WANT" ] || [ "$WANT" != "$HAVE" ]; then
+  echo "Checksum mismatch or no SHA256SUMS entry for $PKG: refusing." >&2
+  exit 2
+fi
+install -d -m 0755 "$CONF_DIR"
+install -m 0600 -o root -g root "$HERE/managed.json" "$CONF_DIR/managed.json"
+case "$PKG" in
+  *.deb) apt-get install -y "$TMP/$PKG" || dpkg -i "$TMP/$PKG" ;;
+  *.rpm) dnf install -y "$TMP/$PKG" || yum install -y "$TMP/$PKG" || rpm -Uvh "$TMP/$PKG" ;;
+esac
+{{linux_install_dir}}/bin/votal-device-agent verify || true

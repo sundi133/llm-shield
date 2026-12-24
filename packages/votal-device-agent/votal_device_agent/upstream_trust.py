@@ -33,7 +33,7 @@ from votal_device_agent.platform import Run, run as _run
 FILE = "upstream-ca.pem"
 MODES = ("", "system", "bundled")
 #: OSes whose machine store is merged in when UpstreamTrust is unset.
-DEFAULT_SYSTEM = ("windows", "macos")
+DEFAULT_SYSTEM = ("windows", "macos", "linux")
 MAC_KEYCHAINS = ("/System/Library/Keychains/SystemRootCertificates.keychain",
                  "/Library/Keychains/System.keychain")
 _PEM = re.compile(rb"-----BEGIN CERTIFICATE-----\s+[A-Za-z0-9+/=\s]+?-----END CERTIFICATE-----")
@@ -58,6 +58,9 @@ def os_roots(os_name: str, run: Run = _run) -> list[bytes]:
         code, out, _ = run(["/usr/bin/security", "find-certificate", "-a", "-p", *MAC_KEYCHAINS])
     elif os_name == "windows":
         code, out, _ = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _WIN_EXPORT])
+    elif os_name == "linux":
+        from votal_device_agent.platform import linux
+        return _pems(linux.system_roots())
     else:
         return []
     return _pems(out) if code == 0 else []

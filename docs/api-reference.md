@@ -331,6 +331,13 @@ curl http://localhost/ping
 | `/v1/tenant/me/flow-control/simulate` | `POST` | Tenant | Tenant Dev |
 | `/v1/tenant/me/flow-control/sessions/{session_id}` | `GET/DELETE` | Tenant | Tenant Dev |
 | `/v1/tenant/me/usage` | `GET` | Tenant | Tenant Dev |
+| `/v1/data-policies/purview/import` | `POST` | Tenant (admin key) | Tenant Admin |
+| `/v1/data-policies/purview/drafts/{draft_id}` | `GET` | Tenant | Tenant Admin |
+| `/v1/data-policies/purview/drafts/{draft_id}/apply` | `POST` | Tenant (admin key) | Tenant Admin |
+| `/v1/data-policies/purview` | `GET/PATCH/DELETE` | Tenant (admin key to change) | Tenant Admin |
+| `/v1/data-policies/purview/rollback` | `POST` | Tenant (admin key) | Tenant Admin |
+| `/v1/data-policies/purview/test` | `POST` | Tenant | Tenant Admin |
+| `/v1/data-policies/purview/export-script` | `GET` | Tenant | Tenant Admin |
 | `/health`, `/ping` | `GET` | Public | Monitoring |
 
 ---

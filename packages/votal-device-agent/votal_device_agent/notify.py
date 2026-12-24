@@ -43,6 +43,7 @@ SERVICES = (
     ("gemini.google.com", "Gemini"),
     ("copilot.microsoft.com", "Copilot"),
     ("copilot.com", "Copilot"),
+    ("copilot.cloud.microsoft", "Copilot"),
     ("www.google.com", "Google AI Mode"),
 )
 
@@ -211,6 +212,13 @@ class WindowsSender:
             self._ts = win32ts
         return self._ts
 
+    def _signed_in(self, sid: int) -> bool:
+        ts = self.ts
+        server = getattr(ts, "WTS_CURRENT_SERVER_HANDLE", 0)
+        user = ts.WTSQuerySessionInformation(server, sid, getattr(ts, "WTSUserName",
+                                                                    WTS_USER_NAME))
+        return bool(str(user or "").strip())
+
     def console_session(self) -> Optional[int]:
         """The console session with someone signed in, or None."""
         ts = self.ts
@@ -222,9 +230,19 @@ class WindowsSender:
                                                                     WTS_USER_NAME))
         return sid if str(user or "").strip() else None     # empty: the sign-in screen
 
-    def send(self, title: str, body: str) -> str:
+    def send(self, title: str, body: str, session_id: Optional[int] = None) -> str:
+        """session_id: the session that was blocked, on a multi-session host
+        (docs/specs/vdi-multi-session.md); the console when it is None or no
+        one is signed in there any more."""
         try:
-            sid = self.console_session()
+            sid = None
+            if session_id and session_id != NO_SESSION:
+                try:
+                    sid = session_id if self._signed_in(session_id) else None
+                except Exception:
+                    sid = None
+            if sid is None:
+                sid = self.console_session()
             if sid is None:
                 return "no_user"
             server = getattr(self.ts, "WTS_CURRENT_SERVER_HANDLE", 0)
@@ -232,6 +250,49 @@ class WindowsSender:
                                    False)
             return "shown"
         except Exception:  # pywintypes.error, ImportError, anything
+            return "failed"
+
+
+class LinuxSender:
+    """notify-send in the person's desktop session, run as them through
+    runuser with their session bus (docs/specs/linux-vdi-agent.md §4). Title
+    and body are argv items: no shell. To the blocked session's user on a
+    multi-session host, else the console user."""
+
+    def __init__(self, run=None, list_sessions: Optional[Callable] = None,
+                 bus_exists: Callable[[str], bool] = os.path.exists):
+        from votal_device_agent.platform import run as _run
+        from votal_device_agent.platform import sessions as sessions_mod
+        self.run = run or _run
+        self.list_sessions = list_sessions or sessions_mod.logind_sessions
+        self.bus_exists = bus_exists
+
+    def _target(self, session_id) -> Optional[dict]:
+        sessions = [s for s in self.list_sessions() if s.get("name") not in ("", "root")]
+        if session_id not in (None, 0, NO_SESSION):
+            for s in sessions:
+                if str(s.get("id")) == str(session_id):
+                    return s
+        active = [s for s in sessions if s.get("state") == "active"]
+        seat = [s for s in active if s.get("seat") == "seat0"]
+        if seat:
+            return seat[0]
+        return active[0] if len(active) == 1 else None
+
+    def send(self, title: str, body: str, session_id=None) -> str:
+        try:
+            s = self._target(session_id)
+            if s is None:
+                return "no_user"
+            bus = f"/run/user/{int(s['uid'])}/bus"
+            if not self.bus_exists(bus):
+                return "no_user"              # signed in without a desktop (ssh)
+            rc, _o, _e = self.run(["runuser", "-u", str(s["name"]), "--", "env",
+                                   f"DBUS_SESSION_BUS_ADDRESS=unix:path={bus}",
+                                   "notify-send", "--app-name=Votal", "--expire-time=20000",
+                                   "--", str(title), str(body)])
+            return "shown" if rc == 0 else "failed"
+        except Exception:
             return "failed"
 
 
@@ -245,6 +306,8 @@ def default_sender():
         return MacSender()
     if sys.platform == "win32" and _windows_system():
         return WindowsSender()
+    if sys.platform.startswith("linux") and _euid() == 0:
+        return LinuxSender()
     return None
 
 
@@ -283,6 +346,10 @@ def check() -> dict:
     elif sys.platform == "darwin":
         api_ok = os.path.exists("/usr/bin/osascript")
         sender = "macos"
+    elif sys.platform.startswith("linux"):
+        import shutil
+        api_ok = bool(shutil.which("notify-send") and shutil.which("runuser"))
+        sender = "linux"
     else:
         api_ok, sender = False, None
     return {"sender": sender, "api_ok": api_ok, "active": default_sender() is not None}
@@ -322,9 +389,14 @@ class Notifier:
             self._thread.start()
 
     # Called on the request path, after the block response is set: fast, never raises.
-    def blocked(self, d) -> None:
+    def blocked(self, d, session_id: Optional[int] = None) -> None:
+        """session_id: the Windows session that made the request, on a
+        multi-session host. 0 is a service (SYSTEM): nothing is shown."""
         try:
-            self._blocked(d)
+            if session_id == 0:
+                self.count("notify_no_user")
+                return
+            self._blocked(d, session_id)
         except Exception:
             pass
 
@@ -336,7 +408,7 @@ class Notifier:
         except Exception:
             return DEFAULT_SETTING
 
-    def _blocked(self, d) -> None:
+    def _blocked(self, d, session_id: Optional[int] = None) -> None:
         if self._stopped.is_set() or not wants(self._setting(), d):
             return
         now = self.clock()
@@ -356,7 +428,7 @@ class Notifier:
                                   and now - self._held_since < 60) else 0
             self._held, self._held_since = 0, None
             self._last_shown = now
-        item = text(d, held)
+        item = (*text(d, held), session_id)
         try:
             self._queue.put_nowait(item)
         except queue.Full:
@@ -370,12 +442,13 @@ class Notifier:
             except queue.Full:
                 self.count("notify_coalesced")
 
-    def _show(self, title: str, body: str) -> None:
+    def _show(self, title: str, body: str, session_id: Optional[int] = None) -> None:
         if self.sender is None:
             self.count("notify_unsupported")
             return
         try:
-            result = self.sender.send(title, body)
+            result = (self.sender.send(title, body) if session_id is None
+                      else self.sender.send(title, body, session_id=session_id))
         except Exception:
             result = "failed"
         self.count({"shown": "notify_shown", "no_user": "notify_no_user"}.get(result,

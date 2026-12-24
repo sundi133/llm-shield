@@ -28,11 +28,23 @@ from pathlib import Path
 TEMPLATES = Path(__file__).resolve().parent / "kit_templates"
 #: rmm: Kaseya and other RMM or software deployment tools, Windows only (a Mac
 #: needs an MDM profile). docs/specs/rmm-kit-codex-hooks.md
-MDMS = ("jamf", "kandji", "intune", "rmm")
+#: linux: a Linux image or config management (Ansible, Packer, cloud-init, a
+#: Citrix image). docs/specs/linux-vdi-agent.md
+MDMS = ("jamf", "kandji", "intune", "rmm", "linux")
 PLATFORMS = {"jamf": ("macos",), "kandji": ("macos",), "intune": ("windows", "macos"),
-             "rmm": ("windows",)}
+             "rmm": ("windows",), "linux": ("linux",)}
 DEFAULT_PLATFORMS = {"jamf": ("macos",), "kandji": ("macos",), "intune": ("windows", "macos"),
-                     "rmm": ("windows",)}
+                     "rmm": ("windows",), "linux": ("linux",)}
+#: The first release with Linux packages, and their names on the release
+#: (held equal to the packaging config by a test).
+LINUX_SINCE = (0, 18, 0)
+LINUX_MANAGED_DIR = "/etc/votal/device-agent"
+LINUX_INSTALL_DIR = "/opt/votal/device-agent"
+
+
+def linux_packages(version: str) -> tuple:
+    """(.deb, .rpm) file names on the release."""
+    return (f"votal-device-agent_{version}_amd64.deb", f"votal-device-agent-{version}-1.x86_64.rpm")
 #: From this agent version the Windows installer sets the proxy, Firefox and
 #: extension policies itself (MSI properties), so kits need no scripts for them.
 MSI_POLICIES_SINCE = (0, 4, 0)
@@ -106,6 +118,10 @@ class KitRequest:
     # (docs/specs/ai-access-allowlist.md, task 5). Windows laptops follow the
     # portal switch live; a Mac needs a newer profile.
     block_embedded_ai: bool = False
+    # A pooled VDI golden image (docs/vdi-deployment.md): adds VDIPOOL,
+    # ENROLLATBOOT=1 and, for persistent desktops, VDIPERSISTENT=1.
+    vdi_pool: str = ""
+    vdi_persistent: bool = False
     root_pem: str = ""                # the tenant root (macOS)
     root_fingerprint: str = ""
     apple_team_id: str = ""           # Votal's Apple Team ID, once the release is signed
@@ -139,6 +155,61 @@ def installer_kind(req: KitRequest) -> str:
 
 def uses_lite(req: KitRequest) -> bool:
     return installer_kind(req) == "lite"
+
+
+#: From agent 0.16.3 the Windows installer forces the extension only in a
+#: browser that treats the PC as managed (docs/specs/windows-extension-forcelist-managed.md).
+FORCELIST_MANAGED_SINCE = (0, 16, 3)
+
+#: The RMM README's paragraph on the extension: older agents force it on every
+#: PC, so the test on a workgroup PC drops EXTENSIONUPDATEURL by hand.
+EXTENSION_FORCE_TEXT_OLD = """\
+If the line has `EXTENSIONUPDATEURL=`, the installer force-installs the
+browser extension. Chrome and Edge accept that only on a PC they treat as
+managed. Check first, in Command Prompt:
+
+    dsregcmd /status
+
+- `DomainJoined : YES`: run the line as it is. After a browser restart,
+  `chrome://extensions` shows the extension as installed by your
+  administrator.
+- Otherwise (a workgroup PC, which RMM-only PCs usually are): for the test,
+  remove ` EXTENSIONUPDATEURL=...` from the line and keep `EXTENSIONIDS=`.
+  Left in, `chrome://policy` shows the entry as `[BLOCKED]`, and the blocked
+  entry also removes a copy you load yourself. Then download
+"""
+EXTENSION_FORCE_TEXT = """\
+If the line has `EXTENSIONUPDATEURL=`, the installer force-installs the
+browser extension, but only in a browser that accepts it on this PC: Chrome
+and Edge accept it only on a PC that is domain-joined, Entra-joined or
+enrolled in an MDM. Run the line as it is either way.
+
+- On such a PC, after a browser restart `chrome://extensions` shows the
+  extension as installed by your administrator.
+- On any other PC (a workgroup PC, which RMM-only PCs usually are) the
+  installer writes no force-install entry, and
+  `votal-device-agent verify` says
+  `extension forced ... skipped (PC not domain-joined ...)`. Load the
+  extension yourself: download
+"""
+
+
+def extension_force_text(req: KitRequest) -> str:
+    return (EXTENSION_FORCE_TEXT if _version_tuple(req.agent_version) >= FORCELIST_MANAGED_SINCE
+            else EXTENSION_FORCE_TEXT_OLD)
+
+
+#: From agent 0.17.0 the Windows installer takes the VDI properties.
+VDI_SINCE = (0, 17, 0)
+
+
+def _vdi_properties(req: KitRequest) -> str:
+    if not req.vdi_pool:
+        return ""
+    props = [f"VDIPOOL={req.vdi_pool}", "ENROLLATBOOT=1"]
+    if req.vdi_persistent:
+        props.append("VDIPERSISTENT=1")
+    return "".join(" " + p for p in props)
 
 
 def msi_policies(req: KitRequest) -> bool:
@@ -181,8 +252,17 @@ def validate(req: KitRequest) -> KitRequest:
             errors.append(f"ai_hosts: {str(h)[:80]!r} is not a hostname")
     if not req.ai_hosts:
         errors.append("ai_hosts: the policy lists none")
+    if req.vdi_pool:
+        if not re.match(r"^[a-z0-9][a-z0-9._-]{0,63}$", str(req.vdi_pool)):
+            errors.append("vdi_pool: lowercase letters, digits, . _ -")
+        if "windows" not in plats and "linux" not in plats:
+            errors.append("vdi_pool: VDI pools are Windows or Linux session hosts")
+        if _version_tuple(req.agent_version) < VDI_SINCE:
+            errors.append("vdi_pool: needs agent 0.17.0 or later")
     if "macos" in plats and "BEGIN CERTIFICATE" not in (req.root_pem or ""):
         errors.append("root_pem: the tenant root is needed for macOS")
+    if "linux" in plats and _version_tuple(req.agent_version) < LINUX_SINCE:
+        errors.append("platforms: Linux needs agent 0.18.0 or later")
     if errors:
         raise KitError(errors)
     return req
@@ -235,6 +315,16 @@ def _values(req: KitRequest) -> dict:
         "firefox_policy_ps": _firefox_policy_ps(req),
         "terminal_property": " TERMINALCOVERAGE=1" if req.terminal_coverage else "",
         "policy_properties": _msi_policy_properties(req),
+        "vdi_properties": _vdi_properties(req),
+        "linux_deb": linux_packages(req.agent_version)[0],
+        "linux_rpm": linux_packages(req.agent_version)[1],
+        "linux_managed_dir": LINUX_MANAGED_DIR, "linux_install_dir": LINUX_INSTALL_DIR,
+        "linux_vdi_text": LINUX_VDI_TEXT.format(
+            pool=req.vdi_pool,
+            persist=", and keeps its device across sign-ins (persistent desktops)"
+            if req.vdi_persistent else ", and again after every reset, as the same device")
+        if req.vdi_pool else "",
+        "extension_force_text": extension_force_text(req),
         # An RMM job must not restart a laptop someone is working on.
         "msiexec_flags": "/qn /norestart" if req.mdm == "rmm" else "/qn",
         "install_command_intro": (
@@ -461,7 +551,36 @@ MAC_HEALTH = {"jamf": "jamf-extension-attribute.sh", "kandji": "kandji-audit.sh"
               "intune": "intune-macos-attribute.sh"}
 #: Files that carry the enrollment token. Nothing else may.
 TOKEN_FILES = (f"macos/{PROFILE_NAME}", f"macos/{TEST_PROFILE_NAME}",
-               "windows/install-command.txt")
+               "windows/install-command.txt", "linux/managed.json")
+
+
+def linux_managed(req: KitRequest) -> dict:
+    """linux/managed.json: the same settings keys as the MSI properties and
+    the macOS profile (the agent's platform/managed.py reads them)."""
+    m = {"ShieldURL": req.shield_url, "TenantID": req.tenant_id, "Fleet": req.fleet,
+         "PinnedPublicKey": req.pinned_public_key, "EnrollmentToken": req.token,
+         "IncludeProxy": req.include_proxy, "IncludeFirefox": req.include_firefox}
+    if req.extension_ids:
+        m["ExtensionIDs"] = list(req.extension_ids)
+        m["ExtensionUpdateURL"] = req.extension_update_url
+    if req.terminal_coverage:
+        m["TerminalCoverage"] = True
+    if req.vdi_pool:
+        m["VdiPool"] = req.vdi_pool
+        m["EnrollAtBoot"] = True
+        if req.vdi_persistent:
+            m["VdiPersistent"] = True
+    return m
+
+
+LINUX_VDI_TEXT = """
+### This kit is for VDI pool `{pool}`
+
+`managed.json` marks the image as a seat of pool `{pool}` and sets
+EnrollAtBoot: install it in the golden image, clear `/etc/machine-id` before
+sealing (your platform's usual step), then seal. Each clone enrols at its
+first boot{persist}.
+"""
 
 
 def files(req: KitRequest) -> dict[str, bytes]:
@@ -491,6 +610,9 @@ def files(req: KitRequest) -> dict[str, bytes]:
         if req.extension_ids and not msi_policies(req):
             out["windows/browser-extensions.ps1"] = render("windows/browser-extensions.ps1",
                                                            v).encode()
+    if "linux" in plats:
+        out["linux/managed.json"] = (json.dumps(linux_managed(req), indent=2) + "\n").encode()
+        out["linux/install.sh"] = render("linux/install.sh", v).encode()
     out["README.md"] = readme(req, v).encode()
     out["SECURITY.txt"] = render("common/SECURITY.txt", {
         **v, "token_files": "\n".join(f"  - {f}" for f in TOKEN_FILES if f in out)}).encode()
@@ -507,6 +629,8 @@ def readme(req: KitRequest, v: dict) -> str:
     if "windows" in plats:
         parts.append(render("windows/README-intune.md" if req.mdm == "intune"
                             else "windows/README-rmm.md", v))
+    if "linux" in plats:
+        parts.append(render("linux/README-linux.md", v))
     if not req.include_proxy:
         parts.append(render("common/README-own-pac.md", v))
         if req.include_firefox:
@@ -531,7 +655,9 @@ def manifest(req: KitRequest) -> dict:
             "extension_update_url": req.extension_update_url, "shield_url": req.shield_url,
             "root_fingerprint_sha256": req.root_fingerprint, "token_id": req.token_id,
             "created_at": req.created_at, "expires_at": req.expires_at,
-            "installer": installer_kind(req)}
+            "installer": installer_kind(req),
+            **({"vdi_pool": req.vdi_pool, "vdi_persistent": req.vdi_persistent}
+               if req.vdi_pool else {})}
 
 
 def build(req: KitRequest) -> bytes:

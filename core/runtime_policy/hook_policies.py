@@ -406,6 +406,25 @@ class PromptDecision:
     monitor: bool = False
     would: str = ""
     latency_ms: int = 0
+    # The pipeline's results, so an exception request or approval can name
+    # what blocked it (docs/specs/hook-prompt-exceptions.md). Never in events.
+    results: list = field(default_factory=list)
+    # Set when an approved exception released the block.
+    exception: Optional[dict] = None
+
+    def blocked_result(self) -> dict:
+        """The results in /guardrails/input shape. A submitted prompt cannot be
+        rewritten, so a redact finding blocks here and is listed as a block."""
+        out = []
+        for r in self.results:
+            action = getattr(r, "action", "")
+            if not getattr(r, "passed", True) and action == "redact":
+                action = "block"
+            out.append({"guardrail": getattr(r, "guardrail_name", ""),
+                        "passed": bool(getattr(r, "passed", True)), "action": action,
+                        "message": getattr(r, "message", None) or "",
+                        "details": getattr(r, "details", None) or {}})
+        return {"safe": False, "action": "block", "guardrail_results": out}
 
     def event_fields(self) -> dict:
         """For the runtime event: never the prompt."""
@@ -415,6 +434,8 @@ class PromptDecision:
                "prompt_check_unjudged": self.unjudged, "prompt_check_ms": self.latency_ms}
         if self.monitor:
             out["monitor"], out["would_decide"] = True, self.would
+        if self.exception:
+            out["prompt_check_exception"] = dict(self.exception)
         return out
 
 
@@ -527,7 +548,7 @@ async def check_prompt(tenant_id: str, prompt: Any, tenant_config: Optional[dict
     unjudged = bool(error or broken or oversize
                     or any((r.details or {}).get("errors") for r in results))
 
-    d = PromptDecision(ALLOW, guards=list(guards), unjudged=unjudged)
+    d = PromptDecision(ALLOW, guards=list(guards), unjudged=unjudged, results=results)
     if findings:
         worst = max(findings, key=lambda r: _ACTION_RANK.get(r.action, 0))
         rank = _ACTION_RANK.get(worst.action, 0)

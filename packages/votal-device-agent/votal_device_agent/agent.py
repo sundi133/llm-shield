@@ -36,6 +36,7 @@ from votal_device_agent.platform import system as os_system
 from votal_device_agent.agent_hooks import AgentHooks, HookPaths, default_paths
 from votal_device_agent.audit import AuditLog
 from votal_device_agent.engine import Engine
+from votal_device_agent.exceptions import prompt_sha
 from votal_device_agent.local_api import LocalApi, load_or_create_secret
 from votal_device_agent.trust import TrustStore
 
@@ -60,6 +61,11 @@ def device_info() -> dict:
     system = platform.system()
     os_name = {"Darwin": "macos", "Windows": "windows"}.get(system, system.lower())
     version = platform.mac_ver()[0] if system == "Darwin" else platform.version()
+    if system == "Linux":
+        # docs/specs/linux-vdi-agent.md §3: the distro, and the DMI serial
+        # (root-readable) or the machine id.
+        from votal_device_agent.platform import linux as linux_plat
+        version = linux_plat.os_version() or platform.release()
     serial = ""
     try:
         if system == "Darwin":
@@ -72,6 +78,8 @@ def device_info() -> dict:
             serial = subprocess.run(["powershell", "-NoProfile", "-Command",
                                      "(Get-CimInstance Win32_BIOS).SerialNumber"],
                                     capture_output=True, text=True, timeout=10).stdout.strip()
+        elif system == "Linux":
+            serial = linux_plat.serial()
     except (OSError, subprocess.SubprocessError):
         serial = ""
     return {"hostname": platform.node()[:255] or "unknown", "os": os_name,
@@ -124,7 +132,7 @@ def _console_key(payload: dict) -> Optional[str]:
 class Agent:
     def __init__(self, cfg: sync.AgentConfig, *, http: sync.Http = sync._urllib, credentials=None,
                  hook_paths: Optional[HookPaths] = None, hook_http: Optional[sync.Http] = None,
-                 shield_http: Optional[model_mod.Http] = None, identity=None):
+                 shield_http: Optional[model_mod.Http] = None, identity=None, sessions=None):
         self.cfg, self.http = cfg, http
         # Coding-agent hooks (agent_hooks.py). Hook calls go to Shield with a
         # short timeout, so the agent answers before the hook script gives up.
@@ -133,6 +141,12 @@ class Agent:
         self.hooks = AgentHooks(hook_paths or default_paths(os_name, plat.paths(os_name).install_dir),
                                 cfg.state_dir, local_port=cfg.local_port, os_name=os_name)
         self.hook_http = hook_http or _hook_urllib
+        # Which browsers can reach this agent, and when an extension last did
+        # (docs/specs/browser-exception-agent-identity.md): a laptop whose
+        # extension screens on its own gets exception approvals this agent's
+        # checks do not match.
+        self._os_name, self._install_dir = os_name, plat.paths(os_name).install_dir
+        self.extension_seen_at = 0.0
         self.store = TrustStore(cfg.state_dir, tenant_id=cfg.tenant_id, fleet=cfg.fleet,
                                 pinned_key_hex=cfg.pinned_public_key,
                                 fallback_path=cfg.fallback_path or None)
@@ -156,12 +170,20 @@ class Agent:
         # the tenant turned on privacy.capture_user, in the identity loop.
         from votal_device_agent import identity as identity_mod
         self.identity = identity_mod.default_reader(os_name) if identity is None else identity
+        # Multi-session hosts (docs/specs/vdi-multi-session.md): which Windows
+        # session opened each proxy connection. On only when the policy's
+        # vdi.mode says so (auto: more than one session, or a multi-session SKU).
+        from votal_device_agent.platform import sessions as sessions_mod
+        self.sessions = sessions_mod.default_resolver(
+            os_name, getattr(self.identity, "impl", None)) if sessions is None else sessions
+        self.vdi_active = False
         self.shield = model_mod.ShieldModel(
             cfg.shield_url, key=lambda: self.creds.api_key if self.creds else None,
             device_id=lambda: self.creds.device_id if self.creds else "",
-            user=self.current_user,
+            user=self.current_user, per_minute=self.shield_per_minute,
             **({"http": shield_http} if shield_http else {}))
         self.audit.user = self.current_user
+        self.audit.owner = self.decision_owner
         self.engine = Engine(self.store.load(), audit=self.audit, shield=self.shield)
         self.engine.log = lambda line: print(f"votal-device-agent: {line}", flush=True)
         # Exception requests for blocks Shield decided, offered only when the
@@ -233,8 +255,13 @@ class Agent:
             # unreachable, or the old install of this laptop still reporting).
             self._enroll_token, self._enroll_info = token, info
             self._enroll_tried = time.time()
+            info = dict(info or device_info())
+            from votal_device_agent import vdi
+            pool = vdi.enrol_body(self.cfg)
+            if pool:
+                info["vdi"] = pool               # a pooled VDI seat (docs/specs/vdi-multi-session.md)
             try:
-                self.creds = sync.enroll(self.cfg, token, info or device_info(), http=self.http,
+                self.creds = sync.enroll(self.cfg, token, info, http=self.http,
                                          store=self.credentials, trust=self.store)
             except sync.SyncError as e:
                 self.enroll_error = str(e)[:300]
@@ -243,6 +270,8 @@ class Agent:
             self.enroll_error = ""
             self._enroll_unreachable = False
             self.audit.device_id = self.creds.device_id
+            if pool:
+                vdi.note_seat(self.cfg)
         return self.creds
 
     def _retry_enroll(self) -> None:
@@ -287,6 +316,44 @@ class Agent:
                 bool(getattr(self.engine, "block_embedded_ai", False)), self.cfg.state_dir, reg)
         except Exception:
             return None
+
+    FORCELIST_EVERY_S = 3600
+
+    def recheck_forcelist(self, os_name: Optional[str] = None, reg=None,
+                          detect=None, read=None) -> Optional[dict]:
+        """Windows: whether Chrome and Edge treat this PC as managed, at start
+        and hourly (docs/specs/windows-extension-forcelist-managed.md, task 3).
+        A PC joined to a domain or enrolled after install gets the forcelist;
+        one that left loses the entries we wrote. Applies again only when the
+        per-browser decision changed, so a steady PC is never touched. The
+        service runs as SYSTEM, so it can write HKLM policies."""
+        from votal_device_agent import platform as plat
+        os_name = os_name or plat.system()
+        if os_name != "windows":
+            return None
+        from votal_device_agent.platform import machine_policies as mp, managed, win_managed
+        m = (read or managed.read)(os_name) or {}
+        if not mp.extension_asked(m):
+            self.forcelist = None
+            return None
+        found = (detect or (lambda: win_managed.detect(os_name=os_name)))()
+        decision = mp.decide(m, found)
+        last = mp.last_decision(self.cfg.state_dir)
+        if not last or last.get("decision") != decision:
+            mp.apply(m, self.cfg.state_dir, reg, managed=found)
+            print(f"votal-device-agent: extension forcelist: {mp.describe(decision)}", flush=True)
+        self.forcelist = decision
+        return decision
+
+    def forcelist_report(self) -> Optional[dict]:
+        """The per-browser decision for the heartbeat, or None (not Windows,
+        or the installer does not force the extension)."""
+        d = getattr(self, "forcelist", None)
+        if d is None and getattr(self, "_os_name", "") == "windows":
+            from votal_device_agent.platform import machine_policies as mp
+            last = mp.last_decision(self.cfg.state_dir)
+            d = last.get("decision") if last else None
+        return dict(d) if isinstance(d, dict) else None
 
     def apply_hooks(self) -> None:
         """Make Claude Code's hook match the fleet, from a bundle this agent
@@ -426,14 +493,25 @@ class Agent:
             url = f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/{route}"
             ok = self._hook_answer_ok
         if self.creds is not None and not self.revoked:
+            headers = {"X-API-Key": self.creds.api_key, "Content-Type": "application/json",
+                       "X-Shield-User": user[:200]}
+            exceptions = getattr(self, "exceptions", None)
+            prompt = Agent._hook_prompt(event, body) if exceptions is not None else None
+            destination = Agent.HOOK_DESTINATIONS.get(coding_agent, coding_agent)
+            if prompt is not None:
+                # An approved once-exception for exactly this prompt
+                # (docs/specs/hook-prompt-exceptions.md).
+                grant = exceptions.grant_for(prompt_sha(prompt), destination)
+                if grant:
+                    headers["X-Shield-Exception-Grant"] = grant
             try:
-                status, _h, raw = self.hook_http(
-                    "POST", url,
-                    {"X-API-Key": self.creds.api_key, "Content-Type": "application/json",
-                     "X-Shield-User": user[:200]}, json.dumps(body).encode())
+                status, _h, raw = self.hook_http("POST", url, headers, json.dumps(body).encode())
                 if status == 200:
                     answer = json.loads(raw or b"{}")
                     if ok(event, answer):
+                        if prompt is not None:
+                            answer = Agent._offer_hook_exception(self, answer, destination,
+                                                                 prompt)
                         return answer
             except (OSError, ValueError):
                 pass
@@ -453,6 +531,38 @@ class Agent:
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
                 "permissionDecisionReason": reason}}
         return {}
+
+    #: The exception request's destination for each coding agent: the names
+    #: Shield's hook route remembers blocks under (api/routes_hooks.py TARGET_*).
+    HOOK_DESTINATIONS = {"claude_code": "claude-code", "codex": "codex", "copilot": "copilot"}
+    _BLOCK_PREFIX = "Blocked by Votal Shield: "
+
+    @staticmethod
+    def _hook_prompt(event: str, body) -> Optional[str]:
+        """The submitted prompt, for a prompt hook call; None otherwise."""
+        if event != "UserPromptSubmit" or not isinstance(body, dict):
+            return None
+        prompt = body.get("prompt")
+        return prompt if isinstance(prompt, str) and prompt.strip() else None
+
+    def _offer_hook_exception(self, answer: dict, destination: str, prompt: str) -> dict:
+        """A prompt Shield's hook check blocked: kept for an hour so the person
+        can ask for an exception, and the reason ends with the page's link.
+        Only when the tenant offers requests; never raises."""
+        try:
+            reason = answer.get("reason") if isinstance(answer, dict) else None
+            if answer.get("decision") != "block" or not isinstance(reason, str) \
+                    or not getattr(self.engine, "exception_base", ""):
+                return answer
+            prefix = Agent._BLOCK_PREFIX
+            why = reason[len(prefix):] if reason.startswith(prefix) else reason
+            token = self.exceptions.note_block("prompt", destination, why, text=prompt)
+            if not token:
+                return answer
+            link = f"{self.engine.exception_base.rstrip('/')}/exception/{token}"
+            return {**answer, "reason": f"{reason.rstrip()} Ask for an exception at {link}"}
+        except Exception:       # noqa: BLE001 - the block itself is never lost
+            return answer
 
     def ca_valid(self) -> bool:
         """Whether the proxy holds a CA it may intercept with right now."""
@@ -574,7 +684,7 @@ class Agent:
         self.proxy = LocalProxy(self.engine, port=self.cfg.proxy_port, confdir=self.ca_dir,
                                 justify_base=base, intercept_ok=self.ca_valid,
                                 upstream_ca=upstream, covers=self.host_covered,
-                                notifier=self.notifier)
+                                notifier=self.notifier, owners=self.connection_owner)
         self.proxy_port = self.proxy.start()
         return self.proxy_port
 
@@ -852,6 +962,15 @@ class Agent:
 
     def start(self, *, sync_every_s: float = 300.0, capture_every_s: float = 60.0) -> int:
         """Loopback API and background sync. Returns the loopback port."""
+        # A log forked by two writes at once (before 0.16.2) is set aside and a
+        # new chain started, before anything records (docs/specs/device-agent-audit-fork.md).
+        try:
+            restart = self.audit.heal_fork()
+            if restart:
+                print(f"votal-device-agent: audit chain restarted: {restart['reason']}; "
+                      f"earlier log kept as {restart['archived']}", flush=True)
+        except Exception as e:
+            print(f"votal-device-agent: audit chain check failed: {e}", flush=True)
         self.local_api = LocalApi(self, load_or_create_secret(self.cfg.state_dir),
                                   port=self.cfg.local_port)
         port = self.local_api.start()
@@ -878,7 +997,8 @@ class Agent:
         from votal_device_agent.identity import REFRESH_S
         for every, fn in ((sync_every_s, self.sync_once), (capture_every_s, self.check_capture),
                           (POLL_S, self.exceptions.poll_once), (POLL_S, self.redactions.poll_once),
-                          (REFRESH_S, self.refresh_identity)):
+                          (REFRESH_S, self.refresh_identity),
+                          (self.FORCELIST_EVERY_S, self.recheck_forcelist)):
             t = threading.Thread(target=loop, args=(every, fn), daemon=True)
             t.start()
             self._threads.append(t)
@@ -912,7 +1032,57 @@ class Agent:
 
     USER_BEAT_MIN_S = 10.0
 
+    def vdi_mode(self) -> str:
+        from votal_device_agent.platform.sessions import MODES
+        mode = ((self.engine.policy.get("vdi") or {}).get("mode") or "auto")
+        return mode if mode in MODES else "auto"
+
+    def refresh_sessions(self) -> bool:
+        """Whether connection owners are looked up: re-read with the identity
+        loop. The session count itself is re-read at most once a minute."""
+        if self.sessions is None:
+            self.vdi_active = False
+            return False
+        from votal_device_agent.platform.sessions import wanted
+        mode = self.vdi_mode()
+        self.vdi_active = mode != "off" and wanted(
+            mode, self.sessions.interactive_sessions(), self.sessions.multi_session_sku())
+        return self.vdi_active
+
+    def shield_per_minute(self) -> int:
+        """Shield calls a minute: 60 on a laptop; on a multi-session host
+        min(max, per_session x interactive sessions), the count re-read at most
+        once a minute (docs/specs/vdi-multi-session.md §4)."""
+        if not self.vdi_active or self.sessions is None:
+            return model_mod.SHIELD_PER_MINUTE
+        v = self.engine.policy.get("vdi") or {}
+        try:
+            per = int(v.get("shield_per_minute_per_session") or model_mod.SHIELD_PER_MINUTE)
+            top = int(v.get("shield_per_minute_max") or 1200)
+        except (TypeError, ValueError):
+            per, top = model_mod.SHIELD_PER_MINUTE, 1200
+        return max(1, min(top, per * self.sessions.interactive_sessions()))
+
+    def connection_owner(self, local_port: int, server_port: Optional[int] = None):
+        """For the proxy: the owner of a client connection, or None when the
+        lookup is off (a single-user laptop)."""
+        if not self.vdi_active or self.sessions is None:
+            return None
+        return self.sessions.owner_of(local_port, server_port)
+
+    @staticmethod
+    def decision_owner() -> Optional[dict]:
+        """The audit record's os_user and session_id, for a decision made for
+        a connection whose owner was looked up."""
+        from votal_device_agent.platform.sessions import current
+        o = current()
+        return o.record() if o is not None else None
+
     def refresh_identity(self) -> None:
+        try:
+            self.refresh_sessions()
+        except Exception:
+            self.vdi_active = False
         if self.identity is None:
             return
         if not self.capture_user():
@@ -941,13 +1111,43 @@ class Agent:
             return False
 
     def current_user(self) -> Optional[dict]:
-        """The console user for an event, or None (switched off, no one there)."""
+        """The user for an event, or None (switched off, no one there).
+
+        On a multi-session host, a decision made for a proxy connection names
+        the person in the session that opened it, whatever capture_user says
+        (docs/specs/vdi-multi-session.md §3, §5): the console user would be
+        the wrong person. SYSTEM and unknown owners name no one."""
+        from votal_device_agent.identity import valid_key
+        from votal_device_agent.platform.sessions import current
+        o = current()
+        if o is not None:
+            u = o.user
+            if not u or not valid_key(u.get("key")):
+                return None
+            return {**u, "session_id": o.session_id}
         return self.identity.current() if self.capture_user() else None
 
     def state(self) -> str:
         # No local model to be missing: Shield's state is reported on its own
         # (heartbeat "model"), so a slow network never marks the laptop broken.
         return self.engine.trust.state
+
+    def note_extension(self) -> None:
+        """An extension called the local API with the secret: it reached us
+        through the native host."""
+        self.extension_seen_at = time.time()
+
+    def extension_report(self) -> dict:
+        """{"hosts": browsers with the native host registered, "last_hello_at"}."""
+        from votal_device_agent.platform import native_messaging
+        os_name = getattr(self, "_os_name", "")
+        try:
+            hosts = native_messaging.registered(os_name=os_name,
+                                                manifest_dir=getattr(self, "_install_dir", None))
+        except Exception:
+            hosts = []
+        seen = getattr(self, "extension_seen_at", 0.0)
+        return {"hosts": hosts, "last_hello_at": int(seen) if seen else None}
 
     def heartbeat_payload(self) -> dict:
         out = {"bundle_version": self.engine.trust.bundle_version,
@@ -966,6 +1166,16 @@ class Agent:
         out.update(self.lifecycle())
         if self.hooks.report:
             out["agent_hooks"] = self.hooks.report
+        # Optional top-level key, like capture: an older server ignores it.
+        if getattr(self, "_os_name", "") in ("macos", "windows"):
+            ext = self.extension_report()
+            seen = ext.pop("last_hello_at")
+            # A duration, not a time: Shield turns it into its own clock.
+            out["extension"] = {**ext, "last_hello_s_ago": (max(0, int(time.time()) - seen)
+                                                            if seen else None)}
+            forcelist = self.forcelist_report()
+            if forcelist:
+                out["extension"]["forcelist"] = forcelist
         # Optional top-level key, like capture: an older server ignores it.
         out["model"] = {"source": "shield", "state": self.shield.state, "p95_ms": self.shield.p95()}
         inventory = self.ai_inventory()
@@ -1072,4 +1282,5 @@ class Agent:
                             "self_check": self.capture.current,
                             "last_intercept_at": self.last_intercept_at()},
                 "audit": self.audit.verify().detail,
+                "extension": self.extension_report(),
                 "clipboard_helper": self.clipboard_state()}

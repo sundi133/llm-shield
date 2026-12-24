@@ -90,7 +90,14 @@ DEVICE_PATH_PATTERNS = (
 )
 STATES = ("ok", "no_bundle", "stale_bundle", "model_unavailable", "model_unsupported",
           "model_mismatch", "degraded")
-OS_NAMES = ("macos", "windows")
+OS_NAMES = ("macos", "windows", "linux")
+
+
+def linux_on() -> bool:
+    """Linux desktops and VDI images (docs/specs/linux-vdi-agent.md).
+    SHIELD_DEVICE_LINUX=off refuses their enrolment and hides Linux kits."""
+    return os.environ.get("SHIELD_DEVICE_LINUX", "on").strip().lower() not in (
+        "0", "off", "false", "no")
 MAX_USES = 10000
 MAX_TOKEN_DAYS = 90
 # A rollout kit's token sits in MDM for the life of the rollout (new hires
@@ -98,7 +105,7 @@ MAX_TOKEN_DAYS = 90
 # still revocable, and every kit mints its own (docs/specs/device-rollout-kit.md §3).
 KIT_MAX_USES = 100_000
 KIT_MAX_DAYS = 365
-KIT_MDMS = ("jamf", "kandji", "intune", "rmm")      # = rollout_kit.MDMS (a test checks)
+KIT_MDMS = ("jamf", "kandji", "intune", "rmm", "linux")    # = rollout_kit.MDMS (a test checks)
 _KIT_ID = re.compile(r"^kit_[0-9a-f]{16}$")
 MAX_COUNTERS = 20
 
@@ -148,6 +155,84 @@ def version_tuple(v) -> Optional[tuple]:
 def can_follow_moves(agent_version) -> bool:
     have = version_tuple(agent_version)
     return have is not None and have >= version_tuple(FLEET_ASSIGN_MIN)
+
+
+def vdi_enroll_on() -> bool:
+    """Pool enrolment for non-persistent VDI (docs/specs/vdi-multi-session.md
+    §3). SHIELD_DEVICE_VDI_ENROLL=off treats a pool member like a laptop."""
+    return os.environ.get("SHIELD_DEVICE_VDI_ENROLL", "on").strip().lower() not in (
+        "0", "off", "false", "no")
+
+
+def _vdi(body: dict) -> Optional[dict]:
+    """The enrolment's optional `vdi` object: {"pool", "persistent"}."""
+    v = body.get("vdi")
+    if v is None:
+        return None
+    from core.dlp.device_policy import valid_fleet
+    if not isinstance(v, dict) or not isinstance(v.get("pool"), str) or not valid_fleet(v["pool"]):
+        raise DeviceError("vdi.pool: lowercase letters, digits, . _ - (1-64 characters)")
+    persistent = v.get("persistent", False)
+    if not isinstance(persistent, bool):
+        raise DeviceError("vdi.persistent: true or false")
+    return {"pool": v["pool"], "persistent": persistent}
+
+
+def _pool_key(tenant_id: str, pool: str) -> str:
+    return f"device_pool:{tenant_id}:{pool}"
+
+
+def _pools_key(tenant_id: str) -> str:
+    return f"device_pools:{tenant_id}"
+
+
+def pool_members(tenant_id: str, pool: str) -> set[str]:
+    """Device ids in a pool, from its set (kept on every enrolment and revoke,
+    whatever SHIELD_DEVICE_INDEX says)."""
+    r = _redis()
+    if r is None:
+        return set(_mem_sets.get(_pool_key(tenant_id, pool), set()))
+    return {_decode(m) for m in (r.smembers(_pool_key(tenant_id, pool)) or [])}
+
+
+def pool_names(tenant_id: str) -> list[str]:
+    r = _redis()
+    if r is None:
+        return sorted(_mem_sets.get(_pools_key(tenant_id), set()))
+    return sorted(_decode(m) for m in (r.smembers(_pools_key(tenant_id)) or []))
+
+
+def _pool_add(tenant_id: str, pool: str, device_id: str) -> None:
+    r = _redis()
+    if r is None:
+        _mem_sets.setdefault(_pool_key(tenant_id, pool), set()).add(device_id)
+        _mem_sets.setdefault(_pools_key(tenant_id), set()).add(pool)
+        return
+    r.sadd(_pool_key(tenant_id, pool), device_id)
+    r.sadd(_pools_key(tenant_id), pool)
+
+
+def _pool_remove(tenant_id: str, pool: str, device_id: str) -> None:
+    r = _redis()
+    if r is None:
+        _mem_sets.get(_pool_key(tenant_id, pool), set()).discard(device_id)
+        return
+    r.srem(_pool_key(tenant_id, pool), device_id)
+
+
+def _pool_match(tenant_id: str, pool: str, hostname: str) -> Optional[tuple[str, dict]]:
+    """The pool member with this hostname (the same seat after a reset)."""
+    want = hostname.strip().lower()
+    ids = sorted(pool_members(tenant_id, pool))
+    records = dict(zip(ids, _hmget(_devices_key(tenant_id), ids))) if ids else {}
+    if not records:
+        # No set (an older plane enrolled it): one full read, pools only.
+        records = {did: d for did, d in _hgetall(_devices_key(tenant_id)).items()
+                   if d.get("pool") == pool}
+    for did, d in records.items():
+        if d and d.get("pool") == pool and str(d.get("hostname", "")).strip().lower() == want:
+            return did, d
+    return None
 
 
 def reenroll_live_mode() -> str:
@@ -346,10 +431,12 @@ def revoke_enrollment_token(tenant_id: str, token_id: str) -> bool:
     return bool(keys)
 
 
-def _check_token(token: str) -> tuple[str, dict, str]:
+def _check_token(token: str, *, spent_ok: bool = False) -> tuple[str, dict, str]:
     """(tenant_id, token record, token_sha) for a live token, WITHOUT taking a
     use. Raises DeviceError(401) for any token that cannot enroll, with one
-    message for all of them: which part was wrong is not the caller's business."""
+    message for all of them: which part was wrong is not the caller's business.
+    spent_ok: a token with no uses left still passes (a reset VDI seat, which
+    spends no use; enroll takes one for anything else, and that refuses)."""
     from storage.tenant_store import kv_get
     bad = DeviceError("invalid or expired enrollment token", status=401)
     if not isinstance(token, str) or not token.startswith(ENROLL_TOKEN_PREFIX):
@@ -361,7 +448,7 @@ def _check_token(token: str) -> tuple[str, dict, str]:
     rec = kv_get(_token_key(tenant_id, token_sha))
     if not isinstance(rec, dict) or rec.get("expires_at", 0) <= time.time():
         raise bad
-    if _counter(_used_key(tenant_id, token_sha)) >= int(rec.get("uses", 0)):
+    if not spent_ok and _counter(_used_key(tenant_id, token_sha)) >= int(rec.get("uses", 0)):
         raise DeviceError("enrollment token has no uses left", status=401)
     return tenant_id, rec, token_sha
 
@@ -562,8 +649,15 @@ def enroll(token: str, body: dict) -> dict:
             "serial_hash": _text(body, "serial_hash", 128, required=False)}
     if info["os"] not in OS_NAMES:
         raise DeviceError(f"os: one of {', '.join(OS_NAMES)}")
+    if info["os"] == "linux" and not linux_on():
+        raise DeviceError("Linux devices are turned off on this Shield (SHIELD_DEVICE_LINUX=off)",
+                          status=403)
     if info["serial_hash"] and not re.match(r"^[0-9a-f]{64}$", info["serial_hash"]):
         raise DeviceError("serial_hash: SHA-256 hex of the hardware serial (never the serial)")
+    vdi = _vdi(body)
+    # A non-persistent pool member is keyed on pool + hostname, not its serial:
+    # clones share serials, and a reset VM is the same seat enrolling again.
+    pooled = bool(vdi and not vdi["persistent"] and vdi_enroll_on())
     # Checked before a use is taken: without a signing key the device could
     # never verify a bundle, so enrolling it would only burn the token.
     public_key = edge_bundle.public_key_hex()
@@ -571,7 +665,7 @@ def enroll(token: str, body: dict) -> dict:
         raise DeviceError("bundle signing is not configured on this Shield "
                           "(SHIELD_RUNTIME_BUNDLE_PRIVATE_KEY)", status=503)
 
-    tenant_id, rec, token_sha = _check_token(token)
+    tenant_id, rec, token_sha = _check_token(token, spent_ok=pooled)
     fleet = rec["fleet"]
     # The install says which tenant and fleet it was configured for (agents
     # 0.3.0+; older agents send neither). A token for another fleet is refused
@@ -614,7 +708,11 @@ def enroll(token: str, body: dict) -> dict:
     # its place. A device heard from in the last 24 h is therefore never
     # replaced: the enrollment is refused and raised as an alert.
     device_id, replaced = None, None
-    if info["serial_hash"]:
+    if pooled:
+        pm = _pool_match(tenant_id, vdi["pool"], info["hostname"])
+        if pm:
+            device_id, replaced = pm
+    elif info["serial_hash"]:
         match = _serial_match(tenant_id, fleet, info["serial_hash"])
         if match:
             did, d, last = match
@@ -632,7 +730,10 @@ def enroll(token: str, body: dict) -> dict:
                            "hostname_claimed": info["hostname"],
                            "token_id": rec.get("token_id", token_sha[:16])})
             device_id, replaced = did, d
-    _take_use(tenant_id, rec, token_sha)       # checks passed: only now spend a use
+    if not (pooled and replaced):
+        # A reset VDI seat enrolling again is the same device: it spent its
+        # use the first time (docs/specs/vdi-multi-session.md §3).
+        _take_use(tenant_id, rec, token_sha)   # checks passed: only now spend a use
     if replaced:
         remove_api_key_by_hash(replaced.get("key_hash", ""))
     device_id = device_id or "dev_" + secrets.token_hex(8)
@@ -644,10 +745,21 @@ def enroll(token: str, body: dict) -> dict:
               "enrollment_token_id": rec.get("token_id", token_sha[:16]),
               "reenrolled": int((replaced or {}).get("reenrolled", -1)) + 1,
               "enrolled_fleet": token_fleet}
+    if vdi and vdi_enroll_on():
+        record.update(pool=vdi["pool"], persistent=vdi["persistent"])
+        if pooled:
+            # Clones share a serial: never index it, or a laptop-style claim
+            # (or the next clone) would find this seat by serial.
+            record["serial_hash"] = ""
+            record["pool_serial_hash"] = info["serial_hash"]
     if fleet != token_fleet:
         record.update(fleet_assigned_at=int(assigned["at_ms"]), fleet_assigned_by=assigned["by"],
                       previous_fleet=token_fleet)
     _hset(_devices_key(tenant_id), device_id, record)
+    if record.get("pool"):
+        _pool_add(tenant_id, record["pool"], device_id)
+    if replaced and replaced.get("pool") and replaced.get("pool") != record.get("pool"):
+        _pool_remove(tenant_id, replaced["pool"], device_id)
     from core.dlp import device_index
     device_index.note_enrolled(tenant_id, device_id, record, replaced)
     out = {"device_id": device_id, "api_key": api_key, "fleet": fleet, "tenant_id": tenant_id,
@@ -920,6 +1032,34 @@ def _posture_state(v, now: int) -> Optional[dict]:
     return {"at": now - ago, "checks": [{"id": k, "status": checks[k]} for k in POSTURE_CHECKS if k in checks]}
 
 
+EXTENSION_BROWSERS = ("chrome", "edge", "firefox")
+
+
+#: The Windows agent's per-browser forcelist decision (0.16.3+,
+#: docs/specs/windows-extension-forcelist-managed.md): fixed values only.
+FORCELIST_VALUES = ("forced", "skipped:unmanaged", "skipped:never")
+
+
+def _extension_state(v, now: int) -> Optional[dict]:
+    """The heartbeat's `extension` (docs/specs/browser-exception-agent-identity.md):
+    the browsers whose native host is registered, so the extension can reach
+    the agent, and when an extension last did. Never a reason to refuse the
+    heartbeat; None when nothing usable was sent."""
+    if not isinstance(v, dict) or not isinstance(v.get("hosts"), list):
+        return None
+    hosts = [b for b in EXTENSION_BROWSERS if b in v["hosts"]]
+    out: dict = {"hosts": hosts, "last_hello_at": None}
+    ago = v.get("last_hello_s_ago")
+    if isinstance(ago, int) and not isinstance(ago, bool) and 0 <= ago <= 10 * 365 * 86400:
+        out["last_hello_at"] = now - ago
+    fl = v.get("forcelist")
+    if isinstance(fl, dict):
+        kept = {b: fl[b] for b in ("chrome", "edge") if fl.get(b) in FORCELIST_VALUES}
+        if kept:
+            out["forcelist"] = kept
+    return out
+
+
 def _os_events_state(v) -> dict:
     """The device agent's report on its OS event collectors
     (docs/specs/agent-os-events.md section 3)."""
@@ -1014,6 +1154,9 @@ def heartbeat(tenant_id: str, device_id: str, body: dict, record: Optional[dict]
     posture = _posture_state(body.get("posture"), seen["at"])
     if posture:
         seen["posture"] = posture
+    ext = _extension_state(body.get("extension"), seen["at"])
+    if ext is not None:
+        seen["extension"] = ext
     # Agent health (docs/specs/device-block-and-stop-alerts.md): durations from
     # the agent, turned into server-clock times here, so no clock agreement is
     # needed. Bad values are dropped, never a reason to refuse the heartbeat.
@@ -1240,6 +1383,10 @@ def _row(did: str, d: dict, s: Optional[dict], now: int, limit: int,
         row["os_events"] = s["os_events"]
     if s.get("posture"):
         row["posture"] = s["posture"]
+    if s.get("extension"):
+        # No browser registered: the extension cannot reach this agent, so an
+        # exception approved in the browser does not cover the agent's check.
+        row["extension"] = {**s["extension"], "unreachable": not s["extension"].get("hosts")}
     if s.get("capture"):
         row["capture"] = s["capture"]
     if s.get("health"):
@@ -1319,6 +1466,21 @@ def list_devices(tenant_id: str, expected_digest: str = "") -> dict:
     return {"summary": summary, "devices": rows}
 
 
+def pools_summary(tenant_id: str, expected_digest: str = "") -> list[dict]:
+    """One line per VDI pool for the Devices page: members and live members
+    (heard from within the stale window)."""
+    out = []
+    for pool in pool_names(tenant_id):
+        ids = sorted(pool_members(tenant_id, pool))
+        if not ids:
+            continue
+        rows = rows_for(tenant_id, ids, expected_digest)
+        live = sum(1 for r in rows.values() if not r.get("stale"))
+        persistent = any(r.get("persistent") for r in rows.values())
+        out.append({"pool": pool, "devices": len(rows), "live": live, "persistent": persistent})
+    return out
+
+
 def revoke(tenant_id: str, device_id: str) -> Optional[dict]:
     """Remove the device and its key. Returns the removed record, or None."""
     from storage.tenant_store import remove_api_key_by_hash
@@ -1334,6 +1496,8 @@ def revoke(tenant_id: str, device_id: str) -> Optional[dict]:
     recent = seen.get("recent_users") or []
     for u in recent:
         _hdel(_users_key(tenant_id), _user_field(device_id, u.get("key", "")))
+    if record.get("pool"):
+        _pool_remove(tenant_id, record["pool"], device_id)
     from core.dlp import device_index
     device_index.note_revoked(tenant_id, record, device_id)
     if recent:

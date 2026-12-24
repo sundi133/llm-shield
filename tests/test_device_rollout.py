@@ -250,10 +250,11 @@ def test_intune_defaults_to_both_platforms(root_pem):
 def test_the_token_appears_only_where_it_must(root_pem):
     files = rk.files(kit_req(root_pem, mdm="intune"))
     carrying = {n for n, d in files.items() if TOKEN.encode() in d}
-    assert carrying == set(rk.TOKEN_FILES)
+    # An Intune kit has no Linux files; every token file it has is listed.
+    assert carrying == set(rk.TOKEN_FILES) - {"linux/managed.json"}
     assert "token" not in json.loads(files["kit.json"])
     assert TOKEN not in files["README.md"].decode() + files["SECURITY.txt"].decode()
-    assert all(f in files["SECURITY.txt"].decode() for f in rk.TOKEN_FILES)
+    assert all(f in files["SECURITY.txt"].decode() for f in carrying)
 
 
 def test_the_profile_is_everything_a_mac_needs(root_pem):
@@ -998,7 +999,7 @@ def test_the_release_workflow():
     on = wf.get("on") or wf.get(True)
     assert on["push"]["tags"] == ["device-agent-v*"]
     assert wf["permissions"] == {"contents": "write"}
-    assert set(wf["jobs"]) == {"version", "macos", "windows", "release"}
+    assert set(wf["jobs"]) == {"version", "macos", "windows", "linux", "release"}
     assert "does not match _version.py" in text                        # a wrong tag fails
     assert "fetch_ollama" not in text and "ollama.lock" not in text     # no Ollama to fetch
     for secret in ("APPLE_APP_CERT_P12", "APPLE_INSTALLER_CERT_P12", "APPLE_CERT_PASSWORD",
@@ -1006,7 +1007,7 @@ def test_the_release_workflow():
                    "WINDOWS_SIGN_PASSWORD"):
         assert f"secrets.{secret}" in text, secret
     assert "UNSIGNED PRE-RELEASE" in text and "--prerelease" in text
-    assert "sha256sum -- *.pkg *.msi > SHA256SUMS" in text
+    assert "sha256sum -- *.pkg *.msi *.deb *.rpm > SHA256SUMS" in text   # Linux from 0.18.0
     # The kits download exactly these names from exactly this tag.
     assert "device-agent-v${VERSION}" in (Path(ROOT) / "core" / "dlp" / "kit_templates" / "macos"
                                           / "get-installer.sh.tmpl").read_text()

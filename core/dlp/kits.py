@@ -29,9 +29,10 @@ DEFAULT_RELEASE_BASE = "https://github.com/sundi133/llm-shield/releases/download
 #: The agent version kits pin by default: the device agent's own
 #: packages/votal-device-agent/votal_device_agent/_version.py (a test holds
 #: them equal; the server images do not ship the agent package).
-DEFAULT_AGENT_VERSION = "0.14.0"
+DEFAULT_AGENT_VERSION = "0.18.2"
 BODY_KEYS = ("fleet", "mdm", "platforms", "include_proxy", "include_firefox", "terminal_coverage",
-             "extension_ids", "expires_in_days", "uses", "revoke_previous")
+             "extension_ids", "expires_in_days", "uses", "revoke_previous", "vdi_pool",
+             "vdi_persistent")
 
 
 class KitAPIError(Exception):
@@ -77,9 +78,12 @@ def parse_body(body: dict) -> dict:
     mdm = body.get("mdm")
     if mdm not in rk.MDMS:
         errors.append(f"mdm: one of {', '.join(rk.MDMS)}")
+    elif mdm == "linux" and not dv.linux_on():
+        errors.append("mdm: Linux devices are turned off on this Shield (SHIELD_DEVICE_LINUX=off)")
     platforms = body.get("platforms") or list(rk.DEFAULT_PLATFORMS.get(mdm, ()))
-    if not isinstance(platforms, list) or not all(p in ("macos", "windows") for p in platforms):
-        errors.append("platforms: a list of macos and/or windows")
+    if not isinstance(platforms, list) or not all(p in ("macos", "windows", "linux")
+                                                  for p in platforms):
+        errors.append("platforms: a list of macos, windows and/or linux")
         platforms = []
     ids = body.get("extension_ids")
     if ids is None:
@@ -92,10 +96,15 @@ def parse_body(body: dict) -> dict:
            "include_firefox": body.get("include_firefox", True),
            "terminal_coverage": body.get("terminal_coverage", False), "extension_ids": ids,
            "expires_in_days": body.get("expires_in_days", 180), "uses": body.get("uses", 5000),
-           "revoke_previous": body.get("revoke_previous", False)}
-    for k in ("include_proxy", "include_firefox", "terminal_coverage", "revoke_previous"):
+           "revoke_previous": body.get("revoke_previous", False),
+           "vdi_pool": body.get("vdi_pool") or "", "vdi_persistent": body.get("vdi_persistent", False)}
+    for k in ("include_proxy", "include_firefox", "terminal_coverage", "revoke_previous",
+              "vdi_persistent"):
         if not isinstance(out[k], bool):
             errors.append(f"{k}: true or false")
+    if out["vdi_pool"] and not (isinstance(out["vdi_pool"], str)
+                                and re.match(r"^[a-z0-9][a-z0-9._-]{0,63}$", out["vdi_pool"])):
+        errors.append("vdi_pool: lowercase letters, digits, . _ - (1-64 characters)")
     for k, hi in (("expires_in_days", dv.KIT_MAX_DAYS), ("uses", dv.KIT_MAX_USES)):
         v = out[k]
         if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= hi:
@@ -135,6 +144,7 @@ def create_kit(tenant_id: str, body: dict, *, shield_url: str, actor: str) -> di
         platforms=req_in["platforms"], include_proxy=req_in["include_proxy"],
         include_firefox=req_in["include_firefox"], terminal_coverage=req_in["terminal_coverage"],
         extension_ids=req_in["extension_ids"], extension_update_url=s["extension_update_url"],
+        vdi_pool=req_in["vdi_pool"], vdi_persistent=req_in["vdi_persistent"],
         apple_team_id=s["apple_team_id"],
         block_embedded_ai=_embedded_ai(policy),
         windows_signer=s["windows_signer"], root_pem="-----BEGIN CERTIFICATE-----" if

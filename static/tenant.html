@@ -4057,6 +4057,7 @@
         <div class="subtab-row">
           <button class="dpl-subtab active" data-subtab="tools" onclick="switchDPLSubtab('tools')">Tools</button>
           <button class="dpl-subtab" data-subtab="default" onclick="switchDPLSubtab('default')">Default policy</button>
+          <button class="dpl-subtab" data-subtab="purview" onclick="switchDPLSubtab('purview')">Microsoft Purview</button>
           <div style="margin-left:auto;display:flex;gap:0.5rem;padding-bottom:0.4rem;">
             <button class="small" onclick="downloadTenantBundle()">Download Config</button>
             <button class="small" onclick="triggerTenantBundleUpload()">Upload Config</button>
@@ -4081,6 +4082,34 @@
 
         <div id="dpl-pane-default" class="dpl-subtab-pane" style="display:none;">
           <div id="global-policy-card" style="margin-bottom:1rem;"></div>
+        </div>
+        <!-- Microsoft Purview import (docs/specs/purview-dlp-integration.md §4). -->
+        <div id="dpl-pane-purview" class="dpl-subtab-pane" style="display:none;">
+          <div id="pv-tab">
+            <div class="card">
+              <div class="card-title">Microsoft Purview</div>
+              <div class="card-desc">Bring your Purview sensitivity labels and DLP rules to AI traffic without retyping them. 1. Run the read-only export script in PowerShell. 2. Upload the file it writes. 3. Review what maps, then apply. Rules start in monitor (findings in Telemetry, nothing blocked); switch to enforce when they match what Purview does.</div>
+              <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-top:0.6rem;">
+                <button class="small" onclick="pvDownloadScript()">Download Export-ShieldPurview.ps1</button>
+                <input id="pv-file" type="file" accept=".json,.xml" multiple style="max-width:280px;">
+                <label style="font-size:var(--t-sm);display:flex;gap:0.3rem;align-items:center;"><input id="pv-loose" type="checkbox"> Import patterns without a checksum Shield lacks</label>
+                <button class="small" onclick="pvUpload()">Upload and preview</button>
+              </div>
+              <div id="pv-msg" style="margin-top:0.5rem;"></div>
+            </div>
+            <div id="pv-active" class="card" style="margin-top:0.75rem;"></div>
+            <div id="pv-preview" style="margin-top:0.75rem;"></div>
+            <div class="card" style="margin-top:0.75rem;">
+              <div class="card-title">Test a file or text</div>
+              <div class="card-desc">What Shield would decide, against the active import or the preview. Runs on the portal only; nothing is recorded.</div>
+              <textarea id="pv-test-text" rows="3" maxlength="20000" placeholder="Paste text to test" style="width:100%;margin-top:0.4rem;"></textarea>
+              <div style="display:flex;gap:0.5rem;align-items:center;margin-top:0.4rem;flex-wrap:wrap;">
+                <input id="pv-test-file" type="file" style="max-width:280px;">
+                <button class="small" onclick="pvTest()">Test</button>
+              </div>
+              <div id="pv-test-out" style="margin-top:0.5rem;"></div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -6562,6 +6591,18 @@ if __name__ == "__main__":
       </div>
 
       <div class="card">
+        <div class="card-header"><div><div class="card-title">Suggested changes</div>
+          <div class="card-desc">For coding agents on laptops (Claude Code, Codex, Copilot). Shield learns what this profile's laptops do, as shapes only: program and subcommand, folder two levels deep, host and method, MCP tool name. Never arguments, file names or contents. Anything that was denied becomes a question first; your answer is what turns it into a change. Nothing changes until you apply.</div></div></div>
+        <label style="display:flex;gap:0.4rem;align-items:center;font-size:13px;"><input type="checkbox" id="rp-learn-enabled" onchange="rpLearnToggle(this.checked)"> Learn from coding-agent hooks (every profile in this tenant; turning it off deletes what was learned)</label>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin:0.6rem 0;">
+          <select id="rp-learn-days"><option value="7">Last 7 days</option><option value="14" selected>Last 14 days</option><option value="30">Last 30 days</option></select>
+          <input id="rp-learn-purpose" type="text" maxlength="2000" placeholder="What this team does (optional; defaults to the profile description)" style="flex:1;min-width:260px;">
+          <button class="primary small" onclick="rpLearnBuild()">Build suggestions</button>
+        </div>
+        <div id="rp-learn" style="font-size:13px;" class="muted">Select a profile.</div>
+      </div>
+
+      <div class="card">
         <div class="card-header"><div><div class="card-title">Sandboxes</div>
           <div class="card-desc">Every sandbox Shield has heard from for this profile: what the sync sidecar applied (<code>shield_runtime_sync.py --watch</code>) and what agent tokens attest at capability mint. A sandbox that needs a restart, or whose policy was changed outside Shield, is shown here.</div></div></div>
         <div id="rp-drift" style="font-size:13px;" class="muted">Select a profile.</div>
@@ -6706,6 +6747,7 @@ if __name__ == "__main__":
             <option value="kandji">Kandji (Mac)</option>
             <option value="intune">Intune (Windows and Mac)</option>
             <option value="rmm">Kaseya / other RMM (Windows)</option>
+            <option value="linux">Linux image or config management (Ubuntu, RHEL)</option>
           </select>
           <span id="dk-plats" style="font-size:13px;display:none;">
             <label><input type="checkbox" id="dk-win" checked> Windows</label>
@@ -6716,6 +6758,8 @@ if __name__ == "__main__":
           <label title="Leave off if your laptops already have a proxy (PAC) configuration; the kit then includes the lines to add to it."><input type="checkbox" id="dk-proxy" checked> Include the proxy setting</label>
           <label title="Firefox keeps its own proxy setting and certificate store, so it needs its own policy to send AI services to the agent and trust its certificate."><input type="checkbox" id="dk-firefox" checked> Include Firefox</label>
           <label title="Command-line tools, SDKs and CLI agents (curl, Python, Node, Codex) send AI traffic through the agent. Changes how every terminal reaches the network; other sites are never decrypted, and terminals go direct while the agent is down."><input type="checkbox" id="dk-terminal"> Cover terminals and SDKs</label>
+          <label title="Windows session hosts only (Azure Virtual Desktop, RDS, Citrix, Horizon). Install this kit in the golden image: each clone enrols at its first boot as a seat of this pool, and a reset seat re-enrols as the same device. Needs agent 0.17.0 or later.">VDI pool <input id="dk-vdi-pool" type="text" maxlength="64" placeholder="none (laptops)" style="width:140px;"></label>
+          <label title="Persistent VDI desktops keep their disk between sign-ins; leave off for pooled (non-persistent) desktops."><input type="checkbox" id="dk-vdi-persistent"> Persistent desktops</label>
           <label title="Chrome and Edge install it from the location shown under Rollout kits">Extension ids <input id="dk-ext" type="text" placeholder="none" style="width:260px;"></label>
           <label>Days <input id="dk-days" type="number" value="180" min="1" max="365" style="width:70px;"></label>
           <label>Laptops <input id="dk-uses" type="number" value="5000" min="1" max="100000" style="width:90px;"></label>
@@ -16272,6 +16316,172 @@ let dplRows = [];
 let dplSelected = new Set();
 let dplFrameworks = null;
 
+// ── Microsoft Purview (Data Policies) ──────────────────────────────
+// docs/specs/purview-dlp-integration.md §4. Everything the export or a test
+// result says goes through xfEsc: label and rule names come from the customer's
+// Purview, and the report quotes regexes and compile errors.
+const PV_BASE = '/v1/data-policies/purview';
+let PV_DRAFT = null;
+const PV_ACTIONS = ['block', 'warn', 'monitor', 'allow'];
+async function pvApi(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { 'X-API-Key': API_KEY, ...(opts.headers || {}) } });
+  const text = await res.text();
+  let d = {};
+  try { d = text ? JSON.parse(text) : {}; } catch (e) { d = { detail: text }; }
+  if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+  return d;
+}
+function pvMsg(id, text, kind) {
+  const el = document.getElementById(id);
+  if (el) el.innerHTML = text ? `<div style="font-size:var(--t-sm);color:${kind === 'error' ? 'var(--danger)' : 'var(--text-dim)'};">${text}</div>` : '';
+}
+async function pvDownloadScript() {
+  try {
+    const res = await fetch(PV_BASE + '/export-script', { headers: { 'X-API-Key': API_KEY } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url; a.download = 'Export-ShieldPurview.ps1'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) { pvMsg('pv-msg', xfEsc(e.message), 'error'); }
+}
+async function pvLoad() {
+  const el = document.getElementById('pv-active');
+  if (!el) return;
+  try {
+    const d = await pvApi(PV_BASE);
+    if (!d.exists) { el.innerHTML = '<div class="muted" style="font-size:var(--t-sm);">No Purview import is active. Nothing runs until you apply one.</div>'; return; }
+    const on = d.enabled !== false;
+    el.innerHTML = `
+      <div style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;">
+        <div class="card-title" style="margin:0;">Active import, version ${xfEsc(d.version)}</div>
+        <span class="badge">${on ? xfEsc(d.mode) : 'off'}</span>
+        <span class="muted" style="font-size:var(--t-sm);">${xfEsc((d.rules || []).length)} rules, ${xfEsc((d.labels || []).length)} labels, applied ${xfEsc(d.applied_at || '')} by ${xfEsc(d.applied_by || '')}</span>
+        <div style="margin-left:auto;display:flex;gap:0.4rem;flex-wrap:wrap;">
+          <button class="small" onclick="pvPatch({mode: '${d.mode === 'enforce' ? 'monitor' : 'enforce'}'})">${d.mode === 'enforce' ? 'Switch to monitor' : 'Switch to enforce'}</button>
+          <button class="small" onclick="pvPatch({enabled: ${on ? 'false' : 'true'}})">${on ? 'Turn off' : 'Turn on'}</button>
+          <button class="small" onclick="pvRollback()">Roll back</button>
+          <button class="small danger" onclick="pvDelete()">Remove</button>
+        </div>
+      </div>
+      ${pvLabelTable(d.labels || [], 'active')}
+      ${pvRuleTable(d.rules || [])}`;
+  } catch (e) { el.innerHTML = `<div style="color:var(--danger);">${xfEsc(e.message)}</div>`; }
+}
+function pvActionSelect(id, value, allowInherit) {
+  const opts = (allowInherit ? [['', 'as parent']] : []).concat(PV_ACTIONS.map(a => [a, a]));
+  return `<select data-pv-label="${xfEsc(id)}" style="width:auto;">${opts.map(([v, t]) =>
+    `<option value="${xfEsc(v)}"${(value || '') === v ? ' selected' : ''}>${xfEsc(t)}</option>`).join('')}</select>`;
+}
+function pvLabelTable(labels, where) {
+  if (!labels.length) return '';
+  return `<table class="gov-table" style="margin-top:0.6rem;"><thead><tr><th>Label</th><th>Action</th><th>Note</th></tr></thead><tbody>${
+    labels.map(lab => `<tr><td>${xfEsc(lab.name)}${lab.parent_id ? ' <span class="muted">(sublabel)</span>' : ''}</td>
+      <td>${pvActionSelect(lab.id, lab.action, !!lab.parent_id)}</td>
+      <td class="muted">${lab.encrypts ? 'Encrypts files: Shield sees them as encrypted, not by label' : ''}</td></tr>`).join('')
+  }</tbody></table>${where === 'active' ? '<button class="small" style="margin-top:0.4rem;" onclick="pvSaveLabels()">Save label actions</button>' : ''}`;
+}
+function pvRuleTable(rules) {
+  if (!rules.length) return '';
+  return `<table class="gov-table" style="margin-top:0.6rem;"><thead><tr><th>Purview rule</th><th>Action</th><th>Purview mode</th></tr></thead><tbody>${
+    rules.map(r => `<tr><td>${xfEsc(r.name)}</td><td>${xfEsc(r.action)}</td><td class="muted">${xfEsc(r.purview_mode || '')}</td></tr>`).join('')
+  }</tbody></table>`;
+}
+function pvLabelChoices(root) {
+  const out = {};
+  root.querySelectorAll('select[data-pv-label]').forEach(s => { out[s.dataset.pvLabel] = s.value || null; });
+  return out;
+}
+async function pvUpload() {
+  const input = document.getElementById('pv-file');
+  if (!input || !input.files.length) return pvMsg('pv-msg', 'Choose the export file first.', 'error');
+  const fd = new FormData();
+  if (input.files.length === 1) fd.append('file', input.files[0]);
+  else for (const f of input.files) {
+    const n = f.name.toLowerCase();
+    fd.append(n.endsWith('.xml') ? 'sit_rulepack' : (n.includes('label') ? 'labels' : 'dlp_rules'), f);
+  }
+  if (document.getElementById('pv-loose').checked) fd.append('allow_no_checksum', 'true');
+  pvMsg('pv-msg', 'Reading the export...');
+  try {
+    PV_DRAFT = await pvApi(PV_BASE + '/import', { method: 'POST', body: fd });
+    pvMsg('pv-msg', '');
+    pvRenderPreview();
+  } catch (e) { pvMsg('pv-msg', xfEsc(e.message), 'error'); }
+}
+function pvRenderPreview(filter) {
+  const el = document.getElementById('pv-preview');
+  if (!el) return;
+  if (!PV_DRAFT) { el.innerHTML = ''; return; }
+  const s = PV_DRAFT.summary;
+  const items = (PV_DRAFT.report.items || []).filter(it => !filter || it.status === filter);
+  el.innerHTML = `<div class="card">
+    <div class="card-title">Preview</div>
+    <div class="card-desc">Every rule, label and sensitive information type in the export, with what happened to it. Nothing is active until you apply.</div>
+    <div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin:0.5rem 0;">
+      ${['', 'mapped', 'approximated', 'skipped', 'unused'].map(f => `<button class="small${(filter || '') === f ? ' active' : ''}" onclick="pvRenderPreview('${f}')">${f ? xfEsc(f) + ' ' + xfEsc(s[f]) : 'All'}</button>`).join('')}
+    </div>
+    <table class="gov-table"><thead><tr><th>Kind</th><th>Name</th><th>Result</th><th>Why</th></tr></thead><tbody>${
+      items.map(it => `<tr><td>${xfEsc(it.kind)}</td><td>${xfEsc(it.name)}</td><td>${xfEsc(it.status)}</td><td class="muted">${xfEsc(it.reason || it.note || '')}</td></tr>`).join('')
+    }</tbody></table>
+    ${pvLabelTable(PV_DRAFT.labels || [], 'draft')}
+    ${pvRuleTable(PV_DRAFT.rules || [])}
+    <div style="display:flex;gap:0.5rem;margin-top:0.6rem;">
+      <button onclick="pvApply()">Apply in monitor</button>
+      <button class="small" onclick="PV_DRAFT=null;pvRenderPreview()">Discard</button>
+    </div></div>`;
+}
+async function pvApply() {
+  if (!PV_DRAFT) return;
+  const root = document.getElementById('pv-preview');
+  try {
+    const r = await pvApi(PV_BASE + '/drafts/' + encodeURIComponent(PV_DRAFT.draft_id) + '/apply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'monitor', label_actions: pvLabelChoices(root) }) });
+    showToast('Purview import applied (version ' + Number(r.version) + ', monitor)', 'success');
+    PV_DRAFT = null; pvRenderPreview(); pvLoad();
+  } catch (e) { pvMsg('pv-msg', xfEsc(e.message), 'error'); }
+}
+async function pvPatch(change) {
+  if (change.mode === 'enforce' && !confirm('Enforce Purview rules on AI traffic? Rules set to block will block prompts and uploads.')) return;
+  try {
+    await pvApi(PV_BASE, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
+    pvLoad();
+  } catch (e) { pvMsg('pv-msg', xfEsc(e.message), 'error'); }
+}
+async function pvSaveLabels() {
+  const root = document.getElementById('pv-active');
+  await pvPatch({ label_actions: pvLabelChoices(root) });
+  showToast('Label actions saved', 'success');
+}
+async function pvRollback() {
+  if (!confirm('Go back to the previous Purview import?')) return;
+  try { await pvApi(PV_BASE + '/rollback', { method: 'POST' }); pvLoad(); }
+  catch (e) { pvMsg('pv-msg', xfEsc(e.message), 'error'); }
+}
+async function pvDelete() {
+  if (!confirm('Remove the Purview import? Purview rules stop running; Roll back brings it back.')) return;
+  try { await pvApi(PV_BASE, { method: 'DELETE' }); pvLoad(); }
+  catch (e) { pvMsg('pv-msg', xfEsc(e.message), 'error'); }
+}
+async function pvTest() {
+  const out = document.getElementById('pv-test-out');
+  const text = document.getElementById('pv-test-text').value;
+  const file = document.getElementById('pv-test-file').files[0];
+  const fd = new FormData();
+  if (file) fd.append('file', file);
+  if (text) fd.append('text', text);
+  if (PV_DRAFT) fd.append('draft_id', PV_DRAFT.draft_id);
+  try {
+    const r = await pvApi(PV_BASE + '/test', { method: 'POST', body: fd });
+    const fired = (r.content && r.content.fired) || [];
+    out.innerHTML = `<div><b>${xfEsc(r.action)}</b> <span class="muted">(mode ${xfEsc(r.mode)})</span></div>
+      ${r.label ? `<div class="muted">Label: ${xfEsc(r.label.label_name || r.label.label_id || r.label.source)}, ${xfEsc(r.label.action)}</div>` : ''}
+      ${fired.map(f => `<div class="muted">Rule ${xfEsc(f.rule_name)}: ${xfEsc(f.action)} (${(f.patterns || []).map(p => xfEsc(p.name) + ' x' + xfEsc(p.count)).join(', ')})</div>`).join('')}
+      ${r.content && r.content.timeout ? '<div class="muted">Stopped at the time limit.</div>' : ''}`;
+  } catch (e) { out.innerHTML = `<div style="color:var(--danger);">${xfEsc(e.message)}</div>`; }
+}
+// ── end Microsoft Purview ─────────────────────────────────────────
 function switchDPLSubtab(name) {
   dplSub = name;
   document.querySelectorAll('.dpl-subtab').forEach(b => {
@@ -16280,11 +16490,13 @@ function switchDPLSubtab(name) {
   });
   document.querySelectorAll('.dpl-subtab-pane').forEach(p => { p.style.display = p.id === `dpl-pane-${name}` ? '' : 'none'; });
   if (name === 'default') loadGlobalDataPolicy();
+  else if (name === 'purview') pvLoad();
   else dplLoad();
 }
 // Kept by name: the sub-tab switch, Refresh and config upload all call it.
 async function loadDataPolicies() {
   if (dplSub === 'default') return loadGlobalDataPolicy();
+  if (dplSub === 'purview') return pvLoad();
   return dplLoad(true);
 }
 function dplSetFilter(change) {
@@ -24904,7 +25116,7 @@ async function rpOpen(name) {
     document.getElementById('rp-editor').value = JSON.stringify(d.profile, null, 2);
     rpMsg('rp-msg', `Loaded ${xfEsc(name)} (${xfEsc(d.hash.slice(0, 19))}...). Bound agents: ${xfEsc((d.agents || []).join(', ') || 'none')}.`);
     RP_OPEN = name;
-    rpDrift(name); rpAdvice(); rpHistory();
+    rpDrift(name); rpAdvice(); rpHistory(); rpLearn();
   } catch (e) { rpMsg('rp-msg', xfErrors(e), 'error'); }
 }
 let RP_OPEN = null;
@@ -25095,6 +25307,133 @@ async function rpApprove(id, edit) {
     rpAdvice(); rpHistory(); rpLoad();
   } catch (e) { rpMsg('rp-advice', xfErrors(e), 'error'); }
 }
+// ── Suggested changes (policy learning) ───────────────────────────
+// docs/specs/coding-agent-policy-from-purpose.md task 4. Every value that
+// came from a laptop or the model goes through xfEsc.
+let RP_LEARN = null;
+async function rpLearnSettings(options) {
+  const r = await fetch(`${BASE_URL}/v1/tenant/me/policy-learning/hooks`, {
+    ...(options || {}), headers: { 'X-API-Key': API_KEY, 'Content-Type': 'application/json' } });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error((data && data.detail) || `HTTP ${r.status}`), { errors: [] });
+  return data;
+}
+function rpLearnPath(rest) { return '/' + encodeURIComponent(RP_OPEN) + '/learn/draft' + (rest || ''); }
+async function rpLearn() {
+  if (!RP_OPEN) return;
+  const el = document.getElementById('rp-learn');
+  try {
+    const s = await rpLearnSettings();
+    document.getElementById('rp-learn-enabled').checked = !!s.enabled;
+    RP_LEARN = await rpApi(rpLearnPath()).catch(e => { if (e.status === 404) return null; throw e; });
+    if (!RP_LEARN) {
+      el.innerHTML = s.enabled ? 'No suggestions yet for this profile. Pick a window and click <b>Build suggestions</b>.'
+        : 'Learning is off. Turn it on above, let the laptops work for a few days, then build suggestions.';
+      return;
+    }
+    rpLearnRender();
+  } catch (e) { rpMsg('rp-learn', xfErrors(e), 'error'); }
+}
+async function rpLearnToggle(on) {
+  if (!on && !confirm('Turn learning off? Everything learned so far, for every profile, is deleted.')) {
+    document.getElementById('rp-learn-enabled').checked = true; return;
+  }
+  try {
+    const r = await rpLearnSettings({ method: 'PUT', body: JSON.stringify({ enabled: on }) });
+    showToast(on ? 'Learning on' : `Learning off; deleted data for ${r.deleted_profiles} profile(s)`, 'success');
+    rpLearn();
+  } catch (e) { document.getElementById('rp-learn-enabled').checked = !on; rpMsg('rp-learn', xfErrors(e), 'error'); }
+}
+async function rpLearnBuild() {
+  if (!RP_OPEN) return;
+  const purpose = document.getElementById('rp-learn-purpose').value.trim();
+  const body = { window_days: Number(document.getElementById('rp-learn-days').value) };
+  if (purpose) body.purpose = purpose;
+  rpMsg('rp-learn', 'Building suggestions (the purpose step can take a few seconds)...');
+  try { RP_LEARN = await rpApi(rpLearnPath(), { method: 'POST', body: JSON.stringify(body) }); rpLearnRender(); }
+  catch (e) { rpMsg('rp-learn', xfErrors(e), 'error'); }
+}
+const RP_LEARN_RISK = { high: 'var(--danger)', medium: 'var(--warn)', low: 'var(--text-dim)' };
+const RP_LEARN_OP = { add: 'Allow', ask: 'Ask each time', remove: 'Remove' };
+function rpLearnRisk(r) { return `<span style="color:${RP_LEARN_RISK[r] || 'inherit'};font-weight:600;">${xfEsc(r)}</span>`; }
+function rpLearnValue(it) {
+  const v = it.value;
+  if (it.target === 'network.allow') return `<code>${xfEsc(v.methods.join(','))} ${xfEsc(v.host)}:${xfEsc(v.port)} ${xfEsc(v.paths.join(' '))}</code>`;
+  return `<code>${xfEsc(v)}</code>`;
+}
+function rpLearnRender() {
+  const d = RP_LEARN, el = document.getElementById('rp-learn');
+  const ev = d.evidence || {};
+  const banners = [];
+  if (d.evidence_deleted) banners.push('Learning was turned off: the evidence behind this draft was deleted.');
+  if (d.stale) banners.push('The profile changed since this draft was built. Build it again before applying.');
+  if (d.applied) banners.push(`Applied ${xfEsc(d.applied.lines)} line(s) by ${xfEsc(d.applied.by || '?')} on ${xfEsc(rpWhen(d.applied.at))}.`);
+  const model = d.model && d.model.used ? `Purpose step: ${xfEsc(d.model.name || 'model')}.`
+    : `Purpose step not used${d.model && d.model.error ? ': ' + xfEsc(d.model.error) : ''}.`;
+  const qs = (d.questions || []).map(q => `<div style="border:1px solid var(--border);border-radius:6px;padding:0.5rem 0.6rem;margin-bottom:0.4rem;">
+      <div>${rpLearnRisk(q.risk)} ${xfEsc(q.text)}</div>
+      <div style="color:var(--text-dim);font-size:12px;">${xfEsc(q.risk_reason || '')}${q.purpose ? ' · the purpose says ' + xfEsc(q.purpose.needed) + (q.purpose.reason ? ': ' + xfEsc(q.purpose.reason) : '') : ''}</div>
+      ${q.warning ? `<div style="color:var(--danger);font-size:12px;">${xfEsc(q.warning)}</div>` : ''}
+      <div style="display:flex;gap:0.4rem;margin-top:0.35rem;">${q.options.map(o => `<button class="small${q.answer === o.id ? ' primary' : ''}" onclick="rpLearnAnswer('${xfEsc(q.id)}','${xfEsc(o.id)}')">${xfEsc(o.label)}</button>`).join('')}</div>
+    </div>`).join('');
+  const rows = (d.items || []).map(it => `<tr>
+      <td style="padding:0.35rem 0.5rem;">${xfEsc(RP_LEARN_OP[it.op] || it.op)}<br><span style="color:var(--text-dim);font-size:12px;">${xfEsc(it.target)}</span></td>
+      <td style="padding:0.35rem 0.5rem;">${rpLearnValue(it)}<div style="color:var(--text-dim);font-size:12px;">${xfEsc(it.evidence.reason || '')}${it.evidence.from_purpose ? ' (from the purpose)' : ''}</div></td>
+      <td style="padding:0.35rem 0.5rem;">${rpLearnRisk(it.risk)}</td>
+      <td style="padding:0.35rem 0.5rem;white-space:nowrap;">${['pending', 'accepted', 'rejected'].includes(it.status) && !it.question ? `
+        <button class="small${it.status === 'accepted' ? ' primary' : ''}" onclick="rpLearnItem('${xfEsc(it.id)}','accepted')">Accept</button>
+        <button class="small${it.status === 'rejected' ? ' danger' : ''}" onclick="rpLearnItem('${xfEsc(it.id)}','rejected')">Reject</button>` : xfEsc(it.question && it.status === 'accepted' ? 'accepted (your answer)' : it.status)}</td></tr>`).join('');
+  const notices = (d.notices || []).map(n => `<li>${xfEsc(n.text)}</li>`).join('');
+  const accepted = (d.items || []).filter(i => i.status === 'accepted').length;
+  el.innerHTML = `${banners.map(b => `<div style="color:var(--warn);margin-bottom:0.4rem;">${b}</div>`).join('')}
+    <div style="color:var(--text-dim);margin-bottom:0.5rem;">${xfEsc(ev.shapes || 0)} shapes, ${xfEsc(ev.calls || 0)} calls, ${xfEsc(ev.laptops || 0)} laptop(s), ${xfEsc(ev.people || 0)} people in ${xfEsc(d.window_days)} days. Removals ${xfEsc(ev.removals || '')}. ${model}</div>
+    ${qs ? `<div style="font-weight:600;margin:0.4rem 0;">Questions</div>${qs}` : ''}
+    ${rows ? `<div style="font-weight:600;margin:0.6rem 0 0.3rem;">Changes</div><table style="width:100%;border-collapse:collapse;"><tbody>${rows}</tbody></table>` : '<div>No changes to suggest.</div>'}
+    ${notices ? `<details style="margin-top:0.5rem;"><summary>Notices (${xfEsc((d.notices || []).length)})</summary><ul>${notices}</ul></details>` : ''}
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.75rem;">
+      <button class="small" onclick="rpLearnLowRisk()">Accept low-risk</button>
+      <button class="small" onclick="rpLearnSimulate()">Simulate</button>
+      <button class="primary small" onclick="rpLearnApply()" ${accepted && !d.stale ? '' : 'disabled'}>Apply ${xfEsc(accepted)} change(s)</button>
+    </div>
+    <div id="rp-learn-sim" style="margin-top:0.6rem;"></div>`;
+}
+async function rpLearnAnswer(qid, option) {
+  try { RP_LEARN = await rpApi(rpLearnPath('/answers'), { method: 'PUT', body: JSON.stringify({ answers: { [qid]: option } }) }); rpLearnRender(); }
+  catch (e) { rpMsg('rp-learn', xfErrors(e), 'error'); }
+}
+async function rpLearnItem(id, status) {
+  try { await rpApi(rpLearnPath('/items/' + encodeURIComponent(id)), { method: 'PUT', body: JSON.stringify({ status }) }); rpLearn(); }
+  catch (e) { rpMsg('rp-learn', xfErrors(e), 'error'); }
+}
+async function rpLearnLowRisk() {
+  try { const r = await rpApi(rpLearnPath('/accept-low-risk'), { method: 'POST' }); showToast(`Accepted ${r.accepted} low-risk change(s)`, 'success'); rpLearn(); }
+  catch (e) { rpMsg('rp-learn', xfErrors(e), 'error'); }
+}
+async function rpLearnSimulate() {
+  try {
+    const s = await rpApi(rpLearnPath('/simulate'), { method: 'POST' });
+    const b = s.calls_before, a = s.calls_after;
+    document.getElementById('rp-learn-sim').innerHTML = `<div>Calls in the window, before and after the accepted changes: allowed ${xfEsc(b.allowed)} to ${xfEsc(a.allowed)}, asked ${xfEsc(b.asked)} to ${xfEsc(a.asked)}, denied ${xfEsc(b.denied)} to ${xfEsc(a.denied)}.</div>
+      ${s.changed.length ? `<ul>${s.changed.map(c => `<li><code>${xfEsc(c.shape)}</code>: ${xfEsc(c.before)} to ${xfEsc(c.after)} (${xfEsc(c.calls)} calls)</li>`).join('')}</ul>` : '<div class="muted">Nothing would change.</div>'}`;
+  } catch (e) { rpMsg('rp-learn-sim', xfErrors(e), 'error'); }
+}
+async function rpLearnApply() {
+  if (!confirm('Write the accepted changes into this profile? Laptops pick them up on their next check, and History keeps the previous version.')) return;
+  try {
+    const r = await rpApi(rpLearnPath('/apply'), { method: 'POST' });
+    document.getElementById('rp-editor').value = JSON.stringify(r.profile, null, 2);
+    rpMsg('rp-msg', `Applied ${xfEsc(r.applied.length)} change(s). New hash ${xfEsc(r.hash.slice(0, 19))}...${r.advisor_resolved.length ? ` Resolved ${xfEsc(r.advisor_resolved.length)} Advisor suggestion(s).` : ''}`, 'ok');
+    showToast('Suggested changes applied', 'success');
+    rpLearn(); rpAdvice(); rpHistory(); rpLoad();
+  } catch (e) { rpMsg('rp-learn', xfErrors(e), 'error'); }
+}
+// From the Coding agents card: open the laptop's profile at its suggestions.
+async function rpLearnOpen(name) {
+  await rpOpen(name);
+  const card = document.getElementById('rp-learn');
+  if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+// ── end suggested changes ─────────────────────────────────────────
 async function rpReject(id) {
   const reason = prompt('Why reject it? (optional; it will not be suggested again)', '');
   if (reason === null) return;
@@ -25122,7 +25461,7 @@ async function rpHistory() {
         <td style="padding:0.35rem 0.5rem;"><code>${rpShort(v.hash)}</code>${v.hash === d.current_hash ? ' (current)' : ''}</td>
         <td style="padding:0.35rem 0.5rem;">${xfEsc(rpWhen(v.at))}</td>
         <td style="padding:0.35rem 0.5rem;">${xfEsc(v.actor || '-')}</td>
-        <td style="padding:0.35rem 0.5rem;">${xfEsc((v.reason || '').startsWith('advice:') ? 'approved suggestion' : 'edited')}</td>
+        <td style="padding:0.35rem 0.5rem;">${xfEsc((v.reason || '').startsWith('advice:') ? 'approved suggestion' : (v.reason || '').startsWith('suggested changes:') ? 'applied suggested changes' : 'edited')}</td>
         <td style="padding:0.35rem 0.5rem;">${verdict(v.live_change)}</td>
         <td style="padding:0.35rem 0.5rem;">${v.hash === d.current_hash ? '' : `<button class="small" onclick="rpLoadVersion(${i})">Load into editor</button>`}</td></tr>`).join('')}</tbody></table>`;
   } catch (e) { rpMsg('rp-history', xfErrors(e), 'error'); }
@@ -25426,7 +25765,7 @@ function ccRow(r) {
     <td style="${DD_TD}">${xfEsc(r.agent || '-')}</td>
     <td style="${DD_TD}"><span style="color:${inst[1]};">${inst[0]}</span></td>
     <td style="${DD_TD}">${hook}</td>
-    <td style="${DD_TD}">${r.profile ? xfEsc(r.profile) : '<span class="muted">none: not checked</span>'}</td>
+    <td style="${DD_TD}">${r.profile ? `<a href="#" title="Open this profile and its suggested changes" onclick="rpLearnOpen('${xfEsc(r.profile)}');return false;">${xfEsc(r.profile)}</a>` : '<span class="muted">none: not checked</span>'}</td>
     <td style="${DD_TD}">${xfEsc(r.tool || '-')} <span style="color:${dec[1]};">${what}</span></td>
     <td style="${DD_TD}white-space:nowrap;" title="${xfEsc(rpWhen(r.last_seen))}">${ddAgo(r.last_seen)}${stale}</td></tr>`;
 }
@@ -25830,7 +26169,7 @@ async function dkCreate() {
   // Intune: the boxes. Kaseya and other RMM tools: Windows. Jamf, Kandji: Mac.
   const platforms = mdm === 'intune'
     ? [document.getElementById('dk-win').checked && 'windows', document.getElementById('dk-mac').checked && 'macos'].filter(Boolean)
-    : mdm === 'rmm' ? ['windows'] : ['macos'];
+    : mdm === 'rmm' ? ['windows'] : mdm === 'linux' ? ['linux'] : ['macos'];
   const body = {
     fleet: document.getElementById('dk-fleet').value.trim(), mdm, platforms,
     include_proxy: document.getElementById('dk-proxy').checked,
@@ -25840,6 +26179,8 @@ async function dkCreate() {
     expires_in_days: parseInt(document.getElementById('dk-days').value, 10),
     uses: parseInt(document.getElementById('dk-uses').value, 10),
     revoke_previous: document.getElementById('dk-prev').checked };
+  const vdiPool = document.getElementById('dk-vdi-pool').value.trim().toLowerCase();
+  if (vdiPool) { body.vdi_pool = vdiPool; body.vdi_persistent = document.getElementById('dk-vdi-persistent').checked; }
   try {
     const r = await fetch(`${BASE_URL}/v1/tenant/me/devices/rollout-kits`, { method: 'POST',
       headers: { 'X-API-Key': API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -26098,7 +26439,10 @@ async function ddPolicy() {
 const DD_PAGE = 50;
 const DD_STATES = ['ok', 'never_seen', 'no_bundle', 'stale_bundle', 'model_unavailable',
                    'model_unsupported', 'model_mismatch', 'degraded'];
-let ddView = { fleet: '', state: '', capture: '', stale: false, q: '', by: 'hostname', cursors: [''], page: 0 };
+let ddView = { fleet: '', state: '', capture: '', stale: false, q: '', pool: '', by: 'hostname', cursors: [''], page: 0 };
+// VDI pools (docs/specs/vdi-multi-session.md §4): one card per pool, from
+// the first page's `pools`; empty for a tenant without VDI, so nothing shows.
+let ddPools = [];
 let ddSeq = 0;
 let ddQTimer = null;
 // The last whole-tenant summary: a search by user returns devices only.
@@ -26180,7 +26524,7 @@ async function ddMoveOne(id, host, from) {
 }
 function ddClearFilters() {
   document.getElementById('dd-q').value = '';
-  ddSetFilter({ fleet: '', state: '', capture: '', stale: false, q: '' });
+  ddSetFilter({ fleet: '', state: '', capture: '', stale: false, q: '', pool: '' });
 }
 function ddSearch() {
   clearTimeout(ddQTimer);
@@ -26197,6 +26541,7 @@ function ddQuery() {
   if (ddView.capture) p.set('capture', ddView.capture);
   if (ddView.stale) p.set('stale', 'true');
   if (ddView.q) p.set('q', ddView.q);
+  if (ddView.pool) p.set('pool', ddView.pool);
   const c = ddView.cursors[ddView.page];
   if (c) p.set('cursor', c);
   return p.toString();
@@ -26241,6 +26586,34 @@ function ddCapture(c) {
   const badge = uncovered.length && !cls ? 'badge-warn' : cls;
   return `<span class="badge ${badge}" title="${xfEsc(tips.join('\n'))}">${xfEsc(label)}</span>`;
 }
+// Agent 0.16.0+: whether the browser extension can reach this agent. With no
+// browser registered it screens on its own, so an exception approved in the
+// browser does not cover the agent's check of the same send
+// (docs/specs/browser-exception-agent-identity.md).
+// Agent 0.16.3+ on Windows: where the installer force-installs the extension.
+// Chrome and Edge honour it only on a PC they treat as managed
+// (docs/specs/windows-extension-forcelist-managed.md).
+const DD_FORCELIST_WHY = {
+  'skipped:unmanaged': 'PC not domain-joined, Entra-joined or MDM-enrolled',
+  'skipped:never': 'EXTENSIONFORCEINSTALL=never',
+};
+function ddForcelist(fl) {
+  if (!fl) return '';
+  const names = { chrome: 'Chrome', edge: 'Edge' };
+  const skipped = Object.keys(names).filter(b => fl[b] && fl[b] !== 'forced');
+  if (!skipped.length) return '';
+  const why = [...new Set(skipped.map(b => DD_FORCELIST_WHY[fl[b]] || fl[b]))].join('; ');
+  const tip = 'The installer did not force-install the extension in these browsers: they would block it on this PC and also remove a copy loaded by hand. Load it unpacked, or enroll the PC in your MDM; the agent re-checks hourly.';
+  return `<div class="muted" style="font-size:var(--t-xs);" title="${xfEsc(tip)}">not force-installed in ${xfEsc(skipped.map(b => names[b]).join(', '))}: ${xfEsc(why)}</div>`;
+}
+function ddExtension(e) {
+  if (!e) return '';
+  const tips = [`Registered: ${(e.hosts || []).join(', ') || 'none'}`];
+  if (e.last_hello_at) tips.push(`An extension last reached the agent ${new Date(e.last_hello_at * 1000).toLocaleString()}`);
+  if (!e.unreachable) return `<div class="muted" style="font-size:var(--t-xs);" title="${xfEsc(tips.join('\n'))}">extension: ${xfEsc((e.hosts || []).join(', '))}</div>${ddForcelist(e.forcelist)}`;
+  tips.push('Run votal-device-agent install-hooks on the laptop, or reinstall the agent. Until then the person may need to ask twice for one exception.');
+  return `<div style="margin-top:2px;"><span class="badge badge-warn" title="${xfEsc(tips.join('\n'))}">Extension cannot reach the agent</span></div>${ddForcelist(e.forcelist)}`;
+}
 // The User column: who is signed in at the console now, with the UPN, the
 // other sessions and the last 30 days' users on hover. Reported by the agent
 // when the policy's privacy.capture_user is on (agent 0.11.0 or later).
@@ -26266,13 +26639,15 @@ function ddUser(r) {
   return `<div title="${xfEsc(tips.join('\n'))}">${label}${was}</div>`;
 }
 function ddRenderControls(s) {
-  const any = ddView.fleet || ddView.state || ddView.capture || ddView.stale || ddView.q;
+  const any = ddView.fleet || ddView.state || ddView.capture || ddView.stale || ddView.q || ddView.pool;
   const cards = [ddCard('All devices', s.devices, !any, 'ddClearFilters()'),
                  ddCard('Stale', s.stale, ddView.stale, 'ddSetFilter({stale: true})', 'danger')];
   Object.entries(s.by_fleet).forEach(([f, n]) => cards.push(
     ddCard(`Fleet: ${f}`, n, ddView.fleet === f, `ddSetFilter({fleet: ${xfEsc(JSON.stringify(f))}})`)));
   Object.entries(s.by_state).filter(([st]) => st !== 'ok').forEach(([st, n]) => cards.push(
     ddCard(st, n, ddView.state === st, `ddSetFilter({state: ${xfEsc(JSON.stringify(st))}})`, 'warn')));
+  ddPools.forEach(p => cards.push(
+    ddCard(`Pool: ${p.pool} (${Number(p.live)} live)`, p.devices, ddView.pool === p.pool, `ddSetFilter({pool: ${xfEsc(JSON.stringify(p.pool))}})`)));
   document.getElementById('dd-cards').innerHTML = cards.join('');
   const fleetSel = document.getElementById('dd-f-fleet');
   const fleets = Object.keys(s.by_fleet);
@@ -26300,12 +26675,13 @@ async function ddDevices() {
     return xfMsg('dd-list', xfErrors(e), 'error');
   }
   if (seq !== ddSeq) return;
-  if (d.summary) ddSummary = d.summary;
+  if (!byUser && !ddView.cursors[ddView.page]) ddPools = d.pools || [];
+  if (d.summary && !ddView.pool) ddSummary = d.summary;
   const s = ddSummary || { devices: d.devices.length, stale: 0, by_fleet: {}, by_state: {} };
   ddRenderControls(s);
   if (byUser) d.next_cursor = null;     // one list, newest use first, no pages
   if (d.next_cursor) ddView.cursors[ddView.page + 1] = d.next_cursor;
-  const any = ddView.fleet || ddView.state || ddView.capture || ddView.stale || ddView.q;
+  const any = ddView.fleet || ddView.state || ddView.capture || ddView.stale || ddView.q || ddView.pool;
   document.getElementById('dd-list').innerHTML = !d.devices.length
     ? `<div class="muted">${byUser ? 'No laptop had a user matching this in the last 30 days. Users are recorded only when Record the signed-in user is on in the DLP policy (agent 0.11.0 or later).'
         : !s.devices ? 'No devices yet. Create an enrollment token under Enrollment and add it to your MDM install profile.'
@@ -26316,12 +26692,12 @@ async function ddDevices() {
         <td style="${DD_TD}"><input type="checkbox" class="dd-sel" data-id="${xfEsc(r.device_id)}" ${ddSel.has(r.device_id) ? 'checked' : ''} onchange="ddToggle(this.dataset.id, this.checked)"></td>
         <td style="${DD_TD}"><b>${xfEsc(r.hostname)}</b><div class="muted" style="font-size:var(--t-xs);"><code>${xfEsc(r.device_id)}</code></div></td>
         <td style="${DD_TD}">${ddUser(r)}</td>
-        <td style="${DD_TD}white-space:nowrap;">${xfEsc(r.fleet)}${ddFleetState(r)}</td>
+        <td style="${DD_TD}white-space:nowrap;">${xfEsc(r.fleet)}${ddFleetState(r)}${r.pool ? `<div class="muted" style="font-size:var(--t-xs);" title="${r.persistent ? 'Persistent VDI desktop' : 'Non-persistent VDI seat: re-enrols at each reset as the same device'}">pool ${xfEsc(r.pool)}</div>` : ''}</td>
         <td style="${DD_TD}">${xfEsc(r.os)} ${xfEsc(r.os_version)}</td>
         <td style="${DD_TD}">${xfEsc(r.agent_version)}${r.detectors_schema == null && r.last_seen ? '<div class="muted" style="font-size:var(--t-xs);" title="This agent build does not run the built-in financial detectors. Upgrade the agent.">no built-in detectors</div>' : ''}</td>
         <td style="${DD_TD}">${r.stale ? '<span class="badge badge-danger">stale</span> ' : ''}${xfEsc(ddAgo(r.last_seen))}</td>
         <td style="${DD_TD}"><span class="badge ${r.state === 'ok' ? '' : 'badge-warn'}">${xfEsc(r.state)}</span></td>
-        <td style="${DD_TD}">${ddCapture(r.capture)}</td>
+        <td style="${DD_TD}">${ddCapture(r.capture)}${ddExtension(r.extension)}</td>
         <td style="${DD_TD}">${ddPosture(r.posture)}</td>
         <td style="${DD_TD}">${xfEsc(r.mode || '-')}</td>
         <td style="${DD_TD}">${r.model_ok === null ? '-' : r.model_ok ? 'as pinned' : '<span class="badge badge-danger">digest differs</span>'}</td>

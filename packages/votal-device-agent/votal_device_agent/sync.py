@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from votal_device_agent._deps import BundleError
-from votal_device_agent.audit import AuditLog, to_event
+from votal_device_agent.audit import AuditLog, segment_records, to_event
 from votal_device_agent import tls
 from votal_device_agent.trust import TrustStore
 
@@ -63,6 +63,11 @@ class AgentConfig:
     # added to whichever is in use.
     upstream_trust: str = ""
     upstream_ca: str = ""
+    # Pooled VDI images (vdi.py, docs/specs/vdi-multi-session.md): the MSI's
+    # VDIPOOL, VDIPERSISTENT and ENROLLATBOOT.
+    vdi_pool: str = ""
+    vdi_persistent: bool = False
+    enroll_at_boot: bool = False
 
     @classmethod
     def load(cls, path: str | Path) -> "AgentConfig":
@@ -77,6 +82,9 @@ class AgentConfig:
             raise ValueError("ca_mode: device or tenant")
         if cfg.upstream_trust not in ("", "system", "bundled"):
             raise ValueError("upstream_trust: empty, system or bundled")
+        import re
+        if cfg.vdi_pool and not re.match(r"^[a-z0-9][a-z0-9._-]{0,63}$", str(cfg.vdi_pool)):
+            raise ValueError("vdi_pool: lowercase letters, digits, . _ -")
         cfg.pinned_public_key = key
         return cfg
 
@@ -256,11 +264,31 @@ def pull_bundle(cfg: AgentConfig, creds: Credentials, store: TrustStore, *,
 
 def push_audit(cfg: AgentConfig, creds: Credentials, audit: AuditLog, *, batch: int = 200,
                http: Http = _urllib) -> int:
-    """Upload records after the last one Shield accepted. Returns how many were
-    sent, or -1 when the device key was revoked."""
-    mark = audit.dir / "uploaded.json"
+    """Upload records after the last one Shield accepted: any earlier log set
+    aside by AuditLog.heal_fork first, then the live chain. Returns how many
+    were sent, or -1 when the device key was revoked."""
+    sent = 0
+    for seg in audit.segments():
+        mark = seg.with_name(seg.name[:-len(".jsonl")] + ".uploaded.json")
+        n = _push_records(cfg, creds, segment_records(seg), mark, batch=batch, http=http)
+        if n < 0:
+            return -1
+        sent += n
+        if sent >= batch:
+            return sent
+    n = _push_records(cfg, creds, audit.records(), audit.dir / "uploaded.json",
+                      batch=batch - sent, http=http)
+    return -1 if n < 0 else sent + n
+
+
+def _push_records(cfg: AgentConfig, creds: Credentials, records, mark, *, batch: int,
+                  http: Http) -> int:
     done = json.loads(mark.read_text())["seq"] if mark.exists() else 0
-    pending = [r for r in audit.records() if r.get("seq", 0) > done][:batch]
+    # A forked log holds two records with one seq: send both, mark by position.
+    rest = [r for r in records if r.get("seq", 0) > done]
+    pending = rest[:batch]
+    while pending and len(rest) > len(pending) and rest[len(pending)].get("seq") == pending[-1].get("seq"):
+        pending.append(rest[len(pending)])       # never split the two records of a fork
     if not pending:
         return 0
     try:
@@ -274,7 +302,7 @@ def push_audit(cfg: AgentConfig, creds: Credentials, audit: AuditLog, *, batch: 
     if status != 202:
         return 0
     tmp = mark.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"seq": pending[-1]["seq"]}))
+    tmp.write_text(json.dumps({"seq": max(r.get("seq", 0) for r in pending)}))
     os.replace(tmp, mark)
     return len(pending)
 

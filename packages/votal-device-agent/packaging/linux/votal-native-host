@@ -1,0 +1,6 @@
+#!/bin/sh
+# Started by Chrome, Chromium, Edge or Firefox for the Votal extension (native
+# messaging). The browser passes the extension origin as an argument; the agent
+# ignores it (the host manifest's allowed_origins already decided who may start
+# this).
+exec /opt/votal/device-agent/bin/votal-device-agent native-host "$@"

@@ -22,6 +22,12 @@
     send: ['button[data-testid="submit-button"]', 'button[aria-label*="submit" i]', 'button[aria-label*="send" i]'],
   };
 
+  const M365_COPILOT = {
+    composer: ['span[role="textbox"][contenteditable="true"][aria-label*="Copilot" i]',
+               '[role="textbox"][contenteditable="true"]', ...COPILOT.composer],
+    send: ['button[aria-label="Send" i]', ...COPILOT.send],
+  };
+
   const PERPLEXITY = {
     composer: ['div[contenteditable="true"][data-lexical-editor="true"]', 'div[role="textbox"][contenteditable="true"]', "textarea"],
     send: ['button[aria-label="Submit"]', 'button[aria-label*="submit" i]'],
@@ -57,6 +63,13 @@
     // Consumer Copilot moved here (copilot.microsoft.com 301s to copilot.com
     // since 2026-12). Hosts match by suffix, so it needs its own key.
     "copilot.com": COPILOT,
+    // Microsoft 365 Copilot Chat on the web (work account), moved to
+    // copilot.cloud.microsoft (seen 2026-12-23). Its composer is NOT a div or a
+    // textarea: measured on the live chat page it is
+    //   <span role="textbox" contenteditable="true" aria-label="Message Copilot">
+    // which no Copilot or generic selector matched, so Enter went unchecked
+    // (1.11.1). Its own key, as hosts match by suffix.
+    "copilot.cloud.microsoft": M365_COPILOT,
     // Perplexity: a Lexical contenteditable ("Ask anything…") and a "Submit"
     // button that appears once there is text. Served on www.; the bare host
     // gets its own key so each reports its own destination.

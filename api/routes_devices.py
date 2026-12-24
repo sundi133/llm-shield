@@ -386,6 +386,7 @@ async def create_rollout_kit(request: Request, body: dict = Body(...)):
            {k: rec[k] for k in ("kit_id", "fleet", "mdm", "platforms", "token_id",
                                 "expires_at", "uses", "include_proxy", "include_firefox",
                                 "terminal_coverage")}
+           | {k: rec[k] for k in ("vdi_pool", "vdi_persistent") if k in rec}
            | {"revoked_previous": out["revoked"]})
     name = f"votal-rollout-kit-{rec['fleet']}-{rec['mdm']}.zip"
     return Response(content=out["zip"], media_type="application/zip", headers={
@@ -407,7 +408,7 @@ async def revoke_rollout_kit(kit_id: str, request: Request):
     return {"tenant_id": tenant_id, "kit_id": kit_id, "revoked": True}
 
 
-_PAGE_PARAMS = ("limit", "cursor", "fleet", "state", "stale", "q", "capture")
+_PAGE_PARAMS = ("limit", "cursor", "fleet", "state", "stale", "q", "capture", "pool")
 
 
 @tenant_router.get("")
@@ -436,6 +437,12 @@ async def list_devices(request: Request):
     except dv.DeviceError as e:
         raise _http(e)
     _directory(tenant_id, out.get("devices") or [])
+    # VDI pools (docs/specs/vdi-multi-session.md §4), on the first page only:
+    # the Devices page's pool cards. Absent for a tenant without pools.
+    if not params.get("cursor"):
+        pools = dv.pools_summary(tenant_id, expected)
+        if pools:
+            out["pools"] = pools
     return {"tenant_id": tenant_id, **out}
 
 
@@ -447,6 +454,19 @@ def _directory(tenant_id: str, rows: list) -> None:
         enrich.device_rows(tenant_id, rows)
     except Exception:       # noqa: BLE001 - an image without the module, or a store error
         pass
+
+
+@tenant_router.get("/pools")
+async def list_device_pools(request: Request):
+    """VDI pools (docs/specs/vdi-multi-session.md §4): one line per pool with
+    its member count and live members. Empty for a tenant without VDI."""
+    tenant_id = get_tenant_from_request(request)
+    try:
+        from core.dlp import device_store
+        expected = device_store.get_policy(tenant_id)["model"].get("digest", "")
+    except Exception:
+        expected = ""
+    return {"tenant_id": tenant_id, "pools": dv.pools_summary(tenant_id, expected)}
 
 
 @tenant_router.get("/by-user")

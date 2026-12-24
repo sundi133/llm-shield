@@ -1,0 +1,21 @@
+# The Votal device agent (docs/specs/linux-vdi-agent.md). Runs as root: it
+# writes browser policy files under /etc, the device CA into the system store,
+# and reads every user's sockets under /proc to name who made each request on
+# a multi-session host. Logs: journalctl -u votal-device-agent
+[Unit]
+Description=Votal device agent
+Documentation=https://docs.votal.ai/vdi-deployment/
+After=network-online.target systemd-logind.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/votal/device-agent/bin/votal-device-agent service
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=20
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

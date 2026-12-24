@@ -470,6 +470,7 @@ OPEN_BY_DESIGN = {
         ("POST", "/v1/tenant/me/policies/custom/validate"), ("POST", "/v1/tenant/me/policies/custom/validate-sigma"),
         ("POST", "/v1/data-policies/exact-match/hash"), ("POST", "/v1/data-policies/preview-sanitization"),
         ("POST", "/v1/data-policies/try"), ("POST", "/v1/data-policies/validate"),
+        ("POST", "/v1/data-policies/purview/test"),   # dry run on text or a file, stores nothing
         ("POST", "/v1/tenant/me/dlp-policy/validate"), ("POST", "/v1/tenant/me/embodied-profiles/validate"),
         ("POST", "/v1/tenant/me/dlp-policy/ai-access/preview"),   # resolves a draft, stores nothing
         ("POST", "/v1/tenant/me/embodied-profiles/{name}/simulate"), ("POST", "/v1/tenant/me/flow-control/simulate"),
@@ -479,6 +480,7 @@ OPEN_BY_DESIGN = {
         ("POST", "/v1/tenant/me/compliance/evidence-pack"), ("POST", "/v1/tenant/me/hooks/claude-code/kit"),
         ("POST", "/v1/tenant/me/hooks/copilot/kit"),
         ("POST", "/v1/tenant/me/agents/{agent_id}/policy/draft/simulate"),
+        ("POST", "/v1/tenant/me/runtime-profiles/{name}/learn/draft/simulate"),
     },
     "local tools with their own checks": {
         ("POST", "/playground/llm-proxy"), ("POST", "/playground/proxy/{path:path}"),

@@ -187,19 +187,21 @@ def test_native_messaging_manifests(tmp_path):
     dirs = (tmp_path / "chrome", tmp_path / "edge")
     written = native_messaging.install("/opt/votal/votal-native-host",
                                        ["abcdefghijklmnopabcdefghijklmnop"], os_name="macos",
-                                       mac_dirs=dirs)
-    assert len(written) == 2
+                                       mac_dirs=dirs, firefox_mac_dir=tmp_path / "firefox")
+    assert len(written) == 3
     m = json.loads((dirs[0] / "ai.votal.device_agent.json").read_text())
-    assert m["allowed_origins"] == ["chrome-extension://abcdefghijklmnopabcdefghijklmnop/"]
+    # Votal's own extension always, then MDM's (0.16.0).
+    assert m["allowed_origins"] == ["chrome-extension://gcbcablddjeicimnfipalnckffoiihnb/",
+                                    "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"]
     assert m["path"] == "/opt/votal/votal-native-host" and m["type"] == "stdio"
     rec = Recorder()
     native_messaging.install(r"C:\Votal\votal-native-host.cmd", ["abcdefghijklmnopabcdefghijklmnop"],
                              os_name="windows", manifest_dir=tmp_path, run=rec)
     keys = [c[0][2] for c in rec.calls]
     assert keys == [r"HKLM\SOFTWARE\Google\Chrome\NativeMessagingHosts\ai.votal.device_agent",
-                    r"HKLM\SOFTWARE\Microsoft\Edge\NativeMessagingHosts\ai.votal.device_agent"]
-    assert native_messaging.install("x", [], os_name="macos", mac_dirs=dirs) == []
-    native_messaging.uninstall(os_name="macos", mac_dirs=dirs)
+                    r"HKLM\SOFTWARE\Microsoft\Edge\NativeMessagingHosts\ai.votal.device_agent",
+                    r"HKLM\SOFTWARE\Mozilla\NativeMessagingHosts\ai.votal.device_agent"]
+    native_messaging.uninstall(os_name="macos", mac_dirs=dirs, firefox_mac_dir=tmp_path / "firefox")
     assert not (dirs[0] / "ai.votal.device_agent.json").exists()
 
 
@@ -224,16 +226,52 @@ def test_install_hooks(tmp_path):
     from votal_device_agent import installed
     p = tmp_paths(tmp_path)
     dirs = (tmp_path / "chrome", tmp_path / "edge")
-    out = installed.install_hooks(os_name="macos", p=p, settings=SETTINGS, mac_dirs=dirs)
-    assert out["config"] == str(p.config) and len(out["native_messaging"]) == 2
+    out = installed.install_hooks(os_name="macos", p=p, settings=SETTINGS, mac_dirs=dirs,
+                                  firefox_mac_dir=tmp_path / "firefox")
+    assert out["config"] == str(p.config) and len(out["native_messaging"]) == 3
     host = json.loads((dirs[0] / "ai.votal.device_agent.json").read_text())["path"]
     assert host == str(p.install_dir / "bin" / "votal-native-host")
     assert "waits" in installed.install_hooks(os_name="macos", p=p, settings={})["config"]
     rec = Recorder()
     installed.install_hooks(os_name="windows", p=p, settings=SETTINGS, run=rec)
     icacls = [c[0] for c in rec.calls if c[0][0] == "icacls"]
-    assert icacls[0][:4] == ["icacls", str(p.state_dir), "/inheritance:r", "/grant:r"]
-    assert "*S-1-5-32-545:RX" in icacls[0] and "*S-1-5-32-545:(OI)(CI)R" not in icacls[0]
+    lock = [c for c in icacls if c[1] == str(p.state_dir)]
+    assert len(lock) == 1 and lock[0][:4] == ["icacls", str(p.state_dir), "/inheritance:r", "/grant:r"]
+    assert "*S-1-5-32-545:RX" in lock[0] and "*S-1-5-32-545:(OI)(CI)R" not in lock[0]
+    assert ["icacls", str(p.config), "/grant", "*S-1-5-32-545:R"] in icacls
+
+
+# ── agent.json stays readable by the native host (0.16.1) ────────────
+# docs/specs/device-agent-json-user-read.md: the service rewrites agent.json on
+# every start; on Windows the new file lost Users read, the native host failed
+# with PermissionError, and browser exceptions had to be asked twice.
+
+USERS_READ = ["/grant", "*S-1-5-32-545:R"]
+
+
+def test_write_agent_json_grants_users_read_on_windows(tmp_path):
+    p = tmp_paths(tmp_path)
+    rec = Recorder()
+    path = managed.write_agent_json(SETTINGS, p, "windows", run=rec)
+    assert rec.calls == [(["icacls", str(p.config), *USERS_READ], None)]
+    assert path.exists() and json.loads(path.read_text())["state_dir"]     # granted after the write
+
+
+@pytest.mark.parametrize("os_name", ["macos", "other", ""])
+def test_write_agent_json_runs_no_icacls_elsewhere(tmp_path, os_name):
+    rec = Recorder()
+    managed.write_agent_json(SETTINGS, tmp_paths(tmp_path), os_name, run=rec)
+    assert rec.calls == []
+
+
+def test_service_start_keeps_agent_json_readable_on_windows(tmp_path, monkeypatch):
+    """The incident: build_agent (every service start) rewrites agent.json."""
+    from votal_device_agent import installed
+    p = tmp_paths(tmp_path)
+    monkeypatch.setattr(managed, "read", lambda os_name, **kw: SETTINGS)
+    rec = Recorder()
+    installed.build_agent("windows", p, run=rec)
+    assert (["icacls", str(p.config), *USERS_READ], None) in rec.calls
 
 
 def test_verify_reports_every_check(tmp_path, monkeypatch):
@@ -372,6 +410,9 @@ def test_msi_source():
     actions = {a.get("Id"): a.get("ExeCommand") for a in root.findall(".//w:CustomAction", ns)}
     backup = actions.pop("BackupState")         # cmd.exe copy, before the old version goes (0.5.3)
     assert backup.startswith('"[System64Folder]cmd.exe" /c ')
+    # sc.exe sets service recovery (0.18.2, tests/test_device_agent_crash_resilience.py)
+    for ca in ("ServiceRecovery", "ServiceRecoveryFlag"):
+        assert actions.pop(ca).startswith('"[System64Folder]sc.exe" ')
     assert actions == {"InstallHooks": "install-hooks", "UninstallHooks": "uninstall-hooks",
                        "RestoreState": "upgrade-restore"}
     cmd = (PACKAGING / "windows" / "votal-native-host.cmd").read_text()

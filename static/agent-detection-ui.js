@@ -111,6 +111,7 @@
         <button class="small" data-ad-sec="fleets">Fleets</button>
         <button class="small" data-ad-sec="enforcement">Enforcement</button>
         <button class="small" data-ad-sec="decoys">Decoys</button>
+        <button class="small" data-ad-sec="notifications">Notifications</button>
       </div>
       <div data-ad="body"></div>`;
     const $ = sel => root.querySelector(`[data-ad="${sel}"]`);
@@ -402,6 +403,96 @@
       await Promise.all([loadEnforcement(), loadStats()]);
     }
 
+    // ── Notifications (docs/specs/agent-detection-notifications.md) ──
+    function chStatus(c) {
+      if (!c || (!c.error && !c.ok_at)) return '<span style="text-transform:none;" class="badge badge-basic">Not sent yet</span>';
+      if (c.error) return `<span style="text-transform:none;" class="badge badge-danger" title="${esc(when(c.error_at))}">${esc(c.error)}</span>`;
+      return `<span style="text-transform:none;" class="badge badge-success">Delivered ${esc(ago(c.ok_at))}</span>`;
+    }
+    function ntRow(name, detail, stat, test) {
+      return `<div style="display:flex;gap:0.75rem;align-items:center;padding:0.6rem 0;border-top:1px solid var(--border);flex-wrap:wrap;">
+        <div style="min-width:120px;font-weight:600;font-size:13px;">${esc(name)}</div>
+        <div style="flex:1;min-width:240px;">${detail}</div><div>${stat}</div>
+        ${test ? `<button class="small" data-ad-act="nt-test" data-ch="${esc(test)}">Send test</button>` : ''}</div>`;
+    }
+    function ntChannels(n) {
+      const ch = n.settings.channels || {}, sl = ch.slack || {}, em = ch.email || {}, status = n.status || {};
+      const slack = ntRow('Slack', `<input data-ad="nt-slack" type="url" style="width:100%;" autocomplete="off"
+          placeholder="${sl.set ? esc('Saved, ends ' + sl.hint + '. Paste a new URL to replace it') : 'https://hooks.slack.com/services/...'}">
+          <label style="font-size:12px;"><input type="checkbox" data-ad="nt-slack-on" ${sl.enabled !== false ? 'checked' : ''}> Send to Slack</label>
+          ${sl.set ? '<label style="font-size:12px;margin-left:0.75rem;"><input type="checkbox" data-ad="nt-slack-remove"> Remove the saved URL</label>' : ''}`,
+        chStatus(status.slack), sl.set ? 'slack' : '');
+      const email = ntRow('Email', `<input data-ad="nt-email" type="text" style="width:100%;" value="${esc((em.to || []).join(', '))}"
+          placeholder="secops@yourcompany.com, soc-lead@yourcompany.com">
+          <label style="font-size:12px;"><input type="checkbox" data-ad="nt-email-on" ${em.enabled !== false ? 'checked' : ''}> Send email (up to 10 addresses)</label>`,
+        n.email_ready ? chStatus(status.email) : '<span style="text-transform:none;" class="badge badge-warn">Email isn\'t set up on this server</span>',
+        (em.to || []).length ? 'email' : '');
+      const hook = ntRow('Webhooks and SIEM', `<label style="font-size:13px;"><input type="checkbox" data-ad="nt-webhook" ${ch.webhook ? 'checked' : ''}>
+          Send the <code>${esc(n.event)}</code> event</label>
+          <div style="font-size:12px;color:var(--text-muted);">${esc(n.webhooks_subscribed)} webhook(s) subscribed. Subscribe one on the
+            Webhooks page; your SIEM endpoints get it too.</div>`, chStatus(status.webhook), 'webhook');
+      return slack + email + hook;
+    }
+    async function loadNotifications() {
+      body().innerHTML = 'Loading...';
+      const n = await call('/v1/agent-detection/notifications');
+      const s = n.settings || {}, t = s.triggers || {};
+      const DIGESTS = [[60, '1 minute'], [300, '5 minutes'], [900, '15 minutes'], [3600, '1 hour']];
+      if (!DIGESTS.some(d => d[0] === s.digest_s)) DIGESTS.push([s.digest_s, `${Math.round(s.digest_s / 60)} minutes`]);
+      const trig = (key, label, hint) => `<label style="display:block;font-size:13px;margin:0.3rem 0;">
+        <input type="checkbox" data-ad="nt-${key}" ${t[key] ? 'checked' : ''}> ${esc(label)}
+        ${hint ? `<span style="color:var(--text-muted);font-size:12px;">${esc(hint)}</span>` : ''}</label>`;
+      body().innerHTML = `
+        <div class="card">
+          <div style="display:flex;align-items:center;gap:0.75rem;">
+            <div style="flex:1;"><div style="font-weight:600;">Notifications</div>
+              <div style="font-size:12px;color:var(--text-muted);">Tell your team when an AI agent is detected, by webhook,
+                Slack or email. Works in watch mode too: it changes nothing that is published or enforced.</div></div>
+            <label style="font-size:13px;"><input type="checkbox" data-ad="nt-enabled" ${s.enabled ? 'checked' : ''}> On</label>
+          </div>
+          <div style="display:flex;gap:2rem;flex-wrap:wrap;margin-top:0.75rem;">
+            <div style="min-width:280px;"><div style="font-size:13px;font-weight:600;">Tell me about</div>
+              ${trig('proven', 'Caught by proof', '(a planted decoy code, the fake key or the hidden trap code)')}
+              ${trig('clear_agent', 'Likely AI agent')}
+              ${trig('fleet', 'New fleet', '(several sessions, one controller)')}
+              ${trig('grey', 'Needs review', '(can include people: autofill, screen readers)')}
+              <label style="display:block;font-size:13px;margin:0.3rem 0;color:var(--text-muted);">
+                <input type="checkbox" data-ad="nt-declared" ${s.include_declared ? 'checked' : ''}> Include self-declared bots (GPTBot, ClaudeBot)</label>
+            </div>
+            <div style="min-width:220px;"><div style="font-size:13px;font-weight:600;">Group into one message every</div>
+              <select data-ad="nt-digest">${DIGESTS.map(([v, l]) => `<option value="${v}" ${v === s.digest_s ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:0.4rem;max-width:280px;">The first detection goes out
+                within a minute. Later ones wait for the next message, which lists up to 10 and counts the rest.</div>
+            </div>
+          </div>
+          <div style="font-size:13px;font-weight:600;margin-top:1rem;">Send to</div>
+          ${ntChannels(n)}
+          <div style="display:flex;gap:1rem;align-items:center;margin-top:0.75rem;">
+            <button class="primary small" data-ad-act="nt-save">Save</button>
+            <span style="font-size:12px;color:var(--text-muted);">Messages never include an IP address, a cookie or browser details.
+              ${n.queued ? `${esc(n.queued)} detection(s) waiting for the next message.` : ''}</span>
+          </div>
+        </div>`;
+    }
+    async function saveNotifications() {
+      const channels = {
+        webhook: $('nt-webhook').checked,
+        slack: { enabled: $('nt-slack-on').checked },
+        email: { enabled: $('nt-email-on').checked,
+                 to: $('nt-email').value.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean) } };
+      const url = $('nt-slack').value.trim();
+      if (url) channels.slack.url = url;
+      else if ($('nt-slack-remove') && $('nt-slack-remove').checked) channels.slack.url = '';
+      await call('/v1/agent-detection/notifications', { method: 'PUT', body: JSON.stringify({
+        enabled: $('nt-enabled').checked, include_declared: $('nt-declared').checked,
+        digest_s: Number($('nt-digest').value),
+        triggers: { proven: $('nt-proven').checked, clear_agent: $('nt-clear_agent').checked,
+                    fleet: $('nt-fleet').checked, grey: $('nt-grey').checked },
+        channels }) });
+      toast('Notifications saved', 'success');
+      await loadNotifications();
+    }
+
     // ── Decoys (rev 9) ───────────────────────────────────────────────
     async function loadDecoys() {
       body().innerHTML = 'Loading...';
@@ -573,6 +664,13 @@
             <pre style="white-space:pre-wrap;word-break:break-all;">${esc(t.token)}</pre></div>`;
         }
         if (act === 'save-decoys') await saveDecoys();
+        if (act === 'nt-save') await saveNotifications();
+        if (act === 'nt-test') {
+          const r = await call('/v1/agent-detection/notifications/test', { method: 'POST',
+            body: JSON.stringify({ channel: el.dataset.ch }) });
+          toast(r.ok ? 'Test sent' : `Test not sent: ${r.error}`, r.ok ? 'success' : 'error');
+          await loadNotifications();
+        }
         if (act === 'reroll-decoys' && confirm('Draw new decoy paths and values? Download the edge rules again afterwards.')) {
           await call('/v1/agent-detection/decoys/reroll', { method: 'POST' }); await loadDecoys();
         }
@@ -595,7 +693,7 @@
       root.querySelectorAll('[data-ad-sec]').forEach(b => b.classList.toggle('primary', b.getAttribute('data-ad-sec') === st.section));
       loadStats();
       const f = { tag: loadTag, detections: loadDetections, fleets: loadFleets, enforcement: loadEnforcement,
-                  decoys: loadDecoys }[st.section];
+                  decoys: loadDecoys, notifications: loadNotifications }[st.section];
       return f().catch(() => {});
     }
     return { load };

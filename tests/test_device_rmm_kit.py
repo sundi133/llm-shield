@@ -118,7 +118,7 @@ def test_the_portal_asks_for_windows_for_an_rmm_kit():
     platforms = body[body.index("const platforms"):body.index("const body")]
     assert "mdm === 'rmm' ? ['windows']" in platforms
     # Every MDM the kit builder accepts gets platforms it manages.
-    assert set(rk.PLATFORMS) == {"jamf", "kandji", "intune", "rmm"}
+    assert set(rk.PLATFORMS) == {"jamf", "kandji", "intune", "rmm", "linux"}
     assert rk.PLATFORMS["rmm"] == ("windows",)
     assert set(rk.PLATFORMS["jamf"]) == set(rk.PLATFORMS["kandji"]) == {"macos"}
 

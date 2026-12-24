@@ -145,6 +145,23 @@ def resolve_tenant_guardrails(
             singletons.append(g)
             seen.add(g.name)
 
+    # The tenant's imported Purview rules run on input whether or not its
+    # guardrail list names them: importing and applying is the opt-in
+    # (docs/specs/purview-dlp-integration.md §2). One in-process dict lookup
+    # for a tenant that never imported (negative cache).
+    if stage == "input" and "purview_dlp" not in configs:
+        try:
+            from guardrails.base import request_tenant_id
+            from guardrails.input.purview_dlp import active_config
+            if active_config(request_tenant_id()) is not None:
+                configs["purview_dlp"] = {"enabled": True, "action": "block", "settings": {}}
+                g = get_guardrail("purview_dlp")
+                if g and g.name not in seen:
+                    singletons.append(g)
+                    seen.add(g.name)
+        except Exception:
+            pass
+
     if mode == UNION:
         # Add the stage defaults the tenant did not name. They carry no entry in
         # configs, so they read their settings from the global config exactly as

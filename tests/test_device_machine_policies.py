@@ -262,3 +262,4 @@ def test_the_windows_ci_job_runs_the_real_registry_test():
     wf = (PACKAGING.parents[2] / ".github" / "workflows" / "test.yml").read_text()
     job = wf[wf.index("hook-windows:"):wf.index("hook-kit-linux:")]
     assert "tests/test_machine_policies_windows.py" in job
+    assert "tests/test_win_managed_windows.py" in job

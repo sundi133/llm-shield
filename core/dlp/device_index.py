@@ -458,6 +458,14 @@ def rebuild(tenant_id: str) -> int:
             users[m] = 0
     sync_lex(_users_index_key(tenant_id), users)
 
+    for did, d in devices.items():
+        if d.get("pool"):
+            dv._pool_add(tenant_id, d["pool"], did)
+    for pool in dv.pool_names(tenant_id):
+        for did in dv.pool_members(tenant_id, pool) - set(devices):
+            if did in gone({did}):
+                dv._pool_remove(tenant_id, pool, did)
+
     _set(_version_key(tenant_id), VERSION, ex=REFRESH_S)
     return len(devices)
 
@@ -678,11 +686,17 @@ def parse_page_params(params) -> dict:
     capture = params.get("capture") or ""
     if capture and capture not in dv.CAPTURE_FILTERS:
         raise dv.DeviceError(f"capture: one of {', '.join(dv.CAPTURE_FILTERS)}")
+    pool = params.get("pool") or ""
+    if pool and not valid_fleet(pool):
+        raise dv.DeviceError("pool: lowercase letters, digits, . _ - (1-64 characters)")
     cursor = params.get("cursor") or ""
     if len(cursor) > CURSOR_MAX:
         raise dv.DeviceError("cursor: not one this listing issued")
-    return {"limit": limit, "cursor": cursor, "fleet": fleet, "state": state,
-            "stale": stale_raw in ("true", "1"), "q": q, "capture": capture}
+    out = {"limit": limit, "cursor": cursor, "fleet": fleet, "state": state,
+           "stale": stale_raw in ("true", "1"), "q": q, "capture": capture}
+    if pool:
+        out["pool"] = pool
+    return out
 
 
 def _walk(fleet: str, state: str, stale: bool, q: str, capture: str = "") -> str:
@@ -732,8 +746,35 @@ def summary(tenant_id: str, cutoff: int, stale_after: int) -> dict:
             "by_state": by_state, "by_fleet": by_fleet, "stale_after_s": stale_after}
 
 
+def page_pool(tenant_id: str, pool: str, *, limit: int, cursor: str = "", fleet: str = "",
+              state: str = "", stale: bool = False, q: str = "", capture: str = "",
+              expected_digest: str = "") -> dict:
+    """One page of a VDI pool's members (docs/specs/vdi-multi-session.md §4),
+    in hostname order, from the pool's set. Pools are a few hundred seats, so
+    the page is cut from the whole pool, with the same cursor shape."""
+    walk = json.dumps(["pool", pool, fleet, state, stale, q, capture], separators=(",", ":"))
+    anchor = _decode_cursor(cursor, walk, False) if cursor else None
+    ids = sorted(dv.pool_members(tenant_id, pool))
+    got = dv.rows_for(tenant_id, ids, expected_digest)
+    base = sorted(((member(r, did), r) for did, r in got.items()
+                   if r.get("pool") == pool and _matches(r, fleet, state, stale, q, capture)),
+                  key=lambda mr: mr[0])
+    if anchor is not None:
+        base = [mr for mr in base if mr[0] > anchor]
+    rows = [r for _m, r in base[:limit]]
+    nxt = base[limit - 1][0] if len(base) > limit else None
+    stale_after = dv.stale_after_s()
+    filters = {k: v for k, v in (("pool", pool), ("fleet", fleet), ("state", state),
+                                 ("stale", stale), ("q", q), ("capture", capture)) if v}
+    return {"summary": {"devices": len(got), "stale": sum(1 for r in got.values() if r.get("stale")),
+                        "stale_after_s": stale_after},
+            "devices": rows, "next_cursor": None if nxt is None else _encode_cursor(walk, nxt),
+            "filtered": filters, "indexed": True}
+
+
 def page(tenant_id: str, *, limit: int, cursor: str = "", fleet: str = "", state: str = "",
-         stale: bool = False, q: str = "", capture: str = "", expected_digest: str = "") -> dict:
+         stale: bool = False, q: str = "", capture: str = "", expected_digest: str = "",
+         pool: str = "") -> dict:
     """One page of the fleet view, and a summary of the whole tenant.
 
     Walks one index: stale devices oldest first when `stale`, else the state,
@@ -742,6 +783,9 @@ def page(tenant_id: str, *, limit: int, cursor: str = "", fleet: str = "", state
     `limit` rows when filters are combined; `next_cursor` is null only when
     the walk is done. Without usable indexes (off, being built), the same
     answer comes from the full read, with the same cursors."""
+    if pool:
+        return page_pool(tenant_id, pool, limit=limit, cursor=cursor, fleet=fleet, state=state,
+                         stale=stale, q=q, capture=capture, expected_digest=expected_digest)
     stale_after = dv.stale_after_s()
     cutoff = int(time.time()) - stale_after
     walk = _walk(fleet, state, stale, q, capture)

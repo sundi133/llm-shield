@@ -50,7 +50,9 @@ def test_block_notifications_name_it_copilot():
 def test_server_saved_policy_with_the_old_host_covers_the_new_one():
     p = validate_policy({"ai_hosts": SAVED})
     assert p["ai_hosts"] == sorted(SAVED)             # stored list untouched
-    assert effective_ai_hosts(p) == sorted(SAVED + [NEW])
+    # Also copilot.cloud.microsoft, M365 Copilot Chat's later move
+    # (tests/test_copilot_cloud_microsoft.py).
+    assert effective_ai_hosts(p) == sorted(SAVED + [NEW, "copilot.cloud.microsoft"])
 
 
 def test_server_alias_only_follows_the_old_host():

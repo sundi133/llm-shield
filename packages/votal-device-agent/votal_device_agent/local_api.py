@@ -137,6 +137,18 @@ def _access_host(path: str) -> str:
     return (q.get("h") or [""])[0].strip().lower()[:253]
 
 
+class _QuietServer(ThreadingHTTPServer):
+    """A browser that closes the page (or the tab) before the reply is written
+    is normal, not an error: no traceback in the log for it."""
+
+    def handle_error(self, request, client_address):
+        import sys
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError,
+                                          ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
+
+
 class LocalApi:
     def __init__(self, agent, secret: str, port: int = 47823):
         self.agent, self.secret, self.port = agent, secret, port
@@ -205,6 +217,10 @@ class LocalApi:
                 if not hmac.compare_digest(given.encode(), api.secret.encode()):
                     self._send(401, {"error": "missing or wrong X-Votal-Local-Secret"})
                     return False
+                if origin.startswith(("chrome-extension://", "moz-extension://")):
+                    note = getattr(api.agent, "note_extension", None)
+                    if note:
+                        note()
                 return True
 
             def _body(self, limit: int = MAX_BODY) -> dict | None:
@@ -614,7 +630,7 @@ placeholder="e.g. our vendor shares designs in this tool"></textarea>
 
     def start(self) -> int:
         """Serve in a background thread; returns the bound port."""
-        self.server = ThreadingHTTPServer(("127.0.0.1", self.port), self.handler())
+        self.server = _QuietServer(("127.0.0.1", self.port), self.handler())
         threading.Thread(target=self.server.serve_forever, daemon=True,
                          name="votal-local-api").start()
         return self.server.server_address[1]

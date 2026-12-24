@@ -32,7 +32,7 @@ const CopyWatch = (() => {
 
   // The AI sites whose replies are copied from. Google only in AI Mode.
   const SITES = ["chatgpt.com", "chat.openai.com", "claude.ai", "gemini.google.com",
-                 "copilot.microsoft.com", "copilot.com", "www.perplexity.ai", "perplexity.ai",
+                 "copilot.microsoft.com", "copilot.com", "copilot.cloud.microsoft", "www.perplexity.ai", "perplexity.ai",
                  "grok.com", "chat.deepseek.com"];
 
   function siteFor(hostname, search) {

@@ -300,6 +300,12 @@ Copilot is screened on `copilot.com`, where Microsoft moved it, and on the old
 the reissued root's profile. See the runbook, "Microsoft Copilot on
 copilot.com".
 
+**Microsoft 365 Copilot Chat on the web** (work account) lives at
+`copilot.cloud.microsoft`. It is screened by extension 1.11.2 with agent
+0.18.1, which treat it as an AI host by default and whenever the policy lists
+another Copilot host. Older agents need the host added to `ai_hosts`. See the
+runbook, "Microsoft 365 Copilot Chat on copilot.cloud.microsoft".
+
 ## Google Search AI Mode
 
 Turn on **Google Search AI Mode** under Device DLP > Policy to screen prompts
@@ -399,6 +405,21 @@ Each laptop's heartbeat counts `notify_shown`, `notify_coalesced`,
 `notify_no_user`, `notify_failed` and `notify_unsupported` (the device's
 `counters` in `GET /v1/tenant/me/devices`). `votal-device-agent notify-check`
 on a laptop says whether the build can show them (`api_ok`).
+
+## Exceptions in coding agents
+
+From agent 0.15.0, when Shield blocks a prompt in Claude Code (including the
+Code tab of the Claude desktop app), Codex or GitHub Copilot, and the tenant
+lets users request exceptions, the block message ends with a link to the
+agent's page:
+
+> Blocked by Votal Shield: (policy): (reason) Ask for an exception at
+> http://127.0.0.1:47823/exception/...
+
+Open the link in a browser, say why the prompt is needed, and send. When an
+administrator approves it, submit the same prompt again. The approval covers
+that coding agent on this computer only. It works the same on Windows and
+macOS.
 
 ## Keeping masked values
 
@@ -527,6 +548,7 @@ and later).
 |---|---|
 | MDM settings | The profile (Mac) or install arguments (Windows) have not arrived, or a value is wrong; the line says which. Check the kit's scope in the MDM. |
 | agent.json | The settings have not been written yet. It appears once the MDM settings arrive. |
+| managed.json | Linux only: the settings file is readable by other users or not owned by root, so the agent ignores it (it holds the enrollment token). Run `sudo chmod 600` on it and `sudo chown root:root`. |
 | enrolled | The line gives the reason. "Invalid or expired enrollment token" or "no uses left": download a new kit. "Still reporting": the laptop's previous install is enrolled; revoke it and the agent enrolls within an hour. "Not in the company inventory": add the laptop's serial number to the inventory. |
 | agent running | The agent service is not running. Check `/Library/Logs/Votal/agent.log` (Mac) or the service in Windows. |
 | policy bundle | "fallback": the laptop cannot reach Shield, or the pinned key does not match this Shield. The laptop still redacts known secrets. |
