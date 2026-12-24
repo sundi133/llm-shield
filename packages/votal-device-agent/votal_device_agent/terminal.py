@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import tempfile
 from pathlib import Path
 from typing import Callable, Optional
@@ -206,6 +207,17 @@ def foreign(path: Path, names) -> list[str]:
     return [n for n in names if re.search(rf"(?m)^\s*(?:export\s+)?{re.escape(n)}=", text)]
 
 
+def port_answers(port: int, timeout: float = 1.0) -> bool:
+    """True when something accepts a connection on 127.0.0.1:port. Never raises.
+    The Windows machine variables are kept only while the proxy answers
+    (docs/specs/device-agent-windows-crash-resilience.md)."""
+    try:
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=timeout):
+            return True
+    except (OSError, ValueError, TypeError, OverflowError):
+        return False
+
+
 # ── Windows: machine environment variables ────────────────────────────
 
 class WinEnv:
@@ -226,11 +238,13 @@ class WinEnv:
             winreg.SetValueEx(k, name, 0, winreg.REG_SZ, value)
 
     def delete(self, name: str) -> None:
+        """Remove a value. Already gone is done; any other error (access denied,
+        a locked hive) raises, so the caller keeps ownership and tries again."""
         import winreg  # type: ignore
         try:
             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, WIN_ENV_KEY, 0, winreg.KEY_SET_VALUE) as k:
                 winreg.DeleteValue(k, name)
-        except OSError:
+        except FileNotFoundError:
             pass
 
     def broadcast(self) -> None:
@@ -251,7 +265,10 @@ def _owned(p: Paths) -> dict:
 
 
 def apply_windows(p: Paths, env: dict, win: WinEnv) -> dict:
-    """Set our variables, never over a value someone else set. {set, foreign}."""
+    """Set our variables, never over a value someone else set. {set, foreign}.
+    Ownership is recorded before any write: if a write fails part way, every
+    value already written is still ours to remove (a remove deletes a value only
+    while it holds what we wrote, so a value never written is left alone)."""
     owned = _owned(p)
     done, skipped = {}, []
     for k, v in env.items():
@@ -261,28 +278,51 @@ def apply_windows(p: Paths, env: dict, win: WinEnv) -> dict:
         if cur is not None and k not in owned:
             skipped.append(k)
             continue
-        if cur != v:
-            win.set(k, v)
         done[k] = v
-    for k in set(owned) - set(done):          # ours, no longer wanted
-        if win.get(k) == owned[k]:
-            win.delete(k)
+    stale = {k: v for k, v in owned.items() if k not in done}     # ours, no longer wanted
+    _write(trust_dir(p) / OWNED, json.dumps({**stale, **done}, indent=2).encode())
+    changed = False
+    try:
+        for k, v in done.items():
+            if win.get(k) != v:
+                win.set(k, v)
+                changed = True
+        for k, v in stale.items():
+            if win.get(k) == v:
+                win.delete(k)
+                changed = True
+    finally:
+        if changed:                           # a broadcast wakes every top-level window
+            win.broadcast()
     _write(trust_dir(p) / OWNED, json.dumps(done, indent=2).encode())
-    win.broadcast()
     return {"set": sorted(done), "foreign": sorted(skipped)}
 
 
 def clear_windows(p: Paths, win: WinEnv) -> list[str]:
-    """Remove the variables we set (only while they still hold our value)."""
+    """Remove the variables we set (only while they still hold our value).
+    A value that could not be deleted stays in the ownership record, so the
+    next attempt (the recheck, a stop, a crash) can still remove it; then this
+    raises OSError naming it."""
     owned = _owned(p)
-    removed = []
+    removed, kept, errors = [], {}, []
     for k, v in owned.items():
-        if win.get(k) == v:
+        if win.get(k) != v:
+            continue                          # gone, or changed by an admin: not ours now
+        try:
             win.delete(k)
-            removed.append(k)
-    (trust_dir(p) / OWNED).unlink(missing_ok=True)
+        except OSError as e:
+            kept[k] = v
+            errors.append(f"{k}: {e}")
+            continue
+        removed.append(k)
+    if kept:
+        _write(trust_dir(p) / OWNED, json.dumps(kept, indent=2).encode())
+    else:
+        (trust_dir(p) / OWNED).unlink(missing_ok=True)
     if removed:
         win.broadcast()
+    if kept:
+        raise OSError("could not remove " + "; ".join(errors))
     return removed
 
 

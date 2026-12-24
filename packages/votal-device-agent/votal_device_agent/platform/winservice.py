@@ -43,10 +43,26 @@ class VotalDeviceAgentService(win32serviceutil.ServiceFramework):
         try:
             run_installed("windows", stop=self.stop_event)
         except BaseException as e:
+            # First the variables, so nothing slow (a full disk under the log)
+            # keeps new processes pointed at a proxy that is gone.
+            release_terminals()
             # pywin32 reports it only to the Application event log (Event 7024,
             # 0x20000001): put it in agent.log too (device-agent-074-diagnostics).
             logstamp.log_crash(e)
             raise
+
+
+def release_terminals() -> None:
+    """The service is ending abnormally: remove the machine proxy variables it
+    set, so new terminals and coding agents go direct instead of to a proxy
+    that is gone (docs/specs/device-agent-windows-crash-resilience.md). Only
+    values still holding what the agent wrote are removed. Never raises."""
+    try:
+        from votal_device_agent import terminal
+        from votal_device_agent.installed import os_paths
+        terminal.remove(os_paths("windows"), "windows")
+    except Exception:
+        pass
 
 
 def dispatch() -> int:

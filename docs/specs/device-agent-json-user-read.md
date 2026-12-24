@@ -19,7 +19,7 @@ The service starts right after every install, so on Windows this applies to ever
 Evidence from the laptop:
 - `verify`: "browser extension host ... no extension has said hello since the agent started".
 - Native host run as the user: `PermissionError`. `agent.json` not readable by a standard user; `local_secret` readable (`local_api.py:108` grants it on each write).
-- Portal: requests from the extension show the user (`RakeshKariya`), the agent's show `device:dev_…`.
+- Portal: requests from the extension show the Windows user name, the agent's show `device:dev_…`.
 - After `icacls agent.json /grant *S-1-5-32-545:R` and an extension reload, the host returns the port, the request shows `device:dev_…`, and one approval covers both checks (agent log `shield_ok block` then `shield_ok pass`).
 
 **Outcome.** After any number of service restarts, a standard user can read `agent.json`, the extension reaches the agent, and one approval covers the extension's and the agent's check of the same send.

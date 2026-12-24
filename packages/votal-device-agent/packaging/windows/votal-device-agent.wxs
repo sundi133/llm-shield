@@ -138,7 +138,22 @@
                   Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="RestoreState" FileRef="AgentExe" ExeCommand="upgrade-restore"
                   Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- A service that ends abnormally is started again after 5 s, 30 s, then
+         60 s; the count resets after a day, so a crash at start cannot spin.
+         failureflag 1: an exception in the service is a stop with an error
+         code (Event 7024), not a process crash, and Windows runs the actions
+         for that only with the flag (docs/specs/device-agent-windows-crash-resilience.md).
+         sc.exe, because WiX warns the MSI service-config tables do not work as
+         expected. -->
+    <CustomAction Id="ServiceRecovery" Directory="INSTALLFOLDER"
+                  ExeCommand='"[System64Folder]sc.exe" failure VotalDeviceAgent reset= 86400 actions= restart/5000/restart/30000/restart/60000'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="ServiceRecoveryFlag" Directory="INSTALLFOLDER"
+                  ExeCommand='"[System64Folder]sc.exe" failureflag VotalDeviceAgent 1'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
+      <Custom Action="ServiceRecovery" After="InstallServices" Condition="NOT REMOVE" />
+      <Custom Action="ServiceRecoveryFlag" After="ServiceRecovery" Condition="NOT REMOVE" />
       <Custom Action="BackupState" Before="RemoveExistingProducts"
               Condition='WIX_UPGRADE_DETECTED AND UPGRADEKEEPSTATE&lt;&gt;"0" AND NOT REMOVE' />
       <Custom Action="RestoreState" Before="InstallHooks" Condition="NOT REMOVE" />

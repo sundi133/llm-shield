@@ -410,6 +410,9 @@ def test_msi_source():
     actions = {a.get("Id"): a.get("ExeCommand") for a in root.findall(".//w:CustomAction", ns)}
     backup = actions.pop("BackupState")         # cmd.exe copy, before the old version goes (0.5.3)
     assert backup.startswith('"[System64Folder]cmd.exe" /c ')
+    # sc.exe sets service recovery (0.18.2, tests/test_device_agent_crash_resilience.py)
+    for ca in ("ServiceRecovery", "ServiceRecoveryFlag"):
+        assert actions.pop(ca).startswith('"[System64Folder]sc.exe" ')
     assert actions == {"InstallHooks": "install-hooks", "UninstallHooks": "uninstall-hooks",
                        "RestoreState": "upgrade-restore"}
     cmd = (PACKAGING / "windows" / "votal-native-host.cmd").read_text()
