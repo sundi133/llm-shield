@@ -334,7 +334,13 @@ def create_app() -> FastAPI:
         asyncio.create_task(flush_loop())
         # LLM backend (vLLM or LiteLLM) is started by the container entrypoint
         # as a separate process; the Shield app only talks to it over HTTP.
-        print(f"LLM backend type: {os.getenv('LLM_BACKEND_TYPE', 'vllm')} (started externally)")
+        # Cloud model backends (Azure) are checked here: a missing endpoint,
+        # model or key fails the container now, not every guardrail call later.
+        from core.llm_backend import backend_config_errors, describe_backend
+        _model_errors = backend_config_errors()
+        if _model_errors:
+            raise RuntimeError("model backend is not configured: " + "; ".join(_model_errors))
+        print(describe_backend())
 
     @app.on_event("shutdown")
     async def shutdown_event():

@@ -82,6 +82,9 @@ COPY core/webhook_dispatcher.py core/
 COPY core/check_alerts.py core/
 COPY core/models.py core/
 COPY core/llm_backend.py core/
+# Cloud model backends (docs/specs/data-plane-cloud-model-backends.md), reached
+# through core/llm_backend.py's backend checks.
+COPY core/model_providers/__init__.py core/model_providers/azure.py core/model_providers/
 # Security hardening — IEMLabs VAPT fixes (May 2026)
 COPY core/url_safety.py core/
 COPY core/security_headers.py core/

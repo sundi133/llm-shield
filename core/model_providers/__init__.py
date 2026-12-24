@@ -1,0 +1,39 @@
+"""Model providers for the guardrail data plane beyond vLLM / OpenRouter / Ollama
+(docs/specs/data-plane-cloud-model-backends.md).
+
+Each provider builds the request for its service and, where its reply is not
+OpenAI-shaped, adapts the reply, so callers of core.llm_backend.llm_call /
+async_llm_call keep reading ``choices[0].message.content``.
+
+This module stays import-light: /health reads ``summary()`` on every call.
+"""
+from __future__ import annotations
+
+import os
+
+#: LLM_BACKEND_TYPE values this package serves.
+AZURE_TYPES = ("azure_openai", "azure_ai")
+CLOUD_TYPES = AZURE_TYPES
+
+
+def backend_type() -> str:
+    return os.getenv("LLM_BACKEND_TYPE", "vllm").strip().lower()
+
+
+def auth_mode() -> str:
+    """``identity`` (Entra ID / cloud credential chain) or ``key``. Explicit
+    LLM_BACKEND_AUTH wins; otherwise ``key``."""
+    v = os.getenv("LLM_BACKEND_AUTH", "").strip().lower()
+    return "identity" if v == "identity" else "key"
+
+
+def summary() -> dict:
+    """What /health says about the model backend: its type and how it signs
+    in. Never the model, the endpoint or any credential: /health is public."""
+    t = backend_type()
+    if os.getenv("ENABLE_LITELLM") == "true":
+        return {"type": "litellm"}
+    out = {"type": t}
+    if t in CLOUD_TYPES:
+        out["auth"] = auth_mode()
+    return out

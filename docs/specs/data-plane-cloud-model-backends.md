@@ -134,11 +134,12 @@ No new HTTP endpoints. Internally:
   `model` in the body, same auth options.
 - **Observable changes:**
   - Startup log line: `model backend: type=bedrock model=... auth=identity region=eu-west-1` (no keys, tokens or full URLs with secrets).
-  - `GET /health` gains `"model_backend": {"type": ..., "model": ..., "auth": ...}`. Today `/health` returns only status and build, so nobody can tell from outside which model a data plane uses.
+  - `GET /health` gains `"model_backend": {"type": ..., "auth": ...}` (auth only for the cloud types). `/health` is public, so it names the backend type but never the model, the endpoint or a credential; the startup log line carries the model and host.
 - **Config errors fail at startup** with one message (unknown type, missing
   `LLM_MODEL_NAME`, missing region, `identity` with no resolvable
-  credentials). A one-token probe call runs before serving, as the vLLM
-  startup already waits for its model.
+  credentials). A one-token probe call before serving is deferred to task 2:
+  a probe that fails on a transient Azure error would crash-loop the pod, so
+  it needs its own retry and timeout design.
 
 ## 5. Security & backward compatibility
 
@@ -168,9 +169,10 @@ No new HTTP endpoints. Internally:
     so `vllm` / `openrouter` startup and memory are unchanged.
   - Validate in a clean venv (`python -m venv /tmp/x && /tmp/x/bin/pip install -r requirements-test.txt`).
 - **Images:** `Dockerfile.cloud` (CPU, recommended for cloud models) and
-  `Dockerfile` (GPU) pick the dependencies up through `requirements.txt`; no
-  Dockerfile edits. `Dockerfile.admin` unchanged (no admin imports;
-  `tests/test_admin_dockerfile_imports.py` stays green).
+  `Dockerfile` (GPU) pick the dependencies up through `requirements.txt` and
+  copy `core/` whole. `Dockerfile.admin` must COPY `core/model_providers/`:
+  the admin plane loads `core/llm_backend.py`, whose backend checks import it
+  (`tests/test_admin_image_transitive_imports.py` enforces this).
 - **Docs:** `docs/data-plane-cloud-models.md`: a recipe each for AKS (workload
   identity) and EKS (IRSA / pod identity), the variables, egress hosts,
   residency note, and the supported-models table.
