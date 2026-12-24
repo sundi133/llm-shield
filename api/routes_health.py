@@ -26,7 +26,8 @@ async def health_check():
 
 @router.get("/health")
 async def health():
-    return {"status": "healthy", "build": BUILD_SHA}
+    from core.model_providers import summary
+    return {"status": "healthy", "build": BUILD_SHA, "model_backend": summary()}
 
 
 @router.get("/health/ready")
