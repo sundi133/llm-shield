@@ -107,3 +107,31 @@ field, 4 fields. Fixed in `agents.py` (Backspace held 50-120 ms, then an
    human controls (run sheet above) are still needed before any change.
 3. **sast has no natural human controls on tag 1.5.0**: every session with
    typing there is a lab run, so the human controls must be run by a person.
+
+## Results, proof enforcement task 5 (2026-12-16, main 67529f66): IP watch mode on sast
+
+Spec: `docs/specs/agent-detection-proof-enforcement.md`, task 5. Tenant bankco, IP mode
+set to watch for the run, IP lifetime 300 s, Likely AI agent action block. bankco has no
+feed token, so nothing left Shield. Settings were saved first and restored afterwards.
+
+| Run | What ran | Expected | Seen |
+|-----|----------|----------|------|
+| A | Raw HTTP agent: robots.txt, decoy API, 401 with the code, replays the code (no tag, no cookie). No person on the network yet | IP indicator, action block | Kept 1 address (why decoy_code, source signed). `ip_published` about 8 s later, action block, expires in 300 s |
+| B | Lab stealth agent (`agents.py --style stealth`) types into sast register from the same network | Scored human-like, network marked as human | band human_like, 63 trusted keys, its one network added to the human list |
+| C | Raw HTTP agent again from the same network (same pseudo session) | Address skipped, no new indicator | `ip_skipped_shared` (1 address). Run A's indicator stayed until it expired (the known limit in the spec) |
+| D | Restore with IP off, then the raw HTTP agent once more | Every kept address deleted, IP indicators revoked, nothing kept while off | 0 kept addresses, 0 index entries, 0 IP indicators; run D kept nothing |
+
+### Findings from the task 5 run
+- During the run, two sessions that were not from the lab followed sast's decoys from other
+  networks. One used 3 addresses; the other was a browser that copied the code from the 401
+  (`decoy_code_from`). Both were proven and published in watch mode, and the browser's
+  signature was published as a client indicator. Neither network was on the human list.
+  This is one sighting, not a rate.
+- The address source was `signed` for every proof: pepper's signed `X-Shield-Visitor`
+  header reached the collector, not the Railway edge address.
+- A person counts toward the shared-network guard only when the session is scored
+  human-like with trusted key presses. The stealth agent met that bar, so a capable agent
+  typing on a network can keep that network's addresses out of the feed for one IP
+  lifetime. This fails open, as intended; proven sessions still publish `shs`/`client`.
+- Not covered: enforce mode (blocking at the edge), `nginx -t` on the feed, and the
+  `agent_detection.indicator` event (it is sent only in enforce mode).
