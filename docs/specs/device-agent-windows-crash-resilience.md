@@ -58,7 +58,8 @@ No new endpoints or CLI commands. Code changes:
 
 ## 5. Security & backward compatibility
 
-- Default behavior changes in one way only: a service that hit an error at start keeps running instead of stopping. That is the documented intent ("the agent keeps enforcing whatever sync does", `agent.py`) and the RCA's fix, so there is no escape-hatch flag. Enforcement is unchanged; the decision engine and the bundle on disk are what they were.
+- Default behavior changes in two ways: (1) a service that hit an error at start keeps running instead of stopping, the documented intent ("the agent keeps enforcing whatever sync does", `agent.py`); (2) on Windows the machine proxy variables are kept only while the proxy answers, so terminals go direct while it is down, as terminal coverage already does on a clean stop and as the macOS and Linux shell blocks already do. Enforcement is unchanged; the decision engine and the bundle on disk are what they were.
+- No escape-hatch flag, decided in review (2026-12-23). A flag could only restore the old behaviour, a stopped service or variables pointing at a dead port, which is the outage itself: it would protect nothing. The migration note is the runbook section for laptops on older agents.
 - Terminal coverage still fails open, as its spec says ("terminals fail open"): when the proxy is down, terminals go direct and are not inspected, exactly as today on a clean stop. What changes is that this now also holds after a crash or a failed proxy start, instead of breaking the terminals.
 - A user cannot use this to turn coverage off: removing the variables needs the proxy to be down, and the agent is a SYSTEM service the user cannot stop. An admin who can stop the service can already remove the variables today.
 - Service restarts do not stop after three: Windows repeats the last action, so a service that fails at every start is restarted every 60 s until it runs (the failure count resets after 24 h without a failure). One start a minute does not spin the CPU, and the variables are never left behind.
@@ -111,6 +112,8 @@ New `tests/test_device_agent_crash_resilience.py`:
 12. Manual on a Windows laptop before release: corrupt one line of `pending.jsonl` on 0.18.2 and reboot → service runs, git works; `Stop-Process` the proxy thread's port holder → variables gone within about a minute, back after `heal_proxy`; `sc qfailure VotalDeviceAgent` shows the three restarts.
 
 ## Tasks (one PR, reviewed as one change)
+
+One PR by decision in review (2026-12-23): the three tasks fix one outage, and none is safe to release alone (a guarded sync with variables that strand the laptop, or variables that follow the proxy in a service Windows never restarts).
 
 1. Guard the first sync (`installed.py`) + tests 1-2.
 2. Terminal coverage follows the live proxy: `port_answers`, `_terminal_coverage` fix, `_recheck_terminal`, broadcast-on-change, crash cleanup in `SvcDoRun` + tests 3-8.
