@@ -52,9 +52,18 @@
     'only see it when it is read out, but so do screen-reader users: an entry there only ever means Needs review.';
   const DECLARED_HELP = 'The visitor says it is this AI agent (in its browser name or a signature header). ' +
     'Not verified by Shield: anyone can claim it. Declared agents are never grouped into fleets or sent to your edge.';
+  const VERIFIED_HELP = 'The agent signed its requests with its operator\'s published key (Web Bot Auth), ' +
+    'and Shield checked the signature.';
+  const SIG_REASON = { bad_signature: 'its signature didn\'t check out', unknown_key: 'signed with a key its operator hasn\'t published',
+                       expired: 'its signature had expired', unknown_operator: 'an operator Shield doesn\'t know',
+                       no_signature_input: 'it named an operator but sent no signature' };
   function declaredChip(dc) {
     if (!dc || !dc.name) return '';
-    return ` <span class="badge badge-basic" title="${esc(DECLARED_HELP)}">Declared agent: ${esc(dc.name)} (unverified)</span>`;
+    if (dc.verified === true) {
+      return ` <span class="badge badge-basic" title="${esc(VERIFIED_HELP)}">Verified agent: ${esc(dc.name)}</span>`;
+    }
+    const why = Object.prototype.hasOwnProperty.call(SIG_REASON, dc.reason) ? `: ${SIG_REASON[dc.reason]}` : '';
+    return ` <span class="badge badge-basic" title="${esc(DECLARED_HELP)}">Declared agent: ${esc(dc.name)} (unverified${esc(why)})</span>`;
   }
   const GPU_CLASS = { gpu: 'real graphics card', software: 'software graphics, common in cloud browsers',
                       vm: 'virtual machine graphics', unavailable: 'graphics blocked or off', none: 'no graphics reported' };

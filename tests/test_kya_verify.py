@@ -381,6 +381,21 @@ def test_through_the_edge_the_shops_host_is_accepted(admin, signed):
     assert _last_sig()["reason"] == "bad_signature"
 
 
+def test_the_edge_names_the_site_host_in_x_shield_host(admin, col, signed):
+    """Hosting proxies may rewrite X-Forwarded-Host, so the recipes send
+    X-Shield-Host; it is believed only through the edge, like the other."""
+    made, c = _cdn_key(admin, signed)
+    edge = {"x-forwarded-for": CDN, "x-shield-visitor": VISITOR, "x-shield-edge": made["forward_secret"]}
+    h = {**LAB.sign_headers(KEY, OP, "shop.acme.example"), **edge, "x-shield-host": "shop.acme.example",
+         "x-forwarded-host": "collect.example"}
+    _send(c, _beacon(made["site_key"]), headers=h)
+    assert _last_sig()["verified"] is True
+    key = _site_key(admin)["site_key"]                  # straight to the collector: not believed
+    h = {**LAB.sign_headers(KEY, OP, "shop.acme.example"), "x-shield-host": "shop.acme.example"}
+    _send(col, _beacon(key), headers=h)
+    assert _last_sig()["reason"] == "bad_signature"
+
+
 def test_kya_off_keeps_todays_unverified_claim(admin, col, signed):
     signed.setenv("SHIELD_KYA", "off")
     assert kya.enabled() is False

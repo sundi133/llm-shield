@@ -186,18 +186,22 @@ def sig_authorities(request: Request, site: dict, ip_src: str) -> list[str]:
     """Hosts a Web Bot Auth signature on this request may have been made for.
 
     - The Host the request was sent to: a direct report to the collector.
-    - X-Forwarded-Host, only when the request came through the key's edge
-      or app (edge secret or app-signed visitor) AND names one of the key's
-      own origins. Otherwise anyone could replay a signature an operator
-      made for their own site by naming that site here.
+    - The site's host as the edge reports it (X-Shield-Host, which the
+      forwarding recipes set, else X-Forwarded-Host), only when the request
+      came through the key's edge or app (edge secret or app-signed visitor)
+      AND it names one of the key's own origins. Otherwise anyone could
+      replay a signature an operator made for their own site by naming that
+      site here. X-Shield-Host comes first because hosting proxies in front
+      of the collector may rewrite X-Forwarded-Host.
     """
     out = [(request.headers.get("host") or request.url.netloc or "").strip().lower()]
     if ip_src in ("edge", "signed"):
-        fwd = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip().lower()
         own = {urlsplit(o).netloc.lower() for o in site.get("origins") or []}
-        if fwd and fwd in own:
-            out.append(fwd)
-    return [a for a in out if a]
+        for name in ("x-shield-host", "x-forwarded-host"):
+            fwd = (request.headers.get(name) or "").split(",")[0].strip().lower()
+            if fwd and fwd in own:
+                out.append(fwd)
+    return [a for a in dict.fromkeys(out) if a]
 
 
 def stamp_signature(request: Request, site: dict, ip_src: str, req: dict) -> None:

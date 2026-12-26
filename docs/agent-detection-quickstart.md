@@ -261,9 +261,12 @@ script then sets no cookie and sends nothing until your consent banner calls:
 
 Each recipe sends `/_shs/` on your site to `https://<collector>/_shs/` and
 adds `X-Shield-Visitor` (the visitor's address) and `X-Shield-Edge` (the
-site key's forward secret, written `YOUR_FORWARD_SECRET` below). Keep the
-`Origin`, `Referer`, `User-Agent` and `Sec-CH-UA*` headers as they are. Never
-cache `/_shs/` and never put it behind a login or a challenge.
+site key's forward secret, written `YOUR_FORWARD_SECRET` below). It also adds
+`X-Shield-Host` (your site's host name), so Shield can check the Web Bot Auth
+signature an AI agent made for your site. Keep the `Origin`, `Referer`,
+`User-Agent`, `Sec-CH-UA*`, `Signature`, `Signature-Input` and
+`Signature-Agent` headers as they are. Never cache `/_shs/` and never put it
+behind a login or a challenge.
 
 The secret only travels from your CDN to Shield, never to browsers. Keep it in
 your CDN's configuration or secret store, not in page code. Without the two
@@ -280,6 +283,7 @@ location /_shs/ {
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Shield-Visitor $remote_addr;
     proxy_set_header X-Shield-Edge "YOUR_FORWARD_SECRET";
+    proxy_set_header X-Shield-Host $host;
     proxy_ssl_server_name on;
 }
 ```
@@ -297,6 +301,7 @@ ProxyPassReverse "/_shs/" "https://<collector>/_shs/"
 <Location "/_shs/">
     RequestHeader set X-Shield-Visitor "expr=%{REMOTE_ADDR}"
     RequestHeader set X-Shield-Edge "YOUR_FORWARD_SECRET"
+    RequestHeader set X-Shield-Host "expr=%{HTTP_HOST}"
 </Location>
 ```
 
@@ -316,6 +321,7 @@ export default {
     headers.set("X-Forwarded-For", request.headers.get("CF-Connecting-IP") || "");
     headers.set("X-Shield-Visitor", request.headers.get("CF-Connecting-IP") || "");
     headers.set("X-Shield-Edge", env.SHIELD_FORWARD_SECRET);   // a Worker secret
+    headers.set("X-Shield-Host", url.host);
     return fetch("https://<collector>" + url.pathname + url.search, {
       method: request.method, headers, body: request.body, redirect: "manual",
     });
@@ -335,7 +341,9 @@ export default {
    secret.
 
 Shield reads the visitor's address from `CloudFront-Viewer-Address`, so no
-function is needed.
+function is needed for that. To have signed AI agents verified, add a
+CloudFront Function on viewer request that copies the `Host` header into
+`X-Shield-Host`; the origin request policy above forwards it.
 
 ### Node (Express)
 
@@ -351,6 +359,7 @@ app.use("/_shs", createProxyMiddleware({
     proxyReq: (proxyReq, req) => {
       proxyReq.setHeader("X-Shield-Visitor", req.ip);   // set "trust proxy" if behind a load balancer
       proxyReq.setHeader("X-Shield-Edge", process.env.SHIELD_FORWARD_SECRET);
+      proxyReq.setHeader("X-Shield-Host", req.headers.host);
     },
   },
 }));

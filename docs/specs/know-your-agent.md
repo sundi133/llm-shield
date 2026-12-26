@@ -194,7 +194,9 @@ The request block gains `sig`:
 ```
 
 - **Authority:** the Host the request was sent to (a direct report to the
-  collector). `X-Forwarded-Host` is also tried, but only when the request
+  collector). The site's host as the edge reports it (`X-Shield-Host`, set by
+  the forwarding recipes, else `X-Forwarded-Host`) is also tried, but only
+  when the request
   came through the key's edge or app (edge secret, or app-signed visitor)
   **and** it names one of the key's own origins. Otherwise anyone could
   replay a signature an operator made for their own site by naming that

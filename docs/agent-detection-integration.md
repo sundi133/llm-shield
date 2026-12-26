@@ -105,13 +105,16 @@ location /_shs/ {
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Shield-Visitor $remote_addr;
     proxy_set_header X-Shield-Edge "YOUR_FORWARD_SECRET";
+    proxy_set_header X-Shield-Host $host;
 }
 ```
 
 Other CDNs ([recipes for Apache, Cloudflare, CloudFront and Node]({{ "/agent-detection-quickstart/#forwarding-recipes" | relative_url }})): forward requests for `/_shs/*` to the collector host, keep the
-`Origin`, `Referer`, `User-Agent` and `Sec-CH-UA*` headers, and add
-`X-Shield-Visitor` (the visitor's address) and `X-Shield-Edge` (the site
-key's forward secret). Tick **Our CDN forwards `/_shs/`** when creating the
+`Origin`, `Referer`, `User-Agent`, `Sec-CH-UA*` and Web Bot Auth
+(`Signature`, `Signature-Input`, `Signature-Agent`) headers, and add
+`X-Shield-Visitor` (the visitor's address), `X-Shield-Edge` (the site key's
+forward secret) and `X-Shield-Host` (the site's host name, so signed AI
+agents can be verified). Tick **Our CDN forwards `/_shs/`** when creating the
 site key and copy the forward secret it shows once.
 
 If the edge can't forward a path, use the **direct** snippet from the Tag
