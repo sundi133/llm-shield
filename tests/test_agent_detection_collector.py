@@ -477,3 +477,117 @@ def test_append_speaks_both_client_dialects():
     assert rp.calls == [("agd:acme:beacons", {"b": '{"a":1}'}, stream.MAXLEN, True)]
     assert stream.append("acme", {"a": 1}, r=up) == "1-0"
     assert up.calls == [("agd:acme:beacons", "*", {"b": '{"a":1}'}, stream.MAXLEN, True)]
+
+
+# ── a flood of made-up keys and sessions can't reach Redis without limit ──
+
+
+def _counting_lookup(env):
+    calls = []
+    real = sitekeys.get
+
+    def get(k):
+        calls.append(k)
+        return real(k)
+    env.setattr(sitekeys, "get", get)
+    return calls
+
+
+def test_made_up_site_keys_stop_costing_lookups_past_the_budget(admin, env):
+    """A flood of well-formed, made-up site keys used to cost one Redis lookup
+    per request, with no limit. Never-seen keys now draw on a budget."""
+    env.setattr(collector, "MISS_PER_CLIENT_MIN", 5)
+    c = TestClient(collector.create_app(), base_url="https://collect.example")
+    calls = _counting_lookup(env)
+    for i in range(50):
+        _send(c, _beacon("shs_pk_" + f"{i:024x}"))
+    assert len(calls) == 5
+    assert stream.memory_entries(ACME) == []
+
+
+def test_a_malformed_site_key_is_never_looked_up(admin, col, env):
+    calls = _counting_lookup(env)
+    for bad in ("x", "shs_pk_short", "shs_pk_" + "Z" * 24, "../../etc"):
+        _send(col, _beacon(bad))
+    assert calls == []
+
+
+def test_a_real_key_keeps_working_during_a_made_up_key_flood(admin, env):
+    """The flood exhausts the unknown-key budget and fills the unknown LRU;
+    the real key is cached apart and still refreshes after its TTL."""
+    key = _site_key(admin)["site_key"]
+    env.setattr(collector, "MISS_PER_CLIENT_MIN", 3)
+    env.setattr(collector, "MISS_TOTAL_MIN", 3)
+    c = TestClient(collector.create_app(), base_url="https://collect.example")
+    _send(c, _beacon(key))                                   # known before the flood
+    for i in range(40):
+        _send(c, _beacon("shs_pk_" + f"{i:024x}"))
+    _send(c, _beacon(key))
+    assert len(stream.memory_entries(ACME)) == 2
+
+
+def test_a_known_key_refreshes_whatever_the_budget(admin, env):
+    key = _site_key(admin)["site_key"]
+    env.setattr(collector, "SITEKEY_CACHE_S", 0.0)           # every request refreshes
+    env.setattr(collector, "MISS_PER_CLIENT_MIN", 1)
+    env.setattr(collector, "MISS_TOTAL_MIN", 1)
+    c = TestClient(collector.create_app(), base_url="https://collect.example")
+    for _ in range(5):
+        _send(c, _beacon(key))
+    assert len(stream.memory_entries(ACME)) == 5
+
+
+def test_the_unknown_key_cache_is_bounded_and_spares_known_keys():
+    kc = collector._KeyCache(30.0, known_cap=2, unknown_cap=3, miss_per_client=10_000, miss_total=10_000)
+    real = {"tenant": "acme", "platform": "web", "origins": [SHOP]}
+    orig = sitekeys.get
+    try:
+        sitekeys.get = lambda k: real if k == "shs_pk_" + "1" * 24 else None
+        assert kc.get("shs_pk_" + "1" * 24) == real
+        for i in range(20):
+            kc.get("shs_pk_" + f"{i + 100:024x}")
+        assert len(kc.unknown) == 3 and "shs_pk_" + "1" * 24 in kc.known
+    finally:
+        sitekeys.get = orig
+
+
+def test_a_redis_error_keeps_a_known_key_usable(admin, env):
+    key = _site_key(admin)["site_key"]
+    env.setattr(collector, "SITEKEY_CACHE_S", 0.0)
+    c = TestClient(collector.create_app(), base_url="https://collect.example")
+    _send(c, _beacon(key))
+
+    def down(_k):
+        raise ConnectionError("redis away")
+    env.setattr(sitekeys, "get", down)
+    _send(c, _beacon(key))
+    assert len(stream.memory_entries(ACME)) == 2
+
+
+def test_made_up_sessions_store_trap_codes_only_within_the_key_budget(admin, env):
+    """Each new session id on /t used to write its trap codes to Redis for
+    24 h with no limit per site key. Over the budget the layout is still
+    served, and the session's own codes still verify (they're recomputed)."""
+    key = _site_key(admin)["site_key"]
+    env.setenv("SHIELD_AGD_RECORD_PER_KEY_MIN", "4")
+    c = TestClient(collector.create_app(), base_url="https://collect.example")
+    stored = []
+    env.setattr(traps, "record", lambda tenant, codes, shs: stored.append(shs))
+    layouts = [c.get("/t", params={"k": key, "s": f"{i:024x}"}, headers={"origin": SHOP}).json()
+               for i in range(10)]
+    assert len(stored) == 4
+    assert all(lay.get("t1") for lay in layouts)              # every visitor still gets a layout
+
+
+def test_a_refused_store_is_not_marked_so_a_later_view_can_store_it():
+    iss = collector._Issued()
+    assert iss.seen_or("acme|s1|d", lambda: False) is False     # over budget: refused
+    assert iss.seen_or("acme|s1|d", lambda: True) is True       # budget back: stored now
+    assert iss.seen_or("acme|s1|d", lambda: True) is False      # and only once
+
+
+def test_record_budget_env_falls_back_on_nonsense(env):
+    env.setenv("SHIELD_AGD_RECORD_PER_KEY_MIN", "lots")
+    assert collector._env_int("SHIELD_AGD_RECORD_PER_KEY_MIN", 1200) == 1200
+    env.setenv("SHIELD_AGD_RECORD_PER_KEY_MIN", "-3")
+    assert collector._env_int("SHIELD_AGD_RECORD_PER_KEY_MIN", 1200) == 1200
