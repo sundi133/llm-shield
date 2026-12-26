@@ -1,7 +1,7 @@
 # Spec: Shield checks for OpenCode (prompts, tool calls, tool results)
 
 Status: approved by the user in the request ("write spec for OpenCode and do it",
-2026-12-25). Tasks 0 to 4 built on `feat/opencode-hooks`.
+2026-12-25). Tasks 0 to 4 built on `feat/opencode-hooks`; live check in 9.2.
 
 ## 1. Problem and outcome
 
@@ -27,8 +27,9 @@ other coding agents, in monitor or enforce per fleet.
 Non-goals:
 * OpenCode V1 (1.x, `opencode-ai` on npm). V1 plugins use a different API
   (`server()` returning `tool.execute.before`). V2 is the current line (2.6.7,
-  2026-12-22). A V1 laptop is reported as `unsupported_version` once the agent
-  can read the version (task 3 records it as a gap; it does not install).
+  2026-12-22). The device agent does not detect the OpenCode version: on a V1
+  laptop the plugin file is written but V1 does not load it. Detecting and
+  reporting V1 is a follow-up.
 * The OpenCode Desktop GUI plugin surface (`plugin.toml`). The server plugin
   runs for the desktop app too, because the desktop app runs the same server.
 * A portal kit for laptops without the device agent (the Copilot kit
@@ -191,7 +192,7 @@ the decision code reads:
 | Device agent not running / Shield down | plugin: fleet's on_unreachable before a call; allow after and on prompts unless deny |
 | hook.conf or secret unreadable | before a call: deny ("Shield could not be asked"); prompt and result: allow |
 | Plugin's 25 s deadline | treated as unreachable |
-| OpenCode V1 | V1 ignores a V2-only export; nothing is checked; agent reports the version gap when it can read it |
+| OpenCode V1 | V1 does not load the plugin; nothing is checked; not reported yet (follow-up) |
 | Prompt with attachments blocked | text replaced, files and skills removed |
 | `execute` (Code Mode) | outer call allowed unchecked; each inner tool call checked with `codemode: true` (V6); inner `fetch` checked via permission (V8) |
 | `subagent` | allowed; the child session's prompt and tool calls are hooked (V5) |
@@ -245,8 +246,21 @@ A probe plugin in `.opencode/plugins/` and a scripted OpenAI-compatible stub
 | V11 | Repository `"plugins": ["-votal.*"]` | a global plugin did not load |
 | V12 | Lower config disables, higher re-enables | plugin loaded |
 
-### 9.2 Live check (task 3)
+### 9.2 Live check (2026-12-25, OpenCode 2.6.7, macOS)
 
-Recorded after the build: the plugin installed in a test system folder layout,
-device agent loopback stubbed by a test Shield, OpenCode 2.6.7 with the
-scripted model: deny, redact and prompt block end to end.
+The plugin exactly as `AgentHooks.apply()` writes it (hook.conf path filled
+in), placed in the user plugin folder of an isolated HOME; a stub on
+127.0.0.1 in place of the device agent (checks the local pass, answers in
+Copilot's fields by marker words); the scripted model.
+
+| # | Check | Result |
+|---|---|---|
+| L1 | `shell` with a denied command | call failed; the model saw `Blocked by Votal Shield: test rule` |
+| L2 | `read` of a file holding a marker | the model saw `[REDACTED]` in place of the marker |
+| L3 | Blocked prompt | the model received only the notice; the original text appears in no model request (title included) |
+| L4 | Code Mode: MCP call + `fetch()` | MCP call checked (`rec-srv_get_record`, `codemode: true`) and its result redacted; `fetch()` checked as `webfetch` and denied, the program saw the reason |
+| L5 | The off plugin | loaded; nothing asked, nothing blocked |
+
+Not verified here: loading from the real system folder (needs root; the
+folder and its precedence are from OpenCode's config/discovery.ts and its
+config docs), Windows, and the OpenCode desktop app.
