@@ -385,7 +385,27 @@ collector and labels the session:
 | **Declared agent: chatgpt.com (unverified: its signature didn't check out)** | It claimed to be that agent, but the signature is wrong, expired, made with an unpublished key, or missing |
 
 What it proves: which company runs the agent. It doesn't prove which person
-sent it, and it doesn't block anything yet; it is a label.
+sent it.
+
+What changes with it:
+
+- **Verified agents** are kept out of fleets and never sent to your edge
+  feed, and notifications skip them unless you tick **Include verified AI
+  agents**.
+- **Unverified claims** are scored like any other visitor. Claiming to be an
+  agent, in a header or in the browser's name, hides nothing.
+- **A signature that doesn't check out at all** (made for another site, or
+  not made with the company's key) is evidence on its own: the session moves
+  to **Needs review** with the finding "Claims to be an AI agent run by ...,
+  but its signature didn't check out". A key the company hasn't published
+  yet, an expired signature, or a forwarding rule without `X-Shield-Host`
+  only leave the claim unverified.
+
+**Change on upgrade.** Before this, any session that only *claimed* to be an
+agent was kept out of fleets and the edge feed. Such sessions are now scored
+like everyone else, and can be published to your edge if they are caught.
+Operators who need the old behaviour while they check can set
+`SHIELD_KYA_TRUST_DECLARED=on` on the collector, worker and admin services.
 
 - **Direct reports** (the `data-collector` snippet) need no change.
 - **Reports through your CDN** need one more header in the `/_shs/` rule:
@@ -482,9 +502,19 @@ company replaces the key. Shield picks up the new keys within an hour.
 **Does checking signatures slow the site down?** No. The check runs in the
 collector, after the page has loaded, and takes well under a millisecond.
 
-**Does a verified agent get let through or blocked?** Not yet: it's a
-label. Choosing what each agent may do, per company, comes with Know Your
-Agent.
+**Does a verified agent get let through or blocked?** It's never grouped
+into a fleet or sent to your edge, so Shield's indicators don't block it.
+Choosing what each company's agents may do (allow, limit, ask the person,
+block) comes with Know Your Agent.
+
+**What about a bot that only claims to be ChatGPT?** It's scored like any
+other visitor. If it sends a signature that doesn't check out, that alone
+puts it in Needs review.
+
+**Will a real agent ever be flagged by mistake?** Only a signature that
+doesn't verify for your site at all counts against a session. A company
+rotating its keys, a clock slightly off, or a forwarding rule missing
+`X-Shield-Host` leave the claim unverified, never accused.
 
 **Is this your own format?** No. It's the open Web Bot Auth draft and RFC
 9421 HTTP Message Signatures, with Ed25519 keys.

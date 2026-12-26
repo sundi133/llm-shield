@@ -423,8 +423,9 @@ def trigger_for(st: dict, sess: dict, before_band: Optional[str]) -> Optional[st
     """The strongest trigger this session meets now, or None. Likely AI agent
     and Needs review count when the session entered that band; proof counts
     whenever it is there (the once-a-day mark stops repeats)."""
+    from core.agent_detection import scoring
     v = sess.get("verdict") or {}
-    if v.get("declared") and not st["include_declared"]:
+    if scoring.exempt(v) and not st["include_declared"]:
         return None
     t = st["triggers"]
     if t["proven"] and _proven(v):

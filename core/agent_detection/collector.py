@@ -220,7 +220,9 @@ def stamp_signature(request: Request, site: dict, ip_src: str, req: dict) -> Non
         st = verify.check(request.headers, authorities=sig_authorities(request, site, ip_src),
                           method=request.method, path=request.url.path, query=request.url.query,
                           scheme=proto if proto in ("http", "https") else "https",
-                          keys=snap["keys"], names=snap["names"])
+                          keys=snap["keys"], names=snap["names"],
+                          # never verifies: tells a routing gap from a forgery (task 2)
+                          unconfirmed=[urlsplit(o).netloc for o in site.get("origins") or []])
     except Exception as exc:            # noqa: BLE001 - fail open: the claim stays unverified
         log.warning("signature not checked: %s", type(exc).__name__)
         return

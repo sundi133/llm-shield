@@ -311,7 +311,7 @@ def publish_proof_ips(tenant: str, changed: dict[str, dict], st: dict, now: floa
     new_total, since = 0, now - st["ip_lifetime_s"]
     for shs in sorted(candidates):
         s = changed[shs]
-        if (s.get("verdict") or {}).get("declared"):
+        if scoring.exempt(s.get("verdict")):
             continue
         proof = ind.proof_ips(tenant, shs, now)
         if not proof:
@@ -367,8 +367,8 @@ def publish_sessions(tenant: str, changed: dict[str, dict], sigs: dict, now: flo
         if s.get("pseudo") and not s.get("loads"):
             continue                    # no tag cookie behind it: nothing an edge could match
         v = s.get("verdict") or {}
-        if v.get("declared"):
-            continue                    # declared agents are the edge's call (spec 2.5, task 1)
+        if scoring.exempt(v):
+            continue                    # verified agents are the edge's call (know-your-agent task 2)
         if v.get("band") == "clear_agent":
             items.append({"type": "shs", "value": shs, "reason": f"clear agent (score {v.get('score')})"})
             continue
@@ -393,7 +393,7 @@ def recompute_fleets(store, tenant: str, now: Optional[float] = None,
     window = _env_float("SHIELD_AGENT_DETECTION_FLEET_WINDOW_S", 6 * 3600)
     sessions = store.recent_sessions(tenant, now - window, MAX_WINDOW_SESSIONS)
     # Declared agents: every user of one agent product would look like one controller.
-    sessions = [s for s in sessions if not (s.get("verdict") or {}).get("declared")]
+    sessions = [s for s in sessions if not scoring.exempt(s.get("verdict"))]
     found = fleets_mod.find_fleets(sessions)
     store.save_fleets(tenant, found, now)
 
@@ -407,7 +407,7 @@ def recompute_fleets(store, tenant: str, now: Optional[float] = None,
     prev = fleets_mod.Prevalence(sessions)
     for s in sessions:
         v = s.get("verdict") or {}
-        if v.get("declared") or not proven(v) or (s.get("last") or 0) < now - lifetime:
+        if scoring.exempt(v) or not proven(v) or (s.get("last") or 0) < now - lifetime:
             continue
         for c in s.get("clients") or []:
             value = (s.get("client_strings") or {}).get(c)
