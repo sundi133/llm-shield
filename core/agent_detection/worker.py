@@ -567,6 +567,19 @@ def run_cycle(store, tenants: Optional[Iterable[str]] = None, now: Optional[floa
     return out
 
 
+def _refresh_operators() -> None:
+    """Know Your Agent task 1: fetch operator key directories, one replica
+    per interval, in the background. Never delays or fails a cycle."""
+    from core import kya
+    if not kya.enabled():
+        return
+    try:
+        from core.kya import registry
+        registry.maybe_refresh()
+    except Exception as exc:            # noqa: BLE001 - keys stay as they were
+        log.warning("operator refresh not started: %s", type(exc).__name__)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     cycle = float(os.environ.get("SHIELD_AGENT_DETECTION_CYCLE_S", "30") or 30)
@@ -575,6 +588,7 @@ def main() -> None:
         log.warning("no Redis configured: the worker sees only this process's memory")
     while True:
         if _agd.enabled():
+            _refresh_operators()
             started = time.time()
             res = run_cycle(store)
             busy = {t: r for t, r in res.items() if r.get("entries") or r.get("error")}

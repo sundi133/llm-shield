@@ -433,12 +433,12 @@ def test_without_a_valid_edge_secret_forwarded_for_is_read_as_before(admin, env,
 def test_layout_and_canary_use_the_cdn_visitor_for_their_rate_limits(admin, env):
     made, c = _cdn_key(admin, env)
     seen = []
-    orig = collector.visitor_ip
+    orig = collector.visitor_ip_src
     def spy(request, site, site_key="", path=None):
         ip = orig(request, site, site_key, path)
-        seen.append(ip)
+        seen.append(ip[0])
         return ip
-    env.setattr(collector, "visitor_ip", spy)
+    env.setattr(collector, "visitor_ip_src", spy)    # visitor_ip goes through it too
     c = TestClient(collector.create_app(), base_url="https://collect.example")
     h = {"x-forwarded-for": CDN, "x-shield-visitor": VISITOR, "x-shield-edge": made["forward_secret"],
          "origin": SHOP}

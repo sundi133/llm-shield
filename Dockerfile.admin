@@ -160,6 +160,7 @@ COPY storage/process_cache.py storage/
 # this image as its own service: python -m core.agent_detection.collector
 COPY api/routes_agent_detection.py api/
 COPY core/agent_detection/ core/agent_detection/
+COPY core/kya/ core/kya/
 # Password sign-in (docs/specs/password-sign-in.md), imported by admin_app.py.
 COPY api/routes_password_auth.py api/
 COPY api/routes_people.py api/

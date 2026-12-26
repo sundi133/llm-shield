@@ -45,6 +45,7 @@ import threading
 import time
 from collections import OrderedDict
 from typing import Optional
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
@@ -181,6 +182,50 @@ def client_ip_src(request: Request, xff_hops: int = 1) -> tuple[str, str]:
     return (parts[0], "xff") if parts else (peer, "peer")
 
 
+def sig_authorities(request: Request, site: dict, ip_src: str) -> list[str]:
+    """Hosts a Web Bot Auth signature on this request may have been made for.
+
+    - The Host the request was sent to: a direct report to the collector.
+    - X-Forwarded-Host, only when the request came through the key's edge
+      or app (edge secret or app-signed visitor) AND names one of the key's
+      own origins. Otherwise anyone could replay a signature an operator
+      made for their own site by naming that site here.
+    """
+    out = [(request.headers.get("host") or request.url.netloc or "").strip().lower()]
+    if ip_src in ("edge", "signed"):
+        fwd = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip().lower()
+        own = {urlsplit(o).netloc.lower() for o in site.get("origins") or []}
+        if fwd and fwd in own:
+            out.append(fwd)
+    return [a for a in out if a]
+
+
+def stamp_signature(request: Request, site: dict, ip_src: str, req: dict) -> None:
+    """Know Your Agent task 1: add the verification result to the claim
+    request_block recorded. Never affects the response; any error leaves
+    the claim unverified, as before."""
+    if "sig" not in req:
+        return
+    from core import kya
+    if not kya.enabled():
+        return
+    from core.kya import registry, verify
+    try:
+        snap = registry.snapshot()
+        proto = (request.headers.get("x-forwarded-proto") or "https").split(",")[0].strip().lower()
+        st = verify.check(request.headers, authorities=sig_authorities(request, site, ip_src),
+                          method=request.method, path=request.url.path, query=request.url.query,
+                          scheme=proto if proto in ("http", "https") else "https",
+                          keys=snap["keys"], names=snap["names"])
+    except Exception as exc:            # noqa: BLE001 - fail open: the claim stays unverified
+        log.warning("signature not checked: %s", type(exc).__name__)
+        return
+    if st:
+        req["sig"].update(verified=st["verified"], reason=st["reason"], operator=st["agent"][:200])
+        if st.get("name"):
+            req["sig"]["name"] = st["name"][:80]
+
+
 def _record_proof_ip(tenant: str, shs: str, ip: str, why: str, src: str, net: str = "") -> None:
     """Task 2 of the proof enforcement spec. Never affects the response."""
     from core.agent_detection import indicators
@@ -294,6 +339,7 @@ def create_app() -> FastAPI:
         if not per_key.allow(b["site_key"]) or not per_ip.allow(ip):
             return _no_content()
         entry = {**b, "req": beacons.request_block(request.headers, ip, _agd.hash_salt())}
+        stamp_signature(request, site, ip_src, entry["req"])
         if site.get("trap_placement") in ("rotate", "assistive"):    # what we handed out, never the tag's claim
             entry["trap_placement"] = traps.placement_of(site["tenant"], b["shs"], site["trap_placement"])
         try:
@@ -354,7 +400,7 @@ def create_app() -> FastAPI:
         site = cache.get(k, client_ip(request)) if sitekeys.looks_like_key(k) else None
         if not site:
             return _no_content()
-        ip = visitor_ip(request, site)
+        ip, ip_src = visitor_ip_src(request, site)
         if not per_ip.allow(ip):
             return _no_content()
         tenant = site["tenant"]
@@ -364,6 +410,7 @@ def create_app() -> FastAPI:
                 entry = {"v": 1, "site_key": k, "shs": owner, "kind": "canary",
                          "traps": {"shown": [], "hit": [{"trap": "T2", "code_match": True}]},
                          "req": beacons.request_block(request.headers, ip, _agd.hash_salt())}
+                stamp_signature(request, site, ip_src, entry["req"])
                 cookie = (request.cookies.get("_shs") or "").strip()
                 if re.fullmatch(r"[0-9a-f]{24}", cookie) and cookie != owner:
                     entry["traps"]["hit"][0]["cookie_shs"] = cookie   # another session followed it
@@ -432,6 +479,7 @@ def create_app() -> FastAPI:
         # replace X-Forwarded-For. Unsigned or stale: read it as for tag reports.
         ip, ip_src = visitor_ip_src(request, site, k, path)
         req = beacons.request_block(request.headers, ip, _agd.hash_salt())
+        stamp_signature(request, site, ip_src, req)
         cookie = (request.cookies.get("_shs") or "").strip()
         pseudo = not re.fullmatch(r"[0-9a-f]{24}", cookie)
         if pseudo:

@@ -1,6 +1,9 @@
 # Spec: Know Your Agent (verified agents, delegated by a person, governed at the edge)
 
-Status: DRAFT 2026-12-25, awaiting approval (decisions in section 11).
+Status: **APPROVED 2026-12-25** with the recommended answer to every section 11
+decision. Task 1 built 2026-12-25 on `spec/know-your-agent`: `core/kya/`
+(`registry.py`, `verify.py`), `collector.stamp_signature`, the worker's
+operator refresh, `tests/test_kya_verify.py`. See "As built" at the end.
 Builds on: `docs/specs/agent-impersonation-defense.md` (section 2.5, signed
 agents; task 1, declared agents), `docs/specs/agent-detection-collector-hardening.md`
 (signed forwarding, verified people), `docs/specs/workload-authz-grant.md`
@@ -190,9 +193,12 @@ The request block gains `sig`:
 {agent: "<origin>", verified: true | false, reason: "ok" | "bad_signature" | "unknown_key" | "expired" | "unknown_operator" | "no_signature_input"}
 ```
 
-- **Authority:** taken from the request's allowed origin (or the signed
-  forwarding host from collector hardening 3.2), so a signature made for the
-  customer's site verifies.
+- **Authority:** the Host the request was sent to (a direct report to the
+  collector). `X-Forwarded-Host` is also tried, but only when the request
+  came through the key's edge or app (edge secret, or app-signed visitor)
+  **and** it names one of the key's own origins. Otherwise anyone could
+  replay a signature an operator made for their own site by naming that
+  site.
 - **Both `Signature-Agent` forms** are accepted, as in the lab verifier.
 - **Not stored:** the signature itself.
 
@@ -470,3 +476,47 @@ Tasks 1 and 2 close a real hole and are worth doing even if the rest waits.
 | D5 | Grant token lifetime | **15 minute access tokens**, grants up to 90 days |
 | D6 | Limit check when Shield is unreachable | **Fail closed for limited actions only** |
 | D7 | Phase 4 key custody | **The agent generates its key; Shield stores only the public half** |
+
+## As built
+
+### Task 1 (2026-12-25)
+
+- **`core/kya/registry.py`:**
+  - seed list `SEED_OPERATORS` (`https://chatgpt.com`), plus
+    `SHIELD_KYA_OPERATORS` (comma-separated origins), plus the `kya:operators`
+    hash;
+  - `refresh_one` / `refresh_all`: https only, `core/url_safety.py` before
+    dialing, no redirects, 64 KB, 5 s, Ed25519 keys indexed by thumbprint,
+    last good keys kept 48 h, the error recorded (type only for network
+    errors);
+  - `maybe_refresh`: one replica per interval via `kya:refresh_lock` (SET NX),
+    in a background thread;
+  - `snapshot`: process-local, re-read at most once a minute; `status` for
+    the portal (task 4).
+- **`core/kya/verify.py`:** RFC 9421 with Ed25519 and `tag="web-bot-auth"`;
+  both Signature-Agent forms; picks the Web Bot Auth signature among
+  several; components `@authority`, `@method`, `@path`, `@query`, `@scheme`,
+  `@target-uri`, `signature-agent` and plain headers; reasons as in 3.3 plus
+  `unsupported`.
+- **Collector:** `stamp_signature` on reports (`/b`), canaries (`/v`) and
+  decoys. Layout requests (`/t`) store no entry, so they get no stamp. The
+  stamp adds `verified`, `reason`, `operator` and `name` to the existing
+  `sig` claim. Any error leaves the claim unverified and the answer
+  unchanged.
+- **Sessions:** `sig_status` (a verified stamp wins). `declared()` reports
+  `verified` and `reason`. **Behaviour is unchanged in task 1:** declared
+  sessions are still exempt whether verified or not; task 2 changes that.
+- **Worker:** `_refresh_operators()` at the start of each cycle.
+- **Not confirmed from the build machine:** whether `https://chatgpt.com`
+  serves a directory today (the local network policy blocked the fetch). A
+  seeded operator verifies nothing until its directory is fetched and holds
+  Ed25519 keys. `GET` of the operator status after deploy shows it (task 4
+  adds the portal view; until then, the worker log line
+  `kya directory <origin>: <error>`).
+- **Tenant operators** (`kya:{t}:operators`) and their routes move to task 3
+  with the other `/v1/kya` routes.
+- **Open for task 7:** `registry.normalize_origin` accepts only root origins
+  (the directory at `/.well-known/...`), as the Web Bot Auth draft places
+  it. The Votal-hosted directory in 3.5 (`/kya/{t}/.well-known/...`) then
+  needs either a per-tenant host (`{t}.agents.votal.ai`) or path support in
+  the registry. Decide in task 7.
