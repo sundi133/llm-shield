@@ -372,6 +372,39 @@ clear agent and names its session.
 Decoy content is fake and harmless: no real secret, no tracking beyond the
 site, and nothing from the request is ever written back.
 
+## Signed AI agents (Web Bot Auth)
+
+Some AI agents sign every request with a key their company publishes, under
+the open Web Bot Auth standard (an IETF draft built on RFC 9421 HTTP Message
+Signatures). ChatGPT's agent is one. Shield checks those signatures in its
+collector and labels the session:
+
+| Detections shows | Meaning |
+|---|---|
+| **Verified agent: ChatGPT agent (OpenAI)** | The signature checked out against the key OpenAI publishes |
+| **Declared agent: chatgpt.com (unverified: its signature didn't check out)** | It claimed to be that agent, but the signature is wrong, expired, made with an unpublished key, or missing |
+
+What it proves: which company runs the agent. It doesn't prove which person
+sent it, and it doesn't block anything yet; it is a label.
+
+- **Direct reports** (the `data-collector` snippet) need no change.
+- **Reports through your CDN** need one more header in the `/_shs/` rule:
+  `X-Shield-Host` with your site's host name (see the
+  [forwarding recipes]({{ "/agent-detection-quickstart/#forwarding-recipes" | relative_url }})).
+  Shield believes it only together with your forward secret, and only for
+  your site key's own origins.
+- **Decoys your app forwards** must keep the `Signature`,
+  `Signature-Input` and `Signature-Agent` headers and add `X-Shield-Host`.
+
+To check it on your site: in ChatGPT's agent mode, ask it to browse a page
+with the tag. Its session on the Detections tab (filter **Declared AI
+agents**) should read **Verified agent**. If it reads unverified, the reason
+says why.
+
+Shield fetches each operator's published keys every hour, only from https
+addresses on the public internet, and keeps the last good keys for 48 hours
+if a fetch fails. Operators: `SHIELD_KYA=off` turns the check off.
+
 ## Rollout plan
 
 | When | Do |
@@ -389,8 +422,10 @@ finds on their own visitors; don't quote rates before then.
 - **Detection from SIEM logs** (Splunk, Sentinel, Elastic): checks that need
   no tag, account and network indicators, and evidence added to existing SIEM
   alerts instead of duplicates.
-- **Signed agents** (Web Bot Auth): let declared agents from trusted
-  operators through, and flag forged signatures.
+- **Know Your Agent:** let verified agents through or into an agent lane
+  with your own policy per operator, applied at your CDN; stop unverified
+  claims from escaping detection; let a person link their assistant with
+  limits ("up to $200 a day").
 - **Mobile SDKs** for Android, then iOS.
 
 ## Deployment
@@ -426,3 +461,49 @@ no typed values, page text or query strings are kept.
 
 **What if the collector is down?** Reports are lost for that time, pages are
 unaffected, and detection resumes when it is back.
+
+### Signed agents
+
+**What does "Verified agent" mean?** The agent signed its requests with a key
+its company publishes, and Shield checked the signature. It proves who runs
+the agent, for example OpenAI. It doesn't prove which person sent it.
+
+**Can a bot pretend to be ChatGPT?** It can claim to be, but without
+OpenAI's private key it can't make a valid signature, so Detections shows the
+claim as unverified, with the reason.
+
+**Which agents can be verified?** Agents whose company publishes Web Bot Auth
+keys and is on Shield's operator list. ChatGPT's agent is the first; more
+are added as companies publish keys.
+
+**What if a company's key is stolen?** Signatures made with it pass until the
+company replaces the key. Shield picks up the new keys within an hour.
+
+**Does checking signatures slow the site down?** No. The check runs in the
+collector, after the page has loaded, and takes well under a millisecond.
+
+**Does a verified agent get let through or blocked?** Not yet: it's a
+label. Choosing what each agent may do, per company, comes with Know Your
+Agent.
+
+**Is this your own format?** No. It's the open Web Bot Auth draft and RFC
+9421 HTTP Message Signatures, with Ed25519 keys.
+
+### Floods and fake reports
+
+**Can someone flood the collector?** Reports are limited per visitor
+address, per site key and per collector. Made-up site keys are refused from
+memory once they pass a small budget, and made-up sessions can't fill
+Shield's storage. A flood can't affect your pages, which never wait on the
+collector.
+
+**Can someone send fake reports to make a bot look human?** The strongest
+evidence never comes from the browser's own word: the hidden traps are
+checked on the server against codes only Shield can compute, and decoy hits
+are seen by Shield directly. Reports are limited, so a flood can't outvote
+your real visitors. Routing reports through your own CDN with your forward
+secret makes the visitor's address one only your edge can set.
+
+**How accurate is it?** It depends on your traffic, so Shield doesn't quote a
+rate up front. Watch mode shows what it finds on your own visitors before
+anything is enforced. A signature check is exact: it verifies or it doesn't.
