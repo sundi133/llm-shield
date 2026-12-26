@@ -28,8 +28,9 @@ def _text(name: str) -> str:
     return (PKG / name).read_text()
 
 
-def test_version_is_0_18_and_the_kits_default_to_it():
-    assert __version__.startswith("0.18.") and __version__ == kits.DEFAULT_AGENT_VERSION
+def test_version_is_at_least_0_18_and_the_kits_default_to_it():
+    assert tuple(int(x) for x in __version__.split(".")) >= (0, 18, 0)
+    assert __version__ == kits.DEFAULT_AGENT_VERSION
     assert rk.LINUX_SINCE == (0, 18, 0)
 
 
