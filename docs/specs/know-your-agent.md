@@ -522,3 +522,31 @@ Tasks 1 and 2 close a real hole and are worth doing even if the rest waits.
   it. The Votal-hosted directory in 3.5 (`/kya/{t}/.well-known/...`) then
   needs either a per-tenant host (`{t}.agents.votal.ai`) or path support in
   the registry. Decide in task 7.
+
+### Task 2 (2026-12-26)
+
+- **Only verified agents are exempt.** `scoring.exempt(verdict)` replaces
+  every `verdict.declared` check:
+  - the worker's IP indicators, session and client indicators, fleets and
+    proven-visit publishing;
+  - notifications (`include_declared` now means "include verified agents";
+    the portal label says so).
+- **A14 forged identity**, pack `2026.12.26-kya.1`, weight 0.7: alone it
+  gives Needs review (0.7, grey), never Likely AI agent and never proof. The
+  legacy pack has no A14.
+- **Narrower than section 5 first said**, following section 7: A14 fires only
+  for `bad_signature`. `unknown_key` (rotation not yet fetched), `expired` and
+  the new `host_unconfirmed` leave the claim unverified, never accused.
+- **`host_unconfirmed`** (new reason): `verify.check(..., unconfirmed=...)`
+  also tries the site key's own origin hosts, for diagnosis only. A
+  signature valid only there, on a request that didn't prove it came
+  through the edge, is a routing gap (a forwarding rule without
+  `X-Shield-Host`, or the older recipe that strips `/_shs/`). It is not a
+  forgery and never verifies. `bad_signature` now means valid for neither the
+  collector nor any of the site's hosts: made for another site, or not with
+  the operator's key.
+- **Sessions** keep every stamped reason in `sig_reasons` (up to 8); a
+  verified stamp anywhere in the session wins.
+- **Escape hatch:** `SHIELD_KYA_TRUST_DECLARED=on` restores the task 1
+  behaviour exactly (any declared agent exempt, no A14). The migration note
+  is in `docs/agent-detection-integration.md` ("Change on upgrade").

@@ -429,17 +429,33 @@ def test_ip_off_publishes_no_address_even_with_a_stale_proof(col, sent):
     assert not any(i["type"] == "ip" for i in ind.active(ACME)) and ind.proof_ips(ACME, who)
 
 
-def test_a_declared_agent_is_never_published(col, sent, monkeypatch):
+def test_a_verified_agent_is_never_published(col, sent, monkeypatch):
     c, key, p = col
     who = _pentest(c, key, p)
     real = worker.scoring.score
 
     def declared(sess):
         v = real(sess)
-        return {**v, "declared": {"name": "Some agent"}} if sess["shs"] == who else v
+        return {**v, "declared": {"name": "Some agent", "verified": True}} if sess["shs"] == who else v
     monkeypatch.setattr(worker.scoring, "score", declared)
     worker.process_tenant(worker.MemoryStore(), ACME)
     assert ind.active(ACME) == []
+
+
+def test_an_unverified_claim_is_published_like_anyone(col, sent, monkeypatch):
+    """Know Your Agent task 2: claiming to be an agent no longer hides a
+    proven visit from the edge."""
+    monkeypatch.delenv("SHIELD_KYA_TRUST_DECLARED", raising=False)
+    c, key, p = col
+    who = _pentest(c, key, p)
+    real = worker.scoring.score
+
+    def declared(sess):
+        v = real(sess)
+        return {**v, "declared": {"name": "Some agent", "verified": False}} if sess["shs"] == who else v
+    monkeypatch.setattr(worker.scoring, "score", declared)
+    worker.process_tenant(worker.MemoryStore(), ACME)
+    assert ind.active(ACME) != []
 
 
 def test_the_cap_keeps_the_newest_ip_indicators(env):

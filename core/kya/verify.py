@@ -21,7 +21,12 @@ reason is one of:
     unknown_operator    the named operator isn't in the registry
     unknown_key         a registered operator, but no fetched key with that keyid
     expired             outside created / expires (60 s skew)
-    bad_signature       the keys don't verify it for any accepted authority
+    bad_signature       the keys don't verify it for any accepted authority, nor
+                        for any of the site's own hosts: made for somewhere else,
+                        or not made with the operator's key at all
+    host_unconfirmed    it verifies only for one of the site's own hosts, which
+                        the request didn't prove (forwarded without the edge's
+                        X-Shield-Host): a routing gap, never counted as forged
 
 A request with no Signature-Agent and no signature headers gets no stamp.
 """
@@ -119,7 +124,7 @@ def _claimed(agents: dict[str, str]) -> str:
 
 def check(headers, *, authorities: Iterable[str], method: str = "GET", path: str = "/",
           query: str = "", scheme: str = "https", keys: dict, names: Optional[dict] = None,
-          now: Optional[float] = None) -> Optional[dict]:
+          now: Optional[float] = None, unconfirmed: Iterable[str] = ()) -> Optional[dict]:
     """Verify a request's Web Bot Auth signature. `headers` is any mapping
     with case-insensitive get (Starlette's, or a dict with lower-case keys);
     `keys` is registry.snapshot()["keys"]; `authorities` are the hosts the
@@ -187,7 +192,8 @@ def check(headers, *, authorities: Iterable[str], method: str = "GET", path: str
     pub = Ed25519PublicKey.from_public_bytes(raw_key)
     params_value = inputs[label]
 
-    for authority in dict.fromkeys(a.strip().lower() for a in authorities if a and a.strip()):
+    def verifies(authority: str) -> Optional[bool]:
+        """True or False, or None for an unsupported component."""
         lines = []
         for cid in covered:
             name = cid.split(";", 1)[0].strip('"')
@@ -206,14 +212,28 @@ def check(headers, *, authorities: Iterable[str], method: str = "GET", path: str
             elif name == "signature-agent":
                 v = f'"{url}"'
             elif name.startswith("@") or ";" in cid:
-                return stamp("malformed", origin)
+                return None
             else:
                 v = get(name).strip()
             lines.append(f"{cid}: {v}")
         lines.append(f'"@signature-params": {params_value}')
         try:
             pub.verify(signature, "\n".join(lines).encode())
-            return stamp("ok", origin)
+            return True
         except (InvalidSignature, ValueError):
-            continue
+            return False
+
+    def hosts(values):
+        return list(dict.fromkeys(a.strip().lower() for a in values if a and a.strip()))
+
+    trusted = hosts(authorities)
+    for authority in trusted:
+        ok = verifies(authority)
+        if ok is None:
+            return stamp("malformed", origin)
+        if ok:
+            return stamp("ok", origin)
+    for authority in hosts(unconfirmed):
+        if authority not in trusted and verifies(authority):
+            return stamp("host_unconfirmed", origin)
     return stamp("bad_signature", origin)

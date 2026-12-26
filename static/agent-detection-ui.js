@@ -50,13 +50,14 @@
                        assistive: 'read out to screen readers too' };
   const PLACEMENT_HELP = 'Where the hidden instruction for AI agents goes. Agents that read the page like a screen reader ' +
     'only see it when it is read out, but so do screen-reader users: an entry there only ever means Needs review.';
-  const DECLARED_HELP = 'The visitor says it is this AI agent (in its browser name or a signature header). ' +
-    'Not verified by Shield: anyone can claim it. Declared agents are never grouped into fleets or sent to your edge.';
+  const DECLARED_HELP = 'The visitor says it is this AI agent (in its browser name or a signature header), ' +
+    'but Shield could not verify it: anyone can claim it, so it is scored like any other visitor.';
   const VERIFIED_HELP = 'The agent signed its requests with its operator\'s published key (Web Bot Auth), ' +
-    'and Shield checked the signature.';
+    'and Shield checked the signature. Verified agents are never grouped into fleets or sent to your edge.';
   const SIG_REASON = { bad_signature: 'its signature didn\'t check out', unknown_key: 'signed with a key its operator hasn\'t published',
                        expired: 'its signature had expired', unknown_operator: 'an operator Shield doesn\'t know',
-                       no_signature_input: 'it named an operator but sent no signature' };
+                       no_signature_input: 'it named an operator but sent no signature',
+                       host_unconfirmed: 'your forwarding rule did not pass on your site\'s host' };
   function declaredChip(dc) {
     if (!dc || !dc.name) return '';
     if (dc.verified === true) {
@@ -466,7 +467,7 @@
               ${trig('fleet', 'New fleet', '(several sessions, one controller)')}
               ${trig('grey', 'Needs review', '(can include people: autofill, screen readers)')}
               <label style="display:block;font-size:13px;margin:0.3rem 0;color:var(--text-muted);">
-                <input type="checkbox" data-ad="nt-declared" ${s.include_declared ? 'checked' : ''}> Include self-declared bots (GPTBot, ClaudeBot)</label>
+                <input type="checkbox" data-ad="nt-declared" ${s.include_declared ? 'checked' : ''}> Include verified AI agents (signed by their operator)</label>
             </div>
             <div style="min-width:220px;"><div style="font-size:13px;font-weight:600;">Group into one message every</div>
               <select data-ad="nt-digest">${DIGESTS.map(([v, l]) => `<option value="${v}" ${v === s.digest_s ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>

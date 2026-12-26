@@ -362,9 +362,14 @@ def test_a_forged_claim_is_stamped_unverified(admin, col, signed):
 
 def test_a_replayed_signature_for_the_shop_needs_the_edge(admin, col, signed):
     """Sent straight to the collector, X-Forwarded-Host is not believed: an
-    operator's signature for one site can't be replayed by naming it."""
+    operator's signature for one site can't be replayed by naming it. A
+    signature valid for the site's own host is a routing gap, not a forgery
+    (task 2); one made for somewhere else is."""
     key = _site_key(admin)["site_key"]
     h = {**LAB.sign_headers(KEY, OP, "shop.acme.example"), "x-forwarded-host": "shop.acme.example"}
+    _send(col, _beacon(key), headers=h)
+    assert _last_sig()["verified"] is False and _last_sig()["reason"] == "host_unconfirmed"
+    h = {**LAB.sign_headers(KEY, OP, "attacker.example"), "x-forwarded-host": "attacker.example"}
     _send(col, _beacon(key), headers=h)
     assert _last_sig()["reason"] == "bad_signature"
 
@@ -393,7 +398,7 @@ def test_the_edge_names_the_site_host_in_x_shield_host(admin, col, signed):
     key = _site_key(admin)["site_key"]                  # straight to the collector: not believed
     h = {**LAB.sign_headers(KEY, OP, "shop.acme.example"), "x-shield-host": "shop.acme.example"}
     _send(col, _beacon(key), headers=h)
-    assert _last_sig()["reason"] == "bad_signature"
+    assert _last_sig()["reason"] == "host_unconfirmed"
 
 
 def test_kya_off_keeps_todays_unverified_claim(admin, col, signed):
@@ -466,3 +471,81 @@ def test_the_worker_refresh_never_fails_a_cycle(monkeypatch):
     monkeypatch.setattr(registry, "maybe_refresh", lambda: calls.append(2))
     worker._refresh_operators()
     assert calls == [1]
+
+
+# ── task 2: only verified agents are exempt; forged claims count ─────
+
+
+def test_a_signature_valid_only_for_an_unconfirmed_site_host_is_not_forged():
+    h = LAB.sign_headers(KEY, OP, "shop.acme.example", created=NOW)
+    st = verify.check({k.lower(): v for k, v in h.items()}, authorities=["collect.example"],
+                      unconfirmed=["shop.acme.example"], keys=KEYS, names=NAMES, now=NOW)
+    assert st["verified"] is False and st["reason"] == "host_unconfirmed"
+    st = verify.check({k.lower(): v for k, v in h.items()}, authorities=["collect.example"],
+                      unconfirmed=["other.example"], keys=KEYS, names=NAMES, now=NOW)
+    assert st["reason"] == "bad_signature"
+
+
+def _stamped(*reasons, verified=False):
+    sigs = [{"agent": f'"{OP}"', "input": True, "verified": r == "ok", "reason": r, "operator": OP,
+             **({"name": "Operator A"} if r == "ok" else {})} for r in reasons]
+    return _sess(*sigs)
+
+
+@pytest.fixture
+def no_hatch(monkeypatch):
+    monkeypatch.delenv("SHIELD_KYA_TRUST_DECLARED", raising=False)
+    scoring.pack.cache_clear()
+    yield monkeypatch
+    scoring.pack.cache_clear()
+
+
+def test_a_forged_signature_needs_review_on_its_own(no_hatch):
+    v = scoring.score(_stamped("bad_signature"))
+    assert v["signals"]["A14"] == 1.0 and v["score"] == 0.7 and v["band"] == "grey"
+    assert v["findings"][0]["strength"] == "strong"
+    assert "signature didn't check out" in v["findings"][0]["text"]
+    assert v["declared"]["verified"] is False and scoring.exempt(v) is False
+
+
+@pytest.mark.parametrize("reason", ["unknown_key", "expired", "host_unconfirmed", "no_signature_input",
+                                    "unknown_operator", "malformed"])
+def test_other_unverified_reasons_are_labels_not_evidence(no_hatch, reason):
+    v = scoring.score(_stamped(reason))
+    assert v["signals"].get("A14", 0) == 0 and v["score"] == 0
+    assert scoring.exempt(v) is False                 # but no longer exempt either
+
+
+def test_a_verified_signature_is_exempt_and_never_forged(no_hatch):
+    v = scoring.score(_stamped("bad_signature", "ok"))
+    assert v["signals"].get("A14", 0) == 0 and v["declared"]["verified"] is True
+    assert scoring.exempt(v) is True
+
+
+def test_a_user_agent_token_alone_is_not_exempt(no_hatch):
+    assert scoring.exempt({"declared": {"by": "ua", "name": "Google Antigravity", "verified": False}}) is False
+    assert scoring.exempt({"band": "clear_agent"}) is False
+    assert scoring.exempt(None) is False
+
+
+def test_the_escape_hatch_restores_the_old_behaviour(no_hatch):
+    no_hatch.setenv("SHIELD_KYA_TRUST_DECLARED", "on")
+    v = scoring.score(_stamped("bad_signature"))
+    assert v["signals"].get("A14", 0) == 0 and v["score"] == 0
+    assert scoring.exempt(v) is True
+    assert scoring.exempt({"declared": {"by": "ua", "name": "x", "verified": False}}) is True
+
+
+def test_the_legacy_pack_has_no_a14(no_hatch):
+    no_hatch.setenv("SHIELD_AGENT_DETECTION_PACK", "legacy")
+    scoring.pack.cache_clear()
+    assert scoring.score(_stamped("bad_signature"))["signals"].get("A14", 0) == 0
+
+
+def test_notifications_follow_the_same_rule(no_hatch):
+    from core.agent_detection import notify
+    st = {**notify.default_settings(), "enabled": True}
+    claimed = {"verdict": {"band": "clear_agent", "score": 0.9, "declared": {"name": "x", "verified": False}}}
+    verified = {"verdict": {"band": "clear_agent", "score": 0.9, "declared": {"name": "x", "verified": True}}}
+    assert notify.trigger_for(st, claimed, "human_like") is not None
+    assert notify.trigger_for(st, verified, "human_like") is None
