@@ -296,6 +296,35 @@ def test_verify_reports_every_check(tmp_path, monkeypatch):
     ok, checks = installed.verify(os_name="other", p=p, run=Recorder(),
                                   local=lambda *a: (200, json.dumps(refused).encode()))
     assert {n: d for n, _, d in checks}["enrolled"] == refused["enroll_error"]
+    # Windows: an administrator cannot decrypt the LocalSystem DPAPI key; the
+    # running agent's own device id counts as enrolled.
+    running = {**status, "device_id": "dev_0123456789abcdef", "enroll_error": ""}
+    ok, checks = installed.verify(os_name="other", p=p, run=Recorder(),
+                                  local=lambda *a: (200, json.dumps(running).encode()))
+    by = {n: (passed, d) for n, passed, d in checks}
+    assert by["enrolled"] == (True, "dev_0123456789abcdef (reported by the agent)")
+    # An enroll error wins over a reported id: an old install still
+    # reporting must not show as enrolled.
+    both = {**status, "device_id": "dev_0123456789abcdef", "enroll_error": "revoked"}
+    ok, checks = installed.verify(os_name="other", p=p, run=Recorder(),
+                                  local=lambda *a: (200, json.dumps(both).encode()))
+    assert {n: (passed, d) for n, passed, d in checks}["enrolled"] == (False, "revoked")
+    # Whatever answers on the loopback port is unauthenticated: a malformed id
+    # (terminal escapes, huge) is not shown or counted, and errors are cleaned.
+    for bad in ("dev_\x1b]0;pwned\x07", "x" * 500, "", None, 12345, "../dev"):
+        spoof = {**status, "device_id": bad, "enroll_error": ""}
+        ok, checks = installed.verify(os_name="other", p=p, run=Recorder(),
+                                      local=lambda *a: (200, json.dumps(spoof).encode()))
+        assert {n: passed for n, passed, _ in checks}["enrolled"] is False, bad
+    esc = {**status, "enroll_error": "bad\x1b[2Jthing"}
+    ok, checks = installed.verify(os_name="other", p=p, run=Recorder(),
+                                  local=lambda *a: (200, json.dumps(esc).encode()))
+    assert {n: d for n, _, d in checks}["enrolled"] == "bad[2Jthing"
+    # A loopback answer that is JSON but not an object is not the agent's.
+    ok, checks = installed.verify(os_name="other", p=p, run=Recorder(),
+                                  local=lambda *a: (200, b'["dev_0123456789abcdef"]'))
+    by = {n: passed for n, passed, _ in checks}
+    assert by["agent running"] is False and by["enrolled"] is False
 
 
 # ── what old installs left behind (docs/specs/device-agent-no-local-model.md) ──

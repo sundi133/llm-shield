@@ -11,6 +11,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import shutil
 import signal
 import threading
@@ -566,6 +567,16 @@ def running_status(*, os_name: Optional[str] = None, p: Optional[Paths] = None,
     return json.loads(body)
 
 
+#: Device ids Shield issues ("dev_" + hex) or an admin set: short, plain.
+_DEVICE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
+
+
+def _printable(text, limit: int = 300) -> str:
+    """Text from the loopback answer, made safe to print: control characters
+    (terminal escape sequences) dropped, length capped."""
+    return "".join(ch for ch in str(text) if ch.isprintable())[:limit]
+
+
 def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run = _run,
            local: Callable = _local, registry=None,
            detect: Optional[Callable] = None) -> tuple[bool, list[tuple[str, bool, str]]]:
@@ -592,11 +603,23 @@ def verify(*, os_name: Optional[str] = None, p: Optional[Paths] = None, run: Run
         cfg = json.loads(p.config.read_text())
         secret = (p.state_dir / "local_secret").read_text().strip()
         code, body = local(int(cfg.get("local_port", 47823)), secret, "/v1/local/status")
-        status = json.loads(body) if code == 200 else {}
-        add("agent running", code == 200, f"state {status.get('state')}" if status else f"HTTP {code}")
+        answer = json.loads(body) if code == 200 else {}
+        if not isinstance(answer, dict):
+            # An answer that is not a JSON object is not the agent's.
+            raise ValueError("loopback status is not a JSON object")
+        status = answer
+        add("agent running", code == 200, f"state {_printable(status.get('state'), 40)}" if status else f"HTTP {code}")
+        reported = status.get("device_id")
         if creds is None and status.get("enroll_error"):
             # Say why: e.g. the old install of this laptop is still reporting.
-            checks[enrolled_at] = ("enrolled", False, status["enroll_error"])
+            # Checked first: an error always wins over a reported id.
+            checks[enrolled_at] = ("enrolled", False, _printable(status["enroll_error"]))
+        elif creds is None and isinstance(reported, str) and _DEVICE_ID.fullmatch(reported):
+            # Windows: the key is DPAPI-encrypted for LocalSystem, so an
+            # administrator running verify cannot read it; the agent can.
+            # Whatever answers on the loopback port is not authenticated to
+            # us, so only a well-formed id is shown (no terminal escapes).
+            checks[enrolled_at] = ("enrolled", True, f"{reported} (reported by the agent)")
     except (OSError, ValueError) as e:
         add("agent running", False, f"not reachable ({type(e).__name__})")
     t = status.get("trust") or {}
