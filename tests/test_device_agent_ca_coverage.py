@@ -158,6 +158,20 @@ def test_an_uncovered_host_is_tunnelled_and_noted_once_an_hour():
     assert len(a.engine.notes) == 2
 
 
+def test_fail_mode_block_still_tunnels_an_uncovered_host():
+    """A Mac whose MDM profile predates a new default host (oaiusercontent.com,
+    oaistatic.com) is not an agent that is down: blocking would break ChatGPT,
+    whose scripts load from oaistatic.com."""
+    pytest.importorskip("mitmproxy")
+    a = _addon([1000.0])
+    a.engine.policy = {"fail_mode": "block"}
+    a.engine.is_ai_host = lambda h: True
+    d = _HelloData("cdn.oaistatic.com")
+    a.tls_clienthello(d)
+    assert d.ignore_connection
+    assert "does not cover" in a.engine.notes[0][2]
+
+
 def test_a_covered_host_is_still_intercepted():
     pytest.importorskip("mitmproxy")
     a = _addon([1000.0])
