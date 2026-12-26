@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 790" width="1200" height="790" font-family="Arial, Helvetica, sans-serif" role="img" aria-label="Know Your Agent: agents sign with their operator's key, a person grants their assistant limited rights through the site's login, and the site's own edge applies the site's agent policy from Shield's feed, so Shield is never in the request path. Unsigned or forged agents go to detection.">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f46e5"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/></marker>
+  </defs>
+  <rect width="1200" height="790" fill="#ffffff"/>
+  <text x="600" y="36" text-anchor="middle" font-size="20" font-weight="700" fill="#111827">Know who runs the agent, who sent it, and what it may do here.</text>
+
+  <!-- lanes -->
+  <rect x="30" y="70" width="300" height="635" rx="14" fill="#fafafa" stroke="#e5e7eb"/>
+  <text x="180" y="100" text-anchor="middle" font-size="12" font-weight="700" letter-spacing="1.5" fill="#4b5563">ON THE INTERNET</text>
+  <rect x="360" y="70" width="400" height="635" rx="14" fill="#fafafa" stroke="#e5e7eb"/>
+  <text x="560" y="100" text-anchor="middle" font-size="12" font-weight="700" letter-spacing="1.5" fill="#4b5563">YOUR SITE</text>
+  <rect x="790" y="70" width="380" height="635" rx="14" fill="#f5f7ff" stroke="#c7d2fe"/>
+  <text x="980" y="100" text-anchor="middle" font-size="12" font-weight="700" letter-spacing="1.5" fill="#3730a3">VOTAL SHIELD (never in the path)</text>
+
+  <!-- internet boxes -->
+  <g fill="#ffffff" stroke="#475569" stroke-width="1.5">
+    <rect x="50" y="125" width="260" height="105" rx="10"/>
+  </g>
+  <text x="180" y="152" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">Signed agent</text>
+  <text x="180" y="174" text-anchor="middle" font-size="11" fill="#374151">e.g. a shopping assistant; signs every</text>
+  <text x="180" y="190" text-anchor="middle" font-size="11" fill="#374151">request with its operator's key</text>
+  <text x="180" y="212" text-anchor="middle" font-size="11" fill="#4f46e5">+ a 15-minute pass from its person</text>
+
+  <rect x="50" y="420" width="260" height="95" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.5"/>
+  <text x="180" y="447" text-anchor="middle" font-size="14" font-weight="700" fill="#3730a3">The person</text>
+  <text x="180" y="469" text-anchor="middle" font-size="11" fill="#3730a3">links their assistant once, with limits:</text>
+  <text x="180" y="485" text-anchor="middle" font-size="11" fill="#3730a3">"buy up to $200 a day, for 30 days"</text>
+
+  <rect x="50" y="560" width="260" height="95" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="180" y="587" text-anchor="middle" font-size="14" font-weight="700" fill="#b91c1c">Forged or unsigned agent</text>
+  <text x="180" y="609" text-anchor="middle" font-size="11" fill="#b91c1c">"I'm ChatGPT" with no valid signature,</text>
+  <text x="180" y="625" text-anchor="middle" font-size="11" fill="#b91c1c">or no signature at all</text>
+
+  <!-- site boxes -->
+  <g fill="#eef2ff" stroke="#4f46e5" stroke-width="1.5">
+    <rect x="380" y="125" width="360" height="135" rx="10"/>
+    <rect x="380" y="420" width="360" height="85" rx="10"/>
+  </g>
+  <rect x="380" y="290" width="360" height="110" rx="10" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+  <text x="560" y="152" text-anchor="middle" font-size="14" font-weight="700" fill="#3730a3">Your CDN / edge</text>
+  <text x="560" y="174" text-anchor="middle" font-size="11" fill="#3730a3">checks the signature and the pass locally</text>
+  <text x="560" y="190" text-anchor="middle" font-size="11" fill="#3730a3">applies your policy per operator:</text>
+  <text x="560" y="210" text-anchor="middle" font-size="11" font-weight="700" fill="#3730a3">allow · agent lane · limit · ask the person · block</text>
+  <text x="560" y="232" text-anchor="middle" font-size="11" fill="#3730a3">tells your app who sent it (X-KYA-* headers)</text>
+  <text x="560" y="447" text-anchor="middle" font-size="14" font-weight="700" fill="#3730a3">Your login + consent page</text>
+  <text x="560" y="469" text-anchor="middle" font-size="11" fill="#3730a3">the person signs in (passkey) and approves</text>
+  <text x="560" y="485" text-anchor="middle" font-size="11" fill="#3730a3">scopes and limits; your backend makes the grant</text>
+  <text x="560" y="317" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">Your app</text>
+  <text x="560" y="339" text-anchor="middle" font-size="11" fill="#374151">serves people as today; serves verified</text>
+  <text x="560" y="355" text-anchor="middle" font-size="11" fill="#374151">agents in its agent lane; checks the</text>
+  <text x="560" y="371" text-anchor="middle" font-size="11" fill="#374151">"$200 a day" limit before checkout</text>
+
+  <!-- shield boxes -->
+  <g fill="#eef2ff" stroke="#4f46e5" stroke-width="1.5">
+    <rect x="810" y="125" width="340" height="110" rx="10"/>
+    <rect x="810" y="420" width="340" height="105" rx="10"/>
+    <rect x="810" y="265" width="340" height="80" rx="10"/>
+  </g>
+  <rect x="810" y="560" width="340" height="95" rx="10" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+  <text x="980" y="152" text-anchor="middle" font-size="14" font-weight="700" fill="#3730a3">Feed: keys + your policy</text>
+  <text x="980" y="174" text-anchor="middle" font-size="11" fill="#3730a3">operators' public keys (fetched hourly)</text>
+  <text x="980" y="190" text-anchor="middle" font-size="11" fill="#3730a3">your per-operator policy, pass-signing keys</text>
+  <text x="980" y="206" text-anchor="middle" font-size="11" fill="#3730a3">your edge pulls it every 60 s</text>
+  <text x="980" y="447" text-anchor="middle" font-size="14" font-weight="700" fill="#3730a3">Grants</text>
+  <text x="980" y="469" text-anchor="middle" font-size="11" fill="#3730a3">person, operator, scopes, limits, expiry</text>
+  <text x="980" y="485" text-anchor="middle" font-size="11" fill="#3730a3">issues 15-minute passes bound to the</text>
+  <text x="980" y="501" text-anchor="middle" font-size="11" fill="#3730a3">agent's key; revoke any time</text>
+  <text x="980" y="292" text-anchor="middle" font-size="14" font-weight="700" fill="#3730a3">Agents page</text>
+  <text x="980" y="314" text-anchor="middle" font-size="11" fill="#3730a3">traffic per operator: verified, unverified,</text>
+  <text x="980" y="330" text-anchor="middle" font-size="11" fill="#3730a3">forged; who linked which assistant</text>
+  <text x="980" y="587" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">Agent detection (today)</text>
+  <text x="980" y="609" text-anchor="middle" font-size="11" fill="#374151">behaviour, traps, decoys; a forged</text>
+  <text x="980" y="625" text-anchor="middle" font-size="11" fill="#374151">claim is now evidence, never a pass</text>
+
+  <!-- arrows -->
+  <g stroke="#4f46e5" stroke-width="1.8" fill="none">
+    <line x1="310" y1="178" x2="376" y2="178" marker-end="url(#a)"/>
+    <line x1="310" y1="462" x2="376" y2="462" marker-end="url(#a)"/>
+    <line x1="740" y1="462" x2="806" y2="462" marker-end="url(#a)"/>
+    <line x1="560" y1="260" x2="560" y2="286" marker-end="url(#a)"/>
+    <line x1="806" y1="190" x2="744" y2="190" marker-end="url(#a)"/>
+  </g>
+  <g stroke="#475569" stroke-width="1.5" fill="none" stroke-dasharray="5 4">
+    <path d="M980,420 L980,349" marker-end="url(#g)"/>
+  </g>
+  <rect x="742" y="198" width="62" height="18" rx="9" fill="#ffffff" stroke="#c7d2fe"/>
+  <text x="773" y="211" text-anchor="middle" font-size="10" fill="#4f46e5">every 60 s</text>
+  <text x="343" y="170" text-anchor="middle" font-size="11" fill="#4f46e5">request</text>
+  <text x="773" y="455" text-anchor="middle" font-size="11" fill="#4f46e5">grant</text>
+  <text x="568" y="278" font-size="11" fill="#4f46e5">verified</text>
+
+  <!-- forged path -->
+  <g stroke="#dc2626" stroke-width="1.6" fill="none" stroke-dasharray="6 4">
+    <path d="M310,600 L345,600 L345,245 L376,245" marker-end="url(#r)"/>
+    <path d="M180,655 L180,682 L780,682 L780,607 L806,607" marker-end="url(#r)"/>
+  </g>
+  <rect x="375" y="672" width="210" height="20" rx="10" fill="#ffffff" stroke="#fecaca"/>
+  <text x="480" y="686" text-anchor="middle" font-size="10" fill="#b91c1c">no valid signature: scored by detection</text>
+
+  <!-- legend -->
+  <rect x="30" y="748" width="22" height="14" rx="3" fill="#eef2ff" stroke="#4f46e5"/>
+  <text x="62" y="760" font-size="12" fill="#374151">New in this spec</text>
+  <rect x="200" y="748" width="22" height="14" rx="3" fill="#ffffff" stroke="#475569"/>
+  <text x="232" y="760" font-size="12" fill="#374151">Exists today</text>
+  <line x1="350" y1="755" x2="380" y2="755" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="6 4"/>
+  <text x="390" y="760" font-size="12" fill="#374151">Unverified path</text>
+  <text x="1170" y="760" text-anchor="end" font-size="12" fill="#6b7280">Verification runs at your edge, from the feed: no Shield call per request</text>
+</svg>
