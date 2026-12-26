@@ -43,7 +43,7 @@ router = APIRouter(prefix="/v1/tenant/me/hooks", tags=["runtime"])
 TEMPLATE = "coding-agent-baseline"
 #: The Agent Registry name /enable gives an agent it creates.
 _AGENT_NAMES = {"claude_code": "Claude Code (laptops)", "codex": "Codex (laptops)",
-                "copilot": "GitHub Copilot (laptops)"}
+                "copilot": "GitHub Copilot (laptops)", "opencode": "OpenCode (laptops)"}
 
 
 def _hooks_block(tenant_id: str):

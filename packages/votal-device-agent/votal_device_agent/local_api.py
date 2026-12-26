@@ -20,6 +20,8 @@
   POST /v1/local/codex/hook        Codex's hook input (tool call or prompt) -> its answer
   POST /v1/local/copilot/hook?event=<preToolUse|postToolUse|userPromptSubmitted>
                                    GitHub Copilot's hook input -> its answer
+  POST /v1/local/opencode/hook?event=<the same>
+                                   Shield's OpenCode plugin (Copilot's fields)
                           (asked of Shield with the device key; agent_hooks.py)
   GET  /v1/local/status                                         -> agent state
   GET, POST /v1/local/policy                                    -> {ai_access}: the approved
@@ -78,7 +80,7 @@ MAX_BODY = 1 << 20
 MAX_HOOK_BODY = 4 << 20
 #: Loopback hook routes -> the coding agent (docs/specs/rmm-kit-codex-hooks.md).
 HOOK_PATHS = {"/v1/local/claude-code/hook": "claude_code", "/v1/local/codex/hook": "codex",
-              "/v1/local/copilot/hook": "copilot"}
+              "/v1/local/copilot/hook": "copilot", "/v1/local/opencode/hook": "opencode"}
 SECRET_FILE = "local_secret"
 _RED_STATUS = {"redacted": "Not asked", "pending": "Waiting for review", "approved": "Approved",
                "denied": "Not approved", "expired": "Expired", "error": "Could not send"}
@@ -573,7 +575,8 @@ placeholder="e.g. our vendor shares designs in this tool"></textarea>
                 if body is None:
                     return
                 if hook:
-                    # Copilot's input names no event, so its hook URL does.
+                    # Copilot's input (and Shield's OpenCode plugin's) names no
+                    # event, so its hook URL does.
                     event = (parse_qs(query).get("event") or [""])[0][:40]
                     return self._send(200, api.agent.coding_agent_hook(
                         hook, body, user=str(self.headers.get("X-Shield-User") or ""),
