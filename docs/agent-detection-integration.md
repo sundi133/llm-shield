@@ -442,10 +442,9 @@ finds on their own visitors; don't quote rates before then.
 - **Detection from SIEM logs** (Splunk, Sentinel, Elastic): checks that need
   no tag, account and network indicators, and evidence added to existing SIEM
   alerts instead of duplicates.
-- **Know Your Agent:** let verified agents through or into an agent lane
-  with your own policy per operator, applied at your CDN; stop unverified
-  claims from escaping detection; let a person link their assistant with
-  limits ("up to $200 a day").
+- **Linked assistants:** let a person link their own AI assistant to their
+  account with limits ("up to $200 a day"), on top of
+  [Know Your Agent](/know-your-agent/).
 - **Mobile SDKs** for Android, then iOS.
 
 ## Deployment
@@ -504,8 +503,9 @@ collector, after the page has loaded, and takes well under a millisecond.
 
 **Does a verified agent get let through or blocked?** It's never grouped
 into a fleet or sent to your edge, so Shield's indicators don't block it.
-Choosing what each company's agents may do (allow, limit, ask the person,
-block) comes with Know Your Agent.
+To choose what each company's agents may do (allow, agent lane, limit,
+challenge, block) at your CDN or in your app, see
+[Know Your Agent](/know-your-agent/).
 
 **What about a bot that only claims to be ChatGPT?** It's scored like any
 other visitor. If it sends a signature that doesn't check out, that alone

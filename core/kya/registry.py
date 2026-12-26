@@ -17,6 +17,10 @@ Redis keys (configuration, main Redis):
     kya:operators             hash, origin -> {"name", "added_by"} (Votal additions)
     kya:opkeys:{origin}       JSON {"keys": {kid: jwk}, "fetched", "expires", "error"}, TTL 48 h
     kya:refresh_lock          SET NX, TTL = the refresh interval
+    kya:{t}:operators         hash, origin -> {"name", "added_by", "status"} (task 3): a tenant's
+                              own operators (status "active"), or Votal's it removed ("removed")
+    kya:extra_origins         hash, origin -> JSON list of tenants that added it, so the
+                              worker refreshes tenant operators too
 """
 
 from __future__ import annotations
@@ -46,8 +50,12 @@ SEED_OPERATORS = {
     "https://chatgpt.com": "ChatGPT agent (OpenAI)",
 }
 
-_mem: dict[str, str] = {}
+MAX_TENANT_OPERATORS = 200
+TENANT_SNAPSHOT_MAX = 5000
+
+_mem: dict = {}
 _snap: dict = {"at": 0.0, "keys": {}, "names": {}}
+_tsnap: dict[str, dict] = {}         # tenant -> {"at", "keys", "names"}
 _snap_lock = threading.Lock()
 
 
@@ -219,7 +227,8 @@ def refresh_one(origin: str, now: Optional[float] = None,
 
 
 def refresh_all(now: Optional[float] = None, fetch: Callable[[str], bytes] = None) -> dict:
-    return {o: refresh_one(o, now, fetch) for o in operators()}
+    origins = list(operators()) + [o for o in _extra_origins() if o not in operators()]
+    return {o: refresh_one(o, now, fetch) for o in origins}
 
 
 def maybe_refresh(now: Optional[float] = None, fetch: Callable[[str], bytes] = None,
@@ -266,20 +275,187 @@ def snapshot(now: Optional[float] = None) -> dict:
     return {"keys": keys, "names": names}
 
 
-def status(now: Optional[float] = None) -> list[dict]:
-    """Per operator: key count, last fetch, error. For the portal (task 4)."""
+def status(now: Optional[float] = None, tenant: Optional[str] = None) -> list[dict]:
+    """Per operator: key count, last fetch, error. With a tenant: that
+    tenant's operators, including Votal's it removed (marked)."""
     now = time.time() if now is None else now
     out = []
-    for origin, meta in operators().items():
+    ops = operators() if tenant is None else operators_for(tenant, include_removed=True)
+    for origin, meta in ops.items():
         rec = _load(origin) or {}
         live = float(rec.get("expires") or 0) > now
-        out.append({"origin": origin, "name": meta["name"], "added_by": meta["added_by"],
-                    "keys": len(rec.get("keys") or {}) if live else 0,
-                    "fetched": rec.get("fetched") or None, "error": rec.get("error") or ""})
+        row = {"origin": origin, "name": meta["name"], "added_by": meta["added_by"],
+               "keys": len(rec.get("keys") or {}) if live else 0,
+               "fetched": rec.get("fetched") or None, "error": rec.get("error") or ""}
+        if tenant is not None:
+            row["removed"] = meta.get("status") == "removed"
+        out.append(row)
     return out
+
+
+# ── a tenant's own operators (task 3) ────────────────────────────────────
+
+def _hgetall(key: str) -> dict:
+    r = _r()
+    if r is None:
+        return dict(_mem.get(key) or {})
+    return {_decode(k): _decode(v) for k, v in (r.hgetall(key) or {}).items()}
+
+
+def _hset(key: str, field: str, value: str) -> None:
+    r = _r()
+    if r is None:
+        _mem.setdefault(key, {})[field] = value
+    else:
+        r.hset(key, field, value)
+
+
+def _hdel(key: str, field: str) -> None:
+    r = _r()
+    if r is None:
+        (_mem.get(key) or {}).pop(field, None)
+    else:
+        r.hdel(key, field)
+
+
+def _tenant_rows(tenant: str) -> dict[str, dict]:
+    out = {}
+    for k, v in _hgetall(f"kya:{tenant}:operators").items():
+        o = normalize_origin(k)
+        try:
+            rec = json.loads(v)
+        except (TypeError, ValueError):
+            continue
+        if o and isinstance(rec, dict):
+            out[o] = rec
+    return out
+
+
+def _extra_origins() -> dict[str, list]:
+    out = {}
+    try:
+        rows = _hgetall("kya:extra_origins")
+    except Exception as e:          # noqa: BLE001 - Votal's operators still refresh
+        log.warning("kya extra origins read failed: %s", type(e).__name__)
+        return out
+    for k, v in rows.items():
+        o = normalize_origin(k)
+        try:
+            tenants = json.loads(v)
+        except (TypeError, ValueError):
+            tenants = []
+        if o and isinstance(tenants, list) and tenants:
+            out[o] = tenants
+    return out
+
+
+def operators_for(tenant: str, include_removed: bool = False) -> dict[str, dict]:
+    """Votal's operators, minus the ones this tenant removed, plus its own."""
+    out = operators()
+    for o, rec in _tenant_rows(tenant).items():
+        if rec.get("status") == "removed":
+            if o in out:
+                if include_removed:
+                    out[o] = {**out[o], "status": "removed"}
+                else:
+                    del out[o]
+        elif o not in out:
+            out[o] = {"name": str(rec.get("name") or urlsplit(o).hostname)[:80], "added_by": "tenant"}
+    return out
+
+
+def add_tenant_operator(tenant: str, origin_raw: str, name: str = "", who: str = "",
+                        now: Optional[float] = None, fetch: Callable[[str], bytes] = None) -> dict:
+    """Add an operator for one tenant (or restore a Votal one it removed).
+    Its directory is fetched once first: an origin with no Ed25519 keys is
+    refused, so a typo never sits in the list verifying nothing."""
+    origin = normalize_origin(origin_raw)
+    if not origin:
+        raise ValueError("the operator must be an https origin, like https://chatgpt.com")
+    rows = _tenant_rows(tenant)
+    if origin in operators():
+        if rows.get(origin, {}).get("status") == "removed":
+            _hdel(f"kya:{tenant}:operators", origin)
+        _forget_tenant_snapshot(tenant)
+        return {"origin": origin, "added_by": "votal", "restored": True}
+    if origin not in rows and len(rows) >= MAX_TENANT_OPERATORS:
+        raise ValueError(f"at most {MAX_TENANT_OPERATORS} operators per tenant")
+    rec = refresh_one(origin, now, fetch)
+    if not rec.get("keys"):
+        raise ValueError(f"couldn't read Ed25519 keys from {origin}{DIRECTORY_PATH}: "
+                         f"{rec.get('error') or 'none found'}")
+    label = (name or "").strip()[:80] or urlsplit(origin).hostname
+    _hset(f"kya:{tenant}:operators", origin,
+          json.dumps({"name": label, "added_by": (who or "")[:120], "status": "active"}))
+    extra = _extra_origins()
+    tenants = sorted(set(extra.get(origin, [])) | {tenant})
+    _hset("kya:extra_origins", origin, json.dumps(tenants))
+    _forget_tenant_snapshot(tenant)
+    return {"origin": origin, "name": label, "added_by": "tenant", "keys": len(rec["keys"])}
+
+
+def remove_tenant_operator(tenant: str, origin_raw: str, who: str = "") -> dict:
+    """Remove a tenant's own operator, or opt this tenant out of one of
+    Votal's (its agents are then unverified for this tenant). KeyError when
+    the tenant has no such operator."""
+    origin = normalize_origin(origin_raw)
+    rows = _tenant_rows(tenant)
+    if origin and origin in operators():
+        _hset(f"kya:{tenant}:operators", origin,
+              json.dumps({"name": operators()[origin]["name"], "added_by": (who or "")[:120], "status": "removed"}))
+        _forget_tenant_snapshot(tenant)
+        return {"origin": origin, "removed": True, "added_by": "votal"}
+    if not origin or origin not in rows:
+        raise KeyError(origin_raw)
+    _hdel(f"kya:{tenant}:operators", origin)
+    extra = _extra_origins()
+    rest = sorted(set(extra.get(origin, [])) - {tenant})
+    if rest:
+        _hset("kya:extra_origins", origin, json.dumps(rest))
+    else:
+        _hdel("kya:extra_origins", origin)
+    _forget_tenant_snapshot(tenant)
+    return {"origin": origin, "removed": True, "added_by": "tenant"}
+
+
+def _forget_tenant_snapshot(tenant: str) -> None:
+    with _snap_lock:
+        _tsnap.pop(tenant, None)
+
+
+def tenant_snapshot(tenant: str, now: Optional[float] = None) -> dict:
+    """snapshot() for one tenant: Votal's operators minus the ones it
+    removed, plus its own. Re-read at most once a minute per process."""
+    now = time.time() if now is None else now
+    with _snap_lock:
+        hit = _tsnap.get(tenant)
+        if hit and now - hit["at"] < SNAPSHOT_S:
+            return {"keys": hit["keys"], "names": hit["names"]}
+    base = snapshot(now)
+    try:
+        rows = _tenant_rows(tenant)
+    except Exception as e:          # noqa: BLE001 - Votal's operators still verify
+        log.warning("kya tenant operators read failed: %s", type(e).__name__)
+        return base
+    keys, names = dict(base["keys"]), dict(base["names"])
+    for o, rec in rows.items():
+        if rec.get("status") == "removed":
+            keys.pop(o, None)
+            names.pop(o, None)
+        elif o not in names:
+            names[o] = str(rec.get("name") or urlsplit(o).hostname)[:80]
+            k = _load(o) or {}
+            if float(k.get("expires") or 0) > now and isinstance(k.get("keys"), dict):
+                keys[o] = k["keys"]
+    with _snap_lock:
+        if len(_tsnap) >= TENANT_SNAPSHOT_MAX:
+            _tsnap.clear()
+        _tsnap[tenant] = {"at": now, "keys": keys, "names": names}
+    return {"keys": keys, "names": names}
 
 
 def _reset_memory_for_tests() -> None:
     _mem.clear()
     with _snap_lock:
         _snap.update(at=0.0, keys={}, names={})
+        _tsnap.clear()

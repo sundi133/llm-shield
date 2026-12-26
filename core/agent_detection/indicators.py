@@ -551,12 +551,14 @@ def feed(tenant: str, now: Optional[float] = None) -> list[dict]:
 # ── formats ──────────────────────────────────────────────────────────
 
 
-def as_json(items: list[dict], now: Optional[float] = None) -> str:
+def as_json(items: list[dict], now: Optional[float] = None, agents: Optional[dict] = None) -> str:
     keep = ("id", "type", "value", "action", "verdict", "fleet_id", "reason", "expires")
-    return json.dumps({"generated": round(time.time() if now is None else now, 3),
-                       "edge_client_key": EDGE_CLIENT_KEY,
-                       "indicators": [{k: i.get(k) for k in keep} for i in items]},
-                      separators=(",", ":"))
+    doc = {"generated": round(time.time() if now is None else now, 3),
+           "edge_client_key": EDGE_CLIENT_KEY,
+           "indicators": [{k: i.get(k) for k in keep} for i in items]}
+    if agents is not None:
+        doc["agents"] = agents          # know-your-agent 3.6
+    return json.dumps(doc, separators=(",", ":"))
 
 
 def as_csv(items: list[dict]) -> str:

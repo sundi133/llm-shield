@@ -215,7 +215,7 @@ def stamp_signature(request: Request, site: dict, ip_src: str, req: dict) -> Non
         return
     from core.kya import registry, verify
     try:
-        snap = registry.snapshot()
+        snap = registry.tenant_snapshot(site["tenant"])
         proto = (request.headers.get("x-forwarded-proto") or "https").split(",")[0].strip().lower()
         st = verify.check(request.headers, authorities=sig_authorities(request, site, ip_src),
                           method=request.method, path=request.url.path, query=request.url.query,

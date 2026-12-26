@@ -159,6 +159,7 @@ COPY storage/process_cache.py storage/
 # AI agent detection (rev 8): admin routes, and the collector, which runs from
 # this image as its own service: python -m core.agent_detection.collector
 COPY api/routes_agent_detection.py api/
+COPY api/routes_kya.py api/
 COPY core/agent_detection/ core/agent_detection/
 COPY core/kya/ core/kya/
 # Password sign-in (docs/specs/password-sign-in.md), imported by admin_app.py.
