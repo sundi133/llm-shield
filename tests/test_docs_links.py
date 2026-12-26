@@ -59,12 +59,14 @@ def _pages():
 
 
 def _permalinks() -> dict:
-    """{permalink: filename} for every doc that publishes."""
+    """{permalink: path under docs/} for every doc that publishes. Paths, not
+    bare names: docs/specs/know-your-agent.md (a spec, no front matter) and
+    docs/know-your-agent.md (a page) share a name."""
     out = {}
     for f in _pages():
         m = _PERMALINK.search(f.read_text())
         if m:
-            out[m.group(1).strip().rstrip("/") + "/"] = f.name
+            out[m.group(1).strip().rstrip("/") + "/"] = f.relative_to(DOCS).as_posix()
     return out
 
 
@@ -116,7 +118,7 @@ def test_every_linked_page_publishes():
     Jekyll copies it verbatim and it has no URL, so any link to it 404s. If a
     doc is worth linking from a published page, it needs front matter.
     """
-    unpublished = [f.name for f in _pages()
+    unpublished = [f.relative_to(DOCS).as_posix() for f in _pages()
                    if not _FRONT_MATTER.match(f.read_text())]
     linked = set(_permalinks().values())
     broken = [n for n in unpublished if n in linked]

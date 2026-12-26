@@ -27,7 +27,9 @@ Decoys (rev 9 R9, spec 2.6 and 14):
 Enforcement handoff (R6, spec section 5):
 
   GET    /v1/agent-detection/indicators            THE FEED for the edge: JSON, ?format=csv|nginx;
-                                                   X-Shield-Feed-Token only; ETag; empty in monitor
+                                                   X-Shield-Feed-Token only; ETag; empty in monitor.
+                                                   JSON also carries `agents` (know-your-agent 3.6):
+                                                   operator keys and the tenant's agent policy
   GET    /v1/agent-detection/indicators/preview    every indicator with its mode (portal)
   POST   /v1/agent-detection/indicators/{id}/revoke
   POST   /v1/agent-detection/indicators/clear      kill switch: remove all, pause publishing
@@ -53,6 +55,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 import hashlib
+import json
 import os
 import re
 import time
@@ -208,18 +211,42 @@ def indicator_feed(request: Request, format: str = "json"):
     if format not in _FORMATS:
         raise HTTPException(status_code=400, detail="format must be json, csv or nginx")
     items = ind.feed(tenant)
+    agents = b""
     if format == "csv":
         body = ind.as_csv(items)
     elif format == "nginx":
         body = ind.as_nginx(items)
     else:
-        body = ind.as_json(items)
-    # the generated stamp changes every call; the ETag covers the indicators only
-    etag = '"' + hashlib.sha256(ind.as_csv(items).encode() + format.encode()).hexdigest()[:32] + '"'
+        block = agents_block(tenant)
+        body = ind.as_json(items, agents=block)
+        agents = json.dumps(block, sort_keys=True, separators=(",", ":")).encode()
+    # the generated stamp changes every call; the ETag covers the indicators
+    # and, in JSON, the agents block
+    etag = '"' + hashlib.sha256(ind.as_csv(items).encode() + format.encode() + agents).hexdigest()[:32] + '"'
     headers = {"ETag": etag, "Cache-Control": "no-cache", "X-Indicator-Count": str(len(items))}
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers=headers)
     return Response(body, media_type=_FORMATS[format], headers=headers)
+
+
+def agents_block(tenant: str) -> dict:
+    """What the edge needs to act on signed AI agents (know-your-agent 3.6):
+    each operator's public keys, the tenant's policy, and (task 5) the keys
+    that sign grant tokens. SHIELD_KYA=off, or the kill switch, leaves the
+    policy empty; the edge then only labels verified agents."""
+    from core import kya
+    empty = {"operators": {}, "policy": {}, "grant_jwks": {"keys": []}}
+    if not kya.enabled():
+        return empty
+    try:
+        from core.kya import policy, registry
+        snap = registry.tenant_snapshot(tenant)
+        ops = {o: {"name": snap["names"].get(o) or o, "keys": snap["keys"][o]}
+               for o in sorted(snap["keys"]) if snap["keys"][o]}
+        pol = {} if ind.settings(tenant)["paused"] else policy.get(tenant)
+    except Exception:       # noqa: BLE001 - the indicators still go out
+        return empty
+    return {"operators": ops, "policy": pol, "grant_jwks": {"keys": []}}
 
 
 @router.get("/v1/agent-detection/indicators/preview")
