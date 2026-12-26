@@ -97,6 +97,13 @@ def add(sess: dict, e: dict) -> dict:
     sig = req.get("sig") or {}
     if sig.get("agent"):
         _add_unique(sess.setdefault("sig_agents", []), str(sig["agent"])[:200], 3)
+    if "verified" in sig:                # know-your-agent task 1: a verified stamp wins
+        prev = sess.get("sig_status") or {}
+        if not prev.get("verified"):
+            sess["sig_status"] = {"operator": str(sig.get("operator") or "")[:200],
+                                  "verified": sig["verified"] is True,
+                                  "reason": str(sig.get("reason") or "")[:40],
+                                  "name": str(sig.get("name") or "")[:80]}
     if req:
         ch = client_hash(req)
         _add_unique(sess["clients"], ch)
@@ -181,6 +188,12 @@ def declared(sess: dict) -> Optional[dict]:
     tokens = pack().get("declared_ua")
     if tokens is None:                       # legacy pack: no labels at all
         return None
+    st = sess.get("sig_status")
+    if st:                               # checked by the collector (know-your-agent task 1)
+        name = st["name"] if st.get("verified") and st.get("name") else _sig_name(st.get("operator") or "")
+        if name:
+            return {"by": "signature", "name": name, "verified": st.get("verified") is True,
+                    "reason": st.get("reason") or ""}
     for a in sess.get("sig_agents") or []:
         return {"by": "signature", "name": _sig_name(a), "verified": False}
     for cs in (sess.get("client_strings") or {}).values():
