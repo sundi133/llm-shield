@@ -1,6 +1,6 @@
 # Spec: Tagless agent detection (AI pentest and attack agents that never load the tag)
 
-Status: **DRAFT 2026-12-27, awaiting approval** (decisions in section 11).
+Status: **APPROVED 2026-12-27** with the recommended answer to D1 to D6 (section 11).
 Branch `spec/tagless-agent-detection`.
 Builds on: `docs/specs/agent-impersonation-defense.md` (the original design:
 tier 1 log detectors A1 to A6, "A10 tag missing", trap T3, decoys in section
