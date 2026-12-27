@@ -17,9 +17,10 @@ A record as stored (the visitor address is used here and dropped):
 `net` is the salted network hash beacons already use; `cid` is the client id
 (spec 3.2): HMAC(salt, net | ua | client hints | ja4), so no cookie is needed.
 
-Breadcrumb codes (spec 4.3) are computed by the recipe and by Shield alike
-from the site key's forward secret and what the recipe can see of the
-visitor (network, user agent, client hints), never from Shield's salt.
+Breadcrumb codes (spec 4.3, as built in task 2) are computed by the recipe
+and by Shield alike from the site key's forward secret and what the recipe
+can see of the visitor (network, user agent, client hints), never from
+Shield's salt. Shared test vectors: examples/agd-tagless/vectors.json.
 
 SHIELD_AGD_TAGLESS=off: the collector drops every batch (still 204).
 """
@@ -51,6 +52,7 @@ AUTH = ("user", "service", "none")
 _PH = re.compile(r"^[0-9a-f]{0,8}$")
 _SHS = re.compile(r"^[0-9a-f]{24}$")
 _CODE = re.compile(r"^[a-z2-7]{6,16}$")
+_CODE10 = re.compile(r"^[a-z2-7]{10}$")
 
 _lock = threading.Lock()
 _mem: dict = {}
@@ -68,26 +70,51 @@ def key(tenant: str) -> str:
 # ── the visitor (shared with the recipes: examples/agd-tagless/vectors.json) ──
 
 
-def net_of(ip: str) -> str:
-    """The visitor's network: IPv4 /24, IPv6 /48 (as beacons.net_of)."""
-    from core.agent_detection.beacons import net_of as _net_of
-    return _net_of(ip)
+def crumb_net(ip: str) -> str:
+    """The visitor's network as a recipe writes it: IPv4 (and IPv4-mapped) the
+    first three octets ("203.0.113"), IPv6 the first three groups of the
+    exploded address ("2001:0db8:0001"); "" when not an address. Kept plain so
+    the JS recipe computes exactly the same string."""
+    try:
+        addr = ipaddress.ip_address((ip or "").strip().split("%")[0])
+    except ValueError:
+        return ""
+    if addr.version == 6 and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    if addr.version == 4:
+        return ".".join(str(addr).split(".")[:3])
+    return ":".join(addr.exploded.split(":")[:3])
 
 
 def crumb_client(ip: str, ua: str, chua: str) -> str:
     """What a recipe can compute about a visitor without Shield's salt."""
-    return hashlib.sha256(f"{net_of(ip)}|{ua}|{chua}".encode()).hexdigest()[:16]
+    return hashlib.sha256(f"{crumb_net(ip)}|{ua}|{chua}".encode()).hexdigest()[:16]
 
 
 def crumb_key(forward_secret: str) -> bytes:
     return hmac.new(forward_secret.encode(), b"breadcrumb", hashlib.sha256).digest()
 
 
+def _b32(key: bytes, msg: str, n: int) -> str:
+    return base64.b32encode(hmac.new(key, msg.encode(), hashlib.sha256).digest()).decode().lower()[:n]
+
+
 def breadcrumb_code(forward_secret: str, ip: str, ua: str, chua: str, hour: Optional[int] = None) -> str:
-    """The code a breadcrumb shows this visitor this hour: 10 lowercase base32 chars."""
+    """The code a breadcrumb shows this visitor this hour: 10 lowercase base32
+    chars, 6 from the client and the hour, then 4 check chars over those 6, so
+    a recipe can tell a code Shield issued (to any client) from a real query
+    value without knowing who it was shown to."""
     hour = int(time.time() // 3600) if hour is None else int(hour)
-    mac = hmac.new(crumb_key(forward_secret), f"{crumb_client(ip, ua, chua)}|{hour}".encode(), hashlib.sha256).digest()
-    return base64.b32encode(mac).decode().lower()[:10]
+    k = crumb_key(forward_secret)
+    r = _b32(k, f"{crumb_client(ip, ua, chua)}|{hour}", 6)
+    return r + _b32(k, f"chk|{r}", 4)
+
+
+def breadcrumb_valid(forward_secret: str, code: str) -> bool:
+    """True when `code` is a breadcrumb code made with this forward secret."""
+    if not isinstance(code, str) or not _CODE10.match(code):
+        return False
+    return hmac.compare_digest(code[6:], _b32(crumb_key(forward_secret), f"chk|{code[:6]}", 4))
 
 
 def client_id(salt: str, net: str, ua: str, ch: dict, ja4: str = "") -> str:

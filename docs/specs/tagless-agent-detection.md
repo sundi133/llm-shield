@@ -405,13 +405,56 @@ at most; only H6 and H7 (and existing decoy codes) make **caught by proof**.
 - **Allow list at intake:** records from the tenant's allow list or the decoys'
   scanner list are not kept (counted as `skipped`), because the address is
   only known at intake.
-- **Breadcrumb code, as built:** HMAC(HMAC(forward_secret, "breadcrumb"),
-  client | hour), where client = sha256(network | user agent | client hints)
-  [:16]. Section 4.3 said `cid`, but `cid` is salted with Shield's own salt,
-  which a recipe never has; this keeps "no new secret to distribute". The
-  link parameter is `c`.
+- **Breadcrumb code:** derived from what a recipe can see of the client,
+  not from `cid` (section 4.3 said `cid`, but `cid` is salted with Shield's
+  own salt, which a recipe never has; this keeps "no new secret to
+  distribute"). The link parameter is `c`. Task 2 adds check characters; see
+  below.
 - **Site key flag** `summaries` (create and `PATCH`): off by default; turning
   it on draws a forward secret, shown once, like decoys via app.
 - **Settings** `core/agent_detection/tagless.py`: `agd:{t}:tagless`, off by
   default, validated as section 3.3. The admin routes for them are task 5.
 - Tests: `tests/test_agd_tagless_intake.py`.
+
+### Task 2 (2026-12-27): recipes
+
+- **Files** in `examples/agd-tagless/`: `agd-tagless.mjs` (core, WebCrypto
+  and fetch only), `node-middleware.mjs` (Express, Connect, plain http, a
+  Next.js custom server), `cloudflare-worker.mjs`, `agd_tagless.py` (Python
+  3.9+, standard library, WSGI), `vectors.json`. Customer docs draft:
+  `docs/agent-detection-tagless.md`.
+- **Parity:** `vectors.json` states labels, route groups, decoy key matches
+  and code validity by hand; only hash outputs were generated. The Python
+  twin, the JS core (through `tests/agd_tagless_runner.mjs`, skipped without
+  Node 20+) and Shield's own `summaries.py` must all match it. The probe
+  patterns are written with explicit ASCII classes (no `\s`, `\w`, `.` or
+  `$`) and compiled with ASCII flags, so a long s or a Kelvin sign can't
+  match in one language and not the other; vectors pin both. `.git` is
+  matched as `/\.git\b`.
+- **Breadcrumb code, final:** 6 base32 chars of HMAC(K, client | hour), then
+  4 check chars of HMAC(K, "chk|" + those 6), K = HMAC(forward_secret,
+  "breadcrumb"), client = sha256(network | user agent | client hints)[:16],
+  network = IPv4 first three octets or IPv6 first three exploded groups.
+  The check chars let any recipe confirm a code Shield issued (to any client)
+  before sending it as `bc`, so a real query value such as `?c=categories`
+  is never sent and never counts. Codes are read from query `c` and the
+  `X-Debug-Token` header.
+- **`ph`:** HMAC(forward_secret, hour | replaced segments), 4 hex chars, so
+  Shield can't brute-force ids from it (section 3.1 said "an hourly salt").
+- **Breadcrumb placements:** the header only. `json_404` and `html_404` need
+  the response body, which a Next.js or Node middleware doesn't see; they are
+  not built.
+- **Next.js:** `middleware.ts` can't see the response status, so pepper
+  (task 6) needs a custom server around Next's handler, or the Worker in
+  front of it.
+- **Bodies:** the Node middleware reads `req.body` only if a body parser
+  already filled it (it never consumes the request stream); the Worker reads
+  the first 8 KB of a cloned body; the WSGI twin reads bodies up to 64 KB and
+  hands the app a fresh copy. WSGI uses the server's raw URI when it has one,
+  since `PATH_INFO` is already percent-decoded.
+- **Sending:** batches every 5 s or 500 summaries, at most 5,000 buffered
+  (oldest dropped), failed sends dropped, 600 summaries per client a minute,
+  `otherPct` (default 10) for 2xx and 3xx on `other` routes. The Worker sends
+  with `ctx.waitUntil`; `drain()` sends what is buffered.
+- Tests: `tests/test_agd_tagless_recipes.py`, including a recipe batch
+  accepted by the task 1 collector end to end.
