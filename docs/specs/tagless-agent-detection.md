@@ -360,3 +360,29 @@ at most; only H6 and H7 (and existing decoy codes) make **caught by proof**.
 | D4 | Where task 0 runs | **Local lab shop only.** The live run on sast is the user's own, in task 6 |
 | D5 | Probing with no sign of an agent (WAF territory) | **Context only:** H2/H3 raise the verdict only together with H4 or H5; shown as "attack probing" in reasons |
 | D6 | Sampling default for routes outside the groups | **10%**, 100% for `browser`, `api` and every 4xx/5xx |
+
+## As built
+
+### Task 0 (2026-12-27): lab built, runs pending
+
+- **Lab pieces** (run sheet: `docs/specs/agent-detection-lab.md`, "Tagless
+  detection task 0"): the recipe prototype `lab/agent-traffic/shop/tagless_recipe.py`
+  (summaries, probe labels, path templating with `{n}`, `{uuid}`, `{hex}`
+  and `{id}` for ids like `u1001`, breadcrumbs); a JSON API on the lab shop;
+  the control clients `agents/api_client.py`; `analysis/tagless.py`;
+  `run_tagless_t0.sh`; the nginx log gains `tok` (the `token` parameter, so a
+  breadcrumb code brought back to a decoy is visible).
+- **Lab breadcrumb code** is the lab decoys' own code (`who` = `_shs` or
+  `ip:<ip>:<hour>`), so a followed breadcrumb is the existing `D4f` mark and a
+  code from another client links the two in the analysis. The product keeps
+  section 4.3 (derived from the client id).
+- **First-guess thresholds** live in `analysis/tagless.py` (`T`). The unit
+  tests pin the intended behaviour: the app and poller controls stay at "no
+  finding" (H5, and H4 for the fixed interval, are not enough alone); an
+  agent-shaped trace (bursts, think gaps, 403s, probe labels, id walking) is
+  Needs review; the decoy key on a real route and a breadcrumb followed from
+  another address are proof, and link to the client that was shown the code.
+- **Not run yet.** The lab key file is empty, Docker Desktop was stopped, and
+  the build session's Votal hook blocks Docker Hub and localhost, so the
+  PentAGI and Strix runs (and the control run through Nginx) are the user's.
+  Thresholds for task 3 wait for those reports.
