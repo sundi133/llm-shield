@@ -270,3 +270,76 @@ def test_a_broken_registry_still_serves_the_indicators(admin, kya_state):
     kya_state.setattr(registry, "tenant_snapshot", lambda t: (_ for _ in ()).throw(RuntimeError("redis down")))
     r = _feed(admin, token)
     assert r.status_code == 200 and r.json()["agents"]["policy"] == {} and "indicators" in r.json()
+
+
+# ── the Agents tab (task 4) ──────────────────────────────────────────
+
+
+def _put(tenant, sessions, now=None):
+    from core.agent_detection import worker
+    now = time.time() if now is None else now
+    worker.store_for_env().put_sessions(tenant, sessions, now, {})
+
+
+def _sess(shs, last, *, op=None, verified=False, reasons=(), ua=None, pages=("/",)):
+    s = {"shs": shs, "last": last, "pages": list(pages), "verdict": {"band": "human_like"}}
+    if op:
+        s["sig_status"] = {"operator": op, "verified": verified, "reason": "ok" if verified else (reasons or ["x"])[0]}
+        s["sig_reasons"] = ["ok"] if verified else list(reasons)
+    if ua:
+        s["verdict"]["declared"] = {"by": "ua", "name": ua, "verified": False}
+    return s
+
+
+@pytest.fixture
+def agd_store(env):
+    from core.agent_detection import worker
+    worker._MEMORY = None
+    yield
+    worker._MEMORY = None
+
+
+def test_the_agents_tab_counts_verified_claimed_and_forged(admin, agd_store):
+    now = time.time()
+    _put(ACME, {
+        "a" * 24: _sess("a" * 24, now - 60, op=SEED, verified=True, pages=("/shop", "/cart")),
+        "b" * 24: _sess("b" * 24, now - 120, op=SEED, verified=True, pages=("/shop",)),
+        "c" * 24: _sess("c" * 24, now - 180, op=SEED, reasons=["bad_signature"]),
+        "d" * 24: _sess("d" * 24, now - 240, op=SEED, reasons=["unknown_key"]),
+        "e" * 24: _sess("e" * 24, now - 300, ua="Google Antigravity"),
+        "f" * 24: _sess("f" * 24, now - 300),                                   # no agent named
+        "0" * 24: _sess("0" * 24, now - 7200, op=SEED, verified=True),         # outside since= below
+    })
+    _put(GLOBEX, {"9" * 24: _sess("9" * 24, now, op=SEED, verified=True)})
+    r = admin.get(f"/v1/kya/agents?since={now - 3600}", headers=_k(ACME_ADMIN))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["policy_set"] is False and body["scanned"] == 7
+    seed = next(a for a in body["agents"] if a["operator"] == SEED)
+    assert (seed["verified"], seed["unverified"], seed["forged"]) == (2, 1, 1)
+    assert seed["name"] == "Seed agent" and seed["by"] == "signature" and seed["policy_action"] is None
+    assert seed["pages"][0] == ["/shop", 2] and seed["reasons"]["bad_signature"] == 1
+    ua = next(a for a in body["agents"] if a["by"] == "ua")
+    assert ua["name"] == "Google Antigravity" and ua["unverified"] == 1 and ua["reasons"] == {"browser_name": 1}
+    assert len(body["agents"]) == 2
+    whole = admin.get("/v1/kya/agents", headers=_k(ACME_ADMIN)).json()
+    assert whole["window_s"] == 86400 and whole["agents"][0]["verified"] == 3      # the last 24 hours
+
+
+def test_the_agents_tab_shows_what_the_policy_tells_the_edge(admin, agd_store):
+    now = time.time()
+    _put(ACME, {"a" * 24: _sess("a" * 24, now, op=SEED, verified=True),
+                "b" * 24: _sess("b" * 24, now, op=MINE, verified=True)})
+    admin.put("/v1/kya/policy", json={"default_verified": "agent_lane", "challenge_url": "/verify",
+                                      "operators": {SEED: {"action": "limit", "per_minute": 30}}}, headers=_k(ACME_ADMIN))
+    body = admin.get("/v1/kya/agents", headers=_k(ACME_ADMIN)).json()
+    by = {a["operator"]: a for a in body["agents"]}
+    assert by[SEED]["policy_action"] == "limit" and by[SEED]["per_minute"] == 30
+    assert by[MINE]["policy_action"] == "agent_lane"
+    assert body["policy_set"] and body["forged_action"] == "challenge" and body["unverified_action"] == "detect"
+
+
+def test_the_agents_tab_needs_a_tenant_and_kya_on(admin, agd_store, kya_state):
+    assert admin.get("/v1/kya/agents").status_code == 401
+    kya_state.setenv("SHIELD_KYA", "off")
+    assert admin.get("/v1/kya/agents", headers=_k(ACME_ADMIN)).status_code == 404

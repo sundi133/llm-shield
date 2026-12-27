@@ -610,3 +610,36 @@ Tasks 1 and 2 close a real hole and are worth doing even if the rest waits.
   - two collector tests in `tests/test_kya_verify.py`.
 - **Docs:** `docs/know-your-agent.md` (policy, operators, recipes, FAQ),
   linked from the integration guide.
+
+### Task 4 (2026-12-26)
+
+- **Where:** a "Signed agents" section of the AI Agent Detection page,
+  with Agents, Policy and Companies views, instead of a new "Agents &
+  Tools" pane. It shares the feed token, enforcement and detections with
+  that page, so it stays in one place. Grants and Your agents (tasks 6 and
+  7) add views there.
+- **`GET /v1/kya/agents?since=`** (admin plane):
+  - per operator, counts of verified, claimed (unverified) and forged
+    sessions, reasons, the top 5 pages, 5 sample sessions, and what the
+    policy tells the edge (`policy_action`, `per_minute`);
+  - user-agent-only claims are listed as `by: "ua"`;
+  - read from the latest 2000 stored sessions.
+- **Last 24 hours only:** detection keeps sessions for
+  `SESSION_TTL_S` = 24 h, so `?days=` was dropped. Longer history needs
+  per-operator daily counters written by the worker (follow-up).
+- **"Actions taken" from 4.5 is not shown.** The edge decides locally and
+  reports nothing back, so the view shows the policy's action for each
+  company instead, and says so.
+- **Policy form:**
+  - writes `default_verified` (limit not offered), `unverified_claim`,
+    `forged`, `challenge_url` and per-company action / `per_minute`;
+  - keeps any `action_paths` and `consent_url` already stored;
+  - Remove policy calls `DELETE`;
+  - validation errors from the API show as toasts.
+- **Companies:** add (POST), Remove or Stop trusting (DELETE, origin
+  without `https://`), Trust again (POST).
+- **Tests:**
+  - 3 API tests in `tests/test_kya_policy.py`;
+  - in `tests/test_agent_detection_portal_browser.py`: the hostile-values
+    parametrize gains `agents`, hostile values in all three views, the plain
+    words, what Save sends, and the company buttons.
