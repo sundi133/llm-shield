@@ -1,6 +1,8 @@
 // AI agent detection page (docs/specs/agent-impersonation-defense.md, rev 8
 // step R7), mounted by the tenant portal (Security Operations > AI Agent
-// Detection). Four sections: Tag, Detections, Fleets, Enforcement.
+// Detection). Sections: Tag, Detections, Fleets, Enforcement, Decoys,
+// Notifications, and Signed agents (Know Your Agent task 4: Agents, Policy,
+// Companies).
 //
 // Beacon-derived values (renderers, pages, reasons) came from visitors'
 // browsers: every value goes through esc() before it reaches innerHTML.
@@ -122,6 +124,7 @@
         <button class="small" data-ad-sec="enforcement">Enforcement</button>
         <button class="small" data-ad-sec="decoys">Decoys</button>
         <button class="small" data-ad-sec="notifications">Notifications</button>
+        <button class="small" data-ad-sec="agents">Signed agents</button>
       </div>
       <div data-ad="body"></div>`;
     const $ = sel => root.querySelector(`[data-ad="${sel}"]`);
@@ -618,6 +621,152 @@
       await loadDecoys();
     }
 
+    // ── signed agents: Know Your Agent (docs/specs/know-your-agent.md, task 4) ──
+    const KYA_VERIFIED = { allow: 'Let in', agent_lane: 'Let in, marked as an agent (agent lane)',
+      limit: 'Let in, up to a set number of requests a minute', challenge: 'Send to your step-up page', block: 'Block' };
+    const KYA_CLAIM = { detect: 'Score like any other visitor', challenge: 'Send to your step-up page', block: 'Block' };
+    const KYA_REASON = { ok: 'verified', bad_signature: "signature didn't check out", unknown_key: 'key not published by the company',
+      expired: 'expired signature', unknown_operator: "a company Shield doesn't know", no_signature_input: 'named a company, sent no signature',
+      host_unconfirmed: 'your forwarding rule did not pass on your host', malformed: "signature couldn't be read",
+      unsupported: 'not a Web Bot Auth signature', browser_name: 'named only in its browser name' };
+    const KYA_GUIDE = 'https://docs.shield.votal.ai/know-your-agent/';
+    function kyaOpts(map, cur, blank) {
+      return (blank ? `<option value="">${esc(blank)}</option>` : '') +
+        Object.entries(map).map(([v, t]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(t)}</option>`).join('');
+    }
+    function kyaReasons(rs) {
+      return Object.entries(rs || {}).map(([k, n]) => `${KYA_REASON[k] || k}: ${n}`).join('; ');
+    }
+    async function loadAgents() {
+      const view = st.kya || 'traffic';
+      const tab = (v, t) => `<button class="small${view === v ? ' primary' : ''}" data-ad-act="kya-view" data-v="${v}">${t}</button>`;
+      body().innerHTML = `<div class="card">
+        <div style="font-size:13px;margin-bottom:0.5rem;">Some AI agents sign every request with a key the company running
+          them publishes (Web Bot Auth). Shield checks it, and your edge decides what each company's agents may do.
+          <a href="${KYA_GUIDE}" target="_blank" rel="noopener">How it works</a></div>
+        <div style="display:flex;gap:0.5rem;">${tab('traffic', 'Agents')}${tab('policy', 'Policy')}${tab('companies', 'Companies')}</div>
+      </div><div data-ad="kya"></div>`;
+      return ({ traffic: kyaTraffic, policy: kyaPolicy, companies: kyaCompanies })[view]();
+    }
+    async function kyaTraffic() {
+      const r = await call('/v1/kya/agents');
+      const edge = a => {
+        if (a.by === 'ua') return 'Not signed: scored like any other visitor';
+        if (!a.policy_action) return 'Label only (no policy yet)';
+        return (KYA_VERIFIED[a.policy_action] || a.policy_action) + (a.policy_action === 'limit' && a.per_minute ? ` (${a.per_minute} a minute)` : '');
+      };
+      const rows = r.agents || [];
+      $('kya').innerHTML = `<div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+          <div style="font-size:12px;color:var(--text-muted);">Sessions in the last ${esc(Math.round((r.window_s || 86400) / 3600))} hours (from the latest ${esc(r.scanned || 0)}).
+            <b>Verified</b>: the signature checked out with the company's published key.
+            <b>Claimed</b>: named a company, but it couldn't be checked.
+            <b>Forged</b>: the signature didn't check out for your site.</div>
+        </div>
+        ${r.policy_set ? `<div style="font-size:12px;margin-top:0.4rem;">Claims your edge can't check: ${esc(KYA_CLAIM[r.unverified_action] || r.unverified_action || '')}.
+            Forged signatures: ${esc(KYA_CLAIM[r.forged_action] || r.forged_action || '')}.</div>`
+          : '<div style="font-size:12px;margin-top:0.4rem;">No policy yet: your edge only labels verified agents. Set one on the Policy tab.</div>'}
+        ${rows.length ? `<div style="overflow-x:auto;"><table style="width:100%;font-size:13px;margin-top:0.5rem;"><thead><tr>
+          <th>Company</th><th>Verified</th><th>Claimed</th><th>Forged</th><th>Last seen</th><th>Top pages</th><th>Your edge does</th></tr></thead>
+          <tbody>${rows.map(a => `<tr>
+            <td><b>${esc(a.name)}</b>${a.name !== a.operator ? `<br><span style="font-size:11px;color:var(--text-muted);">${esc(a.operator)}</span>` : ''}</td>
+            <td>${esc(a.verified)}</td>
+            <td title="${esc(kyaReasons(a.reasons))}">${esc(a.unverified)}</td>
+            <td title="${esc(kyaReasons(a.reasons))}">${a.forged ? `<b>${esc(a.forged)}</b>` : '0'}</td>
+            <td style="white-space:nowrap;">${esc(ago(a.last))}</td>
+            <td style="font-size:12px;">${(a.pages || []).map(([pg, n]) => `<code>${esc(pg)}</code> ${esc(n)}`).join('<br>')}</td>
+            <td style="font-size:12px;">${esc(edge(a))}</td></tr>`).join('')}</tbody></table></div>`
+          : '<div style="font-size:13px;margin-top:0.5rem;">No signed or named AI agents in the last 24 hours.</div>'}
+      </div>`;
+    }
+    async function kyaPolicy() {
+      const [p, o] = await Promise.all([call('/v1/kya/policy'), call('/v1/kya/operators')]);
+      const pol = p.policy || {};
+      st.kyaPol = pol;
+      const rules = pol.operators || {};
+      const origins = [...new Set([...(o.operators || []).filter(x => !x.removed).map(x => x.origin), ...Object.keys(rules)])];
+      const nameOf = Object.fromEntries((o.operators || []).map(x => [x.origin, x.name]));
+      const verifiedDefault = Object.fromEntries(Object.entries(KYA_VERIFIED).filter(([k]) => k !== 'limit'));
+      const forged = pol.forged || (pol.challenge_url ? 'challenge' : 'detect');
+      $('kya').innerHTML = `<div class="card">
+        ${p.configured ? `<div style="font-size:12px;color:var(--text-muted);margin-bottom:0.5rem;">Last changed ${esc(when(p.updated_at))}${p.updated_by ? ` by ${esc(p.updated_by)}` : ''}.</div>`
+          : '<div style="font-size:12px;margin-bottom:0.5rem;">No policy yet: your edge only labels verified agents and lets everything through.</div>'}
+        <div style="display:grid;grid-template-columns:minmax(220px,1fr) 2fr;gap:0.5rem 1rem;align-items:center;font-size:13px;">
+          <label>Verified agents (any company not listed below)</label><select data-ad="kp-default">${kyaOpts(verifiedDefault, pol.default_verified || 'allow')}</select>
+          <label>Claims your edge can't check (unknown key, expired, no signature)</label><select data-ad="kp-unverified">${kyaOpts(KYA_CLAIM, pol.unverified_claim || 'detect')}</select>
+          <label>Signatures that don't check out (forged)</label><select data-ad="kp-forged">${kyaOpts(KYA_CLAIM, forged)}</select>
+          <label>Your step-up page (for "Send to your step-up page")</label><input data-ad="kp-challenge" placeholder="/verify" value="${esc(pol.challenge_url || '')}">
+        </div>
+        <div style="font-weight:600;margin:0.75rem 0 0.25rem;">Per company</div>
+        ${origins.length ? `<table style="width:100%;font-size:13px;"><tbody>${origins.map(og => `<tr>
+          <td><b>${esc(nameOf[og] || og)}</b><br><span style="font-size:11px;color:var(--text-muted);">${esc(og)}</span></td>
+          <td><select data-kp-op="${esc(og)}">${kyaOpts(KYA_VERIFIED, (rules[og] || {}).action || '', 'Use the default above')}</select></td>
+          <td><input type="number" min="1" max="100000" style="width:7rem;" data-kp-pm="${esc(og)}" placeholder="per minute"
+            value="${esc((rules[og] || {}).per_minute || '')}" title="Only for 'up to a set number of requests a minute'"></td></tr>`).join('')}</tbody></table>`
+          : '<div style="font-size:13px;">No companies yet. Add one on the Companies tab.</div>'}
+        <div style="display:flex;gap:0.5rem;margin-top:0.75rem;">
+          <button class="small primary" data-ad-act="kya-save">Save policy</button>
+          ${p.configured ? '<button class="small" data-ad-act="kya-clear">Remove policy (labels only)</button>' : ''}
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:0.4rem;">Your edge picks up a change within a minute. It needs
+          one of the edge recipes: <a href="${KYA_GUIDE}#recipes" target="_blank" rel="noopener">Know Your Agent guide</a>.</div>
+      </div>`;
+    }
+    async function kyaSave() {
+      const val = sel => $(sel).value;
+      const operators = {};
+      root.querySelectorAll('[data-kp-op]').forEach(el => {
+        if (!el.value) return;
+        const og = el.getAttribute('data-kp-op');
+        const rule = { action: el.value };
+        if (el.value === 'limit') {
+          const pm = root.querySelector(`[data-kp-pm="${CSS.escape(og)}"]`);
+          rule.per_minute = parseInt(pm && pm.value, 10) || 0;
+        }
+        operators[og] = rule;
+      });
+      const keep = st.kyaPol || {};
+      const bodyOut = { default_verified: val('kp-default'), unverified_claim: val('kp-unverified'), forged: val('kp-forged'),
+        challenge_url: val('kp-challenge').trim(), operators };
+      if (keep.action_paths && Object.keys(keep.action_paths).length) bodyOut.action_paths = keep.action_paths;
+      if (keep.consent_url) bodyOut.consent_url = keep.consent_url;
+      await call('/v1/kya/policy', { method: 'PUT', body: JSON.stringify(bodyOut) });
+      toast('Policy saved. Your edge applies it within a minute.', 'success');
+      await kyaPolicy();
+    }
+    async function kyaCompanies() {
+      const r = await call('/v1/kya/operators');
+      const rows = r.operators || [];
+      const status = c => c.removed ? 'Not trusted for your account'
+        : c.error && !c.keys ? "Couldn't fetch keys: " + c.error :   // escaped where shown: esc(status(c))
+        c.keys ? `${c.keys} key${c.keys === 1 ? '' : 's'}` : 'No keys yet';
+      const button = c => c.removed
+        ? `<button class="small" data-ad-act="kya-restore" data-origin="${esc(c.origin)}">Trust again</button>`
+        : `<button class="small" data-ad-act="kya-remove" data-origin="${esc(c.origin)}">${c.added_by === 'tenant' ? 'Remove' : 'Stop trusting'}</button>`;
+      $('kya').innerHTML = `<div class="card">
+        <div style="font-size:12px;color:var(--text-muted);margin-bottom:0.5rem;">Companies whose agents Shield can verify. Shield
+          reads each one's published keys every hour.</div>
+        <table style="width:100%;font-size:13px;"><thead><tr><th>Company</th><th>Added by</th><th>Keys</th><th>Last fetched</th><th></th></tr></thead>
+        <tbody>${rows.map(c => `<tr>
+          <td><b>${esc(c.name)}</b><br><span style="font-size:11px;color:var(--text-muted);">${esc(c.origin)}</span></td>
+          <td>${c.added_by === 'tenant' ? 'You' : 'Votal'}</td>
+          <td style="font-size:12px;">${c.error && c.keys ? `<span title="${esc(c.error)}">${esc(status(c))} (last fetch failed)</span>` : esc(status(c))}</td>
+          <td style="white-space:nowrap;">${esc(c.fetched ? ago(c.fetched) : 'never')}</td>
+          <td>${button(c)}</td></tr>`).join('')}</tbody></table>
+        <div style="font-weight:600;margin:0.75rem 0 0.25rem;">Add a company</div>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+          <input data-ad="kc-origin" placeholder="https://agents.example.com" style="min-width:16rem;">
+          <input data-ad="kc-name" placeholder="Name (optional)">
+          <button class="small" data-ad-act="kya-add">Add</button>
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:0.3rem;">Shield reads its key directory
+          (/.well-known/http-message-signatures-directory) before adding it.</div>
+      </div>`;
+    }
+    function kyaPath(origin) {
+      return `/v1/kya/operators/${encodeURIComponent(String(origin).replace(/^https:\/\//, ''))}`;
+    }
+
     // ── events ───────────────────────────────────────────────────────
     root.addEventListener('input', e => { if (e.target.matches('[data-ad^="dh-"]')) renderDecoyHits(); });
     root.addEventListener('change', async e => {
@@ -674,6 +823,23 @@
             <pre style="white-space:pre-wrap;word-break:break-all;">${esc(t.token)}</pre></div>`;
         }
         if (act === 'save-decoys') await saveDecoys();
+        if (act === 'kya-view') { st.kya = el.dataset.v; await loadAgents(); }
+        if (act === 'kya-save') await kyaSave();
+        if (act === 'kya-clear' && confirm('Remove the agent policy? Your edge goes back to labelling verified agents only.')) {
+          await call('/v1/kya/policy', { method: 'DELETE' }); toast('Policy removed', 'success'); await kyaPolicy();
+        }
+        if (act === 'kya-add') {
+          await call('/v1/kya/operators', { method: 'POST', body: JSON.stringify({
+            origin: $('kc-origin').value.trim(), name: $('kc-name').value.trim() }) });
+          toast('Company added', 'success'); await kyaCompanies();
+        }
+        if (act === 'kya-remove' && confirm('Stop trusting this company? Its agents read as unverified on your site.')) {
+          await call(kyaPath(el.dataset.origin), { method: 'DELETE' }); await kyaCompanies();
+        }
+        if (act === 'kya-restore') {
+          await call('/v1/kya/operators', { method: 'POST', body: JSON.stringify({ origin: el.dataset.origin }) });
+          await kyaCompanies();
+        }
         if (act === 'nt-save') await saveNotifications();
         if (act === 'nt-test') {
           const r = await call('/v1/agent-detection/notifications/test', { method: 'POST',
@@ -703,7 +869,7 @@
       root.querySelectorAll('[data-ad-sec]').forEach(b => b.classList.toggle('primary', b.getAttribute('data-ad-sec') === st.section));
       loadStats();
       const f = { tag: loadTag, detections: loadDetections, fleets: loadFleets, enforcement: loadEnforcement,
-                  decoys: loadDecoys, notifications: loadNotifications }[st.section];
+                  decoys: loadDecoys, notifications: loadNotifications, agents: loadAgents }[st.section];
       return f().catch(() => {});
     }
     return { load };

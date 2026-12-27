@@ -44,7 +44,24 @@ internet first, so a visitor can't send its own.
    the feed and nothing else.
 2. **Deploy a recipe** for your CDN or app (below). With no policy set, it
    only labels verified agents: nothing is blocked or slowed.
-3. **Set a policy** when you're ready (below).
+3. **Set a policy** when you're ready: Portal, AI Agent Detection, then
+   Signed agents, then Policy (or with the API, below).
+
+## See which agents visit
+
+Portal: AI Agent Detection, then **Signed agents**:
+
+- **Agents:** per company, how many sessions in the last 24 hours were
+  **verified**, only **claimed** to be its agent, or sent a **forged**
+  signature; their top pages; and what your policy tells your edge to do.
+  Agents that only name themselves in their browser name are listed too,
+  as "Not signed".
+- **Policy:** the same settings as the table below, in plain words.
+- **Companies:** the agent companies Shield can verify, their keys and last
+  fetch, plus adding your own or no longer trusting one.
+
+Shield doesn't see what your edge did with each request (it decides on its
+own), so the Agents view shows what your policy tells it to do.
 
 ## Your policy
 
@@ -84,7 +101,7 @@ Example:
 }
 ```
 
-Set it with your tenant admin key (or in the portal, in a coming release):
+Set it in the portal (Signed agents, then Policy), or with your tenant admin key:
 
 ```bash
 curl -X PUT "https://<shield>/v1/kya/policy" \
