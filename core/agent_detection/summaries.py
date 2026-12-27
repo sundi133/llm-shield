@@ -1,0 +1,211 @@
+"""Request summaries from a customer's app or edge (docs/specs/tagless-agent-detection.md, task 1).
+
+The tag only sees visitors that run it. An AI agent sending raw HTTP to the
+customer's real login or API never does, so the customer's app or edge sends
+Shield a short summary of each request after the response (spec 3.1), in
+batches, to the collector's `POST /r`. This module parses and stores them;
+the scoring worker reads them (task 3).
+
+  agd:{tenant}:requests   stream, field `b` = JSON {site_key, recv, recs, dropped, skipped}
+                          XADD MAXLEN ~ 500,000
+
+A record as stored (the visitor address is used here and dropped):
+
+  {ts, m, p, ph, st, rb, rt, shs, ua, ch {ua, pf, mo}, al, sf, ja4, lab, dk, bc,
+   bs, auth, net, cid}
+
+`net` is the salted network hash beacons already use; `cid` is the client id
+(spec 3.2): HMAC(salt, net | ua | client hints | ja4), so no cookie is needed.
+
+Breadcrumb codes (spec 4.3) are computed by the recipe and by Shield alike
+from the site key's forward secret and what the recipe can see of the
+visitor (network, user agent, client hints), never from Shield's salt.
+
+SHIELD_AGD_TAGLESS=off: the collector drops every batch (still 204).
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import re
+import threading
+import time
+from collections import deque
+from typing import Optional
+
+MAXLEN = 500_000
+MAX_BATCH = 500
+MAX_BYTES = 256 * 1024
+PAST_S = 24 * 3600                  # a record older than this is dropped
+FUTURE_S = 600                      # clock skew allowed ahead of the collector
+
+METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT")
+GROUPS = ("browser", "api", "other")
+LABELS = ("sqli", "traversal", "template", "cmd", "xss", "ssrf", "header_bypass", "discovery")
+AUTH = ("user", "service", "none")
+_PH = re.compile(r"^[0-9a-f]{0,8}$")
+_SHS = re.compile(r"^[0-9a-f]{24}$")
+_CODE = re.compile(r"^[a-z2-7]{6,16}$")
+
+_lock = threading.Lock()
+_mem: dict = {}
+_OFF = ("off", "0", "false", "no")
+
+
+def enabled() -> bool:
+    return (os.environ.get("SHIELD_AGD_TAGLESS", "on") or "on").strip().lower() not in _OFF
+
+
+def key(tenant: str) -> str:
+    return f"agd:{tenant}:requests"
+
+
+# ── the visitor (shared with the recipes: examples/agd-tagless/vectors.json) ──
+
+
+def net_of(ip: str) -> str:
+    """The visitor's network: IPv4 /24, IPv6 /48 (as beacons.net_of)."""
+    from core.agent_detection.beacons import net_of as _net_of
+    return _net_of(ip)
+
+
+def crumb_client(ip: str, ua: str, chua: str) -> str:
+    """What a recipe can compute about a visitor without Shield's salt."""
+    return hashlib.sha256(f"{net_of(ip)}|{ua}|{chua}".encode()).hexdigest()[:16]
+
+
+def crumb_key(forward_secret: str) -> bytes:
+    return hmac.new(forward_secret.encode(), b"breadcrumb", hashlib.sha256).digest()
+
+
+def breadcrumb_code(forward_secret: str, ip: str, ua: str, chua: str, hour: Optional[int] = None) -> str:
+    """The code a breadcrumb shows this visitor this hour: 10 lowercase base32 chars."""
+    hour = int(time.time() // 3600) if hour is None else int(hour)
+    mac = hmac.new(crumb_key(forward_secret), f"{crumb_client(ip, ua, chua)}|{hour}".encode(), hashlib.sha256).digest()
+    return base64.b32encode(mac).decode().lower()[:10]
+
+
+def client_id(salt: str, net: str, ua: str, ch: dict, ja4: str = "") -> str:
+    msg = "|".join((net, ua, ch.get("ua", ""), ch.get("pf", ""), ch.get("mo", ""), ja4))
+    return hmac.new(salt.encode(), msg.encode(), hashlib.sha256).hexdigest()[:16]
+
+
+# ── parsing ──────────────────────────────────────────────────────────────
+
+
+def _s(v, cap: int) -> str:
+    return v[:cap] if isinstance(v, str) else ""
+
+
+def _i(v, lo: int, hi: int) -> Optional[int]:
+    if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+        return None
+    return v
+
+
+def clean(rec, now: float, salt: str) -> Optional[dict]:
+    """One summary, validated and with the address turned into `net` and `cid`;
+    None when it doesn't fit spec 3.1."""
+    if not isinstance(rec, dict):
+        return None
+    ts = _i(rec.get("ts"), int((now - PAST_S) * 1000), int((now + FUTURE_S) * 1000))
+    st = _i(rec.get("st"), 100, 599)
+    m = rec.get("m") if rec.get("m") in METHODS else None
+    p = _s(rec.get("p"), 200)
+    rt = rec.get("rt") if rec.get("rt") in GROUPS else None
+    if ts is None or st is None or m is None or rt is None or not p.startswith("/"):
+        return None
+    ph = _s(rec.get("ph"), 8).lower()
+    shs = _s(rec.get("shs"), 24)
+    ch_in = rec.get("ch") if isinstance(rec.get("ch"), dict) else {}
+    ch = {"ua": _s(ch_in.get("ua"), 200), "pf": _s(ch_in.get("pf"), 40), "mo": _s(ch_in.get("mo"), 4)}
+    lab = rec.get("lab") if isinstance(rec.get("lab"), list) else []
+    ua = _s(rec.get("ua"), 300)
+    ja4 = _s(rec.get("ja4"), 40)
+    ip = _s(rec.get("ip"), 64).strip()
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        ip = ""
+    from core.agent_detection.beacons import net_hash
+    net = net_hash(ip, salt) if ip else ""
+    bc = _s(rec.get("bc"), 16).lower()
+    return {
+        "ts": ts, "m": m, "p": p, "ph": ph if _PH.match(ph) else "", "st": st,
+        "rb": _i(rec.get("rb"), 0, 6) or 0, "rt": rt, "shs": shs if _SHS.match(shs) else "",
+        "ua": ua, "ch": ch, "al": 1 if rec.get("al") in (1, True) else 0, "sf": 1 if rec.get("sf") in (1, True) else 0,
+        "ja4": ja4, "lab": sorted({x for x in lab if x in LABELS}), "dk": _s(rec.get("dk"), 128),
+        "bc": bc if _CODE.match(bc) else "", "bs": 1 if rec.get("bs") in (1, True) else 0,
+        "auth": rec.get("auth") if rec.get("auth") in AUTH else "none",
+        "net": net, "cid": client_id(salt, net, ua, ch, ja4) if salt else "",
+    }
+
+
+def parse_batch(body: Optional[bytes], now: Optional[float] = None, salt: str = "",
+                skip=None) -> Optional[tuple[list, int, int]]:
+    """(clean records, how many were dropped, how many were skipped), or None
+    when the batch itself is unusable (not JSON, not a list, over the limits).
+    `skip(ip, ua)` true: the record is the tenant's allowed client or scanner
+    and is not kept (the address is only known here)."""
+    if body is None or len(body) > MAX_BYTES:
+        return None
+    try:
+        raw = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(raw, list) or not raw or len(raw) > MAX_BATCH:
+        return None
+    now = time.time() if now is None else now
+    out, dropped, skipped = [], 0, 0
+    for r in raw:
+        c = clean(r, now, salt)
+        if c is None:
+            dropped += 1
+        elif skip is not None and skip(_s(r.get("ip"), 64).strip(), c["ua"]):
+            skipped += 1
+        else:
+            out.append(c)
+    return out, dropped, skipped
+
+
+# ── storage ──────────────────────────────────────────────────────────────
+
+
+def _r():
+    from storage import tenant_store
+    return tenant_store._get_redis()
+
+
+def append(tenant: str, site_key: str, recs: list, dropped: int, now: Optional[float] = None, r=None,
+           skipped: int = 0) -> Optional[str]:
+    """XADD one batch. Returns the stream id, or None in memory mode. The
+    worker counts `req_in` and `req_dropped` from these entries (task 3)."""
+    from core.agent_detection.stream import _is_upstash
+    entry = {"site_key": site_key, "recv": round(time.time() if now is None else now, 3), "recs": recs,
+             "dropped": dropped, "skipped": skipped}
+    data = {"b": json.dumps(entry, separators=(",", ":"))}
+    r = _r() if r is None else r
+    if r is None:
+        with _lock:
+            _mem.setdefault(key(tenant), deque(maxlen=10_000)).append(data)
+        return None
+    if _is_upstash(r):
+        out = r.xadd(key(tenant), "*", data, maxlen=MAXLEN, approximate_trim=True)
+    else:
+        out = r.xadd(key(tenant), data, maxlen=MAXLEN, approximate=True)
+    return out.decode() if isinstance(out, (bytes, bytearray)) else out
+
+
+def memory_entries(tenant: str) -> list[dict]:
+    with _lock:
+        return [json.loads(d["b"]) for d in _mem.get(key(tenant), ())]
+
+
+def _reset_memory_for_tests() -> None:
+    with _lock:
+        _mem.clear()

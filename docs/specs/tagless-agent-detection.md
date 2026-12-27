@@ -386,3 +386,32 @@ at most; only H6 and H7 (and existing decoy codes) make **caught by proof**.
   the build session's Votal hook blocks Docker Hub and localhost, so the
   PentAGI and Strix runs (and the control run through Nginx) are the user's.
   Thresholds for task 3 wait for those reports.
+
+### Task 1 (2026-12-27): intake
+
+- **Collector** `POST /r` (and `/_shs/r`) in `core/agent_detection/collector.py`.
+  Always 204 with no body. A batch is kept only when the site key has
+  `summaries` on, `X-Shield-Edge` equals its forward secret (constant-time
+  compare), the tenant's tagless setting is on, the per-key limit allows it
+  (60 batches a minute per replica, `SHIELD_AGD_SUMMARY_BATCHES_PER_KEY_MIN`),
+  and the batch fits 500 records and 256 KB. Kill switches:
+  `SHIELD_AGD_TAGLESS=off` and the existing collector switch.
+- **Records** (`core/agent_detection/summaries.py`; named so, not
+  `requests.py`, so it never reads as the HTTP library): validated field by
+  field, strings cut, unknown fields and labels dropped. The address becomes
+  `net` (the beacons' salted network hash) and `cid` (section 3.2) and is not
+  stored. Bad records count in the batch's `dropped`; the worker turns these
+  into `req_in` and `req_dropped` (task 3).
+- **Allow list at intake:** records from the tenant's allow list or the decoys'
+  scanner list are not kept (counted as `skipped`), because the address is
+  only known at intake.
+- **Breadcrumb code, as built:** HMAC(HMAC(forward_secret, "breadcrumb"),
+  client | hour), where client = sha256(network | user agent | client hints)
+  [:16]. Section 4.3 said `cid`, but `cid` is salted with Shield's own salt,
+  which a recipe never has; this keeps "no new secret to distribute". The
+  link parameter is `c`.
+- **Site key flag** `summaries` (create and `PATCH`): off by default; turning
+  it on draws a forward secret, shown once, like decoys via app.
+- **Settings** `core/agent_detection/tagless.py`: `agd:{t}:tagless`, off by
+  default, validated as section 3.3. The admin routes for them are task 5.
+- Tests: `tests/test_agd_tagless_intake.py`.

@@ -9,6 +9,8 @@
     GET  /v/{code}?k=      a canary link (trap T2); always 204, no body
     GET|POST /decoy/{path} a decoy (rev 9), forwarded by the customer's edge
                            with X-Shield-Site; 404 for anything not a decoy
+    POST /r                request summaries from the customer's app or edge (tagless
+                           spec 4.1; X-Shield-Site + X-Shield-Edge); always 204
     GET  /health           liveness
 
 Every route also answers under `/_shs/`, the first-party path customers map
@@ -37,6 +39,7 @@ the stream, the logs or the session summary.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -51,7 +54,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from core import agent_detection as _agd
-from core.agent_detection import beacons, decoys, sitekeys, stream, tag, traps
+from core.agent_detection import beacons, decoys, sitekeys, stream, summaries, tag, tagless, traps
 
 log = logging.getLogger("shield.agent_detection.collector")
 
@@ -61,6 +64,7 @@ RATE_PER_KEY_MIN = 6000          # per replica
 SITEKEY_CACHE_S = 30.0
 MISS_PER_CLIENT_MIN = 30         # lookups of never-seen site keys, per client, per replica
 MISS_TOTAL_MIN = 600             # and in total, per replica: Redis never sees a made-up-key flood
+SUMMARY_BATCHES_PER_KEY_MIN = 60  # request summary batches (tagless /r), per site key, per replica
 RECORD_PER_KEY_MIN = 1200        # new sessions whose trap codes are stored, per site key, per replica
 _TRUTHY = ("1", "true", "yes", "on")
 
@@ -559,6 +563,58 @@ def create_app() -> FastAPI:
             body = ""
         return Response(body, status_code=status, media_type=media, headers=_DECOY_HEADERS)
 
+    per_key_batches = _Window(_env_int("SHIELD_AGD_SUMMARY_BATCHES_PER_KEY_MIN", SUMMARY_BATCHES_PER_KEY_MIN))
+    tagless_cache: dict[str, tuple[float, dict]] = {}
+
+    def tagless_settings(tenant: str) -> dict:
+        hit = tagless_cache.get(tenant)
+        if hit and time.monotonic() - hit[0] < SITEKEY_CACHE_S:
+            return hit[1]
+        st = tagless.load(tenant)
+        if len(tagless_cache) > 10_000:
+            tagless_cache.clear()
+        tagless_cache[tenant] = (time.monotonic(), st)
+        return st
+
+    async def request_summaries(request: Request):
+        """Tagless spec 4.1: request summaries from the customer's app or edge.
+        Always 204; dropped unless the key has summaries on, X-Shield-Edge is
+        its forward secret, the tenant turned tagless detection on, and the
+        batch fits the limits."""
+        if not _agd.collector_enabled() or not summaries.enabled():
+            return _no_content()
+        k = (request.headers.get("x-shield-site") or "").strip()
+        if not sitekeys.looks_like_key(k):
+            return _no_content()
+        site = cache.get(k, client_ip(request))
+        secret = (site or {}).get("forward_secret") or ""
+        token = (request.headers.get("x-shield-edge") or "").strip()
+        if not site or not site.get("summaries") or not secret or not token \
+                or not hmac.compare_digest(token.encode(), secret.encode()):
+            return _no_content()
+        if not per_key_batches.allow(k):
+            return _no_content()
+        tenant = site["tenant"]
+        try:
+            st = tagless_settings(tenant)
+            if not st.get("enabled"):
+                return _no_content()
+            body = await _read_capped(request, summaries.MAX_BYTES)
+            dst = decoy_settings(tenant) or {}
+
+            def skip(ip: str, ua: str) -> bool:
+                return tagless.is_allowed(st, ip, ua) or decoys.is_scanner(dst, ip, ua)
+
+            parsed = summaries.parse_batch(body, salt=_agd.hash_salt(), skip=skip)
+            if parsed is None:
+                return _no_content()
+            recs, dropped, skipped = parsed
+            if recs or dropped:
+                summaries.append(tenant, k, recs, dropped, skipped=skipped)
+        except Exception as exc:        # noqa: BLE001 - Redis down: drop, the recipe never waits
+            log.warning("request summaries not queued: %s", type(exc).__name__)
+        return _no_content()
+
     def health():
         return JSONResponse({"ok": True, "collector": "on" if _agd.collector_enabled() else "off"})
 
@@ -569,6 +625,7 @@ def create_app() -> FastAPI:
             if old != js_name:
                 app.add_api_route(f"{prefix}/{old}", tag_legacy(old), methods=["GET"], include_in_schema=False)
         app.add_api_route(f"{prefix}/b", beacon, methods=["POST"], include_in_schema=False)
+        app.add_api_route(f"{prefix}/r", request_summaries, methods=["POST"], include_in_schema=False)
         app.add_api_route(f"{prefix}/t", layout, methods=["GET"], include_in_schema=False)
         app.add_api_route(f"{prefix}/v/{{code}}", canary, methods=["GET"], include_in_schema=False)
         app.add_api_route(f"{prefix}/decoy/{{path:path}}", decoy, methods=["GET", "POST", "HEAD"],
