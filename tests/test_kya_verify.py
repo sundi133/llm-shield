@@ -549,3 +549,25 @@ def test_notifications_follow_the_same_rule(no_hatch):
     verified = {"verdict": {"band": "clear_agent", "score": 0.9, "declared": {"name": "x", "verified": True}}}
     assert notify.trigger_for(st, claimed, "human_like") is not None
     assert notify.trigger_for(st, verified, "human_like") is None
+
+
+# ── task 3: a tenant's own operators verify for that tenant only ─────
+
+
+def test_a_tenant_operator_verifies_for_its_tenant_only(admin, col, signed):
+    from tests.test_agent_detection_collector import GLOBEX, GLOBEX_ADMIN
+    mine = "https://mine.agents.example"
+    registry.add_tenant_operator(ACME, mine, fetch=lambda url: _directory(JWK))
+    key = _site_key(admin)["site_key"]
+    _send(col, _beacon(key), headers=LAB.sign_headers(KEY, mine, "collect.example"))
+    assert _last_sig()["verified"] is True and _last_sig()["operator"] == mine
+    other = _site_key(admin, key=GLOBEX_ADMIN)["site_key"]
+    _send(col, _beacon(other), headers=LAB.sign_headers(KEY, mine, "collect.example"))
+    assert stream.memory_entries(GLOBEX)[-1]["req"]["sig"]["reason"] == "unknown_operator"
+
+
+def test_a_votal_operator_a_tenant_removed_no_longer_verifies_there(admin, col, signed):
+    registry.remove_tenant_operator(ACME, OP)
+    key = _site_key(admin)["site_key"]
+    _send(col, _beacon(key), headers=LAB.sign_headers(KEY, OP, "collect.example"))
+    assert _last_sig()["verified"] is False and _last_sig()["reason"] == "unknown_operator"

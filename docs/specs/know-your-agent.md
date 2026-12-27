@@ -550,3 +550,63 @@ Tasks 1 and 2 close a real hole and are worth doing even if the rest waits.
 - **Escape hatch:** `SHIELD_KYA_TRUST_DECLARED=on` restores the task 1
   behaviour exactly (any declared agent exempt, no A14). The migration note
   is in `docs/agent-detection-integration.md` ("Change on upgrade").
+
+### Task 3 (2026-12-26)
+
+- **Policy** (`core/kya/policy.py`, `kya:{t}:policy` as
+  `{policy, updated_by, updated_at}`):
+  - fields as 3.2, plus `challenge_url` (the step-up page `challenge` needs)
+    and `consent_url` (for task 5);
+  - `per_minute` goes with `limit` (per operator; per edge instance, so
+    approximate);
+  - claim actions are `detect | challenge | block`;
+  - `forged` defaults to `challenge` only when `challenge_url` is set,
+    otherwise `detect`. That keeps a policy with no step-up page valid, and
+    D3 applies once there is one.
+- **`require_grant_for` is refused until task 5**, because without grants it
+  would lock every agent out of the group. The recipes already implement the
+  `401` with `WWW-Authenticate: KYA consent=...`, tested against hand-built
+  policies, so task 5 only lifts the validation and adds the token check.
+- **Routes** (`api/routes_kya.py`, admin plane):
+  - `GET | PUT | DELETE /v1/kya/policy`; `DELETE` (back to no policy) is new;
+  - `GET | POST /v1/kya/operators` and `DELETE /v1/kya/operators/{origin}`;
+    the origin may omit `https://`, since proxies fold `//`.
+  - Writes pass `require_config_write` and are audited (`kya.policy.update`
+    with field names only, `kya.policy.clear`, `kya.operator.add | remove`).
+  - `/v1/kya/agents` moves to task 4 with the Agents tab.
+- **Tenant operators:**
+  - stored in `kya:{t}:operators`; Votal's are opted out with
+    `status: "removed"`;
+  - a new hash `kya:extra_origins` (origin -> tenants) lets the worker
+    refresh tenant origins;
+  - an add fetches the directory once and refuses an origin with no keys;
+  - at most 200 per tenant.
+- **Per-tenant snapshot:** the collector verifies with
+  `registry.tenant_snapshot(tenant)`, cached 60 s per tenant and dropped on a
+  change.
+- **Feed:** JSON carries `agents: {operators: {origin: {name, keys}},
+  policy, grant_jwks: {keys: []}}`, and the ETag covers it. The kill switch
+  (paused) and `SHIELD_KYA=off` empty the policy, so the edge only labels.
+  CSV and nginx formats are unchanged.
+- **Recipes** in `examples/kya-edge/`:
+  - a shared JS core `kya-edge.mjs` (WebCrypto Ed25519, with a NODE-ED25519
+    fallback for older Workers);
+  - `cloudflare-worker.mjs`, `lambda-edge.mjs` and `node-middleware.mjs`;
+  - the Python twin `kya_edge.py` (WSGI middleware plus `decide()`).
+  - All strip inbound `X-KYA-*`, poll the feed at most once a minute with its
+    ETag, keep the last feed, and fail open.
+  - Another HTTP signature without `Signature-Agent` or a web-bot-auth tag is
+    not a claim, so `unverified_claim: block` never hits unrelated signed
+    traffic.
+- **Not built: nginx njs and Fastly Compute recipes.** Neither runtime
+  could be run here to confirm Ed25519 support in its WebCrypto. They are a
+  follow-up; plain nginx sites use the Node or Python app recipe.
+- **Tests:**
+  - `tests/test_kya_policy.py`: validation, routes, write gate, tenant
+    isolation, operators, snapshot and the feed block;
+  - `tests/test_kya_edge_recipes.py`: 17 signed vectors through the Python
+    twin and, with Node 20+, the JS core, which must match; each wrapper
+    strips and forwards;
+  - two collector tests in `tests/test_kya_verify.py`.
+- **Docs:** `docs/know-your-agent.md` (policy, operators, recipes, FAQ),
+  linked from the integration guide.
