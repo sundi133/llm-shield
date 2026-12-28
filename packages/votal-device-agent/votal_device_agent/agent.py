@@ -199,6 +199,17 @@ class Agent:
         self.engine.redactions = self.redactions
         # Where a refused person asks for an AI service (local_api /access).
         self.engine.access_base = f"http://127.0.0.1:{cfg.local_port}"
+        # AI apps and exception settings per signed-in user
+        # (docs/specs/identity-ai-access-exceptions.md §4.2). A user with no
+        # entry gets the fleet bundle's, as before.
+        from votal_device_agent.people import People
+        self.people = People(self.store)
+        if self.creds is not None:
+            self.people.load(self.creds.device_id)
+        key_fn = self.current_user_key
+        for part in (self.engine, self.exceptions, self.redactions):
+            part.people, part.user_key_fn = self.people, key_fn
+        self._people_last = ""
         self.revoked = False
         # Set by the installed service: run after a new bundle loads.
         self.on_policy_loaded = None
@@ -745,13 +756,33 @@ class Agent:
         # (no CA needed: the tunnel is refused before TLS). AI hosts only when
         # the CA covers them (covered_ai_hosts).
         e = self.engine
+        blocked, approved, denied = Agent.pac_hosts(self)
         return render(self.covered_ai_hosts(), self.proxy_port,
                       fail_open=e.policy.get("fail_mode") != "block",
-                      blocked=tuple(getattr(e, "blocked_hosts", ())),
-                      approved=tuple(getattr(e, "approved_hosts", ())),
-                      denied=tuple(getattr(e, "denied_hosts", ())),
+                      blocked=blocked, approved=approved, denied=denied,
                       blocked_fail_open=getattr(e, "blocked_fail_open", False) is True,
                       observe=Agent.observe_tally(self) is not None)
+
+    def pac_hosts(self) -> tuple[tuple, tuple, tuple]:
+        """(blocked, approved, denied) for the PAC. The PAC is per machine, so
+        with per-user settings cached it routes every user's blocked and
+        denied hosts to the proxy, which decides per user; DIRECT goes only
+        to hosts approved for everyone (docs/specs/identity-ai-access-
+        exceptions.md §4.2). With none cached, the fleet's lists as before."""
+        e = self.engine
+        blocked = tuple(getattr(e, "blocked_hosts", ()))
+        approved = tuple(getattr(e, "approved_hosts", ()))
+        denied = tuple(getattr(e, "denied_hosts", ()))
+        people = getattr(self, "people", None)
+        if people is None or not people.users():
+            return blocked, approved, denied
+        p_blocked, p_denied, p_approved = people.union()
+        blocked = tuple(sorted(set(blocked) | set(p_blocked)))
+        denied = tuple(sorted(set(denied) | set(p_denied)))
+        parties = ([set(approved)] if getattr(e, "ai_access_mode", "open") == "allowlist" else []) \
+            + ([set(p_approved)] if p_approved is not None else [])
+        approved = tuple(sorted(set.intersection(*parties))) if parties else ()
+        return blocked, approved, denied
 
     # ── observe mode (docs/specs/unknown-ai-sites.md, task 4) ──────────
 
@@ -796,6 +827,9 @@ class Agent:
         out["heartbeat"] = self.send_heartbeat(hints)
         if hints.get("fleet") and hints["fleet"] != self.store.fleet:
             out["fleet_move"] = self.follow_fleet_move()
+        if out["heartbeat"] == 204:
+            # After the heartbeat: Shield answers only for users it has heard of.
+            out["people"] = self.refresh_people()
         self.revoked = (out["bundle"] == "revoked" or out["audit"] == -1
                         or out["heartbeat"] == 401)
         self.last = {**out, "at": int(time.time())}
@@ -849,6 +883,7 @@ class Agent:
         if before is None:
             return "unchanged"
         self.engine.log(f"fleet {before} -> {self.store.fleet} (moved in the portal)")
+        self.people.clear()             # bound to the old fleet; fetched again below
         self.creds = sync.Credentials(**{**self.creds.__dict__, "fleet": self.store.fleet})
         try:
             self.credentials.save(self.creds)
@@ -1111,9 +1146,48 @@ class Agent:
             return False
         self._user_beat_at = now
         try:
-            return self.send_heartbeat() == 204
+            sent = self.send_heartbeat() == 204
         except Exception:               # offline: the next refresh tries again
             return False
+        if sent:
+            self.refresh_people()       # the new user's AI apps, now that Shield knows them
+        return sent
+
+    def current_user_key(self) -> Optional[str]:
+        u = self.current_user()
+        k = (u or {}).get("key")
+        return k if isinstance(k, str) and k else None
+
+    def people_users(self) -> list:
+        """The user keys to ask the people set for: the console user, then the
+        sessions this laptop reports. None when users are not recorded."""
+        if self.identity is None or not self.capture_user():
+            return []
+        try:
+            rep_ = self.identity.report()
+        except Exception:
+            return []
+        keys = [(rep_.get("console") or {}).get("key")]
+        keys += [s.get("key") for s in rep_.get("sessions") or () if isinstance(s, dict)]
+        from votal_device_agent.people import MAX_USERS
+        return [k for k in dict.fromkeys(keys) if isinstance(k, str) and k][:MAX_USERS]
+
+    def refresh_people(self) -> str:
+        """Fetch this laptop's people set. Never raises; logged on a change."""
+        try:
+            got = self.people.fetch(self.cfg, self.creds, self.people_users(), http=self.http)
+        except Exception as e:          # noqa: BLE001
+            got = f"refused: {type(e).__name__}"
+        state = got.split(":", 1)[0]
+        if state in ("refused", "off", "updated") and got != self._people_last:
+            self._people_last = got
+            self.engine.log(f"per-user AI apps: {got}")
+        return got
+
+    def loopback_owner(self, client_port: int):
+        """The session that opened a loopback connection to the local API, or
+        None when the owner lookup is off (a single-user laptop)."""
+        return self.connection_owner(client_port, self.cfg.local_port)
 
     def current_user(self) -> Optional[dict]:
         """The user for an event, or None (switched off, no one there).

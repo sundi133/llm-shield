@@ -55,6 +55,10 @@ class AuditLog:
             core.update(o)
         if d.excerpt:
             core["excerpt"] = d.excerpt
+        if getattr(d, "policy_scope", None):
+            # A per-user AI app block (docs/specs/identity-ai-access-exceptions.md
+            # §4.2). Only when set, so other records keep their shape.
+            core["policy_scope"] = d.policy_scope
         return self.chain.append(core)
 
     def records(self) -> Iterator[dict]:
@@ -150,7 +154,7 @@ def to_event(r: dict) -> dict:
                                     "probabilities", "model_state", "justified",
                                     "justify_reason", "bundle_version", "seq", "record_hash", "kept",
                                     "device_id", "user_key", "user_name",
-                                    "os_user", "session_id")
+                                    "os_user", "session_id", "policy_scope")
               if r.get(k) not in (None, "", [], {})}
     if r.get("user_key"):
         detail["user"] = r["user_key"]           # ClickHouse's user_id column
