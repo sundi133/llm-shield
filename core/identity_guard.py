@@ -111,6 +111,24 @@ def _hget(key: str, field: str) -> Optional[str]:
     return v.decode("utf-8", "replace") if isinstance(v, (bytes, bytearray)) else str(v)
 
 
+def _hmget(key: str, fields: list[str]) -> list[Optional[str]]:
+    """Several fields in one round trip, in order; None where absent. The
+    same call on redis-py and upstash_redis (both take ``hmget(key, *fields)``).
+    For the people-set endpoint (docs/specs/identity-ai-access-exceptions.md
+    §4.1), never the guard path."""
+    if not fields:
+        return []
+    from storage import tenant_store
+    r = tenant_store._get_redis()
+    if r is None:
+        reader = _memory_readers.get(key.split(":", 1)[0])
+        return [reader(key, f) if reader else None for f in fields]
+    raw = r.hmget(key, *fields) or []
+    raw = list(raw) + [None] * (len(fields) - len(raw))
+    return [None if v is None else (v.decode("utf-8", "replace") if isinstance(v, (bytes, bytearray))
+                                    else str(v)) for v in raw[:len(fields)]]
+
+
 def _json(v: Optional[str]) -> Optional[dict]:
     if not v:
         return None

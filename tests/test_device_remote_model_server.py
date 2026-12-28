@@ -24,6 +24,7 @@ REASON = "Discloses confidential pricing: 'margin on this handbag is 62%'"
 def test_device_paths_are_exactly_these():
     assert DEVICE_PATHS == {
         ("GET", "/v1/edge/dlp-bundle"),
+        ("GET", "/v1/edge/ai-access/people"),     # docs/specs/identity-ai-access-exceptions.md
         ("POST", "/v1/devices/heartbeat"),
         ("POST", "/v1/devices/ca"),
         ("POST", "/v1/shield/runtime/events"),

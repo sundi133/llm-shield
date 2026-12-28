@@ -55,6 +55,9 @@ from storage.tenant_store import DEVICE_KEY_PREFIX, SCOPE_DEVICE
 ENROLL_TOKEN_PREFIX = "vde."
 DEVICE_PATHS = frozenset({
     ("GET", "/v1/edge/dlp-bundle"),
+    # Its users' AI apps and exception settings, signed
+    # (docs/specs/identity-ai-access-exceptions.md §4.1).
+    ("GET", "/v1/edge/ai-access/people"),
     ("POST", "/v1/devices/heartbeat"),
     ("POST", "/v1/devices/ca"),
     ("POST", "/v1/shield/runtime/events"),

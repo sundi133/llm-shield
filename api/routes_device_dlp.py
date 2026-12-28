@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from typing import Optional
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
@@ -249,6 +250,116 @@ async def edge_ai_access(request: Request, fleet: str = Query("default")):
     if (request.headers.get("if-none-match") or "").strip() == etag:
         return Response(status_code=304, headers={"ETag": etag})
     return JSONResponse(body, headers={"ETag": etag, "Cache-Control": "private, max-age=300"})
+
+
+# ── AI apps and exception settings per signed-in user ───────────────
+# docs/specs/identity-ai-access-exceptions.md §4.1. Data plane, off the guard
+# path: an agent asks once per sync and after a user change.
+
+PEOPLE_MAX = 20
+PEOPLE_MEMO_S = 60
+_people_memo: dict = {}
+
+
+def reported_users(seen: dict) -> list[str]:
+    """The user keys a device's heartbeat reported: console, sessions, recent."""
+    out: list[str] = []
+    console = (seen.get("console_user") or {}).get("key")
+    for k in [console] + [s.get("key") for s in seen.get("sessions") or () if isinstance(s, dict)] \
+            + [u.get("key") for u in seen.get("recent_users") or () if isinstance(u, dict)]:
+        if isinstance(k, str) and k and k not in out:
+            out.append(k)
+    return out
+
+
+def people_policy(tenant_id: str, device_id: str, fleet: str, wanted: list[str]) -> Optional[dict]:
+    """{device_id, policy_hash, users: {key: {...}}}, or None (answer 204) when
+    the tenant has identity layers off or no rule carries the sections."""
+    import time
+    from core import identity_app_access as iaa
+    from core import identity_guard as ig
+    from core import identity_scopes as ids
+    from storage.tenant_store import get_tenant
+    if not iaa.enabled() or not ids.flag_on():
+        return None
+    config = get_tenant(tenant_id) or {}
+    ident = ids.identity_config(config)
+    if ident is None or not iaa.any_sections(config):
+        return None
+    memo_key = (tenant_id, device_id, fleet, tuple(wanted))
+    hit = _people_memo.get(memo_key)
+    now = time.time()
+    if hit and now - hit[0] < PEOPLE_MEMO_S:
+        return hit[1]
+    seen = ig._json(ig._hget(ig.k_seen(tenant_id), device_id)) or {}
+    reported = set(reported_users(seen))
+    keys = [k for k in wanted if k in reported][:PEOPLE_MAX]
+    sids = [k for k in keys if k.startswith("sid:")]
+    stored = dict(zip(sids, ig._hmget(ig.k_chain(tenant_id), sids)))
+    from core import prompt_exceptions as pe
+    from core.discovery import catalog
+    policy, _meta = _load(tenant_id)
+    settings = pe.get_settings(tenant_id)
+    entries = catalog.entries(tenant_id)
+    fleet_links = list(ids.chain_for(ident.get("assignments") or [], fleet=fleet)) if fleet else []
+    users: dict = {}
+    for k in keys:
+        rec = ig._json(stored.get(k)) or {}
+        links = fleet_links + [tuple(l) for l in (rec.get("chain") or []) if isinstance(l, (list, tuple))]
+        chain = ids.canonical(links)
+        if not chain or not iaa.touches(config, chain):
+            continue
+        exc = iaa.resolve_exceptions(config, chain, settings)
+        apps = iaa.resolve_ai_access(config, policy, fleet, chain, entries,
+                                     requests_off=not exc["requests"])
+        users[k] = {"ai_access": {x: apps[x] for x in ("mode", "approved", "approved_names", "denied",
+                                                        "blocked", "request_access") if x in apps},
+                    "exception_requests": exc["requests"], "scope": ids.chain_tag(chain)}
+    body = {"device_id": device_id, "users": users}
+    body["policy_hash"] = policy_hash(body)
+    if len(_people_memo) > 10_000:
+        _people_memo.clear()
+    _people_memo[memo_key] = (now, body)
+    return body
+
+
+@edge_router.get("/ai-access/people")
+async def edge_ai_access_people(request: Request, users: str = Query("", max_length=4000)):
+    """Per-user AI apps and exception settings for the users this laptop
+    reported, signed and bound to its device and fleet. Device key only."""
+    import time
+    from fastapi.concurrency import run_in_threadpool
+    from core.embodied import bundle as edge_bundle
+    from core.dlp import devices as dv
+    from core.identity_guard import _USER_KEY
+    try:
+        device = dv.caller_device(request)
+    except dv.DeviceError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    if not device:
+        raise HTTPException(status_code=401, detail="a device key is required")
+    tenant_id, device_id, rec = device
+    fleet = rec.get("fleet") or "default"
+    wanted: list[str] = []
+    for k in (users or "").split(","):
+        k = k.strip()
+        if k and _USER_KEY.match(k) and k not in wanted:
+            wanted.append(k)
+    body = await run_in_threadpool(people_policy, tenant_id, device_id, fleet, wanted[:PEOPLE_MAX])
+    if body is None:
+        return Response(status_code=204)
+    now = int(time.time())
+    bucket = edge_bundle.freshness_bucket(_valid_s(), now)
+    etag = '"' + hashlib.sha256(f"{body['policy_hash']}|{fleet}|{tenant_id}|{device_id}|{bucket}"
+                                .encode()).hexdigest()[:32] + '"'
+    if (request.headers.get("if-none-match") or "").strip() == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    signed = edge_bundle.sign_bundle(body, tenant_id=tenant_id, fleet_id=fleet,
+                                     bundle_version=now, now=now, valid_s=_valid_s())
+    if signed is None:
+        raise HTTPException(status_code=503, detail="bundle signing is not configured on this "
+                            "Shield (SHIELD_RUNTIME_BUNDLE_PRIVATE_KEY)")
+    return JSONResponse(signed, headers={"ETag": etag, "Cache-Control": "no-cache"})
 
 
 @edge_router.get("/dlp-bundle")
