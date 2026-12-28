@@ -18,6 +18,7 @@ guard path reads ``policy_scopes`` from the tenant config it already caches
 
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -33,6 +34,8 @@ from storage.policy_scopes_store import (
     VersionConflict, change_scopes, discovery_enabled, get_scopes, read_seen,
     resolve_key_prefix, stale_warnings,
 )
+
+logger = logging.getLogger("votal.policy_scopes_routes")
 
 tenant_router = APIRouter(prefix="/v1/tenant/me/policy-scopes", tags=["policy-scopes"])
 admin_router = APIRouter(prefix="/v1/admin/tenants/{tenant_id}/policy-scopes",
@@ -52,6 +55,9 @@ class RuleBody(BaseModel):
     assigned_only: bool = False
     input_guardrails: Optional[dict] = None
     output_guardrails: Optional[dict] = None
+    # docs/specs/identity-ai-access-exceptions.md §3: optional, stored only when sent.
+    ai_access: Optional[dict] = None
+    exceptions: Optional[dict] = None
     expected_version: Optional[int] = None
 
 
@@ -140,6 +146,27 @@ def _put_settings(request: Request, tenant_id: str, actor: str, body: SettingsBo
     return {"status": "updated", "policy_scopes": saved}
 
 
+def _rule_sections(tenant_id: str, rule: dict, body: RuleBody) -> None:
+    """The rule's ai_access and exceptions, normalized, with approvers checked
+    against the tenant's members. 422 naming every problem."""
+    from core import identity_app_access as iaa
+    if body.ai_access is None and body.exceptions is None:
+        return
+    where = f"rules.{rule['id']}"
+    errors: list[str] = []
+    ai = iaa.normalize_ai_access(body.ai_access, f"{where}.ai_access", errors)
+    exc = iaa.normalize_exceptions(body.exceptions, f"{where}.exceptions", errors)
+    if ai is not None:
+        rule["ai_access"] = ai
+    if exc is not None:
+        rule["exceptions"] = exc
+        from storage import signup_store
+        errors += iaa.approver_errors(rule, where,
+                                      lambda e: signup_store.member_role(tenant_id, e) is not None)
+    if errors:
+        raise HTTPException(status_code=422, detail={"errors": errors})
+
+
 def _put_rule(request: Request, tenant_id: str, actor: str, rule_id: str, body: RuleBody) -> dict:
     rule = {"id": rule_id, "match": body.match}
     if body.assigned_only:
@@ -148,12 +175,20 @@ def _put_rule(request: Request, tenant_id: str, actor: str, rule_id: str, body: 
         value = getattr(body, stage)
         if value is not None:
             rule[stage] = value
+    _rule_sections(tenant_id, rule, body)
     created = []
 
     def mutate(s: dict) -> None:
         rules = s.setdefault("rules", [])
         for i, existing in enumerate(rules):
             if isinstance(existing, dict) and existing.get("id") == rule_id:
+                # A body that leaves a section out keeps the stored one, so a
+                # portal page that predates it cannot drop it by saving; an
+                # explicit null removes it.
+                sent = getattr(body, "model_fields_set", None) or getattr(body, "__fields_set__", set())
+                for sec in ("ai_access", "exceptions"):
+                    if sec not in sent and isinstance(existing.get(sec), dict):
+                        rule[sec] = existing[sec]
                 rules[i] = rule
                 return
         rules.append(rule)
@@ -164,6 +199,10 @@ def _put_rule(request: Request, tenant_id: str, actor: str, rule_id: str, body: 
            actor, tenant_id, {"rule": rule_id, "match": body.match,
                               "input_guardrails": list((body.input_guardrails or {}).keys()),
                               "output_guardrails": list((body.output_guardrails or {}).keys()),
+                              **({"ai_access": rule["ai_access"]["mode"]} if "ai_access" in rule else {}),
+                              **({"exceptions": rule["exceptions"]["requests"],
+                                  "approvers": len(rule["exceptions"]["approvers"])}
+                                 if "exceptions" in rule else {}),
                               "version": saved["version"]})
     return {"status": "created" if created else "updated", "rule": rule, "policy_scopes": saved}
 
@@ -498,7 +537,9 @@ def _effective(tenant_id: str, who: str, fleet: str) -> dict:
                                "kept": gl.get("action"), "by": (src.get(stage) or {}).get(name)})
     stored = chains.get(tenant_id, key) if key.startswith("sid:") else None
     live = [list(l) for l in chain if l[0] != "fleet"]
+    apps, exc = _effective_apps(tenant_id, trial, fleet, chain)
     return {
+        "ai_access": apps, "exceptions": exc,
         "tenant_id": tenant_id, "identity_enabled": bool(ident.get("enabled")),
         "server_flag": ids.flag_on(), "applies": applies, "reason": reason,
         "user": ({"id": user.get("id"), "display": user.get("display") or "",
@@ -512,6 +553,26 @@ def _effective(tenant_id: str, who: str, fleet: str) -> dict:
         "stages": stages, "floor_raised": raised,
         "pending_recompute": applies and bool(key) and (stored or []) != live,
     }
+
+
+def _effective_apps(tenant_id: str, trial: dict, fleet: str, chain) -> tuple[Optional[dict], Optional[dict]]:
+    """This person's AI apps and exception settings
+    (docs/specs/identity-ai-access-exceptions.md §4.4), or (None, None) when
+    switched off or unreadable: the view never fails over them."""
+    from core import identity_app_access as iaa
+    if not iaa.enabled():
+        return None, None
+    try:
+        from core import prompt_exceptions as pe
+        from core.discovery import catalog
+        from core.dlp import device_store
+        exc = iaa.resolve_exceptions(trial, chain, pe.get_settings(tenant_id))
+        apps = iaa.resolve_ai_access(trial, device_store.get_policy(tenant_id), fleet, chain,
+                                     catalog.entries(tenant_id), requests_off=not exc["requests"])
+        return apps, exc
+    except Exception:       # noqa: BLE001
+        logger.warning("effective AI apps failed", exc_info=True)
+        return None, None
 
 
 def _recompute(request: Request, tenant_id: str, actor: str) -> dict:

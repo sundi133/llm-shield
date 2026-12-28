@@ -748,6 +748,12 @@ def validate_rule(rule: dict, tenant_config: dict, check_stages: bool = True) ->
     for stage in STAGE_KEYS:
         if check_stages and stage in rule:
             errors.extend(_validate_local_stage(stage, rule[stage], tenant_config.get(stage), where))
+    if check_stages and ("ai_access" in rule or "exceptions" in rule):
+        # AI apps and exception settings by identity
+        # (docs/specs/identity-ai-access-exceptions.md §3). Imported here:
+        # core.identity_app_access imports this module.
+        from core import identity_app_access as iaa
+        errors.extend(iaa.section_errors(rule, where))
     return errors
 
 
