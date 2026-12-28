@@ -3178,6 +3178,9 @@
   /* Devices table: fits its card. Headers stay on one line; the row actions
      stack, so AI tools / Move / Revoke never push the table past the edge. */
   .dd-devices th { white-space: nowrap; }
+  /* System Health in the sidebar: a green check or an amber mark, as text. */
+  #nav-badge-health.health-ok { color: var(--c-green); font-weight: 700; }
+  #nav-badge-health.health-warn { color: var(--c-amber); font-weight: 700; }
   .dd-actions { display: flex; flex-direction: column; gap: 4px; align-items: stretch; }
   .dd-actions button { margin: 0; white-space: nowrap; }
 
@@ -9748,14 +9751,16 @@ function loadSystemHealth() {
   const healthyServices = Object.values(SYSTEM_HEALTH).filter(s => s === 'online').length;
   const totalServices = Object.keys(SYSTEM_HEALTH).length;
 
-  if (healthyServices === totalServices) {
-    document.getElementById('nav-badge-health').textContent = '✓';
-    document.getElementById('nav-badge-health').style.background = '#10b981';
-  } else {
-    document.getElementById('nav-badge-health').textContent = '!';
-    document.getElementById('nav-badge-health').style.background = '#f59e0b';
-  }
-  document.getElementById('nav-badge-health').classList.add('visible');
+  // A coloured mark like the sidebar's other counts, not a filled pill: the
+  // sidebar draws badges as text, so a background made a green blob with a
+  // grey check mark inside it.
+  const healthy = healthyServices === totalServices;
+  const badge = document.getElementById('nav-badge-health');
+  badge.textContent = healthy ? '✓' : '!';
+  badge.classList.toggle('health-ok', healthy);
+  badge.classList.toggle('health-warn', !healthy);
+  badge.title = healthy ? 'All services online' : `${totalServices - healthyServices} of ${totalServices} services need attention`;
+  badge.classList.add('visible');
 }
 
 function updateSystemHealthDisplay() {
