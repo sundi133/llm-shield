@@ -4428,7 +4428,7 @@
               <div class="ps-grid" style="margin-top:0.5rem;">
                 <div>
                   <label for="ps-ai-mode">Mode</label>
-                  <select id="ps-ai-mode" onchange="psIdChanged()">
+                  <select id="ps-ai-mode" onchange="psSectionsChanged()">
                     <option value="inherit">Keep the lower layer's</option>
                     <option value="open">Open: any AI app</option>
                     <option value="allowlist">Approved AI only</option>
@@ -4436,12 +4436,12 @@
                 </div>
                 <div>
                   <label for="ps-ai-approved">Approved apps</label>
-                  <input type="text" id="ps-ai-approved" placeholder="catalog ids or hostnames, comma separated" oninput="psIdChanged()">
+                  <input type="text" id="ps-ai-approved" placeholder="catalog ids or hostnames, comma separated" oninput="psSectionsChanged()">
                   <div class="ps-hint">Or use Approve for a group on the AI inventory.</div>
                 </div>
                 <div>
                   <label for="ps-ai-blocked">Blocked apps</label>
-                  <input type="text" id="ps-ai-blocked" placeholder="for example deepseek, perplexity.ai" oninput="psIdChanged()">
+                  <input type="text" id="ps-ai-blocked" placeholder="for example deepseek, perplexity.ai" oninput="psSectionsChanged()">
                   <div class="ps-hint">Or use Block for a group on the AI inventory.</div>
                 </div>
               </div>
@@ -4452,7 +4452,7 @@
               <div class="ps-grid" style="margin-top:0.5rem;">
                 <div>
                   <label for="ps-exc-requests">Requests</label>
-                  <select id="ps-exc-requests" onchange="psIdChanged()">
+                  <select id="ps-exc-requests" onchange="psSectionsChanged()">
                     <option value="inherit">Keep the lower layer's</option>
                     <option value="on">On: these people may ask</option>
                     <option value="off">Off: no Request exception link</option>
@@ -4460,12 +4460,12 @@
                 </div>
                 <div>
                   <label for="ps-exc-hard">Hard rules</label>
-                  <input type="text" id="ps-exc-hard" placeholder="guardrail names, comma separated" oninput="psIdChanged()">
+                  <input type="text" id="ps-exc-hard" placeholder="guardrail names, comma separated" oninput="psSectionsChanged()">
                   <div class="ps-hint">Added to the company's hard rules for these people.</div>
                 </div>
                 <div>
                   <label for="ps-exc-approvers">Approvers</label>
-                  <input type="text" id="ps-exc-approvers" placeholder="emails of workspace members, comma separated" oninput="psIdChanged()">
+                  <input type="text" id="ps-exc-approvers" placeholder="emails of workspace members, comma separated" oninput="psSectionsChanged()">
                   <div class="ps-hint">They approve once or deny these people's requests under Exceptions, Requests I approve.</div>
                 </div>
               </div>
@@ -11610,7 +11610,7 @@ function psRenderTeam() {
   document.getElementById('ps-match').classList.toggle('hidden', unmatched || assigned);
   document.getElementById('ps-assigned-note').classList.toggle('hidden', !assigned);
   document.getElementById('ps-id-sections').classList.toggle('hidden', !assigned);
-  if (assigned) psIdRender();
+  if (assigned) psSectionsRender();
   document.getElementById('ps-delete-rule').classList.toggle('hidden', PS_NEW_RULE);
   document.getElementById('ps-delete-rule').textContent = unmatched ? 'Clear policy for other values' : 'Delete team rule';
   const editing = ['ps-match-header', 'ps-match-exact', 'ps-match-glob'].includes(document.activeElement?.id);
@@ -11967,10 +11967,10 @@ async function psSaveAssignedRule(version) {
 
 // The rule's AI apps and Exception requests sections
 // (docs/specs/identity-ai-access-exceptions.md §3). Empty means no section.
-function psIdList(id) {
+function psSectionsList(id) {
   return document.getElementById(id).value.split(',').map(x => x.trim()).filter(Boolean);
 }
-function psIdRender() {
+function psSectionsRender() {
   const a = PS_DRAFT.ai_access || {}, x = PS_DRAFT.exceptions || {};
   const editing = ['ps-ai-approved', 'ps-ai-blocked', 'ps-exc-hard', 'ps-exc-approvers'].includes(document.activeElement?.id);
   if (editing) return;
@@ -11983,13 +11983,13 @@ function psIdRender() {
   document.getElementById('ps-id-ai').open = !!PS_DRAFT.ai_access;
   document.getElementById('ps-id-exc').open = !!PS_DRAFT.exceptions;
 }
-function psIdChanged() {
+function psSectionsChanged() {
   const mode = document.getElementById('ps-ai-mode').value;
-  const approved = psIdList('ps-ai-approved'), blocked = psIdList('ps-ai-blocked');
+  const approved = psSectionsList('ps-ai-approved'), blocked = psSectionsList('ps-ai-blocked');
   PS_DRAFT.ai_access = (mode === 'inherit' && !approved.length && !blocked.length) ? null
     : { mode, approved, blocked };
   const requests = document.getElementById('ps-exc-requests').value;
-  const hard = psIdList('ps-exc-hard'), approvers = psIdList('ps-exc-approvers');
+  const hard = psSectionsList('ps-exc-hard'), approvers = psSectionsList('ps-exc-approvers');
   PS_DRAFT.exceptions = (requests === 'inherit' && !hard.length && !approvers.length) ? null
     : { requests, non_appealable: hard, approvers };
   psMarkDirty();

@@ -39,7 +39,7 @@ def test_an_untouched_section_is_sent_as_it_was_and_an_empty_one_is_removed():
     save = _fn("psSaveAssignedRule")
     assert "ai_access: PS_DRAFT.ai_access || null" in save
     assert "exceptions: PS_DRAFT.exceptions || null" in save
-    changed = _fn("psIdChanged")
+    changed = _fn("psSectionsChanged")
     assert "mode === 'inherit' && !approved.length && !blocked.length) ? null" in changed
     assert "requests === 'inherit' && !hard.length && !approvers.length) ? null" in changed
     # Selecting a rule copies its sections into the draft.
