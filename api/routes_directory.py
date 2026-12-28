@@ -317,12 +317,15 @@ async def user(request: Request, user_id: str):
 
 def _devices_of(tenant_id: str, u: dict) -> list[dict]:
     """Laptops whose users of the last 30 days include this person (by any of
-    their join keys), newest first. Uses 2a's by-user index on the UPN or
-    account name, then checks each hit's key."""
+    their join keys), newest first. Uses 2a's by-user index on the SID, then
+    the UPN and account name, and checks each hit's key. The SID comes first:
+    it is what policies join on, and a directory UPN need not be the one the
+    laptop reports (or a CSV row may carry only a SID)."""
     try:
         from core.dlp import device_index
         keys = {k.split(":", 1)[1] for k in st.join_keys(u) if k.startswith("sid:")}
-        terms = [t for t in (u.get("upn"), u.get("sam")) if t]
+        terms = [f"sid:{k}".lower() for k in sorted(keys)] + \
+            [t for t in (u.get("upn"), u.get("sam")) if t]
         seen, out = set(), []
         for term in terms:
             for row in device_index.by_user(tenant_id, term, 20):
