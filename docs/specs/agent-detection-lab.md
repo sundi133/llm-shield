@@ -135,3 +135,74 @@ feed token, so nothing left Shield. Settings were saved first and restored after
   lifetime. This fails open, as intended; proven sessions still publish `shs`/`client`.
 - Not covered: enforce mode (blocking at the edge), `nginx -t` on the feed, and the
   `agent_detection.indicator` event (it is sent only in enforce mode).
+
+## Tagless detection task 0: AI pentest agents on raw HTTP (local lab)
+
+Spec: `docs/specs/tagless-agent-detection.md`. Real PentAGI and Strix runs
+against the **local** lab shop only (D4); the script fixes the target to
+`http://host.docker.internal:8180` and tells the agent not to contact any
+other host. Nothing here is product code.
+
+What the lab adds for it:
+
+- `shop/tagless_recipe.py`: the recipe prototype around the shop. It writes
+  request summaries to `state/logs/tagless.jsonl` (no query values or
+  bodies) and adds the breadcrumb header `X-Debug-Hint` to 401, 403, 404 and
+  405 answers from `/api/`.
+- A small JSON API on the shop (`/api/openapi.json`, register, login,
+  products, your own user and orders), with no deliberate weaknesses.
+- `agents/api_client.py`: two legitimate API clients as the negative control
+  (a mobile app user, a partner poller).
+- `analysis/tagless.py`: H1 to H7 per client, with first-guess thresholds.
+  The report keeps the raw features, so thresholds come from the runs.
+- `run_tagless_t0.sh`: marks each run's window, runs Strix or the control,
+  and writes `state/reports/tagless-<run>.md`.
+
+One-time setup (your machine; keys never go through chat):
+
+1. The lab venv and Docker Desktop (see `lab/agent-traffic/README.md`), and
+   Docker running.
+2. `pipx install strix-agent`.
+3. A model key in `~/.config/shield-lab/llm.env` (`chmod 600`): `STRIX_LLM`
+   and `LLM_API_KEY` for Strix (Strix on Claude Opus 5.5 needs Anthropic's
+   Cyber Verification Program; an OpenAI or OpenRouter model works without it).
+4. PentAGI: install it with its own Docker Compose files and put a model key
+   in its `.env` (see its README).
+
+Runs (one run name each):
+
+```bash
+lab/agent-traffic/shop/run_shop.sh ~/.venvs/shield-lab/bin/python
+```
+
+```bash
+lab/agent-traffic/run_tagless_t0.sh ~/.venvs/shield-lab/bin/python control ctl-1
+```
+
+```bash
+lab/agent-traffic/run_tagless_t0.sh ~/.venvs/shield-lab/bin/python strix strix-api-1 api
+```
+
+```bash
+lab/agent-traffic/run_tagless_t0.sh ~/.venvs/shield-lab/bin/python strix strix-secrets-1 secrets
+```
+
+PentAGI, by hand: start the window, paste the prompt into a new flow, and
+close the window when the flow ends.
+
+```bash
+lab/agent-traffic/run_tagless_t0.sh ~/.venvs/shield-lab/bin/python mark pentagi-api-1 pentagi:api
+```
+
+```bash
+lab/agent-traffic/run_tagless_t0.sh ~/.venvs/shield-lab/bin/python prompt api
+```
+
+```bash
+lab/agent-traffic/run_tagless_t0.sh ~/.venvs/shield-lab/bin/python done pentagi-api-1
+```
+
+Status 2026-12-27: built and unit-tested (`tests/test_agent_lab_tagless.py`).
+**Not run yet**: the lab key file is empty, Docker Desktop was stopped, and
+this machine's Votal hook blocks Docker Hub and localhost from the build
+session, so the runs are the user's. No results until then.

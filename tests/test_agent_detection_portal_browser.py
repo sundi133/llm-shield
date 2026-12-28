@@ -58,6 +58,18 @@ API = {
                                                     "email": {"to": [X], "enabled": True}}},
         "status": {"slack": {"error": X, "error_at": 1}, "email": {"ok_at": 1}}, "email_ready": True,
         "webhooks_subscribed": X, "event": X, "queued": X},
+    # Know Your Agent task 4
+    "/v1/kya/agents": {"since": 1, "window_s": 86400, "scanned": X, "policy_set": True, "unverified_action": X,
+        "forged_action": X, "agents": [{"operator": X, "by": "signature", "name": X, "verified": X, "unverified": X,
+        "forged": X, "last": 1, "reasons": {X: X}, "pages": [[X, X]], "sessions": [X], "policy_action": X},
+        {"operator": X, "by": "ua", "name": X, "verified": 0, "unverified": 1, "forged": 0, "last": 1,
+         "reasons": {"browser_name": 1}, "pages": [], "sessions": [], "policy_action": None}]},
+    "/v1/kya/policy": {"configured": True, "updated_by": X, "updated_at": 1, "policy": {
+        "default_verified": X, "unverified_claim": X, "forged": X, "challenge_url": X,
+        "operators": {X: {"action": "limit", "per_minute": X}}, "action_paths": {}}},
+    "/v1/kya/operators": {"operators": [{"origin": X, "name": X, "added_by": "tenant", "keys": 1, "fetched": 1,
+        "error": X, "removed": False}, {"origin": X + "2", "name": X, "added_by": "votal", "keys": 0,
+        "fetched": None, "error": X, "removed": True}]},
 }
 
 
@@ -90,7 +102,7 @@ def _settle(page):
     page.wait_for_timeout(150)
 
 
-@pytest.mark.parametrize("section", ["tag", "detections", "fleets", "enforcement", "decoys", "notifications"])
+@pytest.mark.parametrize("section", ["tag", "detections", "fleets", "enforcement", "decoys", "notifications", "agents"])
 def test_hostile_values_never_become_markup(page, section):
     page.click(f"[data-ad-sec={section}]")
     _settle(page)
@@ -295,3 +307,99 @@ def test_notifications_save_sends_the_settings_and_keeps_the_slack_url(page):
     assert put["enabled"] is True and put["triggers"]["grey"] is True and put["digest_s"] == 300
     assert put["channels"]["email"]["to"] == [f"a{at}x.example", f"b{at}x.example"]
     assert "url" not in put["channels"]["slack"] and put["channels"]["slack"]["enabled"] is True
+
+
+# ── Know Your Agent task 4: the Signed agents section ────────────────
+
+
+@pytest.mark.parametrize("view", ["traffic", "policy", "companies"])
+def test_signed_agents_views_never_run_hostile_values(page, view):
+    own = _kya_page(page, API)          # its own page: other tests re-mount the shared one
+    own.click(f"[data-ad-act=kya-view][data-v={view}]")
+    _settle(own)
+    assert own.evaluate("window.__xss") is None
+    assert own.evaluate("document.querySelectorAll('#root img').length") == 0
+    assert 'onerror="window.__xss=1"' in own.inner_text("#root")
+    own.close()
+
+
+def _kya_page(page, api):
+    own = page.context.browser.new_page()
+    own.on("dialog", lambda d: d.accept())
+    own.set_content("<!doctype html><div id=root></div>")
+    own.add_script_tag(content=(REPO / "static" / "agent-detection-ui.js").read_text())
+    own.evaluate("""api => {
+        window.__calls = [];
+        window.AgentDetectionUI.mount({ root: document.getElementById('root'), toast: () => {},
+            api: async (path, o) => {
+                window.__calls.push([path, (o || {}).method || 'GET', (o || {}).body || null]);
+                const key = Object.keys(api).sort((a, b) => b.length - a.length).find(k => path.startsWith(k));
+                return key ? JSON.parse(JSON.stringify(api[key])) : {};
+            } });
+    }""", api)
+    own.click("[data-ad-sec=agents]")
+    _settle(own)
+    return own
+
+
+def test_the_agents_view_reads_in_plain_words(page):
+    own = _kya_page(page, {"/v1/kya/agents": {"window_s": 86400, "scanned": 40, "policy_set": True,
+        "unverified_action": "detect", "forged_action": "challenge", "agents": [
+            {"operator": "https://chatgpt.com", "by": "signature", "name": "ChatGPT agent (OpenAI)", "verified": 12,
+             "unverified": 1, "forged": 2, "last": 1, "reasons": {"ok": 12, "bad_signature": 2}, "pages": [["/shop", 9]],
+             "policy_action": "limit", "per_minute": 120},
+            {"operator": "Google Antigravity", "by": "ua", "name": "Google Antigravity", "verified": 0, "unverified": 3,
+             "forged": 0, "last": 1, "reasons": {"browser_name": 3}, "pages": [], "policy_action": None}]}})
+    text = own.inner_text("#root")
+    for want in ("ChatGPT agent (OpenAI)", "https://chatgpt.com", "Let in, up to a set number of requests a minute (120 a minute)",
+                 "Not signed: scored like any other visitor", "last 24 hours", "Score like any other visitor",
+                 "Send to your step-up page", "/shop"):
+        assert want in text, want
+    assert own.locator("[title*=\"signature didn't check out: 2\"]").count() >= 1
+    own.close()
+
+
+def test_saving_the_policy_sends_what_the_form_shows(page):
+    own = _kya_page(page, {"/v1/kya/policy": {"configured": False, "policy": {}},
+                           "/v1/kya/operators": {"operators": [
+                               {"origin": "https://chatgpt.com", "name": "ChatGPT agent", "added_by": "votal", "keys": 2},
+                               {"origin": "https://gone.example", "name": "Gone", "added_by": "votal", "removed": True}]}})
+    own.click("[data-ad-act=kya-view][data-v=policy]")
+    _settle(own)
+    assert own.locator("[data-kp-op='https://gone.example']").count() == 0      # not trusted: no row
+    own.select_option("[data-ad=kp-default]", "agent_lane")
+    own.select_option("[data-ad=kp-forged]", "challenge")
+    own.fill("[data-ad=kp-challenge]", "/verify")
+    own.select_option("[data-kp-op='https://chatgpt.com']", "limit")
+    own.fill("[data-kp-pm='https://chatgpt.com']", "120")
+    own.click("[data-ad-act=kya-save]")
+    _settle(own)
+    put = [c for c in own.evaluate("window.__calls") if c[1] == "PUT"]
+    assert put and put[0][0] == "/v1/kya/policy"
+    assert json.loads(put[0][2]) == {"default_verified": "agent_lane", "unverified_claim": "detect", "forged": "challenge",
+                                     "challenge_url": "/verify",
+                                     "operators": {"https://chatgpt.com": {"action": "limit", "per_minute": 120}}}
+    own.close()
+
+
+def test_companies_add_remove_and_trust_again(page):
+    own = _kya_page(page, {"/v1/kya/operators": {"operators": [
+        {"origin": "https://mine.example", "name": "Ours", "added_by": "tenant", "keys": 1, "fetched": 1},
+        {"origin": "https://seed.example:8443", "name": "Seed", "added_by": "votal", "keys": 1, "fetched": 1},
+        {"origin": "https://gone.example", "name": "Gone", "added_by": "votal", "keys": 0, "removed": True}]}})
+    own.click("[data-ad-act=kya-view][data-v=companies]")
+    _settle(own)
+    text = own.inner_text("#root")
+    assert "Not trusted for your account" in text and "Stop trusting" in text and "Remove" in text
+    own.fill("[data-ad=kc-origin]", "https://new.example")
+    own.click("[data-ad-act=kya-add]")
+    _settle(own)
+    own.click("[data-ad-act=kya-remove][data-origin='https://seed.example:8443']")
+    _settle(own)
+    own.click("[data-ad-act=kya-restore]")
+    _settle(own)
+    calls = [(c[0], c[1], json.loads(c[2]) if c[2] else None) for c in own.evaluate("window.__calls") if c[1] != "GET"]
+    assert calls == [("/v1/kya/operators", "POST", {"origin": "https://new.example", "name": ""}),
+                     ("/v1/kya/operators/seed.example%3A8443", "DELETE", None),
+                     ("/v1/kya/operators", "POST", {"origin": "https://gone.example"})]
+    own.close()

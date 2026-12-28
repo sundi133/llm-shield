@@ -19,6 +19,7 @@ from storage import tenant_store as ts
 
 A = "0123456789abcdef01234567"
 B = "fedcba9876543210fedcba98"
+C = "c" * 24
 GPU = {"renderer": "ANGLE (Apple, Apple M2, OpenGL 4.1)", "renderer_class": "gpu", "cores": 8,
        "memory": 8, "screen": "1512x982", "dpr": 2, "tz": "Europe/Berlin", "canvas_hash": "aa", "fonts_hash": "bb"}
 SWIFT = {**GPU, "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))", "renderer_class": "software"}
@@ -176,7 +177,7 @@ def test_the_legacy_pack_restores_the_previous_scores(fresh_pack, monkeypatch):
     assert "61 key presses and no corrections" in " ".join(scoring.score(s)["reasons"])
     monkeypatch.delenv("SHIELD_AGENT_DETECTION_PACK")
     scoring.pack.cache_clear()
-    assert scoring.pack()["version"] == "2026.12.16-real.3"
+    assert scoring.pack()["version"] == "2026.12.26-kya.1"
 
 
 def test_the_legacy_pack_differs_only_where_the_spec_says():
@@ -188,6 +189,7 @@ def test_the_legacy_pack_differs_only_where_the_spec_says():
     new.pop("declared_ua")                                       # task 1
     new["weights"].pop("A7S")                                    # task 2
     new["a5"].pop("assistive_value")                             # task 3
+    new["weights"].pop("A14")                                    # know-your-agent task 2
     for k in ("filled_no_events_min", "fast_gaps_min", "untrusted_fields_min"):
         new["a7"].pop(k)
     new["version"] = old["version"]
@@ -437,25 +439,38 @@ def test_the_legacy_pack_labels_nothing(fresh_pack, monkeypatch):
     assert "declared" not in scoring.score(s)
 
 
-def test_declared_sessions_are_never_indicators_or_fleet_members(fresh_pack, monkeypatch):
+def test_only_verified_agents_are_kept_out_of_indicators_and_fleets(fresh_pack, monkeypatch):
+    """Know Your Agent task 2: a claim alone no longer exempts a session."""
+    monkeypatch.delenv("SHIELD_KYA_TRUST_DECLARED", raising=False)
     published = []
     monkeypatch.setattr(worker.ind, "publish", lambda tenant, items, now: published.extend(items) or len(items))
     clear = {"verdict": {"band": "clear_agent", "score": 0.9}, "loads": 1}
-    named = {"verdict": {"band": "clear_agent", "score": 0.9, "declared": {"name": "x"}}, "loads": 1}
-    worker.publish_sessions("t", {A: clear, B: named}, {}, 1000.0)
-    assert [i["value"] for i in published] == [A]
+    claimed = {"verdict": {"band": "clear_agent", "score": 0.9, "declared": {"name": "x", "verified": False}}, "loads": 1}
+    verified = {"verdict": {"band": "clear_agent", "score": 0.9, "declared": {"name": "x", "verified": True}}, "loads": 1}
+    worker.publish_sessions("t", {A: clear, B: claimed, C: verified}, {}, 1000.0)
+    assert sorted(i["value"] for i in published) == sorted([A, B])
 
     seen = []
     class Store:
         def recent_sessions(self, tenant, since, limit):
-            return [{"shs": A, "verdict": {}}, {"shs": B, "verdict": {"declared": {"name": "x"}}}]
+            return [{"shs": A, "verdict": {}}, {"shs": B, "verdict": {"declared": {"name": "x"}}},
+                    {"shs": C, "verdict": {"declared": {"name": "x", "verified": True}}}]
         def save_fleets(self, *a):
             pass
     monkeypatch.setattr(worker.fleets_mod, "find_fleets", lambda sessions: seen.extend(s["shs"] for s in sessions) or [])
     monkeypatch.setattr(worker.ind, "set_json", lambda *a: None)
     monkeypatch.setattr(worker.ind, "settings", lambda t: {"lifetime_s": 3600})
     worker.recompute_fleets(Store(), "t", 1000.0)
-    assert seen == [A]
+    assert seen == [A, B]
+
+
+def test_the_escape_hatch_keeps_every_declared_agent_out(fresh_pack, monkeypatch):
+    monkeypatch.setenv("SHIELD_KYA_TRUST_DECLARED", "on")
+    published = []
+    monkeypatch.setattr(worker.ind, "publish", lambda tenant, items, now: published.extend(items) or len(items))
+    claimed = {"verdict": {"band": "clear_agent", "score": 0.9, "declared": {"name": "x", "verified": False}}, "loads": 1}
+    worker.publish_sessions("t", {B: claimed}, {}, 1000.0)
+    assert published == []
 
 
 # ── A7 strong and weak findings (spec agent-detection-real-agents, task 2) ──

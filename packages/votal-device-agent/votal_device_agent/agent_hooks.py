@@ -1,8 +1,10 @@
 """Coding-agent hooks on this laptop: the fleet's `agent_hooks` setting from
-the signed bundle, applied to Claude Code, Codex and GitHub Copilot. Specs:
+the signed bundle, applied to Claude Code, Codex, GitHub Copilot and
+OpenCode. Specs:
 docs/specs/claude-code-fleet-rollout.md section 4.5,
 docs/specs/rmm-kit-codex-hooks.md section 4.4,
-docs/specs/copilot-agent-hooks.md section 4.4.
+docs/specs/copilot-agent-hooks.md section 4.4,
+docs/specs/opencode-agent-hooks.md section 4.5.
 
 On every bundle the agent trusts, apply() makes the laptop match the fleet,
 for each coding agent the tenant covers:
@@ -23,6 +25,12 @@ for each coding agent the tenant covers:
         agent owns (hooks/copilot-marketplace), locked with
         allowManagedHooksOnly. The plugin's hooks run the same script with
         --target copilot, before and after each tool call and on each prompt.
+      - OpenCode 2: no command hooks, so Shield's own plugin (a JavaScript
+        module) goes into OpenCode's system plugin folder, loaded for every
+        user, with the path of hook.conf written into it. A system
+        opencode.json naming the plugin pins it on, so a repository's
+        "-votal.*" cannot switch it off; written only when that file does not
+        exist (otherwise reported). Off after on: a plugin that does nothing.
   * off, after having been on: rewrite the managed file to empty but valid
     instead of deleting it. A running Claude Code session follows edits to a
     settings file that exists but ignores one that appears mid-session (task
@@ -53,9 +61,11 @@ from votal_device_agent import hook_scripts
 CLAUDE_CODE = "claude_code"
 CODEX = "codex"
 COPILOT = "copilot"
-CODING_AGENTS = (CLAUDE_CODE, CODEX, COPILOT)
+OPENCODE = "opencode"
+CODING_AGENTS = (CLAUDE_CODE, CODEX, COPILOT, OPENCODE)
 #: 2: UserPromptSubmit next to PreToolUse, and Codex. 3: GitHub Copilot.
-HOOK_VERSION = "3"
+#: 4: OpenCode.
+HOOK_VERSION = "4"
 CODEX_MATCHER = "*"
 #: The same matcher the portal's rollout files use (core/runtime_policy/hook_kit.py).
 MATCHER = "Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Glob|Grep|WebFetch|mcp__.*"
@@ -71,6 +81,13 @@ COPILOT_PLUGIN, COPILOT_MARKETPLACE = "votal-shield-hooks", "votal"
 COPILOT_EVENTS = {"PreToolUse": "preToolUse", "PostToolUse": "postToolUse",
                   "UserPromptSubmit": "userPromptSubmitted"}
 ON_MODES = ("monitor", "enforce")
+#: Shield's OpenCode plugin: its id (the name a config's "plugins" list uses)
+#: and its file in the system plugin folder (docs/specs/opencode-agent-hooks.md 4.5).
+OPENCODE_PLUGIN_ID = "votal.shield"
+OPENCODE_PLUGIN_FILE = "votal-shield.js"
+#: Replaces the plugin when OpenCode is turned off: the same id, no hooks.
+OPENCODE_PLUGIN_OFF = ("// Written by the Votal device agent: Shield's OpenCode checks are off.\n"
+                       f'export default {{ id: "{OPENCODE_PLUGIN_ID}", setup: async () => {{}} }}\n')
 
 
 @dataclass(frozen=True)
@@ -79,6 +96,7 @@ class HookPaths:
     hooks_dir: Path            # the hook script and hook.conf; root/SYSTEM-owned, user-readable
     codex_requirements: Optional[Path] = None   # Codex's managed requirements.toml
     copilot_managed: Optional[Path] = None      # GitHub Copilot's managed-settings.json
+    opencode_system: Optional[Path] = None      # OpenCode's system config folder
 
 
 #: UNVERIFIED on Windows (spec task 0): the binary read on macOS names
@@ -93,16 +111,22 @@ def default_paths(os_name: str, install_dir: Path) -> HookPaths:
     if os_name == "macos":
         return HookPaths(Path("/Library/Application Support/ClaudeCode/managed-settings.json"),
                          install_dir / "hooks", Path("/etc/codex/requirements.toml"),
-                         Path("/Library/Application Support/GitHubCopilot/managed-settings.json"))
+                         Path("/Library/Application Support/GitHubCopilot/managed-settings.json"),
+                         Path("/Library/Application Support/opencode"))
     if os_name == "windows":
         prog = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
         data = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+        # OpenCode reads ProgramData on the drive Windows runs from, not
+        # %ProgramData% (its config/discovery.ts); SystemDrive is that drive.
+        drive = os.environ.get("SystemDrive", "C:").rstrip("\\/") + "\\"
         return HookPaths(prog / "ClaudeCode" / "managed-settings.json", install_dir / "hooks",
                          data.joinpath(*CODEX_REQUIREMENTS_WINDOWS),
-                         data.joinpath(*COPILOT_MANAGED_WINDOWS))
+                         data.joinpath(*COPILOT_MANAGED_WINDOWS),
+                         Path(drive) / "ProgramData" / "opencode")
     return HookPaths(Path("/etc/claude-code/managed-settings.json"), install_dir / "hooks",
                      Path("/etc/codex/requirements.toml"),
-                     Path("/etc/github-copilot/managed-settings.json"))
+                     Path("/etc/github-copilot/managed-settings.json"),
+                     Path("/etc/opencode"))
 
 
 def _sha(text: str) -> str:
@@ -273,6 +297,80 @@ class AgentHooks:
             path.parent.mkdir(parents=True, exist_ok=True)
             self._write_if_changed(path, text, 0o644)
 
+    # ── OpenCode ───────────────────────────────────────────────────
+
+    @property
+    def opencode_plugin_path(self) -> Path:
+        return self.paths.opencode_system / "plugins" / OPENCODE_PLUGIN_FILE
+
+    @property
+    def opencode_pin_path(self) -> Path:
+        return self.paths.opencode_system / "opencode.json"
+
+    def opencode_plugin_text(self) -> str:
+        """The plugin with this laptop's hook.conf path written in (as the
+        inside of a JavaScript string: JSON escaping is valid there)."""
+        conf = json.dumps(str(self.conf_path))[1:-1]
+        return hook_scripts.OPENCODE_PLUGIN_JS.replace("__VOTAL_HOOK_CONF__", conf)
+
+    @staticmethod
+    def opencode_pin_text() -> str:
+        return json.dumps({"plugins": [OPENCODE_PLUGIN_ID]}, indent=2) + "\n"
+
+    def _harden_opencode_dir(self) -> None:
+        """Windows: a ProgramData folder admits files from any user, and
+        OpenCode loads what is there as managed configuration. The folder
+        this agent creates admits only SYSTEM and Administrators to write
+        (OpenCode's enterprise guidance), and users to read."""
+        if self.os_name != "windows":
+            return
+        import subprocess
+        try:
+            subprocess.run(["icacls", str(self.paths.opencode_system), "/inheritance:r",
+                            "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F",
+                            "*S-1-5-32-545:(OI)(CI)RX"], capture_output=True)
+        except OSError:
+            pass
+
+    def _opencode_on(self, mine: dict) -> tuple[str, str]:
+        """The plugin, then the pin. Returns (state, reason)."""
+        system = self.paths.opencode_system
+        created = not system.exists()
+        plugins = system / "plugins"
+        plugins.mkdir(parents=True, exist_ok=True)
+        if created:
+            self._harden_opencode_dir()
+        self._write_if_changed(self.opencode_plugin_path, self.opencode_plugin_text(), 0o644)
+        self._grant_users_read()
+        pin, text = self.opencode_pin_path, self.opencode_pin_text()
+        try:
+            current = pin.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            current = None
+        if current is not None and current != text and _sha(current) != mine.get("settings_sha"):
+            # Someone else's system config: the plugin still loads, but a
+            # repository could switch it off.
+            return "", (f'add "{OPENCODE_PLUGIN_ID}" to "plugins" in {pin} (not written by '
+                        f"this agent) so a repository cannot turn the Votal plugin off")
+        if current != text:
+            _write(pin, text, 0o644)
+        mine["settings_sha"] = _sha(text)
+        return "", ""
+
+    def _opencode_off(self, mine: dict) -> tuple[str, str]:
+        state, reason = "", ""
+        if self.opencode_plugin_path.parent.exists():
+            self._write_if_changed(self.opencode_plugin_path, OPENCODE_PLUGIN_OFF, 0o644)
+        pin = self.opencode_pin_path
+        try:
+            current = pin.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            current = None
+        if current is not None and _sha(current) == mine.get("settings_sha"):
+            _write(pin, "{}\n", 0o644)
+            mine["settings_sha"] = _sha("{}\n")
+        return state, reason
+
     def conf_text(self, on_unreachable: str) -> str:
         return ("# Written by the Votal device agent. Read by claude_code_hook on each call.\n"
                 f"SHIELD_URL=http://127.0.0.1:{self.local_port}\n"
@@ -333,6 +431,8 @@ class AgentHooks:
                 continue
             if ca == COPILOT and self.paths.copilot_managed is None:
                 continue
+            if ca == OPENCODE and self.paths.opencode_system is None:
+                continue
             mine = data.setdefault(ca, {})
             on = mode_on and ca in covered
             if not on and not mine.get("ever_on") and ca not in covered:
@@ -347,6 +447,8 @@ class AgentHooks:
                         shared_done = True
                     if ca == CLAUDE_CODE:
                         state, reason = self._managed(self.settings_text(), mine)
+                    elif ca == OPENCODE:
+                        state, reason = self._opencode_on(mine)
                     elif ca == COPILOT:
                         # The plugin first: the settings must never name a
                         # folder that is not there yet.
@@ -369,6 +471,8 @@ class AgentHooks:
                 elif mine.get("ever_on"):
                     if ca == CLAUDE_CODE:
                         state, reason = self._managed("{}\n", mine)
+                    elif ca == OPENCODE:
+                        state, reason = self._opencode_off(mine)
                     elif ca == COPILOT:
                         # Empty but valid, like Claude Code's: a running
                         # session keeps following a file that exists.
@@ -416,4 +520,4 @@ class AgentHooks:
 
 
 __all__ = ["AgentHooks", "CLAUDE_CODE", "CODEX", "CODING_AGENTS", "COPILOT", "HookPaths",
-           "MATCHER", "default_paths"]
+           "MATCHER", "OPENCODE", "default_paths"]

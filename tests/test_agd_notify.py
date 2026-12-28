@@ -134,8 +134,12 @@ def test_triggers_and_declared_filter(env):
     assert nt.trigger_for(st, proven, "clear_agent") == "proven"              # proof beats the band
     st = nt.save(T, {"triggers": {"clear_agent": False}})
     assert nt.trigger_for(st, sess(A), None) is None
-    bot = sess(B, declared={"by": "ua", "name": "GPTBot"})
+    # Know Your Agent task 2: only a verified agent is skipped by default; a
+    # claim alone (a user agent token, an unverified signature) is notified.
+    bot = sess(B, declared={"by": "signature", "name": "ChatGPT agent (OpenAI)", "verified": True})
     assert nt.trigger_for(st, {**bot, "verdict": {**bot["verdict"], "signals": {"A12": 1.0}}}, None) is None
+    claimed = sess(B, declared={"by": "ua", "name": "GPTBot"})
+    assert nt.trigger_for(st, {**claimed, "verdict": {**claimed["verdict"], "signals": {"A12": 1.0}}}, None) == "proven"
     st = nt.save(T, {"include_declared": True})
     assert nt.trigger_for(st, {**bot, "verdict": {**bot["verdict"], "signals": {"A12": 1.0}}}, None) == "proven"
 

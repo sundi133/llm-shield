@@ -169,7 +169,8 @@ def request_block(headers, client_ip: str, salt: str, now: Optional[float] = Non
                   "mobile": h("sec-ch-ua-mobile", 4)},
         "origin": h("origin", 200),
     }
-    # Web Bot Auth claims (task 1): recorded, never verified here (the edge does).
+    # Web Bot Auth claims (task 1): recorded here; collector.stamp_signature adds
+    # the verification result (know-your-agent task 1).
     agent, has_input = h("signature-agent", 200), bool(headers.get("signature-input"))
     if agent or has_input:
         out["sig"] = {"agent": agent, "input": has_input}

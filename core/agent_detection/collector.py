@@ -43,7 +43,9 @@ import os
 import re
 import threading
 import time
+from collections import OrderedDict
 from typing import Optional
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
@@ -57,7 +59,18 @@ RATE_PER_IP_MIN = 240
 RATE_LAYOUT_PER_IP_MIN = 120
 RATE_PER_KEY_MIN = 6000          # per replica
 SITEKEY_CACHE_S = 30.0
+MISS_PER_CLIENT_MIN = 30         # lookups of never-seen site keys, per client, per replica
+MISS_TOTAL_MIN = 600             # and in total, per replica: Redis never sees a made-up-key flood
+RECORD_PER_KEY_MIN = 1200        # new sessions whose trap codes are stored, per site key, per replica
 _TRUTHY = ("1", "true", "yes", "on")
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        v = int((os.environ.get(name, "") or "").strip() or default)
+    except ValueError:
+        return default
+    return v if v > 0 else default
 
 
 class _Window:
@@ -82,22 +95,56 @@ class _Window:
 
 
 class _KeyCache:
-    def __init__(self, ttl: float):
+    """Site key records, 30 s. Known keys and unknown ones are kept apart, in
+    bounded LRUs, so a flood of made-up keys never evicts a real one.
+
+    A key never seen before costs one Redis lookup. A flood of well-formed,
+    made-up keys used to cost one lookup per request with no limit (and, past
+    10,000 entries, wiped the cache of real keys too). Lookups for keys this
+    replica has never seen now draw on a budget per client and per replica;
+    over it, the key reads as unknown without asking Redis. A key already
+    known is refreshed whatever the budget, so real keys never starve."""
+
+    def __init__(self, ttl: float, known_cap: int = 10_000, unknown_cap: int = 50_000,
+                 miss_per_client: int = 0, miss_total: int = 0):
         self.ttl = ttl
-        self.items: dict[str, tuple[float, Optional[dict]]] = {}
+        self.known: "OrderedDict[str, tuple[float, dict]]" = OrderedDict()
+        self.unknown: "OrderedDict[str, float]" = OrderedDict()
+        self.known_cap, self.unknown_cap = known_cap, unknown_cap
+        self.miss_client = _Window(miss_per_client or MISS_PER_CLIENT_MIN)
+        self.miss_total = _Window(miss_total or MISS_TOTAL_MIN)
         self.lock = threading.Lock()
 
-    def get(self, site_key: str) -> Optional[dict]:
+    def get(self, site_key: str, client: str = "") -> Optional[dict]:
         now = time.monotonic()
         with self.lock:
-            hit = self.items.get(site_key)
+            hit = self.known.get(site_key)
             if hit and now - hit[0] < self.ttl:
+                self.known.move_to_end(site_key)
                 return hit[1]
-        rec = sitekeys.get(site_key)
+            seen = self.unknown.get(site_key)
+            if hit is None and seen is not None and now - seen < self.ttl:
+                return None
+        if hit is None and not (self.miss_client.allow(client or "-") and self.miss_total.allow("all")):
+            return None                  # over the unknown-key budget: no Redis call
+        try:
+            rec = sitekeys.get(site_key)
+        except Exception as exc:        # noqa: BLE001 - a known key stays usable while Redis is away
+            log.warning("site key lookup failed: %s", type(exc).__name__)
+            return hit[1] if hit else None
         with self.lock:
-            if len(self.items) > 10_000:
-                self.items.clear()
-            self.items[site_key] = (now, rec)
+            if rec:
+                self.unknown.pop(site_key, None)
+                self.known[site_key] = (now, rec)
+                self.known.move_to_end(site_key)
+                while len(self.known) > self.known_cap:
+                    self.known.popitem(last=False)
+            else:
+                self.known.pop(site_key, None)
+                self.unknown[site_key] = now
+                self.unknown.move_to_end(site_key)
+                while len(self.unknown) > self.unknown_cap:
+                    self.unknown.popitem(last=False)
         return rec
 
 
@@ -133,6 +180,56 @@ def client_ip_src(request: Request, xff_hops: int = 1) -> tuple[str, str]:
     if len(parts) >= xff_hops:
         return parts[-xff_hops], "xff"
     return (parts[0], "xff") if parts else (peer, "peer")
+
+
+def sig_authorities(request: Request, site: dict, ip_src: str) -> list[str]:
+    """Hosts a Web Bot Auth signature on this request may have been made for.
+
+    - The Host the request was sent to: a direct report to the collector.
+    - The site's host as the edge reports it (X-Shield-Host, which the
+      forwarding recipes set, else X-Forwarded-Host), only when the request
+      came through the key's edge or app (edge secret or app-signed visitor)
+      AND it names one of the key's own origins. Otherwise anyone could
+      replay a signature an operator made for their own site by naming that
+      site here. X-Shield-Host comes first because hosting proxies in front
+      of the collector may rewrite X-Forwarded-Host.
+    """
+    out = [(request.headers.get("host") or request.url.netloc or "").strip().lower()]
+    if ip_src in ("edge", "signed"):
+        own = {urlsplit(o).netloc.lower() for o in site.get("origins") or []}
+        for name in ("x-shield-host", "x-forwarded-host"):
+            fwd = (request.headers.get(name) or "").split(",")[0].strip().lower()
+            if fwd and fwd in own:
+                out.append(fwd)
+    return [a for a in dict.fromkeys(out) if a]
+
+
+def stamp_signature(request: Request, site: dict, ip_src: str, req: dict) -> None:
+    """Know Your Agent task 1: add the verification result to the claim
+    request_block recorded. Never affects the response; any error leaves
+    the claim unverified, as before."""
+    if "sig" not in req:
+        return
+    from core import kya
+    if not kya.enabled():
+        return
+    from core.kya import registry, verify
+    try:
+        snap = registry.tenant_snapshot(site["tenant"])
+        proto = (request.headers.get("x-forwarded-proto") or "https").split(",")[0].strip().lower()
+        st = verify.check(request.headers, authorities=sig_authorities(request, site, ip_src),
+                          method=request.method, path=request.url.path, query=request.url.query,
+                          scheme=proto if proto in ("http", "https") else "https",
+                          keys=snap["keys"], names=snap["names"],
+                          # never verifies: tells a routing gap from a forgery (task 2)
+                          unconfirmed=[urlsplit(o).netloc for o in site.get("origins") or []])
+    except Exception as exc:            # noqa: BLE001 - fail open: the claim stays unverified
+        log.warning("signature not checked: %s", type(exc).__name__)
+        return
+    if st:
+        req["sig"].update(verified=st["verified"], reason=st["reason"], operator=st["agent"][:200])
+        if st.get("name"):
+            req["sig"]["name"] = st["name"][:80]
 
 
 def _record_proof_ip(tenant: str, shs: str, ip: str, why: str, src: str, net: str = "") -> None:
@@ -187,6 +284,16 @@ class _Issued:
             self.seen.add(k)
             return True
 
+    def seen_or(self, k: str, allowed) -> bool:
+        """first(k), but only when allowed() says the write may happen; a
+        refused one isn't marked, so a later page view can still store it."""
+        with self.lock:
+            if k in self.seen:
+                return False
+        if not allowed():
+            return False
+        return self.first(k)
+
 
 def create_app() -> FastAPI:
     if _agd.collector_enabled():
@@ -198,6 +305,22 @@ def create_app() -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     per_ip, per_key, cache = _Window(RATE_PER_IP_MIN), _Window(RATE_PER_KEY_MIN), _KeyCache(SITEKEY_CACHE_S)
     per_ip_layout, issued = _Window(RATE_LAYOUT_PER_IP_MIN), _Issued()
+    per_key_record = _Window(_env_int("SHIELD_AGD_RECORD_PER_KEY_MIN", RECORD_PER_KEY_MIN))
+    over_budget_logged: dict[str, int] = {}
+
+    def may_record(tenant: str, site_key: str, what: str) -> bool:
+        """Storing a session's codes is a Redis write that lives 24 h. A flood
+        of made-up session ids used to write without limit; now each site key
+        stores at most RECORD_PER_KEY_MIN new sessions a minute. Over it the
+        layout still works (the session's own codes are recomputed, never
+        looked up); only links to other sessions are missed for the excess."""
+        if per_key_record.allow(site_key):
+            return True
+        minute = int(time.time() // 60)
+        if over_budget_logged.get(site_key) != minute:
+            over_budget_logged[site_key] = minute
+            log.warning("trap code storage over budget for a site key (%s); excess sessions not stored", what)
+        return False
     app.state.limits = (per_ip, per_key)
     app.state.sitekey_cache = cache
 
@@ -208,7 +331,9 @@ def create_app() -> FastAPI:
         b = beacons.parse(body) if body is not None else None
         if b is None:
             return _no_content()
-        site = cache.get(b["site_key"])
+        if not sitekeys.looks_like_key(b["site_key"]):
+            return _no_content()
+        site = cache.get(b["site_key"], client_ip(request))
         if not site or site.get("platform") != "web":
             return _no_content()
         origin = (request.headers.get("origin") or "").strip().lower()
@@ -220,6 +345,7 @@ def create_app() -> FastAPI:
         if not per_key.allow(b["site_key"]) or not per_ip.allow(ip):
             return _no_content()
         entry = {**b, "req": beacons.request_block(request.headers, ip, _agd.hash_salt())}
+        stamp_signature(request, site, ip_src, entry["req"])
         if site.get("trap_placement") in ("rotate", "assistive"):    # what we handed out, never the tag's claim
             entry["trap_placement"] = traps.placement_of(site["tenant"], b["shs"], site["trap_placement"])
         try:
@@ -247,7 +373,7 @@ def create_app() -> FastAPI:
     def layout(request: Request, k: str = "", s: str = ""):
         origin = request_origin(request)
         out, headers = _EMPTY, {"Cache-Control": "no-store", "Vary": "Origin, Referer"}
-        site = cache.get(k) if _agd.collector_enabled() and sitekeys.looks_like_key(k) else None
+        site = cache.get(k, client_ip(request)) if _agd.collector_enabled() and sitekeys.looks_like_key(k) else None
         if site and origin in site.get("origins", []):
             headers["Access-Control-Allow-Origin"] = origin
             ip = visitor_ip(request, site)
@@ -255,7 +381,7 @@ def create_app() -> FastAPI:
                 tenant = site["tenant"]
                 if site.get("traps", True):
                     out = traps.layout(tenant, s, placement=traps.placement_of(tenant, s, site.get("trap_placement")))
-                    if issued.first(f"{tenant}|{s}|{traps.day()}"):
+                    if issued.seen_or(f"{tenant}|{s}|{traps.day()}", lambda: may_record(tenant, k, "trap")):
                         try:
                             traps.record(tenant, traps.issued_codes(tenant, s), s)
                         except Exception as exc:  # noqa: BLE001 - the layout still works for T1
@@ -267,7 +393,7 @@ def create_app() -> FastAPI:
                     p = decoys.plan(tenant, st)
                     d3 = traps.code(traps.tenant_key(tenant), s, "D3", traps.day())
                     out = {**out, "d3": {"key": decoys.session_key(p, d3), "api": p["api"]}}
-                    if issued.first(f"{tenant}|{s}|D3|{traps.day()}"):
+                    if issued.seen_or(f"{tenant}|{s}|D3|{traps.day()}", lambda: may_record(tenant, k, "D3")):
                         try:
                             traps.record(tenant, [d3], s)
                         except Exception as exc:  # noqa: BLE001
@@ -277,10 +403,10 @@ def create_app() -> FastAPI:
     def canary(request: Request, code: str, k: str = ""):
         if not _agd.collector_enabled() or not traps.CODE_RE.match(code or ""):
             return _no_content()
-        site = cache.get(k) if sitekeys.looks_like_key(k) else None
+        site = cache.get(k, client_ip(request)) if sitekeys.looks_like_key(k) else None
         if not site:
             return _no_content()
-        ip = visitor_ip(request, site)
+        ip, ip_src = visitor_ip_src(request, site)
         if not per_ip.allow(ip):
             return _no_content()
         tenant = site["tenant"]
@@ -290,6 +416,7 @@ def create_app() -> FastAPI:
                 entry = {"v": 1, "site_key": k, "shs": owner, "kind": "canary",
                          "traps": {"shown": [], "hit": [{"trap": "T2", "code_match": True}]},
                          "req": beacons.request_block(request.headers, ip, _agd.hash_salt())}
+                stamp_signature(request, site, ip_src, entry["req"])
                 cookie = (request.cookies.get("_shs") or "").strip()
                 if re.fullmatch(r"[0-9a-f]{24}", cookie) and cookie != owner:
                     entry["traps"]["hit"][0]["cookie_shs"] = cookie   # another session followed it
@@ -341,7 +468,7 @@ def create_app() -> FastAPI:
         if not _agd.collector_enabled():
             return _NOT_FOUND
         k = (request.headers.get("x-shield-site") or "").strip()
-        site = cache.get(k) if sitekeys.looks_like_key(k) else None
+        site = cache.get(k, client_ip(request)) if sitekeys.looks_like_key(k) else None
         if not site:
             return _NOT_FOUND
         tenant = site["tenant"]
@@ -358,6 +485,7 @@ def create_app() -> FastAPI:
         # replace X-Forwarded-For. Unsigned or stale: read it as for tag reports.
         ip, ip_src = visitor_ip_src(request, site, k, path)
         req = beacons.request_block(request.headers, ip, _agd.hash_salt())
+        stamp_signature(request, site, ip_src, req)
         cookie = (request.cookies.get("_shs") or "").strip()
         pseudo = not re.fullmatch(r"[0-9a-f]{24}", cookie)
         if pseudo:

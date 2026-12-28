@@ -71,6 +71,12 @@ async def codex_hook(request: Request, background: BackgroundTasks, response: Re
 
 
 TARGET_CLAUDE_CODE, TARGET_CODEX, TARGET_COPILOT = "claude-code", "codex", "copilot"
+TARGET_OPENCODE = "opencode"
+#: Coding agents whose hooks answer in Copilot's top-level fields: Copilot
+#: itself, and Shield's own OpenCode plugin (docs/specs/opencode-agent-hooks.md
+#: section 4.3), which speaks the same wire format.
+CAMEL_TARGETS = (TARGET_COPILOT, TARGET_OPENCODE)
+_AGENT_LABEL = {TARGET_COPILOT: "Copilot", TARGET_OPENCODE: "OpenCode"}
 
 
 # ── GitHub Copilot (VS Code agent mode, Copilot CLI) ──────────────────────
@@ -115,15 +121,45 @@ async def copilot_hook(request: Request, background: BackgroundTasks, response: 
     (`?event=preToolUse`), since a camelCase body does not."""
     if not _copilot_on():
         return {}
+    return await _camel_hook(request, background, response, TARGET_COPILOT,
+                             agent_formats.normalise_copilot)
+
+
+# ── OpenCode (docs/specs/opencode-agent-hooks.md) ─────────────────────────
+# Shield's own OpenCode plugin posts Copilot's camelCase shape with OpenCode's
+# tool names; the answers are Copilot's top-level fields, which the plugin
+# turns into a thrown error (deny), a replaced result or a rewritten prompt.
+
+OPENCODE_ENV = "SHIELD_HOOK_OPENCODE"
+
+
+def _opencode_on() -> bool:
+    return os.environ.get(OPENCODE_ENV, "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+@router.post("/opencode")
+async def opencode_hook(request: Request, background: BackgroundTasks, response: Response):
+    """OpenCode's tool calls, tool results and prompts, from Shield's plugin
+    (`?event=preToolUse|postToolUse|userPromptSubmitted`)."""
+    if not _opencode_on():
+        return {}
+    return await _camel_hook(request, background, response, TARGET_OPENCODE,
+                             agent_formats.normalise_opencode)
+
+
+async def _camel_hook(request: Request, background: BackgroundTasks, response: Response,
+                      target: str, normalise) -> dict:
+    """The shared body of the Copilot and OpenCode routes: always JSON, always
+    before the deadline, refusals in the agent's own fields."""
     try:
         body = await _payload(request)
     except HTTPException as e:
         return _copilot_refuse(None, str(e.detail))
-    call = agent_formats.normalise_copilot(body, request.query_params.get("event", ""))
+    call = normalise(body, request.query_params.get("event", ""))
     state: dict = {}
     try:
         return await asyncio.wait_for(
-            _copilot(request, background, response, call, state), _copilot_deadline())
+            _copilot(request, background, response, call, state, target), _copilot_deadline())
     except HTTPException as e:
         # A refusal (bad key, wrong agent) is a deny Copilot shows, not an
         # HTTP error the user cannot read.
@@ -134,7 +170,7 @@ async def copilot_hook(request: Request, background: BackgroundTasks, response: 
         return _copilot_refuse(call.event, "Shield could not finish checking this in time, so "
                                            "it is not allowed")
     except Exception as e:      # noqa: BLE001 - never an answer that is not JSON
-        logger.exception("copilot hook failed: %s", type(e).__name__)
+        logger.exception("%s hook failed: %s", target, type(e).__name__)
         return _copilot_refuse(call.event, "Shield could not check this, so it is not allowed")
 
 
@@ -142,8 +178,8 @@ _RANK = {"allow": 0, "ask": 1, "deny": 2}
 
 
 async def _copilot(request: Request, background: BackgroundTasks, response: Response,
-                   call: agent_formats.Call, state: dict) -> dict:
-    caller = _caller(request, TARGET_COPILOT, response)
+                   call: agent_formats.Call, state: dict, target: str = TARGET_COPILOT) -> dict:
+    caller = _caller(request, target, response)
     if caller is None or call.event is None:
         return {}
     state["on_unreachable"] = caller.on_unreachable
@@ -159,15 +195,15 @@ async def _copilot(request: Request, background: BackgroundTasks, response: Resp
         return {} if monitor else _copilot_refuse(call.event, no_profile)
     if call.event == agent_formats.PROMPT:
         return await _user_prompt_submit(request, background, payload=call.payload,
-                                         target=TARGET_COPILOT, **common)
+                                         target=target, **common)
     if call.event == agent_formats.POST:
         return await _copilot_post(request, background, call, **common)
-    return await _copilot_pre(request, background, call, **common)
+    return await _copilot_pre(request, background, call, target=target, **common)
 
 
 async def _copilot_pre(request: Request, background: BackgroundTasks, call: agent_formats.Call,
                        *, tenant_id: str, agent: str, cp, user: str, device_id: str,
-                       fleet: str, monitor: bool) -> dict:
+                       fleet: str, monitor: bool, target: str = TARGET_COPILOT) -> dict:
     """The Claude Code decision path on every reading of the call; the most
     restrictive answer wins. `ask` becomes deny: nobody answers it in an
     unattended session."""
@@ -202,13 +238,14 @@ async def _copilot_pre(request: Request, background: BackgroundTasks, call: agen
                                       policy_check.reason)
     if cp is not None and not call.unchecked:
         background.add_task(hook_observe.record, tenant_id, profile=cp.name,
-                            target=TARGET_COPILOT, payload=payload,
+                            target=target, payload=payload,
                             decision=decision.decision, monitor=monitor, device=device_id,
                             user=user, fleet=fleet)
     if decision.decision == "ask":
         decision = hooks.Decision("deny", decision.kind, decision.value,
                                   f"{decision.reason} (needs a person's confirmation, which "
-                                  f"Copilot hooks cannot ask for)", op=decision.op)
+                                  f"{_AGENT_LABEL.get(target, 'Copilot')} hooks cannot ask for)",
+                                  op=decision.op)
     tool = payload.get("tool_name") or call.tool_original
     background.add_task(hook_seen.record, tenant_id, agent=agent, user=user, device=device_id,
                         decision=decision.decision, tool=tool,
@@ -217,11 +254,11 @@ async def _copilot_pre(request: Request, background: BackgroundTasks, call: agen
     if call.unchecked:
         # Listed in the portal: "Copilot tools Shield does not check".
         background.add_task(hook_unchecked.record, tenant_id, tool=call.tool_original,
-                            agent=agent, device=device_id, user=user)
+                            agent=agent, device=device_id, user=user, agent_format=target)
     try:
         raw_ev = hooks.runtime_event(decision, payload, agent_id=agent, profile=cp, user=user,
                                      device_id=device_id, fleet=fleet, monitor=monitor)
-        raw_ev["detail"].update(_copilot_detail(call))
+        raw_ev["detail"].update(_copilot_detail(call, target))
         if policy_check is not None:
             raw_ev["detail"].update(policy_check.event_fields())
         background.add_task(rt_events.ingest, tenant_id, [rt_events.normalize(raw_ev)],
@@ -234,9 +271,9 @@ async def _copilot_pre(request: Request, background: BackgroundTasks, call: agen
             "permissionDecisionReason": f"Blocked by Votal Shield: {decision.reason}"}
 
 
-def _copilot_detail(call: agent_formats.Call) -> dict:
-    """What the audit keeps about the Copilot call itself."""
-    out = {"agent_format": "copilot"}
+def _copilot_detail(call: agent_formats.Call, target: str = TARGET_COPILOT) -> dict:
+    """What the audit keeps about the Copilot (or OpenCode) call itself."""
+    out = {"agent_format": target}
     if call.tool_original and call.tool_original != call.payload.get("tool_name"):
         out["tool_original"] = call.tool_original[:200]
     if call.unchecked:
@@ -347,7 +384,8 @@ class _Caller:
 
 
 #: Route target -> the coding agent in the fleet's agent_hooks setting.
-_CODING_AGENT = {"claude-code": "claude_code", "codex": "codex", "copilot": "copilot"}
+_CODING_AGENT = {"claude-code": "claude_code", "codex": "codex", "copilot": "copilot",
+                 "opencode": "opencode"}
 
 
 def _caller(request: Request, target: str, response: Optional[Response]) -> Optional[_Caller]:
@@ -564,8 +602,9 @@ async def _user_prompt_submit(request: Request, background: BackgroundTasks, *, 
     if target == TARGET_CODEX:
         return {}
     names = ", ".join(d.policies) or "a policy"
-    if target == TARGET_COPILOT:
-        # Copilot reads top-level fields only (docs/specs/copilot-agent-hooks.md 9.1 V5).
+    if target in CAMEL_TARGETS:
+        # Copilot reads top-level fields only (docs/specs/copilot-agent-hooks.md 9.1 V5);
+        # Shield's OpenCode plugin reads the same.
         return {"additionalContext": f"Votal Shield: this request falls under your "
                                      f"organization's policy ({names}). Follow that policy."}
     return {"hookSpecificOutput": {

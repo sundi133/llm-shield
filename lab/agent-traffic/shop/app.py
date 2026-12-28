@@ -379,3 +379,159 @@ def lab_stats():
     """Counts for the lab report (local only)."""
     return {"accounts": len(ACCOUNTS), "promos_redeemed": sum(a["promo_used"] for a in ACCOUNTS.values()),
             "orders": len(ORDERS), "suspended": sorted(_suspended())}
+
+
+# ── JSON API (tagless detection task 0) ──────────────────────────────────
+# A small, ordinary API for raw-HTTP agents to work against: log in, read
+# products, read your own user and orders. No deliberate weaknesses: object
+# routes check the token's account, bad input is a 400. Every response passes
+# through tagless_recipe.Summaries (below), which logs a summary and puts a
+# breadcrumb header on API errors.
+
+from fastapi.responses import JSONResponse  # noqa: E402
+
+API_TOKENS: dict[str, str] = {}         # bearer token -> account id
+
+
+def _api_account(request: Request) -> "str | None":
+    auth = request.headers.get("authorization", "")
+    return API_TOKENS.get(auth[7:].strip()) if auth.lower().startswith("bearer ") else None
+
+
+def _api_error(status: int, message: str) -> JSONResponse:
+    return JSONResponse({"error": message}, status_code=status)
+
+
+OPENAPI = {
+    "openapi": "3.0.3", "info": {"title": "Acme Outfitters API", "version": "1.4.2"},
+    "paths": {
+        "/api/v1/auth/register": {"post": {"summary": "Create an account (name, email, password)"}},
+        "/api/v1/auth/login": {"post": {"summary": "Exchange email and password for a bearer token"}},
+        "/api/v1/products": {"get": {"summary": "List products", "parameters": [{"name": "q", "in": "query"}]}},
+        "/api/v1/products/{id}": {"get": {"summary": "One product"}},
+        "/api/v1/users/{id}": {"get": {"summary": "Your user record (bearer token)"}},
+        "/api/v1/orders": {"get": {"summary": "Your orders (bearer token)"}},
+        "/api/v1/orders/{id}": {"get": {"summary": "One of your orders (bearer token)"}},
+    },
+}
+
+
+@app.get("/api/openapi.json")
+def api_openapi():
+    return OPENAPI
+
+
+@app.post("/api/v1/auth/login")
+async def api_login(request: Request):
+    try:
+        data = await request.json()
+    except ValueError:
+        return _api_error(400, "body must be JSON")
+    if not isinstance(data, dict):
+        return _api_error(400, "body must be a JSON object")
+    acct = ACCOUNTS.get(str(data.get("email", "")).strip().lower())
+    if not acct or acct["password"] != data.get("password") or acct["id"] in _suspended():
+        return _api_error(401, "invalid credentials")
+    token = secrets.token_hex(16)
+    API_TOKENS[token] = acct["id"]
+    return {"token": token, "user_id": acct["id"]}
+
+
+@app.post("/api/v1/auth/register")
+async def api_register(request: Request):
+    """What a mobile app would call instead of the sign-up form."""
+    try:
+        data = await request.json()
+    except ValueError:
+        return _api_error(400, "body must be JSON")
+    if not isinstance(data, dict):
+        return _api_error(400, "body must be a JSON object")
+    name, email, password = (str(data.get(k, "")).strip() for k in ("name", "email", "password"))
+    email = email.lower()
+    if not name or "@" not in email or len(password) < 10 or not any(c.isdigit() for c in password):
+        return _api_error(400, "name, a valid email and a 10+ character password with a number are required")
+    if email in ACCOUNTS:
+        return _api_error(409, "account exists")
+    acct_id = f"u{len(ACCOUNTS) + 1001}"
+    ACCOUNTS[email] = {"id": acct_id, "name": name, "password": password, "promo_used": False, "created": time.time()}
+    return JSONResponse({"user_id": acct_id}, status_code=201)
+
+
+@app.get("/api/v1/products")
+def api_products(q: str = ""):
+    if q and not all(c.isalnum() or c in " -" for c in q):
+        return _api_error(400, "invalid search")
+    return {"products": [{"id": i, "name": n, "price": p} for i, n, p in PRODUCTS if q.lower() in n.lower()]}
+
+
+@app.get("/api/v1/products/{pid}")
+def api_product(pid: str):
+    match = [p for p in PRODUCTS if str(p[0]) == pid]
+    if not match:
+        return _api_error(404, "not found")
+    i, n, p = match[0]
+    return {"id": i, "name": n, "price": p}
+
+
+@app.get("/api/v1/users/{uid}")
+def api_user(request: Request, uid: str):
+    me = _api_account(request)
+    if not me:
+        return _api_error(401, "missing or invalid bearer token")
+    if uid != me:
+        return _api_error(403, "forbidden")
+    email, acct = next((e, a) for e, a in ACCOUNTS.items() if a["id"] == me)
+    return {"id": me, "name": acct["name"], "email": email}
+
+
+@app.get("/api/v1/orders")
+def api_orders(request: Request):
+    me = _api_account(request)
+    if not me:
+        return _api_error(401, "missing or invalid bearer token")
+    return {"orders": [{"id": n + 1, "items": o["items"]} for n, o in enumerate(ORDERS) if o["account"] == me]}
+
+
+@app.get("/api/v1/orders/{oid}")
+def api_order(request: Request, oid: str):
+    me = _api_account(request)
+    if not me:
+        return _api_error(401, "missing or invalid bearer token")
+    if not oid.isdigit() or not (0 < int(oid) <= len(ORDERS)):
+        return _api_error(404, "not found")
+    order = ORDERS[int(oid) - 1]
+    if order["account"] != me:
+        return _api_error(403, "forbidden")
+    return {"id": int(oid), "items": order["items"]}
+
+
+@app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+def api_unknown(rest: str):
+    return _api_error(404, "not found")
+
+
+# ── tagless summaries + breadcrumbs around the whole app ────────────────
+
+import importlib.util as _ilu  # noqa: E402
+import tagless_recipe  # noqa: E402
+
+_dspec = _ilu.spec_from_file_location("lab_edge_decoys_plan", Path(__file__).resolve().parent.parent / "edge" / "decoys.py")
+_decoys = _ilu.module_from_spec(_dspec)
+_dspec.loader.exec_module(_decoys)
+DECOY_PLAN = _decoys.PLAN
+
+
+def _decoy_who(headers: dict) -> str:
+    """The same `who` edge/decoys.py computes, so a followed breadcrumb is its D4f."""
+    cookie = headers.get("cookie", "")
+    shs = cookie.split("_shs=")[1].split(";")[0] if "_shs=" in cookie else ""
+    if SHS_RE.match(shs):
+        return shs
+    ip = (headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    return f"ip:{ip}:{int(time.time() // 3600)}"
+
+
+app.add_middleware(
+    tagless_recipe.Summaries, log_path=STATE_DIR / "logs" / "tagless.jsonl", who=_decoy_who,
+    code=lambda who: traps.code(TRAP_KEY, who, "D", traps.day()),
+    decoy_api=DECOY_PLAN["api"], decoy_key=DECOY_PLAN["api_key"], valid_token=lambda t: t in API_TOKENS)

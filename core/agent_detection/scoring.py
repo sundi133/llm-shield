@@ -97,6 +97,14 @@ def add(sess: dict, e: dict) -> dict:
     sig = req.get("sig") or {}
     if sig.get("agent"):
         _add_unique(sess.setdefault("sig_agents", []), str(sig["agent"])[:200], 3)
+    if "verified" in sig:                # know-your-agent task 1: a verified stamp wins
+        _add_unique(sess.setdefault("sig_reasons", []), str(sig.get("reason") or "")[:40], 8)
+        prev = sess.get("sig_status") or {}
+        if not prev.get("verified"):
+            sess["sig_status"] = {"operator": str(sig.get("operator") or "")[:200],
+                                  "verified": sig["verified"] is True,
+                                  "reason": str(sig.get("reason") or "")[:40],
+                                  "name": str(sig.get("name") or "")[:80]}
     if req:
         ch = client_hash(req)
         _add_unique(sess["clients"], ch)
@@ -181,6 +189,12 @@ def declared(sess: dict) -> Optional[dict]:
     tokens = pack().get("declared_ua")
     if tokens is None:                       # legacy pack: no labels at all
         return None
+    st = sess.get("sig_status")
+    if st:                               # checked by the collector (know-your-agent task 1)
+        name = st["name"] if st.get("verified") and st.get("name") else _sig_name(st.get("operator") or "")
+        if name:
+            return {"by": "signature", "name": name, "verified": st.get("verified") is True,
+                    "reason": st.get("reason") or ""}
     for a in sess.get("sig_agents") or []:
         return {"by": "signature", "name": _sig_name(a), "verified": False}
     for cs in (sess.get("client_strings") or {}).values():
@@ -382,8 +396,25 @@ def a9_environment(sess: dict, signals: dict):
     return 1.0, [why]
 
 
+def a14_forged(sess: dict, _signals: dict):
+    """Know Your Agent task 2: claimed an agent operator, and the signature
+    doesn't verify for this site or the collector at all (bad_signature).
+    Strong, not proof. A key the operator hasn't published (unknown_key, e.g.
+    a rotation not yet fetched), an expired signature and a routing gap
+    (host_unconfirmed) only leave the claim unverified."""
+    if "A14" not in pack()["weights"]:
+        return 0.0, None
+    from core import kya
+    st = sess.get("sig_status") or {}
+    if kya.trust_declared() or st.get("verified") or "bad_signature" not in (sess.get("sig_reasons") or []):
+        return 0.0, None
+    op = st.get("operator") or "an AI agent operator"
+    return 1.0, [(f"Signature-Agent claims {op}; the signature does not verify for this site",
+                  f"Claims to be an AI agent run by {_sig_name(op) or op}, but its signature didn't check out")]
+
+
 DETECTORS = [("A5", a5_traps), ("A7", a7_interaction), ("A8", a8_automation),
-             ("A10", a10_contradictions), ("A12", a12_decoys),
+             ("A10", a10_contradictions), ("A12", a12_decoys), ("A14", a14_forged),
              ("A9", a9_environment)]     # A9 last: it reads the others
 
 
@@ -430,7 +461,20 @@ _GENERIC = {
     "A9": "Unusual graphics, common in cloud browsers",
     "A10": "The browser or device changed during the session",
     "A12": "Touched a decoy planted for AI agents",
+    "A14": "Claimed to be a known AI agent, but its signature didn't check out",
 }
+
+
+def exempt(verdict: Optional[dict]) -> bool:
+    """Kept out of fleets, indicators and notifications as a declared agent.
+    Task 2: only a verified signature, unless SHIELD_KYA_TRUST_DECLARED=on.
+    An unverified claim (a user agent token, or a signature that didn't
+    verify) is scored and published like any other session."""
+    d = (verdict or {}).get("declared")
+    if not d:
+        return False
+    from core import kya
+    return kya.trust_declared() or d.get("verified") is True
 
 
 def findings_of(verdict: dict) -> list[dict]:

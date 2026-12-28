@@ -82,6 +82,9 @@ COPY core/webhook_dispatcher.py core/
 COPY core/check_alerts.py core/
 COPY core/models.py core/
 COPY core/llm_backend.py core/
+# Cloud model backends (docs/specs/data-plane-cloud-model-backends.md), reached
+# through core/llm_backend.py's backend checks.
+COPY core/model_providers/__init__.py core/model_providers/azure.py core/model_providers/
 # Security hardening — IEMLabs VAPT fixes (May 2026)
 COPY core/url_safety.py core/
 COPY core/security_headers.py core/
@@ -156,7 +159,9 @@ COPY storage/process_cache.py storage/
 # AI agent detection (rev 8): admin routes, and the collector, which runs from
 # this image as its own service: python -m core.agent_detection.collector
 COPY api/routes_agent_detection.py api/
+COPY api/routes_kya.py api/
 COPY core/agent_detection/ core/agent_detection/
+COPY core/kya/ core/kya/
 # Password sign-in (docs/specs/password-sign-in.md), imported by admin_app.py.
 COPY api/routes_password_auth.py api/
 COPY api/routes_people.py api/

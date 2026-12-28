@@ -13,8 +13,15 @@ GitHub Copilot (VS Code agent mode, Copilot CLI) sends one of two styles:
 
 Both use Copilot's own tool names and arguments (`view {path}`, `create {path,
 file_text}`, `edit {path, old_str, new_str}`) and name MCP tools
-`<server>-<tool>`, all captured in task 0 (section 9.1). Pure functions: no
-I/O, no imports beyond the standard library.
+`<server>-<tool>`, all captured in task 0 (section 9.1).
+
+OpenCode (V2 plugins, docs/specs/opencode-agent-hooks.md) is sent by Shield's
+own plugin in Copilot's camelCase shape (the hook URL names the event), with
+OpenCode's tool names and arguments (`read {path}`, `edit {path, oldString,
+newString}`, `patch {patchText}`) and MCP tools named `<server>_<tool>`
+(task 0, V9 and V10). normalise_opencode maps those.
+
+Pure functions: no I/O, no imports beyond the standard library.
 """
 
 from __future__ import annotations
@@ -133,12 +140,13 @@ def event_of(body: dict, query_event: str = "") -> Optional[str]:
     return None
 
 
-def mcp_readings(name: str) -> list[str]:
-    """Every `mcp__<server>__<tool>` a `<server>-<tool>` name can mean. A
-    server or a tool name may itself contain `-`, so each split is a reading."""
+def mcp_readings(name: str, sep: str = "-") -> list[str]:
+    """Every `mcp__<server>__<tool>` a `<server><sep><tool>` name can mean. A
+    server or a tool name may itself contain the separator, so each split is
+    a reading. Copilot separates with `-`, OpenCode with `_`."""
     out = []
     for i, ch in enumerate(name):
-        if ch == "-" and 0 < i < len(name) - 1:
+        if ch == sep and 0 < i < len(name) - 1:
             out.append(f"mcp__{name[:i]}__{name[i + 1:]}")
             if len(out) >= _MAX_SPLITS:
                 break
@@ -229,5 +237,94 @@ def normalise_copilot(body: dict, query_event: str = "") -> Call:
                 result_type=result_type)
 
 
-__all__ = ["ALIAS", "BUILTIN", "Call", "EVENTS", "POST", "PRE", "PROMPT", "SESSION_TOOLS",
-           "event_of", "mcp_readings", "normalise_copilot"]
+# ── OpenCode (docs/specs/opencode-agent-hooks.md section 4.4) ─────────────
+
+#: OpenCode's built-in tools (V2.6.7, task 0 V9) -> the canonical tool and
+#: its arguments -> Claude Code's.
+OPENCODE_BUILTIN = {
+    "shell": ("Bash", {}),
+    "read": ("Read", _PATH),
+    "write": ("Write", _PATH),
+    "edit": ("Edit", {"path": "file_path", "oldString": "old_string",
+                      "newString": "new_string", "replaceAll": "replace_all"}),
+    "glob": ("Glob", {}), "grep": ("Grep", {}),
+    "webfetch": ("WebFetch", {}), "websearch": ("WebSearch", {}),
+}
+
+#: Allowed without a check: nothing the runtime profile governs, or work
+#: whose own tool calls run the hooks (a subagent's session, task 0 V5; Code
+#: Mode's inner calls, V6).
+OPENCODE_SESSION_TOOLS = frozenset({"question", "skill", "subagent", "execute"})
+
+_PATCH_FILE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$|^\*\*\* Move to: (.+?)\s*$",
+                         re.M)
+
+
+def patch_paths(text: Any) -> list[str]:
+    """Every file an OpenCode `patch` names, in order, without repeats."""
+    out: list[str] = []
+    if not isinstance(text, str):
+        return out
+    for m in _PATCH_FILE.finditer(text):
+        p = (m.group(1) or m.group(2) or "").strip()
+        if p and p not in out:
+            out.append(p)
+        if len(out) >= _MAX_SPLITS:
+            break
+    return out
+
+
+def normalise_opencode(body: dict, query_event: str = "") -> Call:
+    """One body from Shield's OpenCode plugin -> a Call the hook route decides
+    on. The plugin sends Copilot's camelCase fields; the tools are OpenCode's."""
+    event = event_of(body, query_event)
+    base = {
+        "hook_event_name": event or "",
+        "session_id": _s(body.get("sessionId")),
+        "cwd": _s(body.get("cwd")),
+        "tool_use_id": _s(body.get("toolCallId")),
+    }
+    if event == PROMPT:
+        base["prompt"] = body.get("prompt")
+        return Call(event, "camel", base, [base])
+    name = _s(body.get("toolName"))
+    args = _args(body.get("toolArgs"))
+    result_type = ""
+    if event == POST:
+        text, result_type = _result_text(body.get("toolResult"))
+        base["tool_response"] = text
+
+    def reading(tool: str, tool_input: dict) -> dict:
+        return {**base, "tool_name": tool, "tool_input": tool_input}
+
+    def done(payloads: list, unchecked: bool = False) -> Call:
+        first = payloads[0] if payloads else reading(name, args)
+        return Call(event, "camel", first, [] if unchecked else payloads,
+                    tool_original=name, unchecked=unchecked, result_type=result_type)
+
+    if name in OPENCODE_BUILTIN:
+        tool, mapping = OPENCODE_BUILTIN[name]
+        return done([reading(tool, _rename(args, mapping))])
+    if name == "patch":
+        paths = patch_paths(args.get("patchText"))
+        if not paths:
+            # A patch that names no file cannot be placed: checked as a write
+            # with no path, which the shared code denies (as a missing path).
+            return done([reading("Write", {"content": _s(args.get("patchText"))})])
+        content = _s(args.get("patchText"))
+        return done([reading("Write", {"file_path": p, "content": content}) for p in paths])
+    if name in OPENCODE_SESSION_TOOLS or not name:
+        return done([], unchecked=True)
+    if "_" in name:
+        payloads = [reading(r, args) for r in mcp_readings(name, "_")]
+        if payloads:
+            return done(payloads)
+    fb = _fallback(name, args)
+    if fb is not None:
+        return done([reading(*fb)])
+    return done([], unchecked=True)
+
+
+__all__ = ["ALIAS", "BUILTIN", "Call", "EVENTS", "OPENCODE_BUILTIN", "OPENCODE_SESSION_TOOLS",
+           "POST", "PRE", "PROMPT", "SESSION_TOOLS", "event_of", "mcp_readings",
+           "normalise_copilot", "normalise_opencode", "patch_paths"]
