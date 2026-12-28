@@ -31,6 +31,7 @@ def test_device_paths_are_exactly_these():
         # docs/specs/rmm-kit-codex-hooks.md, docs/specs/copilot-agent-hooks.md
         ("POST", "/v1/shield/hooks/codex"),
         ("POST", "/v1/shield/hooks/copilot"),
+        ("POST", "/v1/shield/hooks/opencode"),     # docs/specs/opencode-agent-hooks.md
         ("POST", "/guardrails/input"),
         # docs/specs/device-agent-file-screening.md, task 1
         ("POST", "/guardrails/file"),

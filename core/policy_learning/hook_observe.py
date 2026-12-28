@@ -55,7 +55,8 @@ SETTING = "policy_learning_hooks"
 KINDS = ("exec", "file", "net", "mcp", "tool")
 CAPS = {"exec": 1000, "file": 1000, "net": 2000, "mcp": 500, "tool": 200}
 OUTCOMES = {"allow": "allowed", "deny": "denied", "ask": "asked"}
-AGENTS = {"claude-code": "claude_code", "codex": "codex", "copilot": "copilot"}
+AGENTS = {"claude-code": "claude_code", "codex": "codex", "copilot": "copilot",
+          "opencode": "opencode"}
 SPREAD_MAX = 50                 # device and user hashes kept per shape
 FLEETS_MAX = 20
 FLUSH_INTERVAL_S = 30

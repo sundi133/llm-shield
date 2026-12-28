@@ -63,6 +63,8 @@ DEVICE_PATHS = frozenset({
     # (docs/specs/rmm-kit-codex-hooks.md, docs/specs/copilot-agent-hooks.md).
     ("POST", "/v1/shield/hooks/codex"),
     ("POST", "/v1/shield/hooks/copilot"),
+    # And for OpenCode, from Shield's plugin (docs/specs/opencode-agent-hooks.md).
+    ("POST", "/v1/shield/hooks/opencode"),
     # Shield's model for prompts the laptop rules did not settle
     # (docs/specs/device-remote-model.md, task 1).
     ("POST", "/guardrails/input"),

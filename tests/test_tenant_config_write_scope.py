@@ -423,6 +423,7 @@ OPEN_BY_DESIGN = {
         ("PUT", "/v1/shield/runtime/ext-authz/{path:path}"), ("PATCH", "/v1/shield/runtime/ext-authz/{path:path}"),
         ("DELETE", "/v1/shield/runtime/ext-authz/{path:path}"), ("POST", "/v1/shield/hooks/claude-code"),
         ("POST", "/v1/shield/hooks/codex"), ("POST", "/v1/shield/hooks/copilot"),
+        ("POST", "/v1/shield/hooks/opencode"),
         ("POST", "/beta/litellm_basic_guardrail_api"),
         ("POST", "/v1/agents/authorize"), ("POST", "/api/rbac/test-tool"),
     },

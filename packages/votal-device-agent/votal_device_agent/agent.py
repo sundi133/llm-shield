@@ -366,14 +366,18 @@ class Agent:
         except Exception:
             pass
 
-    # ── coding-agent hook calls (local_api: POST /v1/local/{claude-code,codex,copilot}/hook) ──
+    # ── coding-agent hook calls (local_api: POST /v1/local/{claude-code,codex,copilot,opencode}/hook) ──
 
     def _hook_setting(self) -> dict:
         s = self.engine.policy.get("agent_hooks") or {}
         return s if isinstance(s, dict) else {}
 
     #: The coding agent -> Shield's hook route for it.
-    HOOK_ROUTES = {"claude_code": "claude-code", "codex": "codex", "copilot": "copilot"}
+    HOOK_ROUTES = {"claude_code": "claude-code", "codex": "codex", "copilot": "copilot",
+                   "opencode": "opencode"}
+    #: Coding agents whose hooks speak Copilot's camelCase fields: Copilot,
+    #: and Shield's OpenCode plugin (docs/specs/opencode-agent-hooks.md 4.3).
+    CAMEL_AGENTS = ("copilot", "opencode")
     #: Copilot's camelCase events and their alias -> the canonical name.
     COPILOT_EVENTS = {"preToolUse": "PreToolUse", "postToolUse": "PostToolUse",
                       "userPromptSubmitted": "UserPromptSubmit", "PreToolUse": "PreToolUse",
@@ -482,7 +486,7 @@ class Agent:
         if route is None or s.get("mode") not in ("monitor", "enforce") \
                 or coding_agent not in (s.get("agents") or {}):
             return {}
-        copilot = coding_agent == "copilot"
+        copilot = coding_agent in Agent.CAMEL_AGENTS
         if copilot:
             event = self._copilot_event(body, event)
             url = f"{self.cfg.shield_url.rstrip('/')}/v1/shield/hooks/{route}?event={event}"
@@ -534,7 +538,8 @@ class Agent:
 
     #: The exception request's destination for each coding agent: the names
     #: Shield's hook route remembers blocks under (api/routes_hooks.py TARGET_*).
-    HOOK_DESTINATIONS = {"claude_code": "claude-code", "codex": "codex", "copilot": "copilot"}
+    HOOK_DESTINATIONS = {"claude_code": "claude-code", "codex": "codex", "copilot": "copilot",
+                         "opencode": "opencode"}
     _BLOCK_PREFIX = "Blocked by Votal Shield: "
 
     @staticmethod

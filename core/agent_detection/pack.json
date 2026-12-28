@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.16-real.3",
+  "version": "2026.12.26-kya.1",
   "source": "lab task 0b hand-set starting values (scripted plumbing runs only; replace with the first real lab run)",
   "bands": {
     "clear_agent": 0.8,
@@ -12,7 +12,8 @@
     "A10": 0.4,
     "A9": 0.25,
     "A12": 0.9,
-    "A7S": 0.6
+    "A7S": 0.6,
+    "A14": 0.7
   },
   "a5": {
     "t4_value": 0.35,

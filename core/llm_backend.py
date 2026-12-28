@@ -337,6 +337,14 @@ def _is_openrouter_mode() -> bool:
     return os.getenv("ENABLE_LITELLM") != "true" and _get_backend_type() == "openrouter"
 
 
+def _is_azure_mode() -> bool:
+    """True for an Azure AI Foundry backend: ``azure_openai`` (an Azure OpenAI
+    deployment) or ``azure_ai`` (a Foundry model inference endpoint).
+    docs/specs/data-plane-cloud-model-backends.md."""
+    from core.model_providers import AZURE_TYPES
+    return os.getenv("ENABLE_LITELLM") != "true" and _get_backend_type() in AZURE_TYPES
+
+
 def _is_vllm_mode() -> bool:
     """True when the backend is a vLLM (or other OpenAI-compatible) server."""
     return os.getenv("ENABLE_LITELLM") != "true" and _get_backend_type() == "vllm"
@@ -360,6 +368,9 @@ def _auth_headers() -> dict:
     — and for vLLM only when LLM_BACKEND_API_KEY is set. (Local `ollama serve` /
     self-hosted vLLM need none.) Never log the key itself.
     """
+    if _is_azure_mode():
+        from core.model_providers import azure
+        return azure.auth_headers()
     if _get_backend_type() in ("ollama", "openrouter"):
         key = _get_backend_api_key()
         if key:
@@ -716,6 +727,10 @@ def _build_payload(
         return _build_ollama_payload(messages, max_tokens, temperature, response_format)
     if _is_openrouter_mode():
         return _build_openrouter_payload(messages, max_tokens, temperature, response_format)
+    if _is_azure_mode():
+        from core.model_providers import azure
+        return azure.build_payload(messages, max_tokens, temperature, response_format,
+                                   _get_backend_type(), _strictify_schema)
 
     if _nothink_suffix_enabled():
         messages = _ensure_no_think(messages)
@@ -910,6 +925,37 @@ def _json_or_error(res, endpoint_url: str):
         raise LLMResponseError(msg) from None
 
 
+def _raise_for_provider_refusal(result, endpoint_url: str) -> None:
+    """A provider that refused on its own terms (Azure's content filter) says
+    so, instead of the generic "no answer" or a null verdict the guardrail
+    would then fail on."""
+    if not _is_azure_mode():
+        return
+    from core.model_providers import azure
+    msg = azure.filter_error(result)
+    if msg:
+        logger.warning("LLM backend: %s (%s)", msg, endpoint_url)
+        raise LLMResponseError(msg[:300])
+
+
+def backend_config_errors() -> list[str]:
+    """Settings problems that would make every model call fail, for the
+    startup check. Only the cloud backends are checked; vllm, openrouter and
+    ollama start as before."""
+    if _is_azure_mode():
+        from core.model_providers import azure
+        return azure.config_errors(_get_backend_type())
+    return []
+
+
+def describe_backend() -> str:
+    """One startup log line naming the backend; never a key."""
+    if _is_azure_mode():
+        from core.model_providers import azure
+        return azure.describe(_get_backend_type())
+    return f"LLM backend type: {_get_backend_type()} (started externally)"
+
+
 def _require_choices(result, status_code: int, endpoint_url: str) -> None:
     if isinstance(result, dict) and isinstance(result.get("choices"), list) and result["choices"]:
         return
@@ -947,6 +993,9 @@ def _endpoint_url(server_url: str) -> str:
     """
     if _is_ollama_mode():
         return f"{_normalize_server_url(server_url)}/api/chat"
+    if _is_azure_mode():
+        from core.model_providers import azure
+        return azure.chat_url(server_url, _get_backend_type())
     return _chat_completions_url(server_url)
 
 
@@ -974,6 +1023,7 @@ def llm_call(
     result = _json_or_error(res, endpoint_url)
     if _is_ollama_mode():
         result = _adapt_ollama_response(result)
+    _raise_for_provider_refusal(result, endpoint_url)
     _require_choices(result, res.status_code, endpoint_url)
     return result
 
@@ -1011,6 +1061,7 @@ async def async_llm_call(
     result = _json_or_error(res, endpoint_url)
     if _is_ollama_mode():
         result = _adapt_ollama_response(result)
+    _raise_for_provider_refusal(result, endpoint_url)
     _require_choices(result, res.status_code, endpoint_url)
     llm_ms = (time.perf_counter() - llm_start) * 1000
 

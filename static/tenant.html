@@ -25669,11 +25669,13 @@ async function ccCoverage(cursor) {
 }
 // docs/specs/rmm-kit-codex-hooks.md: Codex rides the same fleet switch.
 // docs/specs/copilot-agent-hooks.md task 4: so does GitHub Copilot.
+// docs/specs/opencode-agent-hooks.md task 4: and OpenCode.
 const CC_AGENTS = [['claude_code', 'Claude Code', 'claude-code'], ['codex', 'Codex', 'codex'],
-                   ['copilot', 'GitHub Copilot', 'copilot']];
+                   ['copilot', 'GitHub Copilot', 'copilot'], ['opencode', 'OpenCode', 'opencode']];
 const CC_AGENT_NOTES = {
   codex: ' Codex then runs only these managed hooks: developers\' own Codex hooks are turned off on those laptops, as for Claude Code.',
   copilot: ' Copilot then runs only managed hooks: developers\' own Copilot hooks (in a repository or their settings) are turned off on those laptops.',
+  opencode: ' The Votal plugin is installed for every user in OpenCode\'s system folder (OpenCode 2 and later) and pinned on so a repository cannot switch it off. To stop other plugins changing calls after Shield checks them, allow only named plugins in OpenCode\'s managed settings.',
 };
 function ccStatus(st) {
   const el = document.getElementById('cc-status');
@@ -25722,7 +25724,7 @@ async function ccFleets() {
       return;
     }
     el.innerHTML = banner + `<table style="width:100%;border-collapse:collapse;">
-      <thead><tr style="text-align:left;color:var(--text-dim);"><th style="${DD_TD}">Fleet</th><th style="${DD_TD}">Laptops</th><th style="${DD_TD}">Mode</th><th style="${DD_TD}">If Shield can't be reached</th><th style="${DD_TD}">Claude Code hook</th><th style="${DD_TD}">Codex hook</th><th style="${DD_TD}">Copilot hook</th></tr></thead>
+      <thead><tr style="text-align:left;color:var(--text-dim);"><th style="${DD_TD}">Fleet</th><th style="${DD_TD}">Laptops</th><th style="${DD_TD}">Mode</th><th style="${DD_TD}">If Shield can't be reached</th><th style="${DD_TD}">Claude Code hook</th><th style="${DD_TD}">Codex hook</th><th style="${DD_TD}">Copilot hook</th><th style="${DD_TD}">OpenCode hook</th></tr></thead>
       <tbody>${d.fleets.map(ccFleetRow).join('')}</tbody></table>`;
   } catch (e) { xfMsg('cc-fleets', xfErrors(e), 'error'); }
 }
@@ -25735,7 +25737,8 @@ function ccFleetRow(f) {
     <td style="${DD_TD}"><select class="cc-unreach" style="min-width:100px;">${opt('allow', f.on_unreachable, 'allow')}${opt('deny', f.on_unreachable, 'deny')}</select></td>
     <td style="${DD_TD}">${ccStates((f.states || {}).claude_code)}</td>
     <td style="${DD_TD}">${ccStates((f.states || {}).codex)}</td>
-    <td style="${DD_TD}">${ccStates((f.states || {}).copilot)}</td></tr>`;
+    <td style="${DD_TD}">${ccStates((f.states || {}).copilot)}</td>
+    <td style="${DD_TD}">${ccStates((f.states || {}).opencode)}</td></tr>`;
 }
 async function ccSaveFleets() {
   const fleets = {};
