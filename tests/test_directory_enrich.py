@@ -190,6 +190,43 @@ def test_a_users_page_lists_the_laptops_that_reported_them(shield, lap):
     assert [d["hostname"] for d in u["devices"]] == ["lap-1"]
 
 
+def _user_page(shield, sid, upn):
+    from core.directory import csv_import
+    return shield.get(f"{DIR}/users/{csv_import.user_id(sid, upn)}").json()["user"]
+
+
+@pytest.mark.parametrize("index", ["on", "off"])
+def test_a_users_laptops_are_found_by_sid_when_the_upn_differs(shield, lap, monkeypatch, index):
+    # The 2026-12-28 report: a CSV row with the laptop's SID but another UPN
+    # showed "none reported", although Devices showed the person on the laptop.
+    monkeypatch.setenv("SHIELD_DEVICE_INDEX", index)
+    other = em("someone.else")
+    _import(shield, "sid,upn,display,department,enabled\n"
+                    f"{SID_A},{other},Someone Else,Finance,True\n")
+    u = _user_page(shield, SID_A, other)
+    assert [(d["hostname"], d["key"]) for d in u["devices"]] == [("lap-1", f"sid:{SID_A}")]
+
+
+@pytest.mark.parametrize("index", ["on", "off"])
+def test_a_sid_only_row_finds_its_laptop(shield, lap, monkeypatch, index):
+    monkeypatch.setenv("SHIELD_DEVICE_INDEX", index)
+    _import(shield, f"sid,display,department,enabled\n{SID_A},No UPN,Finance,True\n")
+    u = _user_page(shield, SID_A, "")
+    assert [d["hostname"] for d in u["devices"]] == ["lap-1"]
+
+
+def test_another_persons_sid_finds_no_laptop(shield, lap):
+    _import(shield, f"sid,display,department,enabled\n{SID_B},Anita Smith,Operations,True\n")
+    assert _user_page(shield, SID_B, "")["devices"] == []
+
+
+def test_user_terms_carry_sid_keys_only():
+    from core.dlp import device_index
+    assert f"sid:{SID_A}".lower() in device_index.user_terms(JDOE)
+    assert device_index.user_terms(MACUSER) == {"priya", em("priya")}     # no local: key
+    assert device_index.VERSION == "4"      # rebuilds indexes built without SID terms
+
+
 # ── guarantees ───────────────────────────────────────────────────────
 
 
