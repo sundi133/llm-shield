@@ -410,7 +410,7 @@ def test_the_global_mcp_registry_is_admin_only(planes):
 
 GATES = ("require_registry_write(", "require_config_write(", "require_admin_caller(",
          "require_admin_scope(", "require_admin_root_or_operator(", "authorized_tenant_scope(",
-         "_decider(", "_authorize_global_write(")
+         "_decider(", "require_decider(", "_authorize_global_write(")
 
 OPEN_BY_DESIGN = {
     "guard and decision checks (what an agent calls to be guarded)": {

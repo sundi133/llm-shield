@@ -6942,6 +6942,10 @@ if __name__ == "__main__":
           <label>Hard rules (guardrail names, comma separated)
             <input id="ex-hard" type="text" placeholder="for example keyword_blocklist" style="width:100%;margin-top:0.3rem;"></label>
         </div>
+        <div style="margin-top:0.6rem;font-size:13px;">
+          <label><input type="checkbox" id="ex-reviewers-only"> Only admins and named approvers can read requests</label>
+          <div class="muted" style="margin-top:0.2rem;">Approvers are named on team rules (People and groups). With this on, an approver sees only the requests of the people their rules cover.</div>
+        </div>
         <div style="margin-top:0.9rem;font-size:13px;"><b>Masked values</b>
           <div class="muted" style="margin:0.2rem 0 0.4rem;">The device agent masks values (emails, keys, account numbers) before a message leaves the laptop. With this on, the user can ask to keep some of them, and a desktop notification tells them when values were masked. Needs device agent 0.14.0 or later.</div>
           <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center;">
@@ -27062,6 +27066,7 @@ async function exSettings() {
     document.getElementById('ex-rttl').value = Math.round(r.settings.request_ttl_s / 3600);
     document.getElementById('ex-gttl').value = Math.round(r.settings.grant_ttl_s / 60);
     document.getElementById('ex-hard').value = r.settings.non_appealable.join(', ');
+    document.getElementById('ex-reviewers-only').checked = !!r.settings.reviewers_only;
     const rx = r.settings.redactions || { enabled: false, notify: true, non_appealable_rules: [] };
     document.getElementById('ex-rx-enabled').checked = rx.enabled;
     document.getElementById('ex-rx-notify').checked = rx.notify;
@@ -27081,6 +27086,7 @@ async function exSave() {
       grant_ttl_s: Math.round(parseFloat(document.getElementById('ex-gttl').value) * 60),
       non_appealable: document.getElementById('ex-hard').value.split(',').map(x => x.trim()).filter(Boolean),
       redactions: exRxSettings(),
+      reviewers_only: document.getElementById('ex-reviewers-only').checked,
     };
     const r = await ddApi('/exceptions/settings', { method: 'PUT', body: JSON.stringify(body) });
     EX_SETTINGS = r.settings;

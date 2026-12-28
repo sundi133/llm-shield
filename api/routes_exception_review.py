@@ -28,6 +28,7 @@ import asyncio
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import Response
 
+from core import exception_approvers as xa
 from core import prompt_exception_rules as pxr
 from core import prompt_exceptions as pe
 from core import redaction_exceptions as rx
@@ -59,6 +60,11 @@ def signing_configured() -> bool:
 
 
 def audit(request: Request, action: str, tenant_id: str, actor: str, metadata: dict) -> None:
+    # A decision adds who decided as what: admin, or approver with the rules
+    # that gave the right (docs/specs/identity-ai-access-exceptions.md §4.3).
+    decider = getattr(getattr(request, "state", None), "shield_decider", None)
+    if isinstance(decider, dict):
+        metadata = {**metadata, **decider}
     try:
         log_admin_action(action=action, actor=actor, tenant_id=tenant_id,
                          source_ip=request.client.host if request.client else "",
@@ -105,6 +111,29 @@ def _for_reviewer(rec: dict) -> dict:
     return {k: v for k, v in rec.items() if k != "changed"}
 
 
+def scope_fields(rec: dict) -> dict:
+    """For webhooks: the requester's chain tag and rule ids, never people."""
+    out = {}
+    if rec.get("chain_tag"):
+        out["scope"] = rec["chain_tag"]
+    if rec.get("rules"):
+        out["rules"] = list(rec["rules"])
+    return out
+
+
+def _decider(request: Request, tenant_id: str, rec, action: str, *, always: bool = False) -> None:
+    who = xa.require_decider(request, tenant_id, rec, action, always=always)
+    try:
+        request.state.shield_decider = who
+    except Exception:
+        pass
+
+
+def _reader(request: Request, tenant_id: str):
+    """None: the whole queue (as today). A list: an approver's rules only."""
+    return xa.reader_rules(request, tenant_id, pe.get_settings(tenant_id))
+
+
 def _notify_decided(tenant_id: str, rec: dict) -> None:
     """Webhook, in the background. Never the prompt or either reason."""
     try:
@@ -116,6 +145,7 @@ def _notify_decided(tenant_id: str, rec: dict) -> None:
             "false_positive": bool((rec.get("decision") or {}).get("false_positive")),
             "blocked_by": [{"guardrail": b["guardrail"], "policy": b["policy"]}
                            for b in rec["blocked_by"]],
+            **scope_fields(rec),
         }
         asyncio.get_running_loop().create_task(
             dispatch_event(tenant_id, "exception_decided", payload))
@@ -129,13 +159,24 @@ async def list_exception_requests(
         policy: str = Query(None, max_length=32), user: str = Query(None, max_length=256),
         destination: str = Query(None, max_length=100), q: str = Query(None, max_length=200),
         limit: int = Query(25, ge=1, le=100), cursor: str = Query(None, max_length=120),
-        kind: str = Query(None, max_length=16)):
-    """One page. Pending oldest first; the other statuses newest first."""
+        kind: str = Query(None, max_length=16), rule: str = Query(None, max_length=64),
+        mine: int = Query(0, ge=0, le=1)):
+    """One page. Pending oldest first; the other statuses newest first.
+    rule: one team rule's requests. mine=1: the rules the signed-in person
+    approves for (docs/specs/identity-ai-access-exceptions.md §4.3)."""
     tenant_id = tenant_of(request)
+    allowed = _reader(request, tenant_id)
+    rules = None
+    if mine:
+        rules = xa.may_approve_any(request, tenant_id)
+    if rule:
+        rules = [rule] if rules is None or rule in rules else []
+    if allowed is not None:
+        rules = [r for r in (rules if rules is not None else allowed) if r in allowed]
     try:
         page = pe.list_page(tenant_id, status, policy=policy or None, user=user or None,
                             destination=destination or None, q=(q or "").strip() or None,
-                            limit=limit, cursor=cursor, kind=kind or None)
+                            limit=limit, cursor=cursor, kind=kind or None, rules=rules)
     except pe.ExceptionError as e:
         fail(e)
     # by_policy: the all-time counters, as before; /counts has pending per policy.
@@ -149,8 +190,15 @@ async def list_exception_requests(
 
 @tenant_router.get("/counts")
 async def exception_counts(request: Request):
+    """`mine`: pending requests the signed-in person approves for (the badge)."""
     tenant_id = tenant_of(request)
-    return {"tenant_id": tenant_id, **pe.counts(tenant_id)}
+    allowed = _reader(request, tenant_id)
+    mine = xa.may_approve_any(request, tenant_id)
+    if allowed is not None:
+        # An approver with reviewers_only on: their own count only.
+        return {"tenant_id": tenant_id, "mine": pe.pending_in_rules(tenant_id, allowed)}
+    return {"tenant_id": tenant_id, **pe.counts(tenant_id),
+            "mine": pe.pending_in_rules(tenant_id, mine)}
 
 
 @tenant_router.post("/deny")
@@ -159,7 +207,11 @@ async def deny_exception_requests(request: Request, body: dict = Body(...)):
     first decision stands, its own audit row and webhook. There is no bulk
     approve: each approval releases one prompt and is read first."""
     tenant_id = tenant_of(request)
-    require_registry_write(request, tenant_id, "decide prompt exception requests")
+    # An approver is checked per request (not_your_scope for the others);
+    # anyone else is gated once, as before.
+    per_request = bool(xa.may_approve_any(request, tenant_id))
+    if not per_request:
+        require_registry_write(request, tenant_id, "decide prompt exception requests")
     ids, reason = body.get("request_ids"), body.get("reason")
     errors = []
     if not isinstance(ids, list) or not ids or len(ids) > 100 \
@@ -173,6 +225,18 @@ async def deny_exception_requests(request: Request, body: dict = Body(...)):
     method = "portal" if actor.startswith("user:") else "tenant_key"
     denied, skipped = [], []
     for rid in dict.fromkeys(ids):               # once each, in the order given
+        try:
+            current = pe.get(tenant_id, rid)
+            if per_request:
+                _decider(request, tenant_id, current, "decide prompt exception requests")
+            else:
+                xa._not_self(tenant_id, current, xa._email(xa._principal(request)))
+                request.state.shield_decider = {"as": "admin"}
+        except HTTPException as e:
+            code = (e.detail or {}).get("error") if isinstance(e.detail, dict) else ""
+            skipped.append({"request_id": rid,
+                            "status": "self_approval" if code == "self_approval" else "not_your_scope"})
+            continue
         try:
             rec = pe.decide(tenant_id, rid, approve=False, approver=actor, method=method,
                             reason=reason.strip(), false_positive=body.get("false_positive") is True)
@@ -200,6 +264,9 @@ async def list_allow_rules(request: Request, user: str = Query(None, max_length=
                            limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0)):
     """Newest first, one page. `total` counts the matching rules."""
     tenant_id = tenant_of(request)
+    if _reader(request, tenant_id) is not None:
+        raise HTTPException(status_code=403, detail={
+            "error": "admin_only", "message": "Standing exceptions are for workspace admins."})
     rules = pxr.list_rules(tenant_id, user=user or None, destination=destination or None)
     # Kept values (docs/specs/redaction-exception-requests.md), in the same
     # list: `kind: "redaction"`, `rule_id` is the allow's id for Revoke.
@@ -241,7 +308,10 @@ async def revoke_allow_rule(rule_id: str, request: Request):
 @tenant_router.get("/{request_id}")
 async def get_exception_request(request_id: str, request: Request):
     tenant_id = tenant_of(request)
+    allowed = _reader(request, tenant_id)
     rec = pe.get(tenant_id, request_id)
+    if rec is not None and allowed is not None and not set(allowed) & set(rec.get("rules") or ()):
+        rec = None                       # one answer for "no such" and "not yours"
     if rec is None:
         raise HTTPException(status_code=404, detail={"error": "not_found",
                                                      "message": "No such exception request."})
@@ -250,13 +320,14 @@ async def get_exception_request(request_id: str, request: Request):
 
 async def _decide(request_id: str, request: Request, body: dict, approve: bool):
     tenant_id = tenant_of(request)
-    require_registry_write(request, tenant_id, "decide a prompt exception request")
+    current = pe.get(tenant_id, request_id)
+    _decider(request, tenant_id, current, "decide a prompt exception request",
+             always=approve and body.get("always") is not None)
     reason = body.get("reason") or ""
     if not isinstance(reason, str) or len(reason) > pe.REASON_MAX:
         raise HTTPException(status_code=400,
                             detail=f"reason: text of at most {pe.REASON_MAX} characters")
     actor = _actor(request, tenant_id)
-    current = pe.get(tenant_id, request_id)
     if current is not None and current.get("kind") == "site":
         return await _decide_site(request, tenant_id, current, body, approve, reason, actor)
     if current is not None and current.get("kind") == "redaction":

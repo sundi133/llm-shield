@@ -263,13 +263,8 @@ _people_memo: dict = {}
 
 def reported_users(seen: dict) -> list[str]:
     """The user keys a device's heartbeat reported: console, sessions, recent."""
-    out: list[str] = []
-    console = (seen.get("console_user") or {}).get("key")
-    for k in [console] + [s.get("key") for s in seen.get("sessions") or () if isinstance(s, dict)] \
-            + [u.get("key") for u in seen.get("recent_users") or () if isinstance(u, dict)]:
-        if isinstance(k, str) and k and k not in out:
-            out.append(k)
-    return out
+    from core.identity_app_access import reported_users as _reported
+    return _reported(seen)
 
 
 def people_policy(tenant_id: str, device_id: str, fleet: str, wanted: list[str]) -> Optional[dict]:

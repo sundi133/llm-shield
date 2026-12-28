@@ -198,6 +198,20 @@ def rule_ids(chain: Sequence) -> list[str]:
     return out[:MAX_RULES_ON_RECORD]
 
 
+def reported_users(seen: dict) -> list[str]:
+    """The user keys a device's heartbeat reported (device_seen): console,
+    sessions, recent users. Only these may name a person (§5)."""
+    out: list[str] = []
+    console = (seen.get("console_user") or {}).get("key") if isinstance(seen, dict) else None
+    sessions = seen.get("sessions") if isinstance(seen, dict) else None
+    recent = seen.get("recent_users") if isinstance(seen, dict) else None
+    for k in [console] + [s.get("key") for s in sessions or () if isinstance(s, dict)] \
+            + [u.get("key") for u in recent or () if isinstance(u, dict)]:
+        if isinstance(k, str) and k and k not in out:
+            out.append(k)
+    return out
+
+
 # ── §3.1 AI apps ─────────────────────────────────────────────────────
 
 

@@ -9,6 +9,9 @@ rules; nothing here runs on the guard path. Routes: api/routes_exceptions.py.
   prompt_exc_st:{tenant}:{status}         sorted set of ids in one status, score expires_at
   prompt_exc_pol:{tenant}:{policy_key}    sorted set of pending ids one policy blocked
   prompt_exc_pols:{tenant}                hash policy_key -> the policy's names
+  prompt_exc_rule:{tenant}:{rule_id}      sorted set of pending ids whose requester's
+                                          chain holds that team rule, score expires_at
+                                          (docs/specs/identity-ai-access-exceptions.md §3.3)
   prompt_exc_v2:{tenant}                  marker: the status indexes are built
   prompt_exc_user:{tenant}:{user_hash}    this user's open request ids
   prompt_exc_fp:{tenant}                  hash of per-policy counters
@@ -47,6 +50,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # Requests to keep values the device agent masked, with their own switch
     # (docs/specs/redaction-exception-requests.md). core.redaction_exceptions.
     "redactions": None,
+    # Only admins, admin-scoped keys and named approvers may read the queue
+    # (docs/specs/identity-ai-access-exceptions.md §4.3, D5). Off: as before.
+    "reviewers_only": False,
 }
 _BOUNDS = {"request_ttl_s": (300, 7 * 86400), "grant_ttl_s": (60, 3600),
            "max_pending_per_user": (1, 20)}
@@ -71,7 +77,7 @@ def validate_settings(raw: Any) -> dict:
         raise ExceptionError(422, "invalid_settings", "settings: an object")
     errors = [f"{k}: unknown setting" for k in raw if k not in DEFAULT_SETTINGS]
     out = {**DEFAULT_SETTINGS, **{k: v for k, v in raw.items() if k in DEFAULT_SETTINGS}}
-    for k in ("enabled", "auto_review"):
+    for k in ("enabled", "auto_review", "reviewers_only"):
         if not isinstance(out[k], bool):
             errors.append(f"{k}: true or false")
     for k, (lo, hi) in _BOUNDS.items():
@@ -110,6 +116,10 @@ def save_settings(tenant_id: str, raw: Any) -> dict:
         stored = kv_get(f"prompt_exc_settings:{tenant_id}")
         if isinstance(stored, dict) and isinstance(stored.get("redactions"), dict):
             raw = {**raw, "redactions": stored["redactions"]}
+    if isinstance(raw, dict) and "reviewers_only" not in raw:
+        stored = kv_get(f"prompt_exc_settings:{tenant_id}")
+        if isinstance(stored, dict) and isinstance(stored.get("reviewers_only"), bool):
+            raw = {**raw, "reviewers_only": stored["reviewers_only"]}
     settings = validate_settings(raw)
     kv_set(f"prompt_exc_settings:{tenant_id}", settings)
     return settings
@@ -241,6 +251,14 @@ def _pol_key(tenant_id: str, pk: str) -> str:
     return f"prompt_exc_pol:{tenant_id}:{pk}"
 
 
+def rule_key(tenant_id: str, rule_id: str) -> str:
+    return f"prompt_exc_rule:{tenant_id}:{rule_id}"
+
+
+def _rules_of(rec: dict) -> list[str]:
+    return [r for r in rec.get("rules") or () if isinstance(r, str) and r][:20]
+
+
 def _zadd(key: str, member: str, score: float) -> None:
     r = _redis()
     if r is None:
@@ -351,6 +369,22 @@ def _index_new(rec: dict) -> None:
         _hset(f"prompt_exc_pols:{t}", pk, {"guardrail": b.get("guardrail", ""),
                                            "policy": b.get("policy", ""),
                                            "policy_id": b.get("policy_id", "")})
+    for rid_ in _rules_of(rec):
+        _zadd(rule_key(t, rid_), rid, rec["expires_at"])
+        _trim_pending(rule_key(t, rid_))
+
+
+def _trim_pending(key: str) -> None:
+    """At most INDEX_MAX ids, the soonest to expire dropped first."""
+    r = _redis()
+    if r is None:
+        z = _mem_z.get(key, {})
+        for m in sorted(z, key=z.get)[:-INDEX_MAX]:
+            z.pop(m, None)
+        return
+    n = int(r.zcard(key) or 0)
+    if n > INDEX_MAX:
+        r.zremrangebyrank(key, 0, n - INDEX_MAX - 1)
 
 
 def _index_move(rec: dict, frm: str, to: str) -> None:
@@ -363,6 +397,8 @@ def _index_move(rec: dict, frm: str, to: str) -> None:
         if frm == "pending":
             for b in rec["blocked_by"]:
                 _zrem(_pol_key(t, policy_key(b)), rid)
+            for rule in _rules_of(rec):
+                _zrem(rule_key(t, rule), rid)
         if to != "pending":
             _trim(_st_key(t, to))
     except Exception:
@@ -388,6 +424,8 @@ def _ensure_indexes(tenant_id: str) -> None:
                 status = "expired"
             _zadd(_st_key(tenant_id, status), rid, rec["expires_at"])
             if status == "pending":
+                for rule in _rules_of(rec):
+                    _zadd(rule_key(tenant_id, rule), rid, rec["expires_at"])
                 for b in rec.get("blocked_by") or []:
                     _zadd(_pol_key(tenant_id, policy_key(b)), rid, rec["expires_at"])
                     _hset(f"prompt_exc_pols:{tenant_id}", policy_key(b), {
@@ -456,18 +494,23 @@ def _open_for_user(tenant_id: str, user_id: str, now: float) -> list[dict]:
     return pending
 
 
-def find_pending(tenant_id: str, user_id: str, sha: str, destination: str) -> Optional[dict]:
+def find_pending(tenant_id: str, user_id: str, sha: str, destination: str,
+                 user_key: str = "") -> Optional[dict]:
+    """user_key: the person on the laptop, when identity layers name one. Two
+    users of one laptop share its user_id (docs/specs/identity-ai-access-exceptions.md)."""
     for rec in _open_for_user(tenant_id, user_id, time.time()):
-        if rec["prompt_sha256"] == sha and rec["destination"] == destination:
+        if rec["prompt_sha256"] == sha and rec["destination"] == destination \
+                and str(rec.get("user_key") or "") == (user_key or ""):
             return rec
     return None
 
 
-def find_pending_site(tenant_id: str, user_id: str, sha: str) -> Optional[dict]:
+def find_pending_site(tenant_id: str, user_id: str, sha: str, user_key: str = "") -> Optional[dict]:
     """This person's open request for one AI service, whichever of its hosts
     they were refused on (docs/specs/ai-access-allowlist.md, task 6)."""
     for rec in _open_for_user(tenant_id, user_id, time.time()):
-        if rec.get("kind") == "site" and rec["prompt_sha256"] == sha:
+        if rec.get("kind") == "site" and rec["prompt_sha256"] == sha \
+                and str(rec.get("user_key") or "") == (user_key or ""):
             return rec
     return None
 
@@ -483,9 +526,12 @@ def create(tenant_id: str, *, user_id: str, device_id: str, destination: str, pr
            reason: str, blocked_by: list[dict], settings: dict, device_name: str = "",
            kind: str = "prompt", file_name: str = "", file_size: int = 0,
            sha: Optional[str] = None, site: Optional[dict] = None,
-           redaction: Optional[dict] = None) -> dict:
+           redaction: Optional[dict] = None, identity: Optional[dict] = None) -> dict:
     """Store a new pending request. The caller has already established that
-    the prompt is blocked, by what, and that the user is under the limit."""
+    the prompt is blocked, by what, and that the user is under the limit.
+    `identity` (docs/specs/identity-ai-access-exceptions.md §3.3): the
+    requester's user_key, the rule ids of their chain and its tag; names
+    layers and rules, never an email."""
     from storage.tenant_store import kv_get, kv_set
     now = time.time()
     rec = {
@@ -508,6 +554,19 @@ def create(tenant_id: str, *, user_id: str, device_id: str, destination: str, pr
     }
     if device_name:
         rec["device_name"] = device_name[:255]
+    if identity:
+        if identity.get("user_key"):
+            rec["user_key"] = str(identity["user_key"])[:200]
+        rules = [r for r in identity.get("rules") or () if isinstance(r, str) and r][:20]
+        if rules:
+            rec["rules"] = rules
+        if identity.get("chain_tag"):
+            rec["chain_tag"] = str(identity["chain_tag"])[:128]
+        layers = [[str(a)[:16], str(b)[:64]] for a, b in
+                  (x for x in identity.get("rule_layers") or () if isinstance(x, (list, tuple))
+                   and len(x) == 2)][:20]
+        if layers:
+            rec["rule_layers"] = layers
     if kind == "file":
         # docs/specs/prompt-exception-always.md §1a: prompt_sha256 is the hash
         # of the file's bytes, prompt the text extracted from it.
@@ -538,8 +597,11 @@ def create(tenant_id: str, *, user_id: str, device_id: str, destination: str, pr
 
 
 def _matches(rec: dict, policy: Optional[str], user: Optional[str],
-             destination: Optional[str], q: Optional[str], kind: Optional[str] = None) -> bool:
+             destination: Optional[str], q: Optional[str], kind: Optional[str] = None,
+             rules: Optional[frozenset] = None) -> bool:
     if kind and (kind == "redaction") != (rec.get("kind") == "redaction"):
+        return False
+    if rules is not None and not rules & set(_rules_of(rec)):
         return False
     if policy and policy not in {policy_key(b) for b in rec.get("blocked_by") or []}:
         return False
@@ -575,11 +637,14 @@ def _parse_cursor(cursor: Optional[str]) -> Optional[tuple[float, str]]:
 def list_page(tenant_id: str, status: str = "pending", *, policy: Optional[str] = None,
               user: Optional[str] = None, destination: Optional[str] = None,
               q: Optional[str] = None, limit: int = 25, cursor: Optional[str] = None,
-              kind: Optional[str] = None) -> dict:
+              kind: Optional[str] = None, rules: Optional[list] = None) -> dict:
     """{requests, next_cursor, total, searched?}. Pending is oldest first, the
     others newest first. A page is one range read and one batch read, unless a
     user, site, text or kind filter makes it scan (at most SCAN_MAX ids). kind:
-    "redaction" (values the device agent masked) or "block" (everything else)."""
+    "redaction" (values the device agent masked) or "block" (everything else).
+    rules: only requests whose requester's chain holds one of these team rules
+    (docs/specs/identity-ai-access-exceptions.md §4.3); one rule and pending
+    reads its own index, more scan."""
     if status not in STATUSES + ("all",):
         raise ExceptionError(400, "invalid_status", "status: " + ", ".join(STATUSES + ("all",)))
     if kind not in (None, "redaction", "block"):
@@ -588,15 +653,24 @@ def list_page(tenant_id: str, status: str = "pending", *, policy: Optional[str] 
     _ensure_indexes(tenant_id)
     if status in ("pending", "expired"):
         _sweep_expired(tenant_id)
+    rule_set = frozenset(r for r in rules or () if isinstance(r, str) and r) \
+        if rules is not None else None
+    if rule_set is not None and not rule_set:
+        return {"requests": [], "next_cursor": None, "total": 0}
     if status == "all":
         return _list_all(tenant_id, policy=policy, user=user, destination=destination, q=q,
-                         limit=limit, cursor=cursor, kind=kind)
+                         limit=limit, cursor=cursor, kind=kind, rules=rule_set)
     now = time.time()
     desc = status != "pending"
-    key = _pol_key(tenant_id, policy) if (policy and status == "pending") else _st_key(tenant_id, status)
+    one_rule = rule_set is not None and len(rule_set) == 1 and status == "pending" and not policy
+    if one_rule:
+        key = rule_key(tenant_id, next(iter(rule_set)))
+    else:
+        key = _pol_key(tenant_id, policy) if (policy and status == "pending") else _st_key(tenant_id, status)
     lo = now if status == "pending" else float("-inf")
     total = _zcount(key, lo) if status == "pending" else _zcard(key)
-    scanning = bool(user or destination or q or kind or (policy and status != "pending"))
+    scanning = bool(user or destination or q or kind or (policy and status != "pending")
+                    or (rule_set is not None and not one_rule))
     after = _parse_cursor(cursor)
     budget = SCAN_MAX if scanning else limit + 100
     out: list[dict] = []
@@ -634,7 +708,8 @@ def list_page(tenant_id: str, status: str = "pending", *, policy: Optional[str] 
             if rec.get("status") != status:          # the record is the truth
                 _index_move(rec, status, rec.get("status", status))
                 continue
-            if _matches(rec, policy if scanning else None, user, destination, q, kind):
+            if _matches(rec, policy if scanning else None, user, destination, q, kind,
+                        rule_set if scanning else None):
                 out.append(rec)
                 if len(out) >= limit:
                     break
@@ -651,7 +726,8 @@ def list_page(tenant_id: str, status: str = "pending", *, policy: Optional[str] 
 
 
 def _list_all(tenant_id: str, *, policy, user, destination, q, limit: int,
-              cursor: Optional[str], kind: Optional[str] = None) -> dict:
+              cursor: Optional[str], kind: Optional[str] = None,
+              rules: Optional[frozenset] = None) -> dict:
     """Every status, newest first, from the all-requests index, by offset."""
     try:
         offset = max(0, int(cursor or 0))
@@ -663,7 +739,7 @@ def _list_all(tenant_id: str, *, policy, user, destination, q, limit: int,
         batch = ids[i:i + 100]
         for rid, rec in zip(batch, _mget(tenant_id, batch)):
             i += 1
-            if rec and _matches(rec, policy, user, destination, q, kind):
+            if rec and _matches(rec, policy, user, destination, q, kind, rules):
                 out.append(rec)
                 if len(out) >= limit:
                     break
@@ -673,6 +749,14 @@ def _list_all(tenant_id: str, *, policy, user, destination, q, limit: int,
 
 def list_requests(tenant_id: str, status: Optional[str] = None, limit: int = 100) -> list[dict]:
     return list_page(tenant_id, status or "all", limit=min(limit, 100))["requests"]
+
+
+def pending_in_rules(tenant_id: str, rules) -> int:
+    """Pending requests in any of these team rules, each counted once."""
+    now, seen = time.time(), set()
+    for rule in rules or ():
+        seen.update(_zrange(rule_key(tenant_id, rule), now, float("inf"), INDEX_MAX, False))
+    return len(seen)
 
 
 def counts(tenant_id: str) -> dict:
