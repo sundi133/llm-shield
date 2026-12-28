@@ -197,6 +197,9 @@ def test_only_read_routes_and_the_admin_plane_import_the_directory():
     root = Path(__file__).resolve().parent.parent
     allowed = {"api/routes_directory.py", "api/routes_tenant_self.py", "api/routes_devices.py",
                "api/routes_policy_scopes.py",       # identity assignments + effective view (3b)
+               # the self-approval check when a request is decided, lazily
+               # (docs/specs/identity-ai-access-exceptions.md §4.3); never on the guard path
+               "core/exception_approvers.py",
                "admin_app.py", "core/app.py",
                # names it to clear its caches only if already loaded; never imports it
                "storage/process_cache.py"}

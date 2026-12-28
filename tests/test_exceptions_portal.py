@@ -91,7 +91,7 @@ def test_everything_a_user_typed_is_escaped():
     safe = re.compile(
         r"^(xfEsc\(|ddAgo\(|DD_TD$|EX_STATUS\[|EX_LABEL\[|p\.(pending|requested|approved|false_positive)( \?|$)"
         r"|rec\.prompt(_len)?\.(length\.)?toLocaleString\(\)$|Math\.|rows$|empty$|decided$|actions$|cut$"
-        r"|waits$|blocked$|pick(All)?$|head$|left > |rec\.request_id$|rec\.status === |d\.(reason|false_positive|always) \?|fileLine$|what$|isFile \?|rec\.kind === |rec\.device_name \? `<div class=.muted.>\$\{xfEsc\(rec\.user_id\)\}</div>` : ''$"
+        r"|waits$|blocked$|scope$|pick(All)?$|head$|left > |rec\.request_id$|rec\.status === |d\.(reason|false_positive|always) \?|fileLine$|what$|isFile \?|rec\.kind === |rec\.device_name \? `<div class=.muted.>\$\{xfEsc\(rec\.user_id\)\}</div>` : ''$"
         r"|b\.policy \?|p\.policy \?|EX\.selected\.has|EX\.rows\.map\(exRow\)|exDetail\(|EX\.rows\.length|top\.pending$"
         r"|ids\.length|EX\.selected\.size|r\.(searched|total)|searched|EX\.rows\.length\.|EX\.cursor \?)")
     unsafe = [m.group(1) for m in re.finditer(r"\$\{((?:[^{}]|\{[^{}]*\})+)\}", body)
