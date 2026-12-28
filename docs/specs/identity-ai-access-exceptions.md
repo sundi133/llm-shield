@@ -1,7 +1,6 @@
 # Spec: AI app access and exception requests by user, group and department
 
-Status: draft 2026-12-28, revised the same day after review (§11); awaiting approval of
-§10. Branch `spec/identity-ai-access-exceptions`, rebased on `main` d9c62822.
+Status: approved 2026-12-28 (D1 to D5 as recommended in §10), after review (§11). Branch `spec/identity-ai-access-exceptions`, rebased on `main` d9c62822.
 
 Follow-up to `docs/specs/identity-policy-layers.md` (approved 2026-12-07), which left two
 things out of v1 (its §1 non-goals and §10):
