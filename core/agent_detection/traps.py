@@ -189,6 +189,14 @@ def record(tenant: str, codes, shs: str) -> None:
 def owner_of(tenant: str, c: str) -> Optional[str]:
     if not CODE_RE.match(c or ""):
         return None
+    return owner_of_key(tenant, c)
+
+
+def owner_of_key(tenant: str, c: str) -> Optional[str]:
+    """owner_of without the code format check; the caller validates `c`
+    (tagless breadcrumb codes, `bc` + 10 base32 chars)."""
+    if not c or len(c) > 32:
+        return None
     r = _r()
     k = code_key(tenant, c)
     if r is None:

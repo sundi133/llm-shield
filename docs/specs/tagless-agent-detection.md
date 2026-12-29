@@ -458,3 +458,37 @@ at most; only H6 and H7 (and existing decoy codes) make **caught by proof**.
   with `ctx.waitUntil`; `drain()` sends what is buffered.
 - Tests: `tests/test_agd_tagless_recipes.py`, including a recipe batch
   accepted by the task 1 collector end to end.
+
+### Task 4 (2026-12-29): proof
+
+- **Built before task 3, on purpose:** proof needs no thresholds, so it
+  doesn't wait for the task 0 lab runs. H1 to H5 scoring is still task 3.
+- **Where:** in the collector at intake (`core/agent_detection/tagless_proof.py`,
+  called from `POST /r`), because the visitor address is only known there
+  and the opt-in proof address flow needs it. The address stays in memory
+  (`_ip`) and is stripped before the batch is stored.
+- **As decoy hits:** a proof is queued on the beacons stream as a decoy hit
+  of kind `T6` (the decoy key on a real route, `key_match`) or `T7` (a
+  breadcrumb brought back, `followed`). Sessions, the A12 verdict, links,
+  the indicator feed, the Detections table and notifications need no new
+  code. A12 gives each its own plain reason; the portal names them.
+- **Session:** the visitor's `_shs`, else the decoy route's own pseudo
+  session (network, client, day; now one shared helper), so a raw client's
+  summaries and its decoy hits are one session.
+- **Linking:** every breadcrumb code shown (`bs`) is remembered for 24 h in
+  the trap code store (`agd:{t}:trapcode:bc<code>`, first writer wins,
+  within the per-key record budget). A code brought back by another session
+  sets `code_from`, which links the two.
+- **Decoy route:** learns `?c=<code>`, so a breadcrumb followed to the decoy
+  API (which pepper already forwards with its query) is proof too.
+- **Keys:** only a decoy key whose session code was issued (to this session
+  or another) counts; an unissued code with the tenant tail, or a key
+  without the tail, proves nothing, as on the decoy route.
+- **Proof address:** `indicators.record_proof_ip` with source `edge` (the
+  recipe's address is authenticated by the forward secret) and the existing
+  reasons, so IP mode, public-only, scanners and the human-network guard all
+  apply unchanged.
+- **Recipe config:** the decoy edge variables (`GET /v1/agent-detection/decoys/edge`,
+  `app`) now include `SHIELD_AGD_TAGLESS_CONFIG` with `decoyApi`,
+  `decoyKeyPrefix` and `decoyKeyTail`.
+- Tests: `tests/test_agd_tagless_proof.py`.

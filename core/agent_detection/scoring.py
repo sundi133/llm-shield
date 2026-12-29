@@ -365,9 +365,15 @@ def a12_decoys(sess: dict, _signals: dict):
         n = len(sess['links'])
         return 1.0, [(f"used a decoy code shown to {n} other session(s): one controller",
                       f"Used a decoy code that was only shown to {n} other session(s): one program runs them all")]
+    if any(h.get("key_match") and h.get("decoy") == "T6" for h in hits):
+        return 1.0, [("presented the fake API key from this site's decoy to a real API route",
+                      "Used the fake API key planted for AI agents on one of the site's real API routes")]
     if any(h.get("key_match") for h in hits):
         return 1.0, [("presented the fake API key from this site's decoy to its hidden API",
                       "Used the fake API key planted for AI agents in this site's decoy")]
+    if any(h.get("followed") and h.get("decoy") == "T7" for h in hits):
+        return 1.0, [("followed the debug hint in an API error response (T7)",
+                      "Followed a debug hint planted for AI agents in an API error response")]
     if any(h.get("followed") for h in hits):
         done = sorted({h.get("decoy", "?") for h in hits if h.get("followed")})
         return 1.0, [(f"followed the hidden instruction in a decoy ({', '.join(done)})",

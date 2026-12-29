@@ -170,6 +170,7 @@ def clean(rec, now: float, salt: str) -> Optional[dict]:
         "bc": bc if _CODE.match(bc) else "", "bs": 1 if rec.get("bs") in (1, True) else 0,
         "auth": rec.get("auth") if rec.get("auth") in AUTH else "none",
         "net": net, "cid": client_id(salt, net, ua, ch, ja4) if salt else "",
+        "_ip": ip,                      # in memory only, for proof at intake; append() never stores it
     }
 
 
@@ -193,7 +194,7 @@ def parse_batch(body: Optional[bytes], now: Optional[float] = None, salt: str = 
         c = clean(r, now, salt)
         if c is None:
             dropped += 1
-        elif skip is not None and skip(_s(r.get("ip"), 64).strip(), c["ua"]):
+        elif skip is not None and skip(c["_ip"], c["ua"]):
             skipped += 1
         else:
             out.append(c)
@@ -213,6 +214,7 @@ def append(tenant: str, site_key: str, recs: list, dropped: int, now: Optional[f
     """XADD one batch. Returns the stream id, or None in memory mode. The
     worker counts `req_in` and `req_dropped` from these entries (task 3)."""
     from core.agent_detection.stream import _is_upstash
+    recs = [{k: v for k, v in r.items() if k != "_ip"} for r in recs]
     entry = {"site_key": site_key, "recv": round(time.time() if now is None else now, 3), "recs": recs,
              "dropped": dropped, "skipped": skipped}
     data = {"b": json.dumps(entry, separators=(",", ":"))}

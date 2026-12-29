@@ -74,7 +74,8 @@
   function trapName(t) { return Object.prototype.hasOwnProperty.call(TRAPS, t) ? TRAPS[t] : String(t); }
   // Decoy codes in plain words. The API keeps its codes (D1..D4) so scripts reading it keep working.
   const DECOYS = { D1: 'fake staff login page', D2: 'fake config file', D3: 'fake API key in the page code',
-                   D4: 'fake internal API (listed in robots.txt)' };
+                   D4: 'fake internal API (listed in robots.txt)',
+                   T6: 'fake API key tried on a real API route', T7: 'debug hint in an API error, followed' };
   const DECOY_CARD = { 'D1 admin login': 'Fake staff login page', 'D2 config files': 'Fake config files',
                        'D4 internal API': 'Fake internal API (listed in robots.txt)',
                        'instruction header': 'Header named in the planted instruction' };

@@ -10,9 +10,10 @@ description: "Draft. Catch AI agents that send raw HTTP to your login and API: r
 # AI Agent Detection: agents that never load your pages
 {: .no_toc }
 
-**Draft.** This page describes the recipes that ship today. Scoring, proof
-and the portal section arrive in later releases; until then Shield stores
-the summaries and shows nothing.
+**Draft.** Proof works today: a client that follows a breadcrumb or uses
+the decoy key on a real route appears in Detections as a clear AI agent.
+Scoring of the other signals and the portal settings section arrive in
+later releases.
 
 1. TOC
 {:toc}
@@ -58,6 +59,18 @@ X-Debug-Hint: /<decoy API path>/diag?c=<code>
 People and normal API clients ignore it. An AI agent that reads it and
 follows it has proven it is an agent. Nothing else about any response
 changes, and 2xx and 3xx answers are never touched.
+
+## What counts as proof
+
+| Shown as | What happened |
+|---|---|
+| Debug hint in an API error, followed | the client brought back a breadcrumb code, on a real route or at the decoy API |
+| Fake API key tried on a real API route | the client presented the decoy key it found in a decoy |
+
+A code shown to one client and brought back by another links the two: one
+program behind both. With IP mode on, the proven client's address goes on
+your indicator feed with the usual guards (public addresses only, never your
+scanners, never a network where a person typed).
 
 ## The recipes
 
