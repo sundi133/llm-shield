@@ -14,6 +14,33 @@ shapes are the ones measured in the spec's section 10:
 The PUT carries no file name, so the name from step 1 is remembered by the
 <id> in its upload_url (NameBook).
 
+  generic (opt-in, docs/specs/device-agent-more-app-uploads.md, task 4)
+    POST or PUT on any AI host, multipart/form-data, with a part that has a
+    filename. Every such part is a file. A named app's upload is screened
+    as that app when it is ticked; unticked, generic still takes it when it
+    is multipart, so shipping a named matcher never drops coverage.
+
+  perplexity (measured 2026-12-29)
+    POST https://ppl-ai-file-upload.s3.amazonaws.com/, multipart/form-data:
+    a presigned S3 form (policy fields) with the file in part "file", last.
+    Recorded under perplexity.ai (engine.upload_destination).
+
+  gemini (measured 2026-12-29), a Google resumable upload on Google's shared
+  upload host, so only requests whose Origin is https://gemini.google.com
+    1. POST push.clients6.google.com/upload/ with x-goog-upload-command:
+       start, body "File name: <name>"; the answer's x-goog-upload-url is the
+       same host and path with ?upload_id=<id> (NameBook, by upload_id).
+    2. POST that URL with x-goog-upload-command: upload, finalize and
+       x-goog-upload-offset: 0. The body is the whole file. Anything else (a
+       chunk) is not one whole file: sent and noted, never screened in part.
+
+  grok (measured 2026-12-29, docs/specs/device-agent-more-app-uploads.md 10)
+    POST grok.com/http/upload-file-v2/direct, multipart/form-data, part "file".
+
+  deepseek (measured 2026-12-29)
+    POST chat.deepseek.com/api/v0/file/upload_file, multipart/form-data,
+    part "file".
+
 Nothing here raises on a malformed request: a matcher that cannot find a file
 returns None, and the proxy passes the request and notes it.
 """
@@ -21,6 +48,7 @@ returns None, and the proxy passes the request and notes it.
 from __future__ import annotations
 
 import json
+import mimetypes
 import re
 import threading
 import time
@@ -28,10 +56,35 @@ from dataclasses import dataclass
 from email.parser import BytesHeaderParser
 from email.policy import HTTP
 from typing import Callable, Optional
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 CHATGPT = "chatgpt"
 CLAUDE = "claude"
+PERPLEXITY = "perplexity"
+PERPLEXITY_UPLOAD_HOST = "ppl-ai-file-upload.s3.amazonaws.com"
+GEMINI = "gemini"
+GEMINI_UPLOAD_HOST = "push.clients6.google.com"
+GEMINI_ORIGIN = "https://gemini.google.com"
+_GEMINI_UPLOAD_PATH = "/upload"
+_GEMINI_START_PREFIX = "File name: "
+GROK = "grok"
+DEEPSEEK = "deepseek"
+GENERIC = "generic"
+#: The named apps match_upload recognises (generic is decided by the caller).
+NAMED_APPS = (CHATGPT, CLAUDE, PERPLEXITY, GEMINI, GROK, DEEPSEEK)
+#: One multipart POST on the app's own host: (host, path) -> app.
+_MULTIPART_UPLOADS = {(PERPLEXITY_UPLOAD_HOST, ""): PERPLEXITY,
+                      ("grok.com", "/http/upload-file-v2/direct"): GROK,
+                      ("chat.deepseek.com", "/api/v0/file/upload_file"): DEEPSEEK}
+#: At most this many files are read out of one generic request; a request
+#: with more is screened on these and the rest noted (an upload form sends
+#: one or a few).
+MAX_GENERIC_FILES = 20
+#: Bodies above this on an AI host that no matcher took are counted
+#: (file_unmatched_ai_upload), so an app that changed its upload shows up.
+UNMATCHED_MIN_BYTES = 64 * 1024
+_BINARY_TYPES = ("multipart/", "application/octet-stream", "image/", "audio/", "video/",
+                 "application/pdf", "application/zip")
 
 CHATGPT_UPLOAD_DOMAIN = "oaiusercontent.com"
 CHATGPT_FILES_HOSTS = ("chatgpt.com", "chat.openai.com")
@@ -86,7 +139,8 @@ def _mime(value: str) -> str:
 
 
 def match_upload(method: str, host: str, path: str, headers: dict) -> Optional[str]:
-    """CHATGPT, CLAUDE, or None when the request is not a file upload."""
+    """The named app (CHATGPT, CLAUDE, PERPLEXITY, GEMINI, GROK, DEEPSEEK), or None when the
+    request is not a file upload one of them makes."""
     method, host, p, h = (method or "").upper(), _host(host), _path(path), _headers(headers)
     if method == "PUT" and (host == CHATGPT_UPLOAD_DOMAIN or host.endswith("." + CHATGPT_UPLOAD_DOMAIN)) \
             and _CHATGPT_BLOB_PATH.match(p) and h.get("x-ms-blob-type", "").lower() == "blockblob":
@@ -94,7 +148,60 @@ def match_upload(method: str, host: str, path: str, headers: dict) -> Optional[s
     if method == "POST" and host == CLAUDE_HOST and _CLAUDE_UPLOAD_PATH.match(p) \
             and h.get("content-type", "").lower().startswith("multipart/form-data"):
         return CLAUDE
+    if _is_gemini_upload(method, host, p, h) and _gemini_command(h) == {"upload", "finalize"} \
+            and h.get("x-goog-upload-offset", "").strip() == "0":
+        return GEMINI
+    app = _MULTIPART_UPLOADS.get((host, p.rstrip("/")))
+    if app and method == "POST" and h.get("content-type", "").lower().startswith("multipart/form-data"):
+        return app
     return None
+
+
+def _gemini_command(h: dict) -> set:
+    return {c.strip().lower() for c in h.get("x-goog-upload-command", "").split(",") if c.strip()}
+
+
+def _is_gemini_upload(method: str, host: str, p: str, h: dict) -> bool:
+    return method == "POST" and host == GEMINI_UPLOAD_HOST and p.rstrip("/") == _GEMINI_UPLOAD_PATH \
+        and h.get("origin", "").rstrip("/").lower() == GEMINI_ORIGIN
+
+
+def is_gemini_upload_start(method: str, host: str, path: str, headers: dict) -> bool:
+    """Step 1 of a Gemini upload: its body names the file, its answer the
+    upload_id the bytes go to."""
+    h = _headers(headers)
+    return _is_gemini_upload((method or "").upper(), _host(host), _path(path), h) \
+        and _gemini_command(h) == {"start"}
+
+
+def is_gemini_partial_upload(method: str, host: str, path: str, headers: dict) -> bool:
+    """A Gemini upload request that is not one whole file (a chunk, or a
+    finalize at an offset): sent and noted, never screened in part."""
+    h = _headers(headers)
+    cmd = _gemini_command(h)
+    return _is_gemini_upload((method or "").upper(), _host(host), _path(path), h) \
+        and "upload" in cmd and not (cmd == {"upload", "finalize"}
+                                     and h.get("x-goog-upload-offset", "").strip() == "0")
+
+
+def gemini_upload_id(url_or_path: str) -> Optional[str]:
+    ids = parse_qs(urlsplit(url_or_path or "").query).get("upload_id") or []
+    uid = ids[0] if ids else ""
+    return uid if re.fullmatch(r"[A-Za-z0-9_-]{8,256}", uid) else None
+
+
+def is_multipart_upload(method: str, headers: dict) -> bool:
+    """POST or PUT with a multipart/form-data body: what the generic matcher
+    looks at. Whether a part holds a file is read from the body."""
+    return (method or "").upper() in ("POST", "PUT") and \
+        _headers(headers).get("content-type", "").lower().startswith("multipart/form-data")
+
+
+def looks_like_unmatched_upload(headers: dict, size: int) -> bool:
+    """A multipart or binary body over 64 KB: the shape of an upload no
+    matcher took, counted so a silent break shows in the heartbeat."""
+    ct = _headers(headers).get("content-type", "").lower()
+    return size > UNMATCHED_MIN_BYTES and ct.startswith(_BINARY_TYPES)
 
 
 def is_chatgpt_files_create(method: str, host: str, path: str) -> bool:
@@ -143,14 +250,35 @@ class NameBook:
         blob = chatgpt_blob_id(parts.path)
         if blob is None:
             return None
+        return self._put(blob, name)
+
+    def remember_gemini(self, request_body: bytes, upload_url: str) -> Optional[str]:
+        """Record the name from a Gemini upload's start request ("File name:
+        <name>") under the upload_id its answer gave. Returns the key, or None
+        (never raises)."""
+        try:
+            parts = urlsplit(upload_url or "")
+            if _host(parts.hostname or "") != GEMINI_UPLOAD_HOST or not request_body \
+                    or len(request_body) > MAX_FILES_ANSWER:
+                return None
+            text = request_body.decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            return None
+        uid = gemini_upload_id(upload_url)
+        if uid is None or not text.startswith(_GEMINI_START_PREFIX):
+            return None
+        name = text[len(_GEMINI_START_PREFIX):].strip()
+        return self._put("gemini:" + uid, name) if name else None
+
+    def _put(self, key: str, name: str) -> str:
         now = self.clock()
         with self._lock:
             if len(self._names) >= NAME_MAX:
                 self._names = {k: v for k, v in self._names.items() if v[0] > now}
                 while len(self._names) >= NAME_MAX:
                     self._names.pop(next(iter(self._names)))
-            self._names[blob] = (now + NAME_TTL_S, _clean_name(name))
-        return blob
+            self._names[key] = (now + NAME_TTL_S, _clean_name(name))
+        return key
 
     def take(self, blob: str) -> Optional[str]:
         """The name for this upload, once (an upload is sent once)."""
@@ -168,12 +296,27 @@ class NameBook:
 
 
 def _multipart_file(content_type: str, body: bytes, field: str = "file") -> Optional[UploadFile]:
-    """The named file part of a multipart/form-data body. The part headers are
-    read with the standard library's header parser; the body is split on the
-    boundary by hand, so binary content is never decoded."""
+    """The named file part of a multipart/form-data body."""
+    files = _multipart_files(content_type, body, field=field, limit=1)
+    return files[0] if files else None
+
+
+def multipart_files(content_type: str, body: bytes) -> list:
+    """Every file part (a part with a filename) of a multipart/form-data body,
+    whatever its field name, up to MAX_GENERIC_FILES."""
+    return _multipart_files(content_type, body, field=None, limit=MAX_GENERIC_FILES)
+
+
+def _multipart_files(content_type: str, body: bytes, field: Optional[str],
+                     limit: int) -> list:
+    """File parts of a multipart/form-data body, only those named `field`
+    when given. The part headers are read with the standard library's header
+    parser; the body is split on the boundary by hand, so binary content is
+    never decoded."""
+    out: list = []
     m = re.search(r'boundary=(?:"([^"]{1,200})"|([^;\s]{1,200}))', content_type or "", re.I)
-    if not m:
-        return None
+    if not m or not body:
+        return out
     delim = b"--" + (m.group(1) or m.group(2)).encode("latin-1")
     for chunk in body.split(delim)[1:]:
         if chunk.startswith(b"--"):
@@ -189,13 +332,17 @@ def _multipart_file(content_type: str, body: bytes, field: str = "file") -> Opti
             hdrs = BytesHeaderParser(policy=HTTP).parsebytes(head + b"\r\n\r\n")
         except Exception:
             continue
-        if hdrs.get_param("name", header="content-disposition") != field:
+        if field is not None and hdrs.get_param("name", header="content-disposition") != field:
             continue
         filename = hdrs.get_filename()
         if filename is None:
             continue                               # a form field, not a file
-        return UploadFile(_clean_name(filename), _mime(hdrs.get("content-type", "")), data)
-    return None
+        if not filename and not data:
+            continue                               # an empty file input (filename="")
+        out.append(UploadFile(_clean_name(filename), _mime(hdrs.get("content-type", "")), data))
+        if len(out) >= limit:
+            break
+    return out
 
 
 def extract_upload(kind: str, path: str, headers: dict, body: bytes,
@@ -209,6 +356,11 @@ def extract_upload(kind: str, path: str, headers: dict, body: bytes,
         name = (names.take(blob) if names is not None and blob else None) or DEFAULT_NAME
         mime = _mime(h.get("x-ms-blob-content-type") or h.get("content-type", ""))
         return UploadFile(name, mime, body)
-    if kind == CLAUDE:
+    if kind == GEMINI:
+        uid = gemini_upload_id(path)
+        name = (names.take("gemini:" + uid) if names is not None and uid else None) or DEFAULT_NAME
+        guessed = mimetypes.guess_type(name)[0] if name != DEFAULT_NAME else None
+        return UploadFile(name, _mime(guessed or ""), body)
+    if kind in (CLAUDE, PERPLEXITY, GROK, DEEPSEEK):
         return _multipart_file(h.get("content-type", ""), body)
     return None

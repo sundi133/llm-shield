@@ -342,9 +342,18 @@ verdict recorded.
   to check: the agent waits for an image for at least 15 seconds (or your
   wait, if longer). If Shield cannot answer, `fail_mode` decides, as for
   prompts.
+- **Which apps.** ChatGPT and Claude are ticked by default. Perplexity,
+  Gemini, Grok and DeepSeek can be ticked from agent 0.21.0. Perplexity
+  uploads go to `ppl-ai-file-upload.s3.amazonaws.com` and Gemini uploads to
+  `push.clients6.google.com`, so Macs need the reissued root's profile, as
+  for ChatGPT. **Any other
+  upload to an AI site (generic)**, agent 0.21.0 or later, checks every file
+  sent as a form upload to any AI host in your policy, including apps not
+  listed. Each such upload waits for Shield, so it is off unless ticked.
 - **Turning it off on one laptop.** Set `VOTAL_FILE_SCREENING=off` in the
   agent's environment and restart it. That setting can only turn screening
-  off.
+  off. `VOTAL_FILE_SCREENING_APPS=chatgpt,claude` limits one laptop to the
+  apps listed, and can only narrow the policy.
 
 See the runbook, "Screening uploads", for checking a laptop.
 
