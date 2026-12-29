@@ -1,6 +1,6 @@
 # Spec: Agent detection storage at scale: its own Redis (phase 1), request summaries to ClickHouse (phase 2)
 
-Status: **DRAFT 2026-12-29, awaiting approval** (decisions D1 to D8 in section 11).
+Status: **APPROVED 2026-12-29** (decisions D1 to D8 as recommended, section 11).
 Phase 1 (sections 1 to 9): an opt-in separate Redis for AGD's hot keys. Phase 2
 (section 10): opt-in, raw request summaries go to ClickHouse instead of Redis.
 Branch `claude/spec-agd-redis-0ad35b`. Spec only: no feature code in this branch.
@@ -57,12 +57,14 @@ wait on ClickHouse. Each phase is opt-in and works without the other.
   tries again. The collector calls Redis synchronously inside `async def` handlers,
   so a slow or unreachable Redis blocks its event loop. Most handlers catch the
   exception and still answer 204, but only after the call returns.
-- **Pre-existing bug, fixed in task 1:** the collector's `/decoy/{path}` handler
+- **Pre-existing bug, fixed in its own PR (not part of this spec's tasks):** the collector's `/decoy/{path}` handler
   calls `traps.owner_of` (twice: a presented code, a presented key) and
   `tagless_proof.breadcrumb_hit` (which calls `traps.owner_of_key`) outside any
   `try`. A Redis error there is an unhandled exception: the customer's edge gets a
   500 instead of the decoy body. True today on the shared Redis; it matters more
-  once the store these lookups use can fail on its own.
+  once the store these lookups use can fail on its own. The fix ships separately
+  from the parent session as a standalone PR; task 1 only relies on it (merge it
+  first) and does not repeat it.
 
 ### Outcome
 
@@ -387,7 +389,7 @@ the tool can copy back (`copy --reverse`, task 4) if needed.
 | Case | Behavior |
 |---|---|
 | Vars unset | Shared Redis, as today (memory fallback included). |
-| AGD store down, collector | First failing call waits at most the connect timeout, opens the breaker; that request and every request in the next `BREAKER_S` drop the AGD write inside the existing `try/except` and answer as today: `/b`, `/r`, `/v` 204; `/t` still returns the layout (code recording is already best effort); `/decoy` still serves the decoy body: queuing and proof-ip recording are best effort today, and task 1 wraps its three trap-code lookups so a store failure counts as "no owner" (the visitor gets the unfollowed decoy answer, no 500). **Fail open for the customer site.** Site-key lookups are on the main Redis and unaffected. |
+| AGD store down, collector | First failing call waits at most the connect timeout, opens the breaker; that request and every request in the next `BREAKER_S` drop the AGD write inside the existing `try/except` and answer as today: `/b`, `/r`, `/v` 204; `/t` still returns the layout (code recording is already best effort); `/decoy` still serves the decoy body: queuing and proof-ip recording are best effort today, and the separate `/decoy` fix PR (section 1) wraps its three trap-code lookups so a store failure counts as "no owner" (the visitor gets the unfollowed decoy answer, no 500). **Fail open for the customer site.** Site-key lookups are on the main Redis and unaffected. |
 | AGD store down, worker | `process_tenant` raises per tenant, logged, the loop continues (existing `run_cycle` behavior). Nothing is published; existing indicators are unreadable until it returns. Notifications pause. |
 | AGD store down, portal | Hot reads answer 503 `agent_detection_store_unavailable`; the pane shows the message. Config routes work. The feed answers 503 so edges keep their last list. `/health/ready` on the admin plane does **not** include the AGD store: an AGD outage must not pull the portal out of rotation. |
 | AGD store down, guard path | No effect: the guard path never touches it. |
@@ -867,7 +869,7 @@ Phase 2:
 
 | # | Task | Plane | Files | Done when |
 |---|---|---|---|---|
-| 1 | `hot_store.py`: env parsing, client build with timeouts and `rest_retries=0`, guarded proxy + breaker, `hot()/config()/split()/mode()`, family tables; switch every AGD `_r()` to `hot()` or `config()` per 3.1 / 3.2; `ind.get_json/set_json` routing; `stream._is_upstash` unwraps; wrap the `/decoy` handler's trap-code lookups (pre-existing 500, section 1). | admin (portal, collector, worker) | `core/agent_detection/{hot_store,collector,stream,summaries,traps,sitekeys,decoys,tagless,indicators,notify,worker}.py` | Tests 1, 4, 5, 8 green; full suite green in a clean venv; no behavior change with vars unset. |
+| 1 | `hot_store.py`: env parsing, client build with timeouts and `rest_retries=0`, guarded proxy + breaker, `hot()/config()/split()/mode()`, family tables; switch every AGD `_r()` to `hot()` or `config()` per 3.1 / 3.2; `ind.get_json/set_json` routing; `stream._is_upstash` unwraps; depends on the separate `/decoy` 500 fix PR (section 1), which it does not repeat. | admin (portal, collector, worker) | `core/agent_detection/{hot_store,stream,summaries,traps,sitekeys,decoys,tagless,indicators,notify,worker}.py` | Tests 1, 4, 5, 8 green; full suite green in a clean venv; no behavior change with vars unset. |
 | 2 | Routing and drift tests across collector, worker, portal; fail-open test. | tests | `tests/test_agd_hot_store_routing.py` | Tests 2, 3, 6 green. |
 | 3 | Portal: 503 `agent_detection_store_unavailable` handler on the AGD and KYA routers, feed never empty-200, UI message; split-brain marker; (D5) status route; (D4) `SHIELD_AGD_SUMMARY_MAXLEN`. | admin | `api/routes_agent_detection.py`, `api/routes_kya.py`, `static/agent-detection-ui.js`, `core/agent_detection/{hot_store,summaries}.py`, admin storage route | Test 7 green; browser check of the pane with the AGD store stopped. |
 | 4 | Migration tool `hot_store_migrate` (`plan`, `copy`, `copy --reverse`, `purge-shared`). | admin image, operator | `core/agent_detection/hot_store_migrate.py`, tests | Test 9 green on both clients. |
