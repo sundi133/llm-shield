@@ -82,6 +82,23 @@ def _add_unique(lst: list, value, cap: int = 20) -> None:
         lst.append(value)
 
 
+LINK_KINDS = ("decoy", "crumb", "trap")
+
+
+def add_link(sess: dict, other: str, kind: str) -> bool:
+    """Spec agd-one-controller-return-alerts (A): a code issued only to this
+    session was used by `other`, so one program runs both. Recorded from the
+    owner's side; True when it is new."""
+    if not other or other == sess.get("shs") or kind not in LINK_KINDS:
+        return False
+    by = sess.setdefault("linked_by", [])
+    new = other not in by
+    _add_unique(by, other, 50)
+    _add_unique(sess.setdefault("links", []), other, 50)
+    _add_unique(sess.setdefault("linked_via", []), kind, len(LINK_KINDS))
+    return new
+
+
 def add(sess: dict, e: dict) -> dict:
     """Fold one queued entry (beacon or canary) into the summary."""
     p = pack()["session"]
@@ -245,6 +262,17 @@ def a5_traps(sess: dict, _signals: dict):
         return 1.0, [(f"used a hidden-trap code shown to {n} other session(s): one controller",
                       f"Typed a hidden code that was only shown to {n} other session(s): one program runs them all")]
     assistive = pack()["a5"].get("assistive_value")
+    if "trap" in (sess.get("linked_via") or []) and sess.get("linked_by"):
+        n = len(sess["linked_by"])
+        if sess["traps"].get("placement") == "assistive":
+            # screen readers read this placement out too: never a clear agent from it alone
+            if assistive:
+                return assistive, [(f"its assistive-placement trap code was used by {n} other session(s)",
+                                    f"Was read a code meant for AI assistants that {n} other session(s) then used "
+                                    "(screen readers hear it too: check before acting)")]
+        else:
+            return 1.0, [(f"its hidden-trap code was used by {n} other session(s): one controller",
+                          f"Was shown a hidden code that {n} other session(s) then used: one program runs them all")]
     if assistive and sess["traps"].get("placement") == "assistive" and (
             own or any(h.get("trap") == "T1" and h.get("text") for h in hits)):
         # Task 3: screen readers read this placement out too, so never a clear agent alone.
@@ -358,13 +386,18 @@ def a12_decoys(sess: dict, _signals: dict):
     clear agent; a bare hit counts only when the session also used the site
     (tag reports), so the scanners requesting /.env all day never flag anyone."""
     hits = sess.get("decoys") or []
-    if not hits:
+    linked = sess.get("linked_by") if {"decoy", "crumb"} & set(sess.get("linked_via") or []) else None
+    if not hits and not linked:
         return 0.0, None
     kinds = sorted({h.get("decoy", "?") for h in hits})
     if any(h.get("code_from") for h in hits):
         n = len(sess['links'])
         return 1.0, [(f"used a decoy code shown to {n} other session(s): one controller",
                       f"Used a decoy code that was only shown to {n} other session(s): one program runs them all")]
+    if linked:
+        n = len(linked)
+        return 1.0, [(f"its decoy code was used by {n} other session(s): one controller",
+                      f"Was shown a code that {n} other session(s) then used: one program runs them all")]
     if any(h.get("key_match") and h.get("decoy") == "T6" for h in hits):
         return 1.0, [("presented the fake API key from this site's decoy to a real API route",
                       "Used the fake API key planted for AI agents on one of the site's real API routes")]
