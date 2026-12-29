@@ -1,6 +1,8 @@
-# Spec: Agent detection on its own Redis (opt-in AGD hot store)
+# Spec: Agent detection storage at scale: its own Redis (phase 1), request summaries to ClickHouse (phase 2)
 
-Status: **DRAFT 2026-12-29, awaiting approval** (decisions D1 to D5 in section 10).
+Status: **DRAFT 2026-12-29, awaiting approval** (decisions D1 to D8 in section 11).
+Phase 1 (sections 1 to 9): an opt-in separate Redis for AGD's hot keys. Phase 2
+(section 10): opt-in, raw request summaries go to ClickHouse instead of Redis.
 Branch `claude/spec-agd-redis-0ad35b`. Spec only: no feature code in this branch.
 Builds on: `docs/specs/agent-impersonation-defense.md` (section 8 keys),
 `docs/specs/agent-detection-proof-enforcement.md` (proof ips, feed),
@@ -21,6 +23,12 @@ keys, settings, feed tokens) stays where it is. With the var unset nothing chang
 It isolates AGD's memory and ops from the guard path's Redis. It does **not** make
 AGD scale without limit: one Redis still has a ceiling, and section 9 says where it
 is and what comes after.
+
+Phase 2 takes the biggest item out of Redis: when ClickHouse is configured and
+`SHIELD_AGD_SUMMARIES_STORE=clickhouse` is set, raw request summaries go to a
+ClickHouse table (compressed, on disk, dropped by TTL) instead of a Redis stream
+(in RAM). Proofs are still decided at intake from Redis hot state, so they never
+wait on ClickHouse. Each phase is opt-in and works without the other.
 
 ## 1. Problem & outcome
 
@@ -77,10 +85,11 @@ during a full collector + worker + portal run; the AGD fake sees only hot-family
 keys; killing the AGD fake leaves `/b`, `/r`, `/t`, `/v`, `/decoy` answering their
 usual status codes within the breaker budget, and `/guardrails/*` untouched.
 
-### Non-goals
+### Non-goals (phase 1; phase 2 has its own in 10.1)
 
-- Moving request summaries to ClickHouse, or folding them at intake (section 9.3
-  recommends this as the next step; separate spec).
+- Request summaries to ClickHouse: that is phase 2 (section 10), not phase 1.
+- Folding summaries into per-client aggregates at intake (section 9.3; belongs
+  to the tagless scorer, tagless task 3).
 - Redis Cluster support (section 9.3).
 - Deploying a Redis for on-prem customers. The OpenShift bundle only gains an
   optional secret key; the operator brings the Redis.
@@ -503,17 +512,17 @@ cost is **bytes**: at the ceiling row, ~270 KB written per second per tenant.
 
 ### 9.3 What comes next, in order of value
 
-1. **Do not keep raw summaries in Redis** (biggest win; separate spec, fits tagless
-   task 3). Fold each batch at intake into per-client aggregates (`agd:{t}:cli:{cid}`,
-   which the tagless spec already defines, 24 h): memory then grows with distinct
-   clients, not requests. Keep at most a short raw window (for example 1 h,
-   `SHIELD_AGD_SUMMARY_RETAIN_S` already allows down to 300 s) if the scorer needs
-   sequences.
-2. **Raw summaries for forensics go to ClickHouse**, not Redis: an `agd_requests`
-   table through `storage/clickhouse_sink.py` with a TTL, as the ClickHouse
-   telemetry spec does for other telemetry and as `redis-scale` proposes for audit.
-   Redis keeps only hot state (sessions, trap codes, indicators).
-3. **Until 1 ships**, the levers are configuration: leave summaries off per site key
+1. **Raw summaries go to ClickHouse, not Redis**: phase 2 of this spec (section
+   10). An `agd_requests` table through `storage/clickhouse_sink.py` with a TTL, as
+   the ClickHouse telemetry spec does for other telemetry and as `redis-scale`
+   proposes for audit. Redis keeps only hot state (sessions, trap codes,
+   indicators).
+2. **The scorer keeps aggregates, not raw rows** (tagless task 3): fold what it
+   reads into per-client summaries (`agd:{t}:cli:{cid}`, which the tagless spec
+   already defines, 24 h), so Redis memory grows with distinct clients, not
+   requests. Without ClickHouse (on-prem without it), keep only a short raw window
+   in the stream (`SHIELD_AGD_SUMMARY_RETAIN_S` already allows down to 300 s).
+3. **Until 1 and 2 ship**, the levers are configuration: leave summaries off per site key
    (they are opt-in per key today), lower `SHIELD_AGD_SUMMARY_RETAIN_S`, or lower the
    stream cap (D4).
 4. **Redis Cluster only if hot state itself outgrows one node.** That needs hash tags
@@ -523,7 +532,291 @@ cost is **bytes**: at the ceiling row, ~270 KB written per second per tenant.
    client id (`agd:{acme#3}:requests`) with the worker reading each shard. Not
    recommended before 1 and 2.
 
-## 10. Decisions for approval
+## 10. Phase 2: request summaries to ClickHouse
+
+Phase 1 moves AGD's busy keys off the main Redis. Phase 2 removes the biggest of
+them from Redis altogether: when ClickHouse is configured, the collector writes
+raw request summaries to a ClickHouse table instead of the `agd:{t}:requests`
+stream. Redis keeps only hot state. Phase 2 does not need phase 1: it works on the
+shared Redis or on the AGD store, whichever phase 1 left in place.
+
+### 10.1 Problem & outcome
+
+- Problem (sections 1 and 9): the summary stream is the one AGD family whose
+  memory grows with request rate times retention, and it is held in RAM. At R = 100
+  summarized requests/s one tenant needs about 4 to 5 GB of Redis for 24 h
+  (estimate, 9.1). ClickHouse is already Shield's telemetry store when configured
+  (`storage/clickhouse_sink.py`, `docs/specs/clickhouse-telemetry.md`), keeps
+  columns compressed on disk, and drops old data by TTL.
+- Outcome: with `SHIELD_AGD_SUMMARIES_STORE=clickhouse` and ClickHouse configured,
+  each summary record becomes one row in `agd_requests`; no `XADD` to
+  `agd:{t}:requests`. Redis keeps: trap and breadcrumb codes (`trapcode:*`, `bc`
+  owners), decoy settings and seed, sessions and pseudo-session state, proof ips,
+  indicators and the feed, site keys, settings, intake counters.
+- Proof at intake (`tagless_proof.evaluate`: decoy key on a real route T6,
+  breadcrumb brought back T7) is unchanged: it runs on the in-memory batch plus
+  Redis hot state, and never waits on ClickHouse.
+- Observable success: in clickhouse mode, a run of `/r` batches adds nothing to
+  `agd:{t}:requests`, the rows appear in `agd_requests` with no IP column and no
+  IP value, proof hits still land on the beacon stream as decoy hits, and the
+  worker's reader returns the same records in both modes.
+- Non-goals: the tagless scorer itself (tagless task 3; phase 2 gives it a reader
+  that works on both stores); a portal view of raw summaries; moving beacons to
+  ClickHouse (bounded by `MAXLEN 200000` and read every cycle by the worker;
+  revisit later); writing both stores at once.
+
+### 10.2 Plane & latency contract
+
+- Admin-image processes only: the collector (writes) and the worker (reads).
+  The portal does not read raw summaries. The data plane is not touched.
+- **Off the guard path.** `/guardrails/*`, `cap/mint`, `tools/call` neither write
+  nor read `agd_requests`. Their telemetry rows share the ClickHouse database, not
+  the process or its queue (the collector is its own process).
+- Collector `/r` latency goes **down**: `clickhouse_sink.enqueue()` is one
+  `put_nowait` per row, no I/O, never raises (`clickhouse_sink.py:673`), where
+  today the handler does a synchronous `XADD` of up to about 270 KB. The insert
+  runs on the sink's writer thread in batches (default 5,000 rows or 1 s,
+  `SHIELD_CLICKHOUSE_BATCH_MAX`, `SHIELD_CLICKHOUSE_FLUSH_MS`).
+
+### 10.3 Data model: table `agd_requests`
+
+Added to `TABLES` in `storage/clickhouse_sink.py`; `deploy/clickhouse/schema.sql`
+is regenerated from it (a test keeps them identical, and the on-prem component in
+`spec/clickhouse-onprem` copies that file byte for byte). Not an event table, so
+no `ENVELOPE` columns (like `sink_heartbeat`).
+
+| Column | Type | From the stored record |
+|---|---|---|
+| `event_id` | `UUID` | filled by the writer (sink kind `uuid`) |
+| `tenant_id` | `LowCardinality(String)` | the site key record's tenant, never the summary |
+| `site_key` | `LowCardinality(String)` | the batch's site key |
+| `recv` | `DateTime64(3, 'UTC')` | collector receive time |
+| `inserted` | `DateTime64(3, 'UTC') DEFAULT now64(3)` | set by ClickHouse at insert, not sent by the writer (new: DDL-only columns in the generator) |
+| `ts` | `DateTime64(3, 'UTC')` | record time from the customer's app (up to 24 h past, 10 min ahead) |
+| `shs` | `String` | tag session, may be empty |
+| `cid` | `String` | salted client id; the pseudo session when `shs` is empty |
+| `net` | `String` | salted network hash |
+| `m` | `LowCardinality(String)` | method (one of 9) |
+| `p` | `String` | templated path (cap 200; probes make it high-cardinality, so not LowCardinality) |
+| `ph` | `String` | path id hash (4 hex, hourly salt) |
+| `st` | `UInt16` | status |
+| `rb` | `UInt8` | response size bucket |
+| `rt` | `LowCardinality(String)` | route group |
+| `ua` | `String` | user agent (cap 300; rotating agents make it high-cardinality) |
+| `ch_ua` `String`; `ch_pf`, `ch_mo` | `LowCardinality(String)` | client hints |
+| `al`, `sf`, `bs` | `UInt8` | header bits; breadcrumb shown |
+| `ja4` | `String` | TLS fingerprint when the CDN sends it |
+| `lab` | `Array(LowCardinality(String))` | probe labels |
+| `dk_present`, `bc_present` | `UInt8` | a decoy key / breadcrumb code was carried (D8: flags, not values) |
+| `proof` | `LowCardinality(String)` | what intake proved for this record: `''`, `t6`, `t7` |
+| `auth` | `LowCardinality(String)` | `user`, `service`, `none` |
+
+- **No IP, ever.** The visitor address lives only in memory at intake (`_ip`), as
+  today; `append()` drops it before any store. There is no IP column, and a test
+  asserts no row value equals the request's address.
+- `ENGINE = MergeTree`, `PARTITION BY toDate(inserted)` (daily),
+  `ORDER BY (tenant_id, toStartOfFiveMinutes(inserted), cid, shs, ts)` (D6),
+  `TTL toDateTime(inserted) + INTERVAL 86400 SECOND`,
+  `SETTINGS ttl_only_drop_parts = 1, non_replicated_deduplication_window = 1000`.
+  The generator gains per-table partition, TTL-in-seconds and settings overrides
+  (today it hard-codes `toYYYYMM(ts)` and a TTL in days).
+- **Retention.** The DDL default is 24 h, the default of
+  `SHIELD_AGD_SUMMARY_RETAIN_S` (300 s to 7 days). Every read also filters
+  `inserted >= now64(3) - retain_s`, so the env bound holds even if the table TTL
+  is longer. An operator who raises the env past 24 h runs
+  `ALTER TABLE shield.agd_requests MODIFY TTL toDateTime(inserted) + INTERVAL <n> SECOND`
+  (documented next to the existing 90-day note). With `ttl_only_drop_parts`,
+  whole parts are dropped once all their rows expire, so expired rows can stay on
+  disk until their part goes (bounded by the daily partition); reads never see
+  them.
+- **Why `inserted`, not `ts`, drives order, partition, TTL and the cursor.** `ts`
+  comes from the customer and may be up to 24 h old. `recv` is the collector's
+  clock, but a batch replayed from the sink's disk spool arrives late with an old
+  `recv`. `inserted` is ClickHouse's own time at insert, so a late batch gets a
+  new value and the worker's cursor still sees it.
+- **Side data the stream carried.** Each stream entry also held the batch's
+  `dropped` and `skipped` counts, which the worker was to count. In clickhouse
+  mode the collector adds them to `agd:{t}:stats:{yyyymmdd}` (`req_in`,
+  `req_dropped`, `req_skipped`) with one pipelined `HINCRBY` per batch, best
+  effort. The same counters tell the worker which tenants have new rows.
+- New Redis key: `agd:{t}:cursor:requests_ch` = `"<inserted ms>|<event_id>"`, a hot
+  family (phase 1 table 3.1), no TTL, one per tenant.
+
+### 10.4 Interface
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `SHIELD_AGD_SUMMARIES_STORE` | `redis` or `clickhouse` | `redis` |
+| `SHIELD_AGD_SUMMARY_READ_LAG_S` | the worker reads rows inserted at least this long ago | `10` |
+| `SHIELD_AGD_SUMMARY_READ_MAX` | rows per tenant per cycle; the rest waits for the next cycle | `50000` |
+| existing `SHIELD_CLICKHOUSE_*` | URL, database, credentials, queue, batch, spool | as today |
+
+- `clickhouse` takes effect only when `clickhouse_sink.write_enabled()` (a valid
+  `SHIELD_CLICKHOUSE_URL`). Set without ClickHouse: one startup error log, and the
+  Redis stream is used, so on-prem without ClickHouse stays on Redis. Any other
+  value means `redis`. Escape hatch: `SHIELD_AGD_SUMMARIES_STORE=redis`, or unset.
+- Independent of `SHIELD_TELEMETRY_BACKEND` (`dual` keeps other telemetry in Redis
+  too; it does not send summaries to both stores).
+
+Python, in `core/agent_detection/summaries.py`:
+
+```python
+def store() -> str              # "redis" | "clickhouse", after the checks above
+def append(tenant, site_key, recs, dropped, *, skipped=0, proofs=None)
+                                # redis: XADD as today; clickhouse: one enqueue per
+                                # record plus the HINCRBY counters; never raises
+def read_since(tenant, cursor) -> tuple[list[dict], str]
+                                # records after `cursor` and the new cursor (the scorer's reader)
+```
+
+In clickhouse mode, `read_since` runs this through `clickhouse_sink.query()`,
+which requires and binds `{tenant_id:String}` and passes every value as an HTTP
+parameter, never SQL text:
+
+```sql
+SELECT toString(event_id) AS id, toUnixTimestamp64Milli(inserted) AS ins,
+       toUnixTimestamp64Milli(ts) AS ts, shs, cid, net, m, p, ph, st, rb, rt, ua,
+       ch_ua, ch_pf, ch_mo, al, sf, bs, ja4, lab, dk_present, bc_present, proof, auth
+FROM agd_requests
+WHERE tenant_id = {tenant_id:String}
+  AND inserted >= fromUnixTimestamp64Milli({c_ms:Int64}, 'UTC')
+  AND (inserted, event_id) > (fromUnixTimestamp64Milli({c_ms:Int64}, 'UTC'), toUUID({c_id:String}))
+  AND inserted <= now64(3) - toIntervalSecond({lag:UInt32})
+  AND inserted >= now64(3) - toIntervalSecond({retain:UInt32})
+ORDER BY inserted, event_id
+LIMIT {max:UInt32}
+```
+
+The plain `inserted >=` term lets the primary key skip to the cursor's
+five-minute bucket. The tuple term makes paging exact when a whole insert block
+shares one `inserted` value. The lag covers the sink's 1 s flush and an insert in
+flight. In redis mode, `read_since` is `XRANGE` after a stream-id cursor, the way
+the worker reads beacons today. The tagless scorer (that spec's task 3) calls
+`read_since` and never touches either store directly.
+
+Worker cycle (every `SHIELD_AGENT_DETECTION_CYCLE_S`, default 30 s), for each
+tenant with a summaries-on site key:
+1. If the tenant's `req_in` counter for today has not moved since the last cycle
+   (one `HGET`, last value kept in process memory), skip it: idle tenants cost no
+   ClickHouse query.
+2. In clickhouse mode, first drain any Redis stream entries after
+   `cursor:requests` (left from before the switch, or from a collector whose
+   ClickHouse config is broken and fell back to Redis), then call `read_since` on
+   ClickHouse. In redis mode, read only the stream. Switching modes loses
+   nothing, and services need not switch at the same moment.
+3. Store the new cursor after the batch is folded.
+
+### 10.5 Security & backward compatibility
+
+- Opt-in, default `redis`: no behavior change for anyone who does nothing, and AGD
+  never requires ClickHouse.
+- Switching on: set the flag on `agd-collector` and `agd-worker`. No copy needed:
+  rows older than the switch stay in the Redis stream, the worker drains them
+  (10.4 step 2), and the stream trims itself to empty within `retain_s` because
+  nothing new is added. An operator may `DEL agd:{t}:requests` after a day to free
+  the memory at once.
+- Switching off: unset the flag; the collector goes back to `XADD`, and ClickHouse
+  rows expire by TTL. Rows written to ClickHouse while it was on are not read by a
+  redis-mode worker (at most `retain_s` of summaries). Proofs are unaffected,
+  because they never depended on stored rows.
+- Less data kept than today: no decoy key or breadcrumb values (flags only, D8),
+  and still no IP. Shield's ClickHouse user keeps INSERT and SELECT on `shield.*`
+  only (schema header). Tenant isolation on reads is enforced by `query()`, which
+  refuses SQL without the bound `{tenant_id:String}` filter.
+
+### 10.6 Packaging & deploy
+
+- No new module imported by `admin_app.py`. The collector and worker import
+  `storage/clickhouse_sink.py`, which `Dockerfile.admin` already copies. No new
+  dependency (`httpx` is already required).
+- `deploy/clickhouse/schema.sql` is regenerated. The on-prem component, if merged
+  by then, picks it up on its next rollout (`CREATE TABLE IF NOT EXISTS`); in the
+  cloud the operator runs the new statement once.
+- Railway (`llm-shield-admin`): `agd-collector` and `agd-worker` get the same
+  `SHIELD_CLICKHOUSE_*` variables as the admin service, plus
+  `SHIELD_AGD_SUMMARIES_STORE=clickhouse`. Optional: a volume for
+  `SHIELD_CLICKHOUSE_SPOOL_DIR` on the collector. Without one, the sink spools to
+  the temp directory, which a restart loses (it logs this).
+- OpenShift: the collector and worker manifests get the ClickHouse variables from
+  the same secret the admin deployment uses, `optional: true`; manifest test
+  updated.
+- Image to rebuild: the admin image.
+
+### 10.7 Failure modes (phase 2)
+
+| Case | Behavior |
+|---|---|
+| ClickHouse down or slow | `enqueue()` never blocks, so `/r` answers 204 as fast as today or faster. The writer retries (`SHIELD_CLICKHOUSE_RETRY_MAX`, backoff), then spools batches to disk (`SHIELD_CLICKHOUSE_SPOOL_MAX_MB`, default 1 GB) and replays them oldest first with their dedup token. Past the spool, rows are dropped and counted (`dropped_total`, `failed_rows_total`, visible in `sink_heartbeat` and `clickhouse_sink.status()`). **No fallback to the Redis stream** (D7). |
+| Collector queue full | Row dropped and counted in `dropped_total` (existing sink behavior; `SHIELD_CLICKHOUSE_QUEUE_MAX`, default 50,000 per process). |
+| Proof during a ClickHouse outage | Unaffected: T6 and T7 are evaluated at intake from the batch and Redis, and land on the beacon stream as decoy hits. An outage costs the grey-score heuristics over the missing rows, never a proof. |
+| Worker query fails | `TelemetryStoreUnavailable`; the cursor does not move; that tenant retries next cycle and the others continue. |
+| Late rows (spool replay) | They get a new `inserted` value and are read next cycle. |
+| Insert in flight longer than the lag | A row whose insert began before a read and committed after it can be skipped by the scorer (it stays in the table). Bounded by `SHIELD_AGD_SUMMARY_READ_LAG_S` (10 s); documented, not counted. |
+| Services disagree | Collector on redis, worker on clickhouse: the worker still drains the stream (10.4 step 2). Collector on clickhouse, worker on redis: rows are not scored; the D5 status route shows both modes so it is visible. |
+| Table missing (schema not applied) | Inserts fail and spool until the operator applies the schema; batches ClickHouse rejects as malformed go to `rejected/` (existing). |
+| Retention env changed without the ALTER | Reads still honor the env (filter); only disk use follows the DDL TTL. |
+| Very large tenant | Reads are capped at `SHIELD_AGD_SUMMARY_READ_MAX` per cycle and resume from the cursor next cycle, so scoring lags instead of reading without bound. |
+
+### 10.8 Test plan (phase 2)
+
+12. **Schema**: the `agd_requests` DDL has the daily partition, TTL in seconds,
+    `ttl_only_drop_parts`, and `inserted DEFAULT now64(3)`, which the writer does
+    not send. `deploy/clickhouse/schema.sql` matches the generator, and every
+    statement is idempotent.
+13. **Write path** (sink on `httpx.MockTransport`): clickhouse mode sends one row
+    per record with the columns above, no `ip` key and no value equal to the
+    request address, `dk_present`/`bc_present` flags instead of values, and
+    `proof` set from intake; no `XADD`; the `HINCRBY` counters are written. Redis
+    mode is unchanged.
+14. **Fail open**: with a transport that fails every call, `/r` answers 204, and a
+    T6 decoy-key record and a T7 breadcrumb record still produce the decoy hit on
+    the beacon stream and the proof ip, with no ClickHouse call on the request
+    thread.
+15. **Flag**: `clickhouse` without `SHIELD_CLICKHOUSE_URL` stays on redis with one
+    error log; unknown values mean redis.
+16. **Reader**: the SQL binds `tenant_id` and uses the tuple cursor, the lag and
+    the retention filter; paging across a block that shares one `inserted` value
+    returns every row exactly once; the cap holds; `TelemetryStoreUnavailable`
+    leaves the cursor unchanged.
+17. **Mode switch**: stream entries written before the switch are read once by a
+    clickhouse-mode worker, then the ClickHouse rows; idle tenants cause no query.
+18. Full suite green in a clean venv; CI `pytest` gate passes.
+
+### 10.9 Sizing: Redis stream vs ClickHouse (estimates)
+
+All numbers here are estimates. Record size is as in 9.1 (B ~ 0.4 KB as JSON).
+ClickHouse bytes on disk per row are **assumed** at 20 to 80 B (5x to 20x smaller
+than the JSON). The repo's one measured ClickHouse run
+(`docs/specs/clickhouse-telemetry-query.md`) compressed synthetic chat rows about
+32x, but those rows are not summaries, so that figure is not used. Task 11
+measures the real one on lab traffic.
+
+| R (records/s, one tenant) | Redis stream, 24 h, RAM (9.1) | ClickHouse, 24 h, disk (assumed 20 to 80 B/row) | Worker rows read per 30 s cycle (worst case) |
+|---|---|---|---|
+| 10 | ~0.4 to 0.5 GB | ~17 to 70 MB | ~3,300 |
+| 100 | ~4 to 5 GB | ~0.17 to 0.7 GB | ~33,000 |
+| 500 (one key, one replica ceiling) | ~21 to 26 GB | ~0.9 to 3.5 GB | ~165,000 |
+
+- **RAM vs disk.** The Redis column is memory; the ClickHouse column is compressed
+  disk. ClickHouse keeps only a sparse primary index in memory (one mark per 8,192
+  rows per part), so its RAM cost for this table is small next to the data (not
+  measured). This is the main win: the bytes move from RAM to compressed disk.
+- **Write cost.** Redis: one `XADD` per summary batch, up to about 270 KB each (on
+  Upstash, billed per request, with plan limits on size and bandwidth).
+  ClickHouse: the sink sends about one insert per second per collector replica, up
+  to 5,000 rows each, which is the batching ClickHouse wants. The request count no
+  longer grows with the number of batches the customer sends.
+- **Read cost.** Rows read per cycle are bounded by the five-minute bucket the
+  cursor sits in plus the new rows, about R x (300 + 30) rows at worst (the last
+  column). Query count grows with **active** tenants (idle ones are skipped by the
+  counter check): one indexed query per active tenant per 30 s. Past a few hundred
+  active tenants, batching tenants into one query would need a worker-only query
+  path without the per-tenant binding; not proposed now.
+- **What ClickHouse does not fix.** Sessions, trap codes and indicators stay in
+  Redis and still grow with visitors (9.1). If they outgrow one Redis, 9.3 item 4
+  applies.
+
+## 11. Decisions for approval
 
 - **D1. Which keys move.** Recommended: hot families only (3.1); config stays (3.2).
   Alternative: move every `agd:` key. Simpler routing (one accessor), but the AGD
@@ -540,9 +833,37 @@ cost is **bytes**: at the ceiling row, ~270 KB written per second per tenant.
   500000, today's value) so an operator can bound the stream to fit the AGD Redis.
   Non-breaking. Alternative: leave the cap hard-coded.
 - **D5. Storage status route.** Recommended: include `GET /v1/admin/storage/agd-redis`
-  (super admin) with the mismatch flag. Alternative: logs only.
+  (super admin) with the mismatch flag. Alternative: logs only. (In phase 2 the
+  same route also reports `SHIELD_AGD_SUMMARIES_STORE` and `clickhouse_sink.status()`.)
 
-## 11. Task breakdown (one small PR each, in order)
+Phase 2:
+
+- **D6. Sort key.** Recommended:
+  `(tenant_id, toStartOfFiveMinutes(inserted), cid, shs, ts)`. The worker's main
+  read is "new rows for this tenant since the cursor", which this key turns into a
+  range read of one or two five-minute buckets. Lookups by session or client
+  within a bucket still use the index. The requested `(tenant_id, shs, ts)` serves
+  per-session lookups best but makes every 30 s cursor read scan the tenant's
+  whole retained day (at R = 100, about 8.6 M rows per cycle). Alternative: keep
+  `(tenant_id, shs, ts)` and add a projection ordered by time (about double the
+  disk).
+- **D7. ClickHouse down.** Recommended: the sink's retry and disk spool, then drop
+  with a counter; **no fallback to the Redis stream.** Why: (a) proofs (T6, T7)
+  never depend on stored summaries, so an outage costs only grey-score heuristics
+  for the missing rows; (b) a fallback would put summaries back on Redis exactly
+  during an outage, and outages tend to coincide with load, so Redis would have
+  to stay sized for the stream anyway, cancelling phase 2's memory win; (c) the
+  spool already absorbs outages of minutes to about an hour (1 GB at ~0.5 KB per
+  row JSON is about 2 M rows, about 70 min at 500 records/s; an estimate).
+  Alternative: fall back to `XADD` while the sink reports errors. The worker
+  already drains the stream in clickhouse mode, so this is cheap to build, at the
+  cost of (b).
+- **D8. Decoy key and breadcrumb values.** Recommended: store flags
+  (`dk_present`, `bc_present`) plus the intake outcome `proof`, not the values.
+  Intake already did the matching, and values add nothing the scorer uses.
+  Alternative: store the values as the Redis stream does today.
+
+## 12. Task breakdown (one small PR each, in order)
 
 | # | Task | Plane | Files | Done when |
 |---|---|---|---|---|
@@ -553,5 +874,17 @@ cost is **bytes**: at the ceiling row, ~270 KB written per second per tenant.
 | 5 | Packaging and docs: OpenShift optional secret refs, manifest test, runbook (5.2) and sizing (9.1) in `docs/agent-detection-deploy.md`, env vars in the env reference. | deploy | `openshift/components/agent-detection/*.yaml`, admin deployment, `tests/test_openshift_manifests.py`, docs | Test 10 green; no em dashes in customer-facing docs. |
 | 6 | (Operator, not a PR) Railway: create the AGD Redis, run the cutover (5.2), `purge-shared` after a day, record main-Redis memory before and after. | ops | Railway `llm-shield-admin` | Memory drop recorded from the real Redis, not estimated. |
 
-Tasks 1 to 5 are sequential (each builds on the previous accessor). Task 1 is the
-only one that touches call sites; it ships inert (vars unset) and can merge alone.
+| 7 | Phase 2 schema: `agd_requests` in `clickhouse_sink.TABLES`; generator support for per-table partition, TTL in seconds, settings and DDL-only `DEFAULT` columns; regenerate `deploy/clickhouse/schema.sql`. | telemetry store | `storage/clickhouse_sink.py`, `deploy/clickhouse/schema.sql`, tests | Test 12 green; existing schema tests unchanged for other tables. |
+| 8 | Phase 2 write path: `SHIELD_AGD_SUMMARIES_STORE`, `summaries.store()`, `append()` to `enqueue` rows (no IP, flags, `proof`), intake `HINCRBY` counters. | admin image (collector) | `core/agent_detection/{summaries,collector}.py`, tests | Tests 13, 14, 15 green; redis mode byte-for-byte as before. |
+| 9 | Phase 2 read path: `summaries.read_since()` on both stores, `cursor:requests_ch`, worker drain-then-read and idle-tenant skip, read lag and cap. | admin image (worker) | `core/agent_detection/{summaries,worker,hot_store}.py`, tests | Tests 16, 17 green. |
+| 10 | Phase 2 deploy and docs: ClickHouse vars on collector and worker (Railway runbook, OpenShift optional refs, manifest test), spool volume note, retention ALTER note, sizing 10.9 in `docs/agent-detection-deploy.md`; D5 route reports the summaries store. | deploy | manifests, `tests/test_openshift_manifests.py`, docs | Test 18 green; no em dashes in customer-facing docs. |
+| 11 | (Operator, not a PR) Turn on in the lab, then on Railway: measure real bytes per row on disk (`system.parts`), worker query time and rows read per cycle; replace the assumptions in 10.9 with measured figures. | ops | lab, Railway | 10.9 updated with measured numbers. |
+
+Order: phase 1 (tasks 1 to 6), then phase 2 (tasks 7 to 11). Tasks 1 to 5 are
+sequential (each builds on the previous accessor); task 1 is the only one that
+touches call sites, ships inert (vars unset) and can merge alone. Phase 2 does
+not need phase 1 turned on: its only Redis writes (counters, cursor) go through
+`hot_store.hot()`, which is the shared Redis when phase 1 is off. Its code does
+use task 1's accessor, so phase 2 PRs land after task 1 is merged. Tasks 7 to 10
+are sequential. Phase 2 should land before or together with tagless task 3 (the
+scorer), so the scorer is written against `read_since` from the start.
