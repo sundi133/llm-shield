@@ -407,6 +407,13 @@ Keep the existing tables on what leaves your site and on safety.
   in place of only **Create a key**. The card shows until the workspace has an
   API key, a site key, or a rollout kit.
 
+### 6.1 Changed while building task 5 (2026-12-29)
+
+| Spec said | Built, and why |
+|---|---|
+| The card offers three choices | A choice shows only when the page behind it can be read. **Laptops** therefore stays hidden for someone signed in by the emailed link: the device pages accept an API key and refuse a portal session. It appears by itself once those pages accept a session (section 9) |
+| The card shows until something is set up | It is also asked again each time the Overview opens, so it goes as soon as the first thing is set up |
+
 ## 7. Security, compatibility and deploy
 
 - **Public information.** The repo and the docs site are public. These pages
@@ -471,6 +478,7 @@ how long it took. A step that was not run is not described as checked.
 | A signed device agent release | Without it, no customer can finish a Mac rollout through Intune alone |
 | Do not count policy fetches and heartbeats toward the daily limit | It would lift the 5-laptop trial advice |
 | Score raw-client behaviour (tagless task 3) | Lets D5 drop its last section |
+| Let portal pages that read the workspace from an API key also accept a portal session | Someone signed in by the emailed link, a password or SSO has no key in the browser, so Endpoint DLP and other pages answer "Invalid tenant context" |
 | Show the laptops' own rule decisions in the portal | Today only the API and the block alert have them |
 | Put the Mac uninstall script in the kit | Customers have to download it |
 | Correct the kit's own text | It still says Enterprise Controls > Device DLP, a local model download, and the short Mac command |

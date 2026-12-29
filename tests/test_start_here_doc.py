@@ -10,7 +10,7 @@ PORTAL = (ROOT / "static" / "tenant.html").read_text()
 # Text the page tells the customer to click or read in the portal.
 PORTAL_LABELS = [
     "Create an account",
-    "Make your first key",
+    "Create a key",
     "An app or server",
     "Managing this workspace's settings",
     "Invite someone",
