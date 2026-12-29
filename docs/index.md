@@ -76,6 +76,16 @@ permalink: /
   </div>
 </div>
 
+## What do you want to protect?
+
+| You want to protect | Start here |
+|---|---|
+| An AI app or agent you build | [Quickstart]({{ "/quickstart/" | relative_url }}) |
+| Laptops: what people put into ChatGPT, Claude, Copilot and other AI tools | [Protect laptops]({{ "/endpoint/" | relative_url }}) |
+| A website or API, from AI agents | [Detect AI agents]({{ "/agent-detection/" | relative_url }}) |
+
+No workspace yet? [Create one]({{ "/self-serve-signup/" | relative_url }}).
+
 ## Where to start
 
 | If you want to… | Go to |

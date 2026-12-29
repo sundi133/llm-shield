@@ -383,6 +383,16 @@ Keep the existing tables on what leaves your site and on safety.
 | D3 says how visits without a page are grouped by day | D3 says only that a later visit can arrive as "Came back" |
 | D1 has the three ways to connect | D1 also says that Shield runs the collector, and how an agent differs from a DDoS. A reader asked both |
 
+### 5.2 Changed while building task 4 (2026-12-29)
+
+| Planned | Published, and why |
+|---|---|
+| D4: three ways to connect, documentation only | Added a small recipe, `examples/agd-decoys/forward-decoys.mjs`, tested against the real collector. The app route needs a signature that no public page or example showed, so a customer could not follow it |
+| D4 does not mention which site key to use | The page says that Nginx and CDNs need a key created with **Our CDN forwards /_shs/**. With any other key every visitor looks like the customer's server, and the choice cannot be changed later |
+| D4 gives example paths | It gives none. The portal shows each workspace its own |
+| D5 keeps the tables as they were | The table no longer lists the kinds of attack the recipe labels, or the form of the hint |
+| D6 starts with the checklist | Also corrected in the quickstart: agents that only claim a name are scored like everyone else. It still said they were never sent to the edge |
+
 ## 6. Entry points
 
 - **`/self-serve-signup/`**: after "Make your first API key", add **What do you
@@ -462,6 +472,8 @@ how long it took. A step that was not run is not described as checked.
 | Show the laptops' own rule decisions in the portal | Today only the API and the block alert have them |
 | Put the Mac uninstall script in the kit | Customers have to download it |
 | Correct the kit's own text | It still says Enterprise Controls > Device DLP, a local model download, and the short Mac command |
+| Send only `_shs` in the generated Nginx decoy rules | They pass on every header of a decoy request, cookies included. Shield reads only `_shs` |
+| Let a site key switch to **Our CDN forwards /_shs/** later | Today it means a second key |
 | Inviting teammates to a workspace | A security lead cannot hand the developer steps to a developer inside the portal |
 
 ## 10. Decisions

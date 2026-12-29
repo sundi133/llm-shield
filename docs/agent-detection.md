@@ -31,7 +31,7 @@ You can add them one at a time.
 | The agent | Connect with | What you add | Who does it |
 |---|---|---|---|
 | Uses a browser on your pages, like a person would | [The script](/agent-detection-quickstart/) | One line of HTML | Web developer |
-| Looks for passwords, keys and admin pages | [Decoys](/agent-detection-integration/#5-decoys-optional): fake pages no real visitor needs | A forwarding rule on your server or CDN, or in your app | Web or platform developer |
+| Looks for passwords, keys and admin pages | [Decoys](/agent-detection-decoys/): fake pages no real visitor needs | A forwarding rule on your server or CDN, or in your app | Web or platform developer |
 | Calls your sign-in or API directly, and never opens a page | [Request summaries](/agent-detection-tagless/) | A small piece of code in your app or edge | Backend developer |
 
 **Start with the script.** If your question is "would I see an AI pentest?",

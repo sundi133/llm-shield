@@ -72,6 +72,7 @@ groups:
       - { title: Start Here, url: /agent-detection/ }
       - { title: "Quickstart: Add the Script", url: /agent-detection-quickstart/ }
       - { title: Reading Detections, url: /agent-detection-results/ }
+      - { title: Decoys, url: /agent-detection-decoys/ }
       - { title: Agents That Skip Your Pages, url: /agent-detection-tagless/ }
       - { title: Enforce and Integrate, url: /agent-detection-integration/ }
       - { title: Know Your Agent, url: /know-your-agent/ }

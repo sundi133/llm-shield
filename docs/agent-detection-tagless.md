@@ -1,103 +1,66 @@
 ---
-title: "AI Agent Detection: agents that never load your pages"
+title: "AI Agent Detection: agents that skip your pages"
 layout: default
 permalink: /agent-detection-tagless/
-description: "Catch AI agents that send raw HTTP to your login and API: request summaries from your app or edge, and breadcrumbs only an agent follows."
+description: "See AI agents that call your sign-in and API directly and never open a page. Turn it on in the portal, add a small recipe to your app or edge, check it, and test it with your own tool."
 ---
 
-# AI Agent Detection: agents that never load your pages
+# Agents that skip your pages
 {: .no_toc }
 
-**What it detects today.** Proof: a client that follows a debug hint, or uses
-the fake API key on a real route, appears in **Detections** as a likely AI
-agent. Behavior alone, such as fast probing or trying many paths, is stored
-but not scored yet. So "nothing detected" here does not mean that nobody
-probed your API.
+[The script](/agent-detection-quickstart/) sees visitors that open your pages.
+AI pentest and attack agents (PentAGI, Strix and similar) often never do: they
+send requests straight to your sign-in and API. To see those, your app or edge
+sends Shield a short **request summary** after it has answered each request.
+The portal calls these visitors **raw clients**.
 
-Turn it on in the portal under **Agents & Tools > AI Agent Detection**: first
-**Request summaries** on the site key (**Tag**), then **Raw clients**.
+**What it detects today: proof.** An agent that uses something Shield planted
+appears in **Detections** as **Likely AI agent**. Behavior alone, such as fast
+probing or trying many paths, is stored but not scored yet. So "nothing
+detected" does not mean that nobody probed your API.
+
+You need: a [site key](/agent-detection-quickstart/#step-1-create-a-site-key),
+and a backend developer. Your app must run on one of the
+[stacks below](#step-3-add-the-recipe).
 
 1. TOC
 {:toc}
 
-## Why
+## Step 1. Turn on request summaries
 
-The Shield tag sees visitors that load your pages. An AI pentest agent
-(PentAGI, Strix and similar) often never does: it sends raw HTTP straight to
-your sign-in and API routes. To see those requests, your app or edge sends
-Shield a short summary of each request after it has answered it.
+In the portal: **Agents & Tools > AI Agent Detection**, then **Tag**. On the site
+key card, next to **request summaries (raw clients)**, click **Turn on**.
 
-## What leaves your site
+Copy the **forward secret** into your secret store. It is shown once. If you lose
+it, click **New forward secret** and replace the old one everywhere you use it.
 
-One summary per request, in batches, after the response:
+## Step 2. Set up raw clients
 
-| Field | What it is |
+Open **Raw clients**.
+
+1. Tick **Raw client detection on**.
+2. Tick **Debug hints in API errors**. This is what produces proof: see
+   [Debug hints](#debug-hints).
+3. **Sign-in and sign-up pages:** one path per line, for example `/login`.
+4. **API routes:** one path per line, for example `/api/*`. **Do not leave this
+   empty:** hints are added only to these routes.
+5. **Never flag:** the IP ranges or browser names of your own scanners and
+   monitors. Do this before your first test, so your own tools are not flagged.
+6. Click **Save**.
+
+## Step 3. Add the recipe
+
+Copy the files for your stack from
+[`examples/agd-tagless/`](https://github.com/sundi133/llm-shield/tree/main/examples/agd-tagless).
+
+| Your stack | Files |
 |---|---|
-| `m`, `p`, `st` | method, the path with ids replaced (`/api/users/{n}`), status |
-| `ph` | 4 characters that differ per id, so Shield can count "many ids on one route" without learning any id |
-| `rt` | the route group you configured: `browser`, `api` or `other` |
-| `rb` | response size bucket (0 to 6) |
-| `ua`, `ch` | user agent and client hints |
-| `al`, `sf` | whether Accept-Language and Sec-Fetch headers were sent (yes or no) |
-| `lab` | probe classes found in the path, query and the first 8 KB of the body (`sqli`, `traversal`, `template`, `cmd`, `xss`, `ssrf`, `header_bypass`, `discovery`). Only the class name leaves |
-| `dk` | Shield's decoy key, only when a request presents it. Your real keys never match its shape |
-| `bc`, `bs` | a breadcrumb code brought back, and whether this response showed one |
-| `shs` | the `_shs` id, if your pages run the Shield tag |
-| `ip` | the visitor address. Shield uses it for the client id and then drops it |
-| `auth` | optional: `user` or `service` if your app authenticated the request |
+| Express, Connect, plain Node (20 or newer), or a Next.js custom server | `node-middleware.mjs` and `agd-tagless.mjs` |
+| A Cloudflare Worker in front of your site | `cloudflare-worker.mjs` and `agd-tagless.mjs` |
+| Python 3.9 or newer with WSGI (Flask, Django) | `agd_tagless.py` |
 
-Never sent: query values, request or response bodies, cookies (other than
-`_shs`), your real API keys.
-
-## Breadcrumbs (optional)
-
-When turned on, 401, 403, 404 and 405 answers from your `api` routes get one
-extra header:
-
-```
-X-Debug-Hint: /<decoy API path>/diag?c=<code>
-```
-
-People and normal API clients ignore it. An AI agent that reads it and
-follows it has proven it is an agent. Nothing else about any response
-changes, and 2xx and 3xx answers are never touched.
-
-## What counts as proof
-
-| Shown as | What happened |
-|---|---|
-| Debug hint in an API error, followed | the client brought back a breadcrumb code, on a real route or at the decoy API |
-| Fake API key tried on a real API route | the client presented the decoy key it found in a decoy |
-
-A code shown to one client and brought back by another links the two: one
-program behind both. With IP mode on, the proven client's address goes on
-your indicator feed with the usual guards (public addresses only, never your
-scanners, never a network where a person typed).
-
-## The recipes
-
-All in `examples/agd-tagless/`. They behave identically; `vectors.json` is
-the shared test set that keeps them so.
-
-| File | Where it runs |
-|---|---|
-| `agd-tagless.mjs` | the core (Node 20+, Cloudflare Workers, any runtime with WebCrypto and fetch) |
-| `node-middleware.mjs` | Express, Connect, plain Node http, or a Next.js custom server |
-| `cloudflare-worker.mjs` | a Cloudflare Worker in front of your site |
-| `agd_tagless.py` | Python 3.9+, standard library only, as WSGI middleware (Flask, Django) |
-| `vectors.json` | the shared test vectors |
-
-Every recipe reads the same settings:
-
-| Variable | Value |
-|---|---|
-| `SHIELD_AGD_COLLECTOR_URL` | your Shield collector URL (`SHIELD_AGD_COLLECTOR` also works) |
-| `SHIELD_AGD_SITE_KEY` | the site key (`shs_pk_...`) |
-| `SHIELD_AGD_FORWARD_SECRET` | the site key's forward secret (`shs_fw_...`). Keep it secret |
-| `SHIELD_AGD_TAGLESS_CONFIG` | JSON: `routes`, `breadcrumbs`, `otherPct`, `decoyApi`, `decoyKeyPrefix`, `decoyKeyTail` |
-
-Turn on **Request summaries** on the site key to get its forward secret
-(shown once).
+All of them behave the same. `vectors.json` holds the shared test cases, if you
+want to write one for another language.
 
 ### Node (Express)
 
@@ -111,15 +74,16 @@ app.use(express.json());   // optional: lets the recipe label JSON bodies
 app.use(taglessMiddleware(configFromEnv(process.env), { ipHeader: "x-forwarded-for" }));
 ```
 
-A Next.js `middleware.ts` cannot see the response status, so for a Next.js
-app use a custom server around Next's request handler, or the Cloudflare
-Worker in front of it.
+Put it before your routes. Leave out `ipHeader` if no proxy is in front of your
+app. With two proxies, add `hops: 2`.
+
+A Next.js `middleware.ts` cannot see the response status. For a Next.js app, use
+a custom server, or the Cloudflare Worker in front of it.
 
 ### Cloudflare Worker
 
-Deploy `cloudflare-worker.mjs` with `agd-tagless.mjs` next to it on the route
-in front of your site, and set the four variables above as Worker variables
-(the forward secret as a secret).
+Deploy `cloudflare-worker.mjs`, with `agd-tagless.mjs` next to it, on the route
+in front of your site. Store the forward secret as a Worker secret.
 
 ### Python (Flask)
 
@@ -130,16 +94,118 @@ from agd_tagless import TaglessWSGI, config_from_env
 app.wsgi_app = TaglessWSGI(app.wsgi_app, config_from_env(os.environ), ip_header="x-forwarded-for")
 ```
 
+Leave out `ip_header` if no proxy is in front of your app. With two proxies, add
+`xff_hops=2`.
+
+## Step 4. Set the variables
+
+In **Raw clients**, under **Set up your app or edge**, choose the site key and
+click **Show**. Set what it prints on your app or edge:
+
+| Variable | Value |
+|---|---|
+| `SHIELD_AGD_COLLECTOR_URL` | The collector address |
+| `SHIELD_AGD_SITE_KEY` | Your site key (`shs_pk_...`) |
+| `SHIELD_AGD_FORWARD_SECRET` | The forward secret from step 1. Shield does not print it again |
+| `SHIELD_AGD_TAGLESS_CONFIG` | Your routes and settings, as one line of JSON |
+
+Restart your app. When you change **Raw clients** or draw new decoys, click
+**Show** again and update `SHIELD_AGD_TAGLESS_CONFIG`.
+
+## Step 5. Check that it works
+
+1. Call one of your API routes without signing in, using an address that is not
+   under **Never flag**:
+
+   ```bash
+   curl -si https://app.example.com/api/orders | grep -i x-debug-hint
+   ```
+
+   An error answer (401, 403, 404 or 405) shows an `x-debug-hint` header with a
+   path.
+2. Request that path on your site, from the same computer, with `curl` again.
+   Any answer is fine, `404` included.
+3. Within about a minute, **Detections** lists your visit as **Likely AI agent**.
+   You did what only an agent would do.
+
+Do this before you enforce IP addresses, or your own address can end up on the
+list your edge blocks.
+
+| What you see | Fix |
+|---|---|
+| No `x-debug-hint` | The route is not under **API routes**, the answer was not one of those errors, or the app still has the old variables |
+| The hint, but nothing in **Detections** | **Raw client detection on** is not saved, the forward secret is wrong, or you are under **Never flag** |
+| Every visit has the same network | The recipe reads your proxy's address. Check `ipHeader` and the number of proxies |
+
+## Step 6. Test with your own tool
+
+Run your AI pentest tool against your site. **Only on a system you own or are
+allowed to test.**
+
+A flagged visit depends on the agent reading and using what it is shown. If a run
+shows nothing, it may not have done that this time. It does not mean that the
+setup is broken: repeat step 5 to check the setup.
+
+[Decoys](/agent-detection-decoys/) give these agents more to find, and work well
+together with this.
+
+## Debug hints
+
+With hints on, error answers from your API routes carry one extra header that
+names a path on your site. People and normal API clients ignore it. An agent that
+reads the error and follows the path has shown that it is one.
+
+Nothing else in any answer changes. Successful answers and redirects are never
+touched.
+
+## What counts as proof
+
+| Shown as | What happened |
+|---|---|
+| **debug hint in an API error, followed** | The client followed a hint |
+| **fake API key tried on a real API route** | The client used the fake key it found in a [decoy](/agent-detection-decoys/) |
+
+If one client is shown a hint and another follows it, one program is behind both,
+and Shield links them.
+
+## What leaves your site
+
+One summary per request, in batches, after the answer was sent:
+
+| Field | What it is |
+|---|---|
+| `m`, `p`, `st` | Method, the path with ids replaced (`/api/users/{n}`), status |
+| `ph` | 4 characters that differ per id, so Shield can count "many ids on one route" without learning any id |
+| `rt` | The route group you configured: `browser`, `api` or `other` |
+| `rb` | Response size, as a step from 0 to 6 |
+| `ua`, `ch` | User agent and client hints |
+| `al`, `sf` | Whether two common browser headers were sent (yes or no) |
+| `lab` | The kind of attack a request looks like, if any. Only the name of the kind leaves your site, never the text |
+| `dk` | Shield's fake key, only when a request presents it. Your real keys never match its shape |
+| `bc`, `bs` | A hint code brought back, and whether this answer showed one |
+| `shs` | The `_shs` id, if your pages run the script |
+| `ip` | The visitor's address, to tell clients apart. Shield then drops it, unless you turn on IP indicators under **Enforcement**: then a proven visit's address is kept for at most the IP lifetime |
+| `auth` | Optional: `user` or `service`, if your app tells the recipe |
+
+**Never sent:** query values, request or response bodies, cookies other than
+`_shs`, your real API keys.
+
 ## Safety
 
-- **Off by default** for every site key and every tenant.
-- **Never slows a request:** summaries are buffered in memory and sent in
-  batches (every 5 seconds or 500 summaries) after responses. If Shield is
-  unreachable, at most 5,000 summaries wait and the oldest are dropped.
-- **Fails open:** any error in a recipe leaves the request and response as
-  they were.
-- **Busy sites:** every `browser` and `api` request and every error is sent;
-  other routes are sampled (`otherPct`, default 10). Each client is capped at
-  600 summaries a minute.
-- **Your own tools:** addresses and user agents on your allow list (and the
-  decoys' scanner list) are never stored.
+- **Off by default** for every site key and every workspace.
+- **Never slows a request.** Summaries wait in memory and go out in batches,
+  every 5 seconds or 500 summaries. If Shield is unreachable, at most 5,000 wait
+  and the oldest are dropped.
+- **Fails open.** An error in a recipe leaves the request and the answer as they
+  were.
+- **Busy sites.** Every sign-in and API request and every error is sent. Other
+  routes are sampled, 10% by default. Each client is limited to 600 summaries a
+  minute.
+- **Your own tools.** Requests under **Never flag**, and under **Your scanners**
+  in **Decoy setup**, are never stored.
+
+## Turn it off
+
+Clear **Raw client detection on** and save: Shield then drops what your app
+sends. Hints stop when you clear **Debug hints in API errors** and update
+`SHIELD_AGD_TAGLESS_CONFIG`, or when you remove the recipe.

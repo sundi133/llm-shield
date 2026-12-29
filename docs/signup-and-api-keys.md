@@ -53,6 +53,14 @@ On the Overview, **Make your first key** opens the key dialog (or go to
 Choose **Create Key** and copy it at once: it is shown once and never stored.
 You can have up to 10 keys, and revoke any of them on the same page.
 
+## What do you want to protect?
+
+| You want to protect | Start here | Needs an API key first? |
+|---|---|---|
+| An AI app or agent you build | [Use it](#use-it), below | Yes |
+| Laptops: what people put into ChatGPT, Claude, Copilot and other AI tools | [Protect laptops](/endpoint/) | No. The rollout kit has what each laptop needs |
+| A website or API, from AI agents | [Detect AI agents](/agent-detection/) | No. It uses a site key |
+
 ## Use it
 
 Send the key in the `X-API-Key` header to `https://api.guardrails.votal.ai`:

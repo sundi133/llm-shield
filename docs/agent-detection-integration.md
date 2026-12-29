@@ -1,157 +1,106 @@
 ---
-title: "AI Agent Detection: partner integration guide"
+title: "AI Agent Detection: enforce and integrate"
 layout: default
 permalink: /agent-detection-integration/
-description: "How a customer turns on Shield's AI agent detection: a site key, one script tag, watch mode, then enforcement through their own firewall or CDN with a pull feed."
+description: "Go from watching AI agents to acting on them: a checklist before you enforce, the feed your firewall or CDN reads, webhooks, safety rules, signed agents and a rollout plan."
 ---
 
-# AI Agent Detection: partner integration guide
+# AI Agent Detection: enforce and integrate
 {: .no_toc }
 
-AI agents now sign up, log in, redeem promotions and check out the way people
-do, often as a fleet: one controller running dozens of browsers in sandboxes,
-each on its own home IP. Rate limits, IP reputation and per-session bot rules
-see nothing unusual in any single session.
+This guide takes you from **seeing** AI agents to **acting** on them, with the
+firewall, CDN or app you already have. Shield gives your edge a list. Your edge
+challenges or blocks. Shield is never in the request path and never blocks
+anything itself.
 
-Shield finds those agents with a small script on the customer's pages, links
-the sessions one controller runs into a fleet, and hands the customer's own
-firewall or CDN a list to challenge. Shield is never in the request path and
-never blocks anything itself.
-
-**Adding it to a web app?** Start with the
-[quick start]({{ "/agent-detection-quickstart/" | relative_url }}): a site key, one
-script line, a check that it reports and a test with a real AI agent, with
-recipes for common web stacks, CDNs and Content-Security-Policy. This guide
-is the full reference.
-
-**What is available today:** the tag, detection, fleets, watch mode and
-enforcement through the pull feed and webhooks (steps 1 to 4 below), and
-decoys (step 5, optional). Detection from SIEM logs, signed-agent (Web Bot
-Auth) handling and mobile SDKs come later; see
-[What comes next](#what-comes-next).
+**New here?** Read [Detect AI agents: start here](/agent-detection/), then
+[add the script](/agent-detection-quickstart/). Setting this up for a customer?
+"You" in this guide is the company that owns the website.
 
 1. TOC
 {:toc}
 
-## What the customer installs
+## Is it time to enforce?
 
-| Step | Effort | What changes on the customer's side |
+Enforce when all of these are true:
+
+- You have watched real traffic for **one to two weeks**.
+- You have opened the visits marked **Likely AI agent** and agree with them.
+- Your own scanners, monitors and automated tests are listed, so they are not
+  flagged ([how](/agent-detection-results/#it-was-a-person-or-our-own-tool)).
+- If you use decoys, you have looked through **Decoy hits**.
+- You know who decides, and that person knows where **Kill switch: clear all**
+  is.
+- Reports reach Shield [through your own site](/agent-detection-quickstart/#option-b-forward-_shs-through-your-site),
+  so ad blockers do not hide visits.
+
+Start with **Challenge**, not **Block**. A person who is challenged by mistake can
+still continue.
+
+## What you install
+{: #what-the-customer-installs }
+
+| Step | Effort | What changes on your side |
 |---|---|---|
 | [1. Create a site key](#1-create-a-site-key) | minutes | nothing |
 | [2. Add the tag](#2-add-the-tag) | one script line, one CDN route | the tag on protected pages |
 | [3. Watch](#3-watch) | one to two weeks of review | nothing |
 | [4. Enforce](#4-enforce) | a poller and one edge rule | matching sessions are challenged |
-| [5. Decoys (optional)](#5-decoys-optional) | a block of edge rules, one robots.txt line | a few paths no visitor uses are forwarded to Shield |
+| [5. Decoys (optional)](#5-decoys-optional) | a few edge rules, one robots.txt line | a few paths no visitor uses are forwarded to Shield |
 
 Pages load as fast as before: the tag loads asynchronously, sends small
 reports in the background, and never holds up a page or a form. If Shield is
-down, the site is unaffected.
+down, your site is unaffected.
 
 ## Before you start
 
-Collect these from the customer:
+Have these ready:
 
 - **The sites to protect**, as origins (for example `https://shop.example.com`).
 - **The pages that matter:** sign-up, login, password reset, promotions,
   checkout. The tag goes on these at least.
-- **Their edge:** the CDN, WAF or reverse proxy in front of the site, and
+- **Your edge:** the CDN, WAF or reverse proxy in front of the site, and
   whether it can forward one path (`/_shs/`) to Shield.
-- **Whether visitors must consent** to the tag before it runs. That is the
-  customer's legal decision; the tag supports both.
+- **Whether visitors must consent** to the tag before it runs. That is your
+  legal decision; the tag supports both.
 - **An owner for enforcement:** the person who decides when watch mode ends.
 
 ## 1. Create a site key
 
-In the Shield portal: **Agents & Tools**, then **AI Agent Detection**,
-then **Tag**, then **New site key**.
-
-| Setting | Meaning |
-|---|---|
-| Origins | The sites allowed to send tag data with this key. `https` only, except local development hosts |
-| Run only after consent | The tag sets no cookie and sends nothing until the page says so |
-| Our CDN forwards `/_shs/` | Tells Shield the reports arrive through your CDN. The portal shows the key's forward secret once; the CDN sends it with the visitor's address so Shield reads the right address |
-| Hidden traps | On by default. Turn off only if the site cannot tolerate hidden form elements |
-| Hidden instruction (on the key card) | Where the instruction for AI agents goes. **Hidden from screen readers** (default) misses agents that read the page the way a screen reader does. **Read out to screen readers too** reaches them, but screen-reader users hear it as well, so an entry there only ever reads "Needs review". **Half the visits** splits sessions between the two so you can compare |
-
-A site key is public, like a CAPTCHA site key. It can only send tag data for
-this customer, and only from the listed origins.
+See [Step 1 of the quickstart](/agent-detection-quickstart/#step-1-create-a-site-key).
+A site key is public: it can only send tag data for your workspace, and only
+from the origins you list.
 
 ## 2. Add the tag
 
-The **Tag** page shows the exact line to paste for each site key, with its
-integrity hash. It looks like this:
-
-```html
-<script src="https://<tag-host>/shs-1.5.0.js"
-  integrity="sha384-..." crossorigin="anonymous"
-  data-site="shs_pk_..." async></script>
-```
-
-Put it on every protected page. The browser checks the integrity hash, so the
-file can't be changed without the customer noticing: a new tag version comes
-with a new line.
+See [Step 3 of the quickstart](/agent-detection-quickstart/#step-3-add-the-script-to-your-app)
+for plain HTML, Next.js, single-page apps, WordPress and tag managers.
 
 ### Route `/_shs/` to Shield (recommended)
 
-The tag sends its reports to `/_shs/` on the customer's own site. Forwarding
-that path to the Shield collector keeps the tag first-party, so ad blockers
-treat it like the site's own code. Nginx:
-
-```nginx
-location /_shs/ {
-    proxy_pass https://<shield-collector>/;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Shield-Visitor $remote_addr;
-    proxy_set_header X-Shield-Edge "YOUR_FORWARD_SECRET";
-    proxy_set_header X-Shield-Host $host;
-}
-```
-
-Other CDNs ([recipes for Apache, Cloudflare, CloudFront and Node]({{ "/agent-detection-quickstart/#forwarding-recipes" | relative_url }})): forward requests for `/_shs/*` to the collector host, keep the
-`Origin`, `Referer`, `User-Agent`, `Sec-CH-UA*` and Web Bot Auth
-(`Signature`, `Signature-Input`, `Signature-Agent`) headers, and add
-`X-Shield-Visitor` (the visitor's address), `X-Shield-Edge` (the site key's
-forward secret) and `X-Shield-Host` (the site's host name, so signed AI
-agents can be verified). Tick **Our CDN forwards `/_shs/`** when creating the
-site key and copy the forward secret it shows once.
-
-If the edge can't forward a path, use the **direct** snippet from the Tag
-page instead: it adds `data-collector="https://<shield-collector>"` and the
-reports go straight to Shield.
+Forwarding this path keeps the tag on your own site, so ad blockers treat it as
+your own code. Use the
+[recipes for Nginx, Apache, Cloudflare, CloudFront and Node](/agent-detection-quickstart/#forwarding-recipes).
 
 ### Consent
 
-With **Run only after consent**, the snippet carries `data-consent="required"`.
-Call this when the visitor agrees:
-
-```html
-<script>
-  window.shs = window.shs || function () { (window.shs.q = window.shs.q || []).push(arguments); };
-  window.shs('consent');   // when the visitor agrees; works before or after the tag loads
-</script>
-```
-
-Shield also drops any report without consent for such a key, so an outdated
-page that misses the attribute sends nothing that is kept.
+See [Consent](/agent-detection-quickstart/#consent). Shield also drops any report
+without consent for a key that requires it.
 
 ### Check it works
 
-Open a protected page in a browser, then the **Tag** page in the portal. The
-site key shows **reporting**, when the last report arrived, and whether traps
-were shown.
+See [Step 4 of the quickstart](/agent-detection-quickstart/#step-4-check-it-works).
 
 ### What the tag collects, and what it never does
 
-- **It collects** counts, timings and hashes: key and click counts, how far
-  clicks land from the center of a button, whether the pointer moved first,
-  typing rhythm, graphics type, screen size, and whether the browser reports
-  being automated.
+- **It collects** counts, timings and hashes: how keys and the pointer were
+  used, never which keys; graphics type, screen size, and whether the browser
+  says that it is automated.
 - **It never reads** what people type, field values, page text, query
   strings or full URLs.
-- **It places hidden traps:** a short instruction only an AI reads and obeys,
-  a hidden field and a hidden link. People never see them, screen readers and
-  keyboards never reach them, and they are never sent to the customer's
-  server with the form. The codes in them are different for every visitor.
+- **It places hidden traps** in forms. People never see them, screen readers and
+  keyboards skip them by default, and they are never sent to your server with
+  the form.
 - **It learns nothing back:** the collector answers every report with an
   empty response, so an attacker can't learn a verdict.
 
@@ -160,12 +109,12 @@ covered; nothing breaks.
 
 ## 3. Watch
 
-Every customer starts in **watch mode**. Shield scores sessions and finds
-fleets, and the portal shows what it would challenge, but nothing reaches the
-customer's edge and no enforcement webhook fires. Notifications (below) are
-the exception: they tell the team about detections in watch mode too.
+Every workspace starts in **watch mode**. Shield scores sessions and finds
+fleets, and the portal shows what it would challenge, but nothing reaches
+your edge and no enforcement webhook fires. Notifications (below) are
+the exception: they tell your team about detections in watch mode too.
 
-| Portal section | What the customer sees |
+| Portal section | What you see |
 |---|---|
 | Detections | Each flagged session with plain-language reasons, for example "7 fields changed with no key presses" or "followed a hidden instruction with this session's own code" |
 | Fleets | Sessions one controller runs: how many, across how many networks, what linked them, where they went on the site, and the device and browser they shared |
@@ -178,8 +127,8 @@ Plan on one to two weeks of watch mode on real traffic before enforcing.
 
 ### Notifications (email, Slack, webhook)
 
-On the **Notifications** section of the Agent detection page, a tenant admin
-turns on messages to the team when an AI agent is detected:
+On the **Notifications** section of the Agent detection page, an administrator
+turns on messages to your team when an AI agent is detected:
 
 - **What:** caught by proof, Likely AI agent and new fleets (on by default);
   Needs review and self-declared bots (off by default).
@@ -199,7 +148,7 @@ needs `RESEND_API_KEY` and a sender (`SHIELD_ALERTS_FROM`, else
 `SHIELD_SIGNUP_FROM`) on the scoring worker; the page says when it is not set
 up. `SHIELD_AGD_NOTIFY=off` stops all notifications;
 `SHIELD_AGD_NOTIFY_RETURN=off` on the scoring worker stops only the "Came
-back" ones, for every tenant.
+back" ones, for every workspace.
 
 ## 4. Enforce
 
@@ -208,8 +157,8 @@ back" ones, for every tenant.
 | Indicator | Matched by the edge on | Published for |
 |---|---|---|
 | Session cookie (`_shs`) | the `_shs` cookie | fleet members, clear agents, and any new session that shows up on a fleet's rare device (stopped once its first report arrives) |
-| Browser signature | `User-Agent` plus the `Sec-CH-UA`, `Sec-CH-UA-Platform` and `Sec-CH-UA-Mobile` headers, exactly | fleets and visits caught by proof, and only when that exact signature is rare among the customer's real visitors |
-| IP address | the client address (IPv4 exactly, IPv6 by its /64) | visits caught by proof only. Off until the customer turns it on |
+| Browser signature | `User-Agent` plus the `Sec-CH-UA`, `Sec-CH-UA-Platform` and `Sec-CH-UA-Mobile` headers, exactly | fleets and visits caught by proof, and only when that exact signature is rare among your real visitors |
+| IP address | the client address (IPv4 exactly, IPv6 by its /64) | visits caught by proof only. Off until you turn it on |
 
 **Proof** means the visit used something only an AI agent would find and use:
 a code planted in a decoy, the fake API key, or the code in the hidden trap
@@ -229,7 +178,7 @@ Switch each type to **Enforce** under **Enforcement**. Then choose:
   (offices, mobile carriers, cloud egress) change hands, so it is short.
 
 With **IP address** on, Shield keeps a proven visit's address for at most the
-IP lifetime and nothing else. It is never kept for the customer's own
+IP lifetime and nothing else. It is never kept for your own
 scanners or for private addresses, and an address is skipped when a person
 who typed on the site used the same network. Turning IP off deletes every
 kept address and removes every address indicator.
@@ -268,7 +217,7 @@ http {
         "~challenge" challenge;
     }
     server {
-        location /_shs/ { proxy_pass https://<shield-collector>/; }   # never challenged
+        location /_shs/ { ... }          # your forwarding rule from step 2: never challenged
         location / {
             if ($shield_agd_do = block)     { return 403; }
             if ($shield_agd_do = challenge) { return 302 /challenge; }
@@ -310,28 +259,29 @@ Subscribe to:
   ticked: the receiving system then keeps it for its own retention.
 
 They are signed like every other Shield webhook, also go to the SIEM
-endpoints the customer configured (Splunk, Sentinel, Elastic, Wazuh or a
+endpoints you configured (Splunk, Sentinel, Elastic, Wazuh or a
 generic endpoint), and are sent only when a type is enforced.
 
 - `agent_detection.detected`: AI agents were detected (caught by proof,
   Likely AI agent, a new fleet, and Needs review if chosen). Unlike the events
-  above it is sent in watch mode too, once the tenant turns on notifications
+  above it is sent in watch mode too, once you turn on notifications
   on the Agent detection page. Many detections become one event per digest
   window (5 minutes by default) listing up to 10, each with its verdict,
   score, the plain-language reasons and up to 3 page paths, plus the total.
   It never carries an IP address, a cookie or a user agent. The same digest
   can also go to Slack and email.
 
-### Safety rules the customer can rely on
+### Safety rules you can rely on
+{: #safety-rules-the-customer-can-rely-on }
 
 - **Only confident results become indicators:** fleets, clear agents and
-  visits caught by proof. Needs review sessions stay in the portal unless the
-  customer chooses to publish them, with their own action.
-- **An address is published only with proof,** never for the customer's own
+  visits caught by proof. Needs review sessions stay in the portal unless
+  you choose to publish them, with their own action.
+- **An address is published only with proof,** never for your own
   scanners or a private address, and not when a person who typed on the
   site used the same network.
 - **A popular device, browser or way of typing never links people.** Shield
-  counts how common each one is among the customer's human-like visitors and
+  counts how common each one is among your human-like visitors and
   uses only rare ones.
 - **Everything expires:** an indicator lasts an hour by default (an address
   15 minutes) and renews only while its fleet or session is still active.
@@ -344,43 +294,14 @@ generic endpoint), and are sent only when a type is enforced.
 
 ## 5. Decoys (optional)
 
-Some agents never fill in a form: they hunt for secrets, requesting config
-files, admin pages and internal APIs. Decoys are things on the site that look
-valuable to them and are useless: a staff login page, config files such as
-`/.env`, a hidden internal API, and a key in the page code. Each answers with
-a short instruction only an AI agent follows. Requesting a decoy proves
-little, because simple scanners do that all day, so a bare request never
-flags anyone. Following the instruction, or using the fake key, marks a
-clear agent and names its session.
+Some agents never fill in a form: they look for secrets, admin pages and
+internal APIs. Decoys are fake versions of those, on paths no real visitor
+needs. Opening one flags nobody. Using what it holds marks a clear agent and
+names its session.
 
-1. **Turn decoys on** under **AI Agent Detection**, then **Decoy setup**. Enter the
-   customer's own key format (for example `acme_pk_`; formats of cloud and
-   SaaS providers are refused, so secret scanners never react) and what the
-   site runs on.
-2. **Check the paths.** The page lists this customer's decoy paths, drawn for
-   them alone. If any exists on the real site, add it to **Paths that exist
-   on your site**, or **Draw a new set**.
-3. **Add the customer's own scanners** (pentest and attack-surface tools) by
-   IP range or user agent. Their requests are answered but never recorded.
-4. **Install the edge rules.** Pick the site key and **Show** the rules: a
-   block of Nginx `location`s to paste into the site's `server { }` block. They
-   forward only the decoy paths to the Shield collector, with no variables,
-   and answer 404 if the collector can't be reached, so nothing a person uses
-   can break. For other CDNs, the JSON form lists each path, where to forward
-   it and the header to add.
-5. **Add the robots.txt line** shown on the page (`Disallow: ...`), so
-   well-behaved crawlers stay away from the hidden API.
-6. **Put the decoy key on pages:** tick **Decoy key on pages** on the site
-   key. The tag then adds a small JSON block to the page code holding a fake
-   key; people never see it and screen readers never reach it.
-
-Who opened a decoy, and what it did, is on **Detections**, view **Decoy
-hits**: one row per request, with search and filters. Click a row to see the
-visitor, its other decoy hits and any sessions that used its codes (one
-program runs them all, so they share the verdict).
-
-Decoy content is fake and harmless: no real secret, no tracking beyond the
-site, and nothing from the request is ever written back.
+Set them up with the [Decoys guide](/agent-detection-decoys/): turn them on,
+check the paths, connect them through Nginx, another CDN or your app, and check
+that they work.
 
 ## Signed AI agents (Web Bot Auth)
 
@@ -440,12 +361,12 @@ if a fetch fails. Operators: `SHIELD_KYA=off` turns the check off.
 | When | Do |
 |---|---|
 | Day 1 | Steps 1 and 2 on sign-up and checkout; check the Tag page shows reporting |
-| Days 2 to 14 | Watch mode. Review Detections and Fleets with the customer's security team |
+| Days 2 to 14 | Watch mode. Review Detections and Fleets with your security team |
 | Week 2 or 3 | Step 4: the poller and the edge rule, then enforce session cookies |
 | Later | Enforce browser signatures; add webhooks to the SOAR; decoys |
 
-Detection rates depend on the customer's traffic. Watch mode shows what Shield
-finds on their own visitors; don't quote rates before then.
+Detection rates depend on your traffic. Watch mode shows what Shield finds on
+your own visitors.
 
 ## What comes next
 
@@ -459,9 +380,9 @@ finds on their own visitors; don't quote rates before then.
 
 ## Deployment
 
-- **Hosted:** Shield runs the collector, the scoring worker and the feed. The
-  customer adds the tag, the `/_shs/` route and the edge rule.
-- **On-premises:** the collector and worker run in the customer's cluster from
+- **Hosted:** Shield runs the collector, the scoring worker and the feed. You
+  add the tag, the `/_shs/` route and the edge rule.
+- **On-premises:** the collector and worker run in your cluster from
   the Shield admin image, and the tag can be served from the collector itself.
 
 Operators: see the [deployment runbook]({{ "/agent-detection-deploy/" | relative_url }}).

@@ -32,7 +32,7 @@ GROUPS = {
         "/copilot-hooks-rollout/", "/device-dlp-runbook/"},
     "Detect AI Agents (Websites)": {
         "/agent-detection/", "/agent-detection-results/", "/agent-detection-quickstart/", "/agent-detection-tagless/",
-        "/agent-detection-integration/", "/know-your-agent/"},
+        "/agent-detection-decoys/", "/agent-detection-integration/", "/know-your-agent/"},
 }
 ONBOARDING = sorted(set().union(*GROUPS.values()) | {"/self-serve-signup/"})
 
@@ -124,7 +124,7 @@ def test_the_path_check_catches_a_moved_page():
 @pytest.mark.parametrize("label", ["Request summaries", "Raw clients"])
 def test_the_raw_client_steps_name_real_labels(label):
     ui = (ROOT / "static" / "agent-detection-ui.js").read_text(encoding="utf-8")
-    assert label in _text("/agent-detection-tagless/") and label.lower() in ui.lower()
+    assert label.lower() in _text("/agent-detection-tagless/").lower() and label.lower() in ui.lower()
 
 
 # ── they say what is true ────────────────────────────────────────────
@@ -402,6 +402,17 @@ def test_every_kind_of_finding_is_explained():
         "Automated, not scored", "Its codes were used by", "Verified agent", "Declared agent",
         "Came back", "Decoy setup", "Your scanners", "Raw clients", "Never flag", "Indicators",
         "Revoke", "Kill switch: clear all", "Watch"]),
+    ("/agent-detection-decoys/", [
+        "Decoy setup", "Decoys on", "Your key format", "Your site runs on", "Your scanners",
+        "Paths that exist on your site", "Draw a new set", "This site's decoys", "Edge rules for", "Show",
+        "Our CDN forwards /_shs/ to the collector", "Decoy key on pages", "decoys come through your app",
+        "Decoy hits", "opened it", "SHIELD_AGD_DECOY_PATHS", "SHIELD_AGD_DECOY_HEADER"]),
+    ("/agent-detection-tagless/", [
+        "request summaries (raw clients)", "New forward secret", "Raw client detection on",
+        "Debug hints in API errors", "Sign-in and sign-up pages", "API routes", "Never flag",
+        "Set up your app or edge", "debug hint in an API error, followed",
+        "fake API key tried on a real API route", "SHIELD_AGD_TAGLESS_CONFIG"]),
+    ("/agent-detection-integration/", ["Kill switch: clear all", "Decoy hits", "Likely AI agent"]),
     ("/agent-detection/", ["Likely AI agent", "Needs review", "Likely human", "Detections"]),
 ])
 def test_agent_detection_pages_name_real_labels(url, labels):
@@ -457,3 +468,65 @@ def test_the_leak_check_catches_what_it_should():
         assert _LEAKS.search(bad), bad
     for fine in ("shs_pk_...", "shs_fw_...", "$SHIELD_KEY", "YOUR_FORWARD_SECRET"):
         assert not _LEAKS.search(fine), fine
+
+
+# ── decoys, agents that skip your pages, integration, entry points (task 4) ──
+
+
+def test_the_portal_lists_the_decoy_paths_so_the_public_page_does_not():
+    from core.agent_detection import decoys
+    page = _text("/agent-detection-decoys/")
+    pool = [*decoys.CONFIG_PATHS, *decoys.API_BASES, *decoys.HEADERS, *[p for v in decoys.STACKS.values() for p in v]]
+    assert [x for x in pool if re.search(re.escape(x) + r"(?![\w-])", page)] == []
+
+
+def test_a_hint_needs_api_routes_listed():
+    """"Do not leave this empty": a new workspace has no API routes."""
+    from core.agent_detection import tagless
+    st = tagless.default_settings()
+    assert st["routes"]["api"] == [] and st["enabled"] is False and st["breadcrumbs"]["enabled"] is False
+    assert "Do not leave this" in _text("/agent-detection-tagless/")
+
+
+def test_the_recipes_the_pages_point_at_exist():
+    for url in ("/agent-detection-decoys/", "/agent-detection-tagless/"):
+        found = re.findall(r"github\.com/sundi133/llm-shield/(?:blob|tree)/main/([\w./-]+)", _text(url))
+        assert found and all((ROOT / rel).exists() for rel in found), found
+
+
+def test_the_integration_guide_speaks_to_the_reader():
+    """It was written for a partner ("the customer's site")."""
+    page = _text("/agent-detection-integration/")
+    assert not re.search(r"\bthe customer\b|\bcustomer's\b|\btenant\b", page.replace("#safety-rules-the-customer", ""))
+    assert page.index("## Is it time to enforce?") < page.index("## 4. Enforce")
+
+
+def test_old_links_into_the_integration_guide_still_land():
+    page = _text("/agent-detection-integration/")
+    ids = {re.sub(r"[^\w\- ]", "", h.replace("`", "").lower()).strip().replace(" ", "-")
+           for h in re.findall(r"^#{2,3} (.+)$", page, re.M)} | set(re.findall(r"\{: #([\w-]+) \}", page))
+    for old in ("what-the-customer-installs", "before-you-start", "1-create-a-site-key", "2-add-the-tag",
+                "route-_shs-to-shield-recommended", "consent", "check-it-works",
+                "what-the-tag-collects-and-what-it-never-does", "3-watch", "4-enforce", "pull-the-feed",
+                "safety-rules-the-customer-can-rely-on", "5-decoys-optional", "signed-ai-agents-web-bot-auth",
+                "what-comes-next", "faq"):
+        assert old in ids, old
+
+
+def test_verified_agents_are_the_only_ones_left_out_of_fleets():
+    """The quickstart said this of every agent that names itself."""
+    page = " ".join(_text("/agent-detection-quickstart/").split())
+    assert "scored like any other visitor" in page
+    assert "declared agents are never grouped" not in page
+
+
+@pytest.mark.parametrize("url", ["/", "/self-serve-signup/"])
+def test_a_new_customer_can_pick_what_to_protect(url):
+    page = _text(url)
+    part = page.split("## What do you want to protect?", 1)[1].split("\n## ", 1)[0]
+    assert "/endpoint/" in part and "/agent-detection/" in part
+
+
+def test_secops_quickstart_points_at_both_products():
+    nxt = _text("/secops-quickstart/").split("## Where to next", 1)[1]
+    assert "/endpoint/" in nxt and "/agent-detection/" in nxt

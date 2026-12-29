@@ -17,7 +17,7 @@ This page gets you from nothing to "I can see an AI agent on my site" in
 about 15 minutes. Not sure this is the part you need? See
 [Detect AI agents: start here](/agent-detection/). When you are ready to act on what Shield finds, the
 [integration guide]({{ "/agent-detection-integration/" | relative_url }})
-covers watch mode, enforcement at your CDN or firewall, webhooks and decoys.
+covers enforcement at your CDN or firewall, and webhooks.
 
 1. TOC
 {:toc}
@@ -46,7 +46,7 @@ In the portal: **AI Agent Detection**, **Tag**, **New site key**.
 |---|---|
 | Origins | Your site, one per line: `https://app.example.com`. Scheme, host and port must match the address bar exactly. `http://localhost:<port>` works for testing |
 | Run only after consent | Tick it if your visitors must agree to the script first (see [Consent](#consent)) |
-| Our CDN forwards /_shs/ to the collector | Tick it only if you set up [forwarding](#option-b-forward-_shs-through-your-site) |
+| Our CDN forwards /_shs/ to the collector | Tick it only if you set up [forwarding](#option-b-forward-_shs-through-your-site). It cannot be changed later |
 | Hidden traps | Leave it on |
 | Decoy key on pages | Leave it off for now |
 | Decoys come through your app | Leave it off, unless your app (not a CDN or Nginx) will forward decoy paths |
@@ -67,7 +67,7 @@ lose it, press **New forward secret** on the card and replace the old one.
 | Time | 2 minutes | 15 to 30 minutes |
 | Ad blockers | Some may block it on some visitors | Treated as your own code |
 | Content-Security-Policy | Allow Shield's address (two entries) | No change |
-| Decoys | Available, [set up separately](/agent-detection-integration/#5-decoys-optional) | Available, set up separately |
+| [Decoys](/agent-detection-decoys/) | Through your app, or with a second site key | Available |
 
 **Start with option A.** It is enough to see detections. Move to option B
 before you enforce anything.
@@ -260,8 +260,10 @@ developer to add a small recipe to your app or edge.
 - **Declared agents.** Some AI agents say what they are, in their browser
   name or a `Signature-Agent` header. Detections shows them with a
   **Declared agent: name (unverified)** label and a **Declared AI agents**
-  filter. The label changes no score, and declared agents are never grouped
-  into fleets or sent to your edge: anyone can claim a name.
+  filter. Anyone can claim a name, so they are scored like any other visitor.
+  If the agent signed its requests and Shield could check the signature, the
+  label is **Verified agent** instead: those are never grouped into fleets or
+  sent to your edge. See [Know Your Agent](/know-your-agent/).
 - **Where the hidden instruction goes.** On the site key card, **Hidden
   instruction** has three settings. The default hides it from screen
   readers. **Read out to screen readers too** also reaches agents that read
