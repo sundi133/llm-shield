@@ -171,6 +171,9 @@ the exception: they tell the team about detections in watch mode too.
 | Fleets | Sessions one controller runs: how many, across how many networks, what linked them, where they went on the site, and the device and browser they shared |
 | Enforcement | Every indicator Shield would publish, marked **watch only** |
 
+What each result means, and what to do about it:
+[Reading detections](/agent-detection-results/).
+
 Plan on one to two weeks of watch mode on real traffic before enforcing.
 
 ### Notifications (email, Slack, webhook)

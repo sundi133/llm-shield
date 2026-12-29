@@ -375,6 +375,14 @@ Keep the existing tables on what leaves your site and on safety.
 - Sections 1 and 2 become short links to the quickstart, with their headings
   kept.
 
+### 5.1 Changed while building task 3 (2026-12-29)
+
+| Planned | Published, and why |
+|---|---|
+| D3 lists every reason with its exact text and what a person could do that looks the same | D3 explains each kind of finding by its title in the portal, how sure it is, and what to do. The exact signals, scores and thresholds stay in the portal: on a public page they would help an attacker avoid detection |
+| D3 says how visits without a page are grouped by day | D3 says only that a later visit can arrive as "Came back" |
+| D1 has the three ways to connect | D1 also says that Shield runs the collector, and how an agent differs from a DDoS. A reader asked both |
+
 ## 6. Entry points
 
 - **`/self-serve-signup/`**: after "Make your first API key", add **What do you
@@ -422,7 +430,9 @@ the `pytest` CI gate passes.
 | The two-setting rule in E2 step 7 holds: `DEFAULT_BUILTIN_DETECTORS` still starts card numbers at `monitor` | A quickstart whose last step does nothing |
 | "5 laptops" fits: 5 x (86,400 / `sync_every_s`) x 2 stays under the trial's daily requests | The trial advice going stale (F9) |
 | The agent version named on the pages is `kits.DEFAULT_AGENT_VERSION`, and the script file name matches the current tag version | Old versions |
-| Every detector in `scoring.DETECTORS` has a row in D3, and each fixed sentence it can show appears there | A new detection with no explanation |
+| Every detector in `scoring.DETECTORS` has a row in D3, by its portal title | A new detection with no explanation |
+| No score, threshold, detector id or trap id on D1 or D3 | A public guide to avoiding detection |
+| No secret, internal host, customer name or deployment detail on any onboarding page | Leaks |
 | Field labels quoted in D2 and D5 exist in `static/agent-detection-ui.js` | A renamed button |
 | No em dash on the onboarding pages | House style |
 

@@ -31,7 +31,7 @@ GROUPS = {
         "/browser-extension-secops-install/", "/claude-code-production-rollout/",
         "/copilot-hooks-rollout/", "/device-dlp-runbook/"},
     "Detect AI Agents (Websites)": {
-        "/agent-detection-quickstart/", "/agent-detection-tagless/",
+        "/agent-detection/", "/agent-detection-results/", "/agent-detection-quickstart/", "/agent-detection-tagless/",
         "/agent-detection-integration/", "/know-your-agent/"},
 }
 ONBOARDING = sorted(set().union(*GROUPS.values()) | {"/self-serve-signup/"})
@@ -376,3 +376,84 @@ def test_the_quickstart_names_real_portal_labels():
                   "Download rollout kit", "Built-in detectors", "Last seen", "Validate",
                   "Save policy"):
         assert label in page and label in src, label
+
+
+# ── AI Agent Detection pages (task 3) ──────────────────────────────────
+
+
+def _agd_ui() -> str:
+    return html.unescape((ROOT / "static" / "agent-detection-ui.js").read_text(encoding="utf-8"))
+
+
+def test_every_kind_of_finding_is_explained():
+    from core.agent_detection import scoring
+    page = _text("/agent-detection-results/")
+    for did, _fn in scoring.DETECTORS:
+        assert f"**{scoring._GENERIC[did]}**" in page, f"{did} has no row in Reading detections"
+
+
+@pytest.mark.parametrize("url,labels", [
+    ("/agent-detection-quickstart/", [
+        "New site key", "Run only after consent", "Our CDN forwards /_shs/ to the collector",
+        "Hidden traps", "Decoy key on pages", "Decoys come through your app", "Label",
+        "Create site key", "New forward secret", "no beacons yet", "Notifications", "Send test"]),
+    ("/agent-detection-results/", [
+        "Visitors", "Decoy hits", "Likely AI agent", "Needs review", "Likely human", "No typing seen",
+        "Automated, not scored", "Its codes were used by", "Verified agent", "Declared agent",
+        "Came back", "Decoy setup", "Your scanners", "Raw clients", "Never flag", "Indicators",
+        "Revoke", "Kill switch: clear all", "Watch"]),
+    ("/agent-detection/", ["Likely AI agent", "Needs review", "Likely human", "Detections"]),
+])
+def test_agent_detection_pages_name_real_labels(url, labels):
+    page, ui = " ".join(_text(url).split()), _agd_ui()
+    for label in labels:
+        assert label in page and label in ui, label
+
+
+def test_alert_and_revoke_facts_match_the_product():
+    from core.agent_detection import indicators, notify
+    st = notify.default_settings()
+    assert (st["digest_s"], st["return_after_s"]) == (300, 3600)      # "every 5 minutes", "1 hour"
+    assert st["triggers"]["grey"] is False and st["enabled"] is False
+    assert indicators.REVOKE_HOLD_S == 86400                          # "for 24 hours"
+
+
+def test_the_script_name_is_the_version_we_serve():
+    """The quickstart shows the file name; the portal gives the current one."""
+    from core.agent_detection import tag
+    named = set(re.findall(r"shs-(\d+\.\d+\.\d+)\.js", _text("/agent-detection-quickstart/")))
+    assert named == {tag.version()}
+
+
+# ── nothing on a public page that should not be ────────────────────────
+
+
+@pytest.mark.parametrize("url", ["/agent-detection/", "/agent-detection-results/"])
+def test_no_guide_to_avoiding_detection(url):
+    """These two pages say what a result means, never how a check decides:
+    no detector or trap ids, scores or thresholds."""
+    from core.agent_detection import scoring
+    page = _text(url)
+    ids = [d for d, _ in scoring.DETECTORS] + ["T1", "T2", "T4", "T6", "T7", "D1", "D2", "D3", "D4"]
+    assert not [i for i in ids if re.search(rf"\b{i}\b", page)]
+    assert not re.search(r"\b0\.\d+\b|\bscores? (of|above|below|over)\b|\bthreshold", page)
+    assert "clear_agent" not in page and "weight" not in page.lower().replace("weighed", "")
+
+
+_LEAKS = re.compile(
+    r"sk-[A-Za-z0-9]{8,}|vdk_[A-Za-z0-9]{8,}|shs_(?:pk|fw)_[A-Za-z0-9]{6,}|ghp_[A-Za-z0-9]{8,}"   # keys
+    r"|hooks\.slack\.com/services/T[A-Z0-9]{6,}|/Users/[a-z]"                                      # secrets, home folders
+    r"|\brailway\b|\bupstash\b|\.internal\b|\brunpod\b"                                          # how we host it
+    r"|\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}", re.I)                    # private addresses
+
+
+@pytest.mark.parametrize("url", ONBOARDING)
+def test_no_secret_or_internal_detail_on_a_public_page(url):
+    assert _LEAKS.findall(_text(url)) == []
+
+
+def test_the_leak_check_catches_what_it_should():
+    for bad in ("sk-abcdefgh12345", "shs_fw_a1b2c3d4", "db.railway.app", "10.1.2.3", "/Users/ana"):
+        assert _LEAKS.search(bad), bad
+    for fine in ("shs_pk_...", "shs_fw_...", "$SHIELD_KEY", "YOUR_FORWARD_SECRET"):
+        assert not _LEAKS.search(fine), fine

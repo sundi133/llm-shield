@@ -14,7 +14,8 @@ shows you what it finds. It never sits in front of your site and never blocks
 anything by itself.
 
 This page gets you from nothing to "I can see an AI agent on my site" in
-about 15 minutes. When you are ready to act on what Shield finds, the
+about 15 minutes. Not sure this is the part you need? See
+[Detect AI agents: start here](/agent-detection/). When you are ready to act on what Shield finds, the
 [integration guide]({{ "/agent-detection-integration/" | relative_url }})
 covers watch mode, enforcement at your CDN or firewall, webhooks and decoys.
 
@@ -48,9 +49,15 @@ In the portal: **AI Agent Detection**, **Tag**, **New site key**.
 | Our CDN forwards /_shs/ to the collector | Tick it only if you set up [forwarding](#option-b-forward-_shs-through-your-site) |
 | Hidden traps | Leave it on |
 | Decoy key on pages | Leave it off for now |
+| Decoys come through your app | Leave it off, unless your app (not a CDN or Nginx) will forward decoy paths |
+| Label | Optional: a name for this key, for example `shop` |
 
 **Create site key.** The card that appears shows two snippets, your key
 (`shs_pk_...`) and a status that says **no beacons yet**.
+
+The site key is public: it is in your page code. The **forward secret**, shown
+only once for keys that need one, is not. Keep it in your secret store. If you
+lose it, press **New forward secret** on the card and replace the old one.
 
 ## Step 2. Choose how the script reaches Shield
 
@@ -226,6 +233,18 @@ can learn from the response what Shield thinks.
 Everything is in **watch mode**: Shield shows what it would act on, and
 nothing reaches your edge or your SIEM. Results depend on your traffic, so let
 it watch real visitors for one to two weeks before deciding to enforce.
+
+## Step 6. Get told about it
+
+You do not have to watch the page. Under **Notifications**:
+
+1. Tick **On**, and leave the ticked kinds of result as they are.
+2. Add an email address, a Slack webhook URL, or use your own webhook.
+3. Click **Save**, then **Send test**.
+
+This works in watch mode too. Whoever gets the messages should read
+[Reading detections](/agent-detection-results/): it explains each result, what
+"Came back" means, and what to do when it was a person.
 
 ## What this does not show
 
