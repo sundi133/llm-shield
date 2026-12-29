@@ -23,9 +23,12 @@ Breadcrumb codes shown are remembered for 24 h in the trap code store
 from __future__ import annotations
 
 import hashlib
+import logging
 from typing import Optional
 
 from core.agent_detection import decoys, summaries, traps
+
+log = logging.getLogger(__name__)
 
 T6, T7 = "T6", "T7"
 CRUMB_PREFIX = "bc"
@@ -75,7 +78,11 @@ def breadcrumb_hit(tenant: str, forward_secret: str, code: str, who: str, method
         return None
     hit = {"decoy": T7, "followed": True, "key_presented": False, "key_match": False, "pseudo": pseudo,
            "method": method}
-    owner = crumb_owner(tenant, code)
+    try:
+        owner = crumb_owner(tenant, code)
+    except Exception as exc:            # noqa: BLE001 - the code is valid by HMAC; only the link is lost
+        log.warning("breadcrumb owner lookup failed: %s", type(exc).__name__)
+        owner = None
     if owner and owner != who:
         hit["code_from"] = owner
     return hit
