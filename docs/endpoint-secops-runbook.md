@@ -45,7 +45,7 @@ agent's local proxy.
 - **A network that allows** `api.guardrails.votal.ai:443` (Shield),
   `github.com:443` (the installer) and `storage.googleapis.com:443` (the
   browser extension).
-- **The agent version.** New kits install agent 0.20.0; the kit's `README.md`
+- **The agent version.** New kits install agent 0.21.0; the kit's `README.md`
   names the version. GitHub Copilot needs 0.9.5 or later.
 - **Unsigned pre-releases.** While a release is an unsigned pre-release (its
   name says so on the release page), it is for pilots only: add
