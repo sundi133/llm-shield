@@ -769,10 +769,40 @@ What to know:
   an AI site not marked sanctioned in Discovery. With the guardrail off it is
   sent and noted as before. No exception request is offered for it.
 - **Which apps.** Under the checkbox, one box per app. ChatGPT and Claude
-  are ticked by default; Perplexity, Microsoft Copilot, Gemini, Grok, DeepSeek
-  and "any other upload" show as not available yet until the agent supports
-  them (docs/specs/device-agent-more-app-uploads.md). Agents 0.8.7 and earlier
-  screen ChatGPT and Claude whatever is ticked.
+  are ticked by default. Perplexity, Gemini, Grok and DeepSeek need agent
+  0.21.0 or later (measured on their websites; the Perplexity desktop app is
+  not checked yet). Microsoft Copilot shows as not available yet until the
+  agent supports it (docs/specs/device-agent-more-app-uploads.md).
+- **Perplexity needs a root reissue on Macs.** Its files go to
+  `ppl-ai-file-upload.s3.amazonaws.com`, which laptops route only while
+  Perplexity is ticked. The portal warns until the root for Macs covers it;
+  reissue it and push the new profile, or Perplexity uploads on Macs are not
+  inspected (Perplexity keeps working).
+- **Gemini, the same.** Its files go to `push.clients6.google.com`, Google's
+  shared upload host, routed only while Gemini is ticked. Only uploads whose
+  Origin is gemini.google.com are screened; other Google uploads through
+  that host pass untouched. A Gemini upload sent in parts (large files) is
+  sent and noted (`file_unscreened`), never screened in part.
+- **Upload hosts are upload-only.** A request on a host routed only for an
+  app's uploads (`oaiusercontent.com`, the Perplexity bucket,
+  `push.clients6.google.com`) that is not a screened upload is passed
+  untouched, never read as a prompt.
+- **Any other upload (generic).** Agent 0.21.0 or later. Every
+  `multipart/form-data` POST or PUT with a file in it, on any AI host in the
+  policy, is held and each file is checked, so it covers apps nobody has
+  measured yet. The cost is a wait on every such request, which is why it is
+  off unless ticked. It misses apps that upload the raw file (not a form) or
+  in chunks. A listed app that is unticked is still covered by generic when
+  its upload is a form upload (Claude, Grok, DeepSeek), so ticking generic
+  never loses an app when the agent learns it by name.
+- **Unticking an app** stops its screening from agent 0.21.0. Agents before
+  0.21.0 screen ChatGPT and Claude whatever is ticked, and nothing else.
+- **One laptop, fewer apps:** `VOTAL_FILE_SCREENING_APPS=chatgpt,claude` in
+  the agent's environment limits that laptop to the apps listed. It can only
+  narrow the policy, never add an app.
+- **Is an app changing its uploads?** The heartbeat counter
+  `file_unmatched_ai_upload` counts multipart and binary bodies over 64 KB on
+  AI hosts that no matcher took.
 - **`fail_mode: block`** blocks every upload while Shield is unreachable.
 - **One laptop off:** `VOTAL_FILE_SCREENING=off` in the agent's environment,
   then restart the agent.

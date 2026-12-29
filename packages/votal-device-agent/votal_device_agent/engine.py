@@ -161,7 +161,14 @@ FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
 #: stores files on a regional host (<region>.oaiusercontent.com). A file is
 #: recorded, asked about and approved under the app's own name, so an approval
 #: holds whichever region ChatGPT picks (docs/specs/agent-extension-one-upload-check.md).
-UPLOAD_DESTINATIONS = (("oaiusercontent.com", "chatgpt.com"),)
+UPLOAD_DESTINATIONS = (("oaiusercontent.com", "chatgpt.com"),
+                       ("ppl-ai-file-upload.s3.amazonaws.com", "perplexity.ai"),
+                       ("push.clients6.google.com", "gemini.google.com"))
+#: Each app's own storage hosts, routed only while that app is ticked.
+#: Mirrors core/dlp/device_policy.py FILE_UPLOAD_HOSTS_BY_APP.
+FILE_UPLOAD_HOSTS_BY_APP = {"chatgpt": FILE_UPLOAD_HOSTS,
+                            "perplexity": ("ppl-ai-file-upload.s3.amazonaws.com",),
+                            "gemini": ("push.clients6.google.com",)}
 #: How long a turn released by an exception grant on one path is honoured on
 #: the other (the extension checks before the send, the proxy as it goes out).
 RELEASED_TTL_S = 60.0
@@ -181,6 +188,18 @@ HOST_ALIASES = {"copilot.microsoft.com": ("copilot.com", "copilot.cloud.microsof
 #: One laptop's own switch, whatever the bundle says: "off" turns screening of
 #: uploads off on this laptop (a broken upload flow before a release).
 FILE_SCREENING_ENV = "VOTAL_FILE_SCREENING"
+#: Whose uploads are screened (docs/specs/device-agent-more-app-uploads.md):
+#: the policy's file_screening_apps, absent meaning ChatGPT and Claude.
+#: VOTAL_FILE_SCREENING_APPS=chatgpt,claude limits one laptop to the apps it
+#: lists; it can only narrow the policy, never widen it. Mirrors
+#: core/dlp/device_policy.py.
+FILE_SCREENING_APPS_ENV = "VOTAL_FILE_SCREENING_APPS"
+FILE_SCREENING_APPS = ("chatgpt", "claude", "perplexity", "copilot", "gemini", "grok",
+                       "deepseek", "generic")
+DEFAULT_FILE_SCREENING_APPS = ("chatgpt", "claude")
+#: The site an upload is made on -> its app key (the named matchers).
+UPLOAD_SITE_APPS = (("chatgpt.com", "chatgpt"), ("chat.openai.com", "chatgpt"),
+                    ("claude.ai", "claude"))
 #: Images wait at least this long for Shield: the image checks are a vision
 #: model call (the extension's IMAGE_MIN_TIMEOUT_MS).
 IMAGE_MIN_TIMEOUT_S = 15.0
@@ -215,6 +234,19 @@ def _path_of(source: str) -> str:
     """Which of the two checks a prompt passes: "proxy" (the request going out)
     or "extension" (the composer, before the send)."""
     return "proxy" if source == "proxy" else "extension"
+
+
+def _screening_apps(raw) -> tuple:
+    """The policy's file_screening_apps (absent: ChatGPT and Claude), in
+    order, unknown names dropped, narrowed by VOTAL_FILE_SCREENING_APPS."""
+    apps = DEFAULT_FILE_SCREENING_APPS
+    if isinstance(raw, list):
+        apps = tuple(a for a in FILE_SCREENING_APPS if a in raw)
+    local = os.environ.get(FILE_SCREENING_APPS_ENV, "").strip().lower()
+    if local:
+        allowed = {a.strip() for a in local.split(",") if a.strip()}
+        apps = tuple(a for a in apps if a in allowed)
+    return apps
 
 
 def upload_destination(host: str) -> str:
@@ -337,10 +369,18 @@ class Engine:
             self.file_screening = (p.get("file_screening") is True and trust.status != "fallback"
                                    and os.environ.get(FILE_SCREENING_ENV, "").strip().lower()
                                    not in ("off", "0", "false", "no"))
-            if self.file_screening:
-                for h in FILE_UPLOAD_HOSTS:
+            self.file_screening_apps = (_screening_apps(p.get("file_screening_apps"))
+                                        if self.file_screening else ())
+            upload_only = []
+            for app in self.file_screening_apps:
+                for h in FILE_UPLOAD_HOSTS_BY_APP.get(app, ()):
                     if not any(h == x or h.endswith("." + x) for x in hosts):
                         hosts.append(h)
+                        upload_only.append(h)
+            #: Routed only for an app's uploads (not in ai_hosts): a request
+            #: there that is not a screened upload is passed untouched, never
+            #: read as a prompt (push.clients6.google.com serves all of Google).
+            self.upload_only_hosts = tuple(upload_only)
             self.ai_hosts = tuple(hosts)
             # AI services blocked from the AI inventory (docs/specs/ai-discovery.md,
             # task 5): routed to the proxy by the PAC file and refused there.
@@ -367,6 +407,15 @@ class Engine:
         h = _host(host)
         return bool(h) and any(h == e or h.endswith("." + e) for e in self.ai_hosts)
 
+    def is_upload_only_host(self, host: str) -> bool:
+        h = _host(host)
+        return any(h == x or h.endswith("." + x) for x in getattr(self, "upload_only_hosts", ()))
+
+    def screens_app(self, app: str) -> bool:
+        """Whether uploads matched as `app` (uploads.match_upload, or
+        "generic") are screened on this laptop."""
+        return app in getattr(self, "file_screening_apps", ())
+
     def screens_uploads(self, destination: str) -> bool:
         """Whether this agent checks uploads made on `destination` (the site the
         person uses). The extension then leaves them to the agent, so a file is
@@ -377,6 +426,9 @@ class Engine:
         if not (getattr(self, "file_screening", False) and self.uses_shield()):
             return False
         site = _host(destination)
+        app = next((a for n, a in UPLOAD_SITE_APPS if site == n or site.endswith("." + n)), None)
+        if app is None or not self.screens_app(app):
+            return False       # generic is not counted: it may miss an app's upload
         for name, upload_host in UPLOAD_SITES:
             if site == name or site.endswith("." + name):
                 return self.is_ai_host(site) and self.is_ai_host(upload_host)

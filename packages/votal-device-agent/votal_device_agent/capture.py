@@ -25,7 +25,10 @@ from urllib.parse import parse_qs, urlsplit
 from votal_device_agent._deps import conversation_key, decode, extract, redact
 from votal_device_agent.blocks import block_response
 from votal_device_agent.engine import RULES_BUDGET_S, Decision, Engine, _newest_turn
-from votal_device_agent.uploads import NameBook, extract_upload, match_upload
+from votal_device_agent.uploads import (GEMINI, GENERIC, MAX_GENERIC_FILES, NameBook,
+                                        extract_upload, is_gemini_partial_upload,
+                                        is_multipart_upload, looks_like_unmatched_upload,
+                                        match_upload, multipart_files)
 
 BODY_METHODS = ("POST", "PUT", "PATCH")
 MAX_BODY = 1 << 20          # as the ICAP adapter: larger is an upload, not a prompt
@@ -193,8 +196,9 @@ def screen_http(engine: Engine, *, method: str, host: str, path: str, headers: d
 def screen_upload(engine: Engine, *, method: str, host: str, path: str, headers: dict,
                   raw_body: bytes, names: Optional[NameBook] = None,
                   app: str = "") -> Optional[Outcome]:
-    """Screen one file upload to ChatGPT or Claude. None when the request is
-    not an upload (or the switch is off): the caller screens it as before.
+    """Screen one file upload to an app whose uploads are ticked
+    (docs/specs/device-agent-more-app-uploads.md). None when the request is
+    not such an upload (or the switch is off): the caller screens it as before.
 
     An upload is passed or blocked, never rewritten. One that holds no file
     the agent can read is sent and noted, never blocked: a malformed request
@@ -203,13 +207,24 @@ def screen_upload(engine: Engine, *, method: str, host: str, path: str, headers:
         return None
     h = {k.lower(): v for k, v in (headers or {}).items()}
     kind = match_upload(method, host, path, h)
-    if kind is None:
+    if kind is not None and not engine.screens_app(kind):
+        kind = None                   # that app is not ticked: only generic may take it
+    generic = kind is None and engine.screens_app(GENERIC) and is_multipart_upload(method, h)
+    if kind is None and not generic:
+        if engine.screens_app(GEMINI) and is_gemini_partial_upload(method, host, path, h):
+            engine._count("file_unscreened")
+            engine.note(host, "monitor", "a Gemini upload came in parts: not screened")
+            return None
+        if looks_like_unmatched_upload(h, len(raw_body or b"")):
+            engine._count("file_unmatched_ai_upload")
         return None
     # Undone only when the request declares an encoding: an uploaded .gz file
     # is screened as the bytes the user chose, not as what is inside it.
     body = raw_body or b""
     if h.get("content-encoding", "").strip().lower() not in ("", "identity"):
         body, _applied = decode(body, h.get("content-encoding", ""))
+    if generic:
+        return _screen_generic(engine, host, h, body, app)
     f = extract_upload(kind, path, h, body, names)
     if f is None:
         engine._count("file_unscreened")
@@ -220,6 +235,28 @@ def screen_upload(engine: Engine, *, method: str, host: str, path: str, headers:
         return Outcome("pass", d)
     status, hdrs, out = block_response(host, d.notice)
     return Outcome("block", d, status, hdrs, out)
+
+
+def _screen_generic(engine: Engine, host: str, h: dict, body: bytes, app: str) -> Optional[Outcome]:
+    """The generic matcher: every file part of a multipart request on an AI
+    host, each checked as its own file. A request with no file part is not an
+    upload (a form post): None, so the caller screens it as before. One file
+    Shield blocks blocks the request."""
+    files = multipart_files(h.get("content-type", ""), body)
+    if not files:
+        return None
+    engine._count("file_generic")
+    if len(files) >= MAX_GENERIC_FILES:
+        engine.note(host, "monitor", f"an upload held {MAX_GENERIC_FILES} or more files: "
+                    f"the first {MAX_GENERIC_FILES} were screened")
+    last = None
+    for f in files:
+        d = engine.check_file(f.name, f.mime, f.data, host, app=app)
+        if d.action == "block":
+            status, hdrs, out = block_response(host, d.notice)
+            return Outcome("block", d, status, hdrs, out)
+        last = d
+    return Outcome("pass", last)
 
 
 # ── Google Search AI Mode: the prompt is in the URL ─────────────────────
