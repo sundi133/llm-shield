@@ -207,9 +207,19 @@ def test_a_refused_policy_fetch_keeps_the_last_policy(status, tmp_path, monkeypa
 
 @pytest.fixture(scope="module")
 def app():
+    # create_app() replaces the config.schema.config singleton: put it back, or
+    # every later test file runs with this app's guardrails. Same care as the
+    # `app` fixture in tests/test_agent_cert_identity.py, which says why
+    # load_config is patched while core.app is imported.
+    import config.schema as cs
+    original = cs.config
+    cfg = original if original is not None else cs.load_config()
     with patch("storage.tenant_store._get_redis", return_value=None):
-        from core.app import create_app
-        yield create_app()
+        with patch("config.schema.load_config", return_value=cfg):
+            from core.app import create_app
+            application = create_app()
+        yield application
+    cs.config = original
 
 
 @pytest.fixture
