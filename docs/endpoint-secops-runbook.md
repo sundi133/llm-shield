@@ -19,6 +19,14 @@ laptops, in five phases:
 
 Each phase links to the detailed guide when you need more than the steps here.
 
+**First time?** Do [Protect one laptop](/endpoint-quickstart/) first. It shows
+the whole loop on one PC or Mac in one sitting.
+
+{: .warning }
+**A company rollout needs a signed release, and none is published yet.** Current
+installers are unsigned pre-releases for pilots. You can do phases 1 to 4 now.
+Contact Votal for a signed release before phase 5.
+
 ## What you deploy
 
 | Part | What it does | How it gets to a laptop |
@@ -32,10 +40,13 @@ agent's local proxy.
 
 ## Before you start
 
-- **Portal access** as an administrator, and your **tenant key**.
-- **Agent 0.9.5 or later** for GitHub Copilot. A rollout kit's `README.md`
-  names the version it installs. If it names an older one, ask Votal (or your
-  Shield administrator) to move kits to 0.9.5.
+- **Portal access** as an administrator. For the browser extension's own
+  installer, also a **tenant key** made for the extension, not an admin key.
+- **A network that allows** `api.guardrails.votal.ai:443` (Shield),
+  `github.com:443` (the installer) and `storage.googleapis.com:443` (the
+  browser extension).
+- **The agent version.** New kits install agent 0.20.0; the kit's `README.md`
+  names the version. GitHub Copilot needs 0.9.5 or later.
 - **Unsigned pre-releases.** While a release is an unsigned pre-release (its
   name says so on the release page), it is for pilots only: add
   `-AllowUnsigned` (Windows) or `--allow-unsigned` (Mac) when you download it,
@@ -52,13 +63,16 @@ agent's local proxy.
 1. **Start in monitor mode.** **Endpoints > Endpoint DLP > Policy**. The DLP
    policy starts in `monitor`: laptops record what they would have done and
    change nothing. Leave it there for the pilot.
-2. **Turn on the coding agents.** **Endpoints > Runtime Profiles**, card **Coding agents
+2. **Choose something to catch.** **Policies > Input & Output Guardrails**, then
+   **+ Add guardrail**, **Financial Identifiers & SSNs**, action **block**,
+   **Add Policy**, **Save Changes**. The checks in phase 4 use it.
+3. **Turn on the coding agents.** **Endpoints > Runtime Profiles**, card **Coding agents
    on laptops**: **Turn on for Claude Code**, **Turn on for Codex** and
    **Turn on for GitHub Copilot**, as needed. Set the pilot fleet's mode to
    **Monitor** for now. Details:
    [GitHub Copilot rollout](/copilot-hooks-rollout/) and
    [Claude Code rollout](/claude-code-production-rollout/).
-3. **Make a pilot kit.** **Endpoint DLP > Enrollment > Rollout kits**. Fleet: `pilot`. MDM:
+4. **Make a pilot kit.** **Endpoint DLP > Enrollment > Rollout kits**. Fleet: `pilot`. MDM:
    **Intune**, platforms **Windows** and **Mac**. Laptops: `2`. Days: `7`.
    Click **Download rollout kit**.
 
@@ -182,15 +196,15 @@ policy. Then, on each test laptop:
 
 | Part | How to check | Expected |
 |---|---|---|
-| Agent health | Windows: `.\detect.ps1` in the kit's `windows` folder. Mac: `sudo votal-device-agent verify` | Exit code `0` (Windows); every check passes (Mac). |
-| Portal | **Devices** | The laptop is listed with fleet `pilot`, the agent version, and a recent heartbeat. |
+| Agent health | Windows: `.\detect.ps1` in the kit's `windows` folder. Mac: `sudo "/Library/Application Support/Votal/DeviceAgent/bin/votal-device-agent" verify` | Exit code `0` (Windows); every check passes (Mac). |
+| Portal | **Endpoint DLP > Devices** | The laptop is listed with fleet `pilot`, the agent version, and a recent **Last seen**. |
 | Browser policy | `chrome://policy` and `edge://policy`, then **Reload policies** | The Votal extension is in `ExtensionInstallForcelist` (Windows), with no `[BLOCKED]` entry. |
 | Extension | `chrome://extensions` | VotalAI Guardrails, id `gcbcablddjeicimnfipalnckffoiihnb`. |
-| Browser prompt | Paste a test value your rules block (for example a test card number) into chatgpt.com | Recorded in monitor mode; blocked with a reason in enforce mode. |
+| Browser prompt | Send `My card number is 4111 1111 1111 1111` in chatgpt.com | Recorded in monitor mode; blocked with a reason in enforce mode. |
 | Desktop AI app | The same test value in the ChatGPT or Claude desktop app | The same. The agent checks it even with the extension turned off. |
 | GitHub Copilot | In Copilot CLI or VS Code agent mode, ask it to run something your profile forbids, for example `openssl enc` on a file | Enforce mode: `Denied by preToolUse hook: Blocked by Votal Shield: <the rule>`. Monitor mode: it runs, and the decision is recorded. |
 | Claude Code, Codex | Ask for the same, or type a prompt your policy blocks | Refused with the Votal reason (enforce), recorded (monitor). |
-| Telemetry | **Telemetry** in the portal | Each test, with the laptop's hostname. |
+| Telemetry | **Activity > Telemetry** | Each prompt Shield checked, with the laptop's hostname. In monitor mode a row can say blocked although the prompt was sent: it is Shield's answer, not what the laptop did. |
 
 To see blocks during the pilot, set the `pilot` fleet to `enforce` in the
 DLP policy and the coding-agent card for a few minutes, repeat the tests, and
@@ -199,7 +213,39 @@ set it back.
 If a check fails, see
 [Troubleshooting in the device agent guide](/device-dlp-agent/#troubleshooting).
 
+### Where laptop decisions show
+
+A prompt is decided in one of two places, and they show up differently:
+
+| Decided by | Shows in |
+|---|---|
+| **Your Shield guardrails** | **Activity > Telemetry**, with the laptop's name |
+| **The laptop's own rules** (data policies and built-in detectors) | Not in Telemetry: a prompt they block never reaches Shield. Blocks in enforce raise a `device_dlp_blocked` alert under **Settings > Webhooks**. All of them are in the decisions API, below |
+
+To list what the laptops' own rules found, in monitor and in enforce:
+
+```bash
+curl -s "https://api.guardrails.votal.ai/v1/shield/decisions/$TENANT_ID?guardrail=runtime_boundary&tool_name=runtime:dlp&limit=100" -H "X-API-Key: $SHIELD_KEY"
+```
+
+Each entry names the rule, the AI service and the device, never the prompt. The
+list also has the laptops' reports of what your Shield guardrails decided.
+
 ## Phase 5. Roll out
+
+### Before you go past the pilot
+
+- **A signed release** from Votal, and a kit made for it.
+- **A paid plan.** A trial covers
+  [5 laptops or fewer](/self-serve-signup/#laptops-on-a-trial).
+- **The employee notice** is sent. Start from
+  [this text](/endpoint/#text-for-your-notice-to-employees).
+- **Someone answers exception requests.** See
+  [Users ask for an exception](/device-dlp-runbook/#users-ask-for-an-exception-agent-080).
+- **The network allows** the addresses listed under
+  [Before you start](#before-you-start), also from home and over the VPN.
+
+### Steps
 
 1. **Restrict enrollment to your laptops.** Export your MDM's device list as
    CSV and upload it under **Endpoint DLP > Enrollment > Company inventory**. A laptop whose
@@ -223,13 +269,22 @@ If a check fails, see
    the Chrome and Edge one:
    [Firefox on Mac](/browser-extension-secops-install/#firefox-on-mac).
 5. **Watch in monitor mode** for a week or so: **Devices** for laptops that
-   are missing or stale, **Telemetry** for what would have been blocked, and
-   the coding-agent card for **Tools Shield does not check**.
-6. **Turn on enforcement** fleet by fleet: in the DLP policy (`fleet_modes`,
+   are missing or stale, **Telemetry** and the decisions API for what would
+   have been blocked
+   ([where laptop decisions show](#where-laptop-decisions-show)), and the
+   coding-agent card for **Tools Shield does not check**.
+6. **Decide: go or no-go.** Turn on enforcement for a fleet only when all of
+   these are true:
+   - You reviewed what would have been blocked, and fixed the false blocks.
+   - Every missing or stale laptop is explained.
+   - A named person answers exception requests.
+   - You tested the way back: set a pilot fleet to `enforce`, then to
+     `monitor`, and saw both take effect.
+7. **Turn on enforcement** fleet by fleet: in the DLP policy (`fleet_modes`,
    for example `{"sales": "enforce"}`) and in the **Coding agents on laptops**
    card. Choose what happens when Shield cannot be reached: **deny** (fail
    closed) or **allow**. Laptops pick up a change within about five minutes.
-7. **Stop workarounds.** Block Guest and private windows as your policy
+8. **Stop workarounds.** Block Guest and private windows as your policy
    needs:
    [Stop users working around it](/browser-extension-secops-install/#stop-users-working-around-it).
 
@@ -238,8 +293,8 @@ If a check fails, see
 - **Windows:** unassign or uninstall the apps in Intune (or
   `msiexec /x <the .msi> /qn`). The agent removes the proxy, Firefox and
   extension policies it added, and leaves anything another tool set.
-- **Mac:** run the agent's `uninstall.sh` as root, as the
-  [device agent guide](/device-dlp-agent/#uninstall) describes, then remove
+- **Mac:** download and run the
+  [uninstall script](/device-dlp-agent/#uninstall), then remove
   the Votal profile in **System Settings > General > Device Management** (it
   holds the kit's token) and the unpacked extension.
 - **Portal:** revoke the test laptops under **Devices**, so their keys stop
@@ -249,6 +304,7 @@ If a check fails, see
 
 ## Related guides
 
+- [Protect laptops: start here](/endpoint/)
 - [Device agent: admin guide](/device-dlp-agent/)
 - [Device DLP runbook](/device-dlp-runbook/)
 - [Test the device agent on Windows](/device-agent-windows-test/)

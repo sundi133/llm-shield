@@ -20,6 +20,10 @@ guardrails](#the-model-your-shield-guardrails)).
 Laptops report the decision, the destination, the app, a hash and a length.
 Short excerpts with sensitive values masked are opt-in.
 
+Only want to try it? [Protect one laptop](/endpoint-quickstart/) installs it
+by hand on one Windows PC or Mac. For a step by step company rollout, use the
+[runbook for SecOps](/endpoint-secops-runbook/).
+
 ## What you need
 
 - **An MDM or RMM tool:** Jamf Pro or Kandji for Macs, Intune for Windows (and
@@ -530,8 +534,16 @@ decrypted. Java, WSL, Docker containers and the fish shell are not covered.
 
 ## Uninstall
 
-- **macOS:** run `packaging/macos/uninstall.sh` as root (Jamf and Kandji can
-  run it as a script), then remove the profile.
+- **macOS:** download the uninstall script and run it as root (Jamf and
+  Kandji can run it as a script), then remove the profile:
+
+  ```bash
+  curl -fsSLO https://raw.githubusercontent.com/sundi133/llm-shield/main/packages/votal-device-agent/packaging/macos/uninstall.sh
+  ```
+
+  ```bash
+  sudo sh uninstall.sh
+  ```
 - **Windows:** uninstall the app in Intune or your RMM tool (`msiexec /x`).
   From agent 0.4.0 this also removes the proxy, Firefox and extension
   policies the installer set, and puts back any value it replaced. With an

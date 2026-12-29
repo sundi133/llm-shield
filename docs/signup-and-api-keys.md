@@ -64,7 +64,7 @@ curl -sS https://api.guardrails.votal.ai/guardrails/input -H "Content-Type: appl
 A new workspace **blocks** what its policy finds (`"safe": false`,
 `"action": "block"`), starting from the General Baseline policy: prompt
 attacks and toxic content are blocked, personal data is flagged. Change the
-policy under **I/O Guardrails**. To try a policy without blocking anything, an
+policy under **Policies > Input & Output Guardrails**. To try a policy without blocking anything, an
 administrator can switch the workspace to **monitor**: findings are then
 recorded and reported in `would_block`, and `"safe"` stays `true`.
 

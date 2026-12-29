@@ -1146,8 +1146,8 @@ install 0.10.0, or use that fleet's kit.
 ## Remove the agent from a fleet
 
 1. **Uninstall through the MDM:**
-   - Mac: run `packaging/macos/uninstall.sh` as a script, then remove the
-     profile.
+   - Mac: run the [uninstall script](/device-dlp-agent/#uninstall), then
+     remove the profile.
    - Windows: uninstall the app in Intune and remove the proxy and extension
      settings.
 2. **Revoke the fleet's kits and devices** in the portal.

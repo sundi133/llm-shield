@@ -9,7 +9,9 @@ import html
 import inspect
 import json
 import re
+import tempfile
 import time
+import urllib.parse
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,7 +27,7 @@ DOCS = ROOT / "docs"
 
 GROUPS = {
     "Protect Laptops (Endpoint)": {
-        "/endpoint-secops-runbook/", "/device-agent-windows-test/", "/device-dlp-agent/",
+        "/endpoint/", "/endpoint-quickstart/", "/endpoint-secops-runbook/", "/device-agent-windows-test/", "/device-dlp-agent/",
         "/browser-extension-secops-install/", "/claude-code-production-rollout/",
         "/copilot-hooks-rollout/", "/device-dlp-runbook/"},
     "Detect AI Agents (Websites)": {
@@ -241,3 +243,136 @@ def test_laptop_syncs_use_the_workspaces_daily_requests(trial_laptop):
     _tid, laptop = trial_laptop
     codes = [laptop.get("/v1/edge/dlp-bundle?fleet=pilot").status_code for _ in range(8)]
     assert codes[0] == 200 and codes[-1] == 429, codes
+
+
+# ── "Protect one laptop" does what it says (/endpoint-quickstart/) ─────
+
+
+def _quickstart_prompt() -> str:
+    """The prompt step 6 tells the reader to send, read from the page."""
+    step = _text("/endpoint-quickstart/").split("## 6. Send a test")[1].split("\n## ")[0]
+    return re.search(r"```\n(.+?)\n```", step, re.S).group(1).strip()
+
+
+@pytest.fixture
+def one_laptop(app, monkeypatch):
+    """check(mode) -> (the laptop's decision, the Telemetry row's status and
+    laptop name): the real agent engine asking the real Shield app, in a trial
+    workspace set up as the page says."""
+    from starlette.testclient import TestClient
+
+    from core.dlp import device_policy
+    from core.dlp import devices as dv
+    from core.runtime_policy import bundle as rt_bundle
+    from storage import audit_log
+    from storage import tenant_store as ts
+    from tests.test_device_agent import make_policy
+    from tests.test_device_enrollment import LAPTOP, TOKENS
+    from votal_device_agent.audit import AuditLog
+    from votal_device_agent.engine import Engine
+    from votal_device_agent.model import ShieldModel
+    from votal_device_agent.trust import Trust
+    dv.reset_memory()
+    monkeypatch.setenv("SHIELD_RUNTIME_BUNDLE_PRIVATE_KEY", "3a" * 32)
+    rt_bundle.reset_signer_cache_for_tests()
+    stored = []
+
+    async def log(self, entry):
+        stored.append({"id": len(stored), "timestamp": "2026-12-29T22:00:00+00:00", **entry})
+
+    async def query(self, *a, **k):
+        return list(stored)
+    monkeypatch.setattr(audit_log.AuditLogger, "log", log)
+    monkeypatch.setattr(audit_log.AuditLogger, "query", query)
+    tid, key = "oq" + uuid.uuid4().hex[:10], "sk-oq-" + uuid.uuid4().hex
+    ts.create_tenant(tid, {
+        "name": tid, "plan": "trial", "trial": {"expires_at": int(time.time()) + 3600},
+        "input_guardrails": {"sensitive_identifiers": {          # step 1 of the page
+            "enabled": True, "action": "block", "settings": {}}}}, api_keys=[key])
+    client = TestClient(app)
+    me = {"X-API-Key": key}
+    token = client.post(TOKENS, json={"fleet": "pilot"}, headers=me).json()["enrollment_token"]
+    dev = client.post("/v1/devices/enroll", json=LAPTOP,
+                      headers={"X-Enrollment-Token": token}).json()
+
+    def http(method, url, headers, body, timeout):
+        r = client.request(method, urllib.parse.urlparse(url).path, headers=headers, content=body)
+        return r.status_code, r.content
+
+    def check(mode, prompt):
+        stored.clear()
+        policy = make_policy(mode=mode)
+        policy["detectors"] = device_policy.detectors_bundle({})
+        shield = ShieldModel("https://shield.test", key=lambda: dev["api_key"],
+                             device_id=lambda: dev["device_id"], http=http)
+        engine = Engine(Trust("verified", policy, "", {"bundle_version": 1}),
+                        audit=AuditLog(Path(tempfile.mkdtemp())), shield=shield)
+        decision = engine.check(prompt, "chatgpt.com", source="extension")
+        rows = client.get("/v1/tenant/me/telemetry?limit=20", headers=me).json()["entries"]
+        assert len(rows) == 1, "the prompt is not in Telemetry"
+        return decision, rows[0]
+    yield check
+    rt_bundle.reset_signer_cache_for_tests()
+    dv.reset_memory()
+
+
+def test_the_quickstart_records_then_blocks(one_laptop):
+    prompt = _quickstart_prompt()
+    d, row = one_laptop("monitor", prompt)                       # steps 6 and 7
+    assert d.action == "allow"
+    assert row["status"] == "block" and row["block_reason"] == "sensitive_identifiers"
+    assert row["device_hostname"] and not row["message"]         # the name, never the text
+    d, _row = one_laptop("enforce", prompt)                      # step 8
+    assert d.action == "block"
+    assert d.notice.startswith("Blocked by your company's AI data policy")
+    assert "Blocked by your company's AI data policy" in " ".join(
+        _text("/endpoint-quickstart/").split())
+
+
+def test_the_quickstart_warning_about_wording_is_real(one_laptop):
+    d, _row = one_laptop("enforce", "Charge order 4111 1111 1111 1111")
+    assert d.action == "allow", "the detector no longer skips order numbers: update step 6"
+
+
+def test_built_in_detectors_still_need_two_settings():
+    """The page says: detector on block AND fleet on enforce."""
+    from core.dlp.device_policy import DEFAULT_BUILTIN_DETECTORS, DEFAULT_POLICY
+    assert DEFAULT_BUILTIN_DETECTORS["card_number"] == "monitor"
+    assert DEFAULT_POLICY["mode"] == "monitor" and DEFAULT_POLICY["fleet_modes"] == {}
+
+
+def test_a_laptops_own_decisions_are_in_the_api_not_telemetry():
+    """"Where laptop decisions show" names this guardrail and tool name."""
+    from core.runtime_policy import check, events
+    assert check.GUARDRAIL == "runtime_boundary"
+    assert 'tool_name=f"runtime:{ev[\'kind\']}"' in inspect.getsource(events)
+    page = _text("/endpoint-secops-runbook/")
+    assert "guardrail=runtime_boundary&tool_name=runtime:dlp" in page
+
+
+@pytest.mark.parametrize("url", ["/endpoint-quickstart/", "/endpoint-secops-runbook/"])
+def test_mac_commands_use_the_full_path(url):
+    """The Mac installer does not put votal-device-agent on the path."""
+    assert "sudo votal-device-agent" not in _text(url)
+
+
+def test_the_mac_uninstall_script_is_where_the_pages_say():
+    rel = "packages/votal-device-agent/packaging/macos/uninstall.sh"
+    assert (ROOT / rel).is_file()
+    for url in ("/endpoint-quickstart/", "/device-dlp-agent/"):
+        assert f"https://raw.githubusercontent.com/sundi133/llm-shield/main/{rel}" in _text(url)
+
+
+def test_the_runbook_names_the_version_kits_install():
+    from core.dlp.kits import DEFAULT_AGENT_VERSION
+    assert f"New kits install agent {DEFAULT_AGENT_VERSION};" in _text("/endpoint-secops-runbook/")
+
+
+def test_the_quickstart_names_real_portal_labels():
+    src = html.unescape((ROOT / "static" / "tenant.html").read_text(encoding="utf-8"))
+    page = " ".join(_text("/endpoint-quickstart/").split())
+    for label in ("+ Add guardrail", "Financial Identifiers & SSNs", "Add Policy", "Save Changes",
+                  "Rollout kits", "Kaseya / other RMM (Windows)", "Intune (Windows and Mac)",
+                  "Download rollout kit", "Built-in detectors", "Last seen", "Validate",
+                  "Save policy"):
+        assert label in page and label in src, label

@@ -56,6 +56,8 @@ groups:
   # pins them.
   - title: Protect Laptops (Endpoint)
     items:
+      - { title: Start Here, url: /endpoint/ }
+      - { title: Protect One Laptop, url: /endpoint-quickstart/ }
       - { title: Roll Out to a Fleet, url: /endpoint-secops-runbook/ }
       - { title: Test on One Windows PC, url: /device-agent-windows-test/ }
       - { title: Device Agent Guide, url: /device-dlp-agent/ }

@@ -248,6 +248,16 @@ at `429` and at `402`: which rules still apply, for how long, and what the
 employee sees with `fail_mode` `allow` and `block`. The published wording is
 what the test shows.
 
+### 4.6 Changed while building task 2 (checked by running it, 2026-12-29)
+
+| Planned | What is true | Published |
+|---|---|---|
+| E2 steps 5 to 7 use the laptop's built-in card detector and find the test in Telemetry | A laptop's own rule decisions never reach Telemetry. They are in the decisions API and the block alert only, and the portal page that reads them is not in the menu | E2 uses the **Financial Identifiers & SSNs** guardrail, which shows in Telemetry in monitor and blocks in enforce. The two-setting rule stays as a note |
+| Any prompt with a test card number | The detector skips numbers next to words such as "order" on purpose | E2 gives the exact prompt, and a test runs it |
+| Linux is not on, so "ask Votal" | `SHIELD_DEVICE_LINUX` is on unless it is set to off | E1 lists Linux |
+| Uninstall a Mac with the agent's script | The script is not in the kit or the `.pkg` | The pages give its download address |
+| `sudo votal-device-agent verify` on a Mac | The Mac installer does not put it on the path | The pages give the full path |
+
 ## 5. AI Agent Detection pages
 
 ### D1. `/agent-detection/`: Detect AI agents, start here (new)
@@ -439,6 +449,9 @@ how long it took. A step that was not run is not described as checked.
 | A signed device agent release | Without it, no customer can finish a Mac rollout through Intune alone |
 | Do not count policy fetches and heartbeats toward the daily limit | It would lift the 5-laptop trial advice |
 | Score raw-client behaviour (tagless task 3) | Lets D5 drop its last section |
+| Show the laptops' own rule decisions in the portal | Today only the API and the block alert have them |
+| Put the Mac uninstall script in the kit | Customers have to download it |
+| Correct the kit's own text | It still says Enterprise Controls > Device DLP, a local model download, and the short Mac command |
 | Inviting teammates to a workspace | A security lead cannot hand the developer steps to a developer inside the portal |
 
 ## 10. Decisions
