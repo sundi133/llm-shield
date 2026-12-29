@@ -211,8 +211,8 @@ def parse_batch(body: Optional[bytes], now: Optional[float] = None, salt: str = 
 
 
 def _r():
-    from storage import tenant_store
-    return tenant_store._get_redis()
+    from core.agent_detection import hot_store
+    return hot_store.hot()          # hot family (agd-separate-redis spec 3.1)
 
 
 def append(tenant: str, site_key: str, recs: list, dropped: int, now: Optional[float] = None, r=None,

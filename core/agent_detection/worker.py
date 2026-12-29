@@ -592,8 +592,8 @@ def store_for_env():
     """Redis when configured; otherwise ONE in-memory store per process, so a
     single-process setup (a laptop, tests) reads what its worker wrote."""
     global _MEMORY
-    from storage import tenant_store
-    r = tenant_store._get_redis()
+    from core.agent_detection import hot_store
+    r = hot_store.hot()                 # sessions, fleets, stats, streams: hot (spec 3.1)
     if r is not None:
         return RedisStore(r)
     if _MEMORY is None:

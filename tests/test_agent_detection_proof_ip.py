@@ -289,7 +289,8 @@ class _FakeRedis:
 def test_the_redis_path_sets_a_ttl_and_indexes_without_scan(env, monkeypatch):
     ind.save_settings(ACME, {"modes": {"ip": "monitor"}, "ip_lifetime_s": 600})
     r = _FakeRedis()
-    monkeypatch.setattr(ind, "_r", lambda: r)
+    monkeypatch.setattr(ind, "_rh", lambda: r)          # hot: proof ips (agd-separate-redis spec 3.1)
+    monkeypatch.setattr(ind, "_rc", lambda: r)          # config: the enforcement log
     monkeypatch.setattr(ind, "settings", lambda t: {**ind.default_settings(), "modes": {"shs": "monitor",
                         "client": "monitor", "ip": "monitor"}, "ip_lifetime_s": 600})
     assert ind.record_proof_ip(ACME, A, PUB, "decoy_code", "xff", now=1000.0)

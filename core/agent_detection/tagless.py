@@ -31,8 +31,8 @@ class TaglessError(ValueError):
 
 
 def _r():
-    from storage import tenant_store
-    return tenant_store._get_redis()
+    from core.agent_detection import hot_store
+    return hot_store.config()       # config family: always the shared Redis (spec 3.2)
 
 
 def _key(tenant: str) -> str:
