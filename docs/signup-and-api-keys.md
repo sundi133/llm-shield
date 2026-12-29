@@ -39,8 +39,8 @@ address sends you a sign-in link instead.
 
 ## Make your first API key
 
-On the Overview, **Make your first key** opens the key dialog (or go to
-**APIs & SDKs**, **API Keys**, **+ New Key**):
+On the Overview, under **What do you want to protect?**, **Create a key** opens
+the key dialog (or go to **APIs & SDKs**, **API Keys**, **+ New Key**):
 
 - **Label**: what will use the key, for example `my-app`.
 - **What is this key for?**

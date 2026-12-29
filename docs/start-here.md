@@ -49,8 +49,8 @@ sign up twice, are in [Sign up and get an API key]({{ "/self-serve-signup/" | re
 
 ## 2. Make a key
 
-On the Overview choose **Make your first key**, or go to **APIs & SDKs**,
-**API Keys**, **+ New Key**.
+On the Overview choose **Create a key**, or go to **APIs & SDKs**, **API Keys**,
+**+ New Key**.
 
 | Choose | When |
 |---|---|
