@@ -42,6 +42,7 @@ API = {
         "avoid": [X], "scanners": {"cidrs": [X], "uas": [X]}, "decoys": {X: [X], "D1 admin login": X},
         "robots_txt_line": X, "paths": [X]},
     "/v1/agent-detection/sessions/": {"shs": X, "band": "grey", "score": X, "display": "__proto__", "first": 1, "last": 2,
+        "linked_by": [X], "decoy_total": 9, "decoys": [{"decoy": X, "path": X, "ts": 1, "followed": True}],
         "beacons": X, "clients": X, "networks": X, "pack": X, "reasons": [X], "pages": [X],
         "renderer": X, "renderer_class": X, "interaction": {"keys": X, "inputs": X}, "browser": X,
         "findings": [{"detector": X, "strength": "strong", "text": X, "detail": X}],
@@ -106,12 +107,15 @@ def _settle(page):
     page.wait_for_timeout(150)
 
 
-@pytest.mark.parametrize("section", ["tag", "detections", "fleets", "enforcement", "decoys", "raw", "notifications",
-                                     "agents"])
+@pytest.mark.parametrize("section", ["tag", "detections", "hits", "fleets", "enforcement", "decoys", "raw",
+                                     "notifications", "agents"])
 def test_hostile_values_never_become_markup(page, section):
-    page.click(f"[data-ad-sec={section}]")
+    page.click(f"[data-ad-sec={'detections' if section == 'hits' else section}]")
     _settle(page)
-    if section == "detections":
+    if section == "hits":
+        page.click("[data-ad-act=det-view][data-view=hits]")
+        _settle(page)
+    if section in ("detections", "hits"):
         page.click("[data-ad-act=open-session]")
         _settle(page)
     if section == "decoys":
@@ -169,12 +173,17 @@ def test_each_section_renders_its_parts(page):
 
 def test_decoy_hits_are_one_row_each_searchable_and_filterable(page):
     """The Decoys tab showed raw codes, then grouped lines with no path, time
-    or client. Each hit is now its own row with the details, and can be searched."""
+    or client. Each hit is now its own row with the details, and can be searched.
+    Spec agd-one-controller-return-alerts task 3: the hits live on Detections
+    (Decoy hits view); the Decoy setup tab keeps the settings and links there."""
     api = {"/v1/agent-detection/decoys": {"enabled": True, "key_prefix": "acme_pk_", "stack": "django",
            "stacks": ["django"], "avoid": [], "scanners": {"cidrs": [], "uas": []}, "robots_txt_line": "Disallow: /_internal/v1/",
            "paths": [], "decoys": {"D1 admin login": "/admin", "D2 config files": ["/.git/config"],
                                    "D4 internal API": "/_internal/v1/", "instruction header": "X-Internal-Auth"}},
            "/v1/agent-detection/tag": {"site_keys": []},
+           "/v1/agent-detection/sessions/": {"shs": "2" * 24, "band": "clear_agent", "score": 0.9, "first": 30, "last": 50,
+               "linked_by": ["3" * 24], "decoy_total": 25, "pseudo": True, "interaction": {},
+               "decoys": [{"decoy": "D1", "path": "/admin", "ts": 40, "ua": "curl/8.7.1", "net": "0123456789"}]},
            "/v1/agent-detection/detections": {"scanned": 140, "detections": [
                {"shs": "1" * 24, "last": 100, "band": "clear_agent", "score": 0.97, "decoy_total": 2, "decoys": [
                    {"decoy": "D2", "followed": True, "path": "/config.json.bak", "ts": 90, "net": "fd26c8fddc",
@@ -194,10 +203,17 @@ def test_decoy_hits_are_one_row_each_searchable_and_filterable(page):
         toast: () => {} })""", api)
     own.click("[data-ad-sec=decoys]")
     _settle(own)
-    text = own.inner_text("#root")
+    setup = own.inner_text("#root")
+    assert "Decoy setup" in setup and own.locator("[data-ad=dh-table]").count() == 0
     for want in ("Fake staff login page", "Fake config files", "Fake internal API (listed in robots.txt)",
-                 "Header named in the planted instruction", "Fake API key in the page code",
-                 "4 hits from 2 sessions (2 followed an instruction or used the key), from the latest 140 sessions",
+                 "Header named in the planted instruction", "Fake API key in the page code"):
+        assert want in setup, want
+    own.click("[data-ad-act=det-view][data-view=hits]")                    # the link on Decoy setup
+    _settle(own)
+    assert own.locator("[data-ad-sec=detections].primary").count() == 1
+    assert own.locator("[data-ad-act=det-view][data-view=hits].primary").count() == 1
+    text = own.inner_text("#root")
+    for want in ("fake staff login page", "4 hits from 2 sessions (2 followed an instruction or used the key), from the latest 140 sessions",
                  "23 more repeat hits were counted but not kept",
                  "/config.json.bak", "/_internal/v1/users", "POST", "followed the planted instruction",
                  "used the fake API key", "opened it", "Chrome 159 on macOS", "python-requests/2.32.3", "curl/8.7.1",
@@ -231,6 +247,14 @@ def test_decoy_hits_are_one_row_each_searchable_and_filterable(page):
     own.select_option("[data-ad=dh-tag]", "none")
     own.select_option("[data-ad=dh-decoy]", "D4")
     assert "No hits match." in own.inner_text("#root")
+    own.select_option("[data-ad=dh-decoy]", "")
+    own.select_option("[data-ad=dh-tag]", "")
+    own.fill("[data-ad=dh-q]", "curl")
+    rows().first.click()                                               # a hit opens its visitor, same page
+    _settle(own)
+    box = own.inner_text("[data-ad=session]")
+    assert "Decoy hits for this visitor" in box and "/admin" in box and "24 more repeat hits" in box
+    assert "Its codes were used by" in box and "3333333333" in box
     own.close()
 
 
@@ -309,10 +333,13 @@ def test_notifications_save_sends_the_settings_and_keeps_the_slack_url(page):
     _settle(page)
     page.fill('[data-ad="nt-email"]', f"a{at}x.example,  b{at}x.example")
     page.check('[data-ad="nt-grey"]')
+    assert page.input_value('[data-ad="nt-return"]') == "3600"            # 1 hour when nothing is stored
+    page.select_option('[data-ad="nt-return"]', "10800")
     page.click("[data-ad-act=nt-save]")
     _settle(page)
     put = page.evaluate("window.__puts[0]")
     assert put["enabled"] is True and put["triggers"]["grey"] is True and put["digest_s"] == 300
+    assert put["return_after_s"] == 10800
     assert put["channels"]["email"]["to"] == [f"a{at}x.example", f"b{at}x.example"]
     assert "url" not in put["channels"]["slack"] and put["channels"]["slack"]["enabled"] is True
 

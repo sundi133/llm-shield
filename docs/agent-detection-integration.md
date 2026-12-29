@@ -185,7 +185,9 @@ turns on messages to the team when an AI agent is detected:
 - **How often:** many detections become one message per channel every 5
   minutes (1 minute to 1 hour). The first one after a quiet spell goes out
   within a minute. A session is told once a day, again only if the news gets
-  stronger.
+  stronger, or when a caught agent comes back: active again after 1 hour of
+  quiet (off, 30 minutes to 12 hours), marked "Came back", at most 6 times a
+  day per session.
 - **Where:** a Slack incoming webhook URL (`https://hooks.slack.com/services/...`,
   never shown again after saving), up to 10 email addresses, and the
   `agent_detection.detected` webhook event (which also reaches the SIEM).
@@ -194,7 +196,9 @@ turns on messages to the team when an AI agent is detected:
 Messages never include an IP address, a cookie or browser details. Email
 needs `RESEND_API_KEY` and a sender (`SHIELD_ALERTS_FROM`, else
 `SHIELD_SIGNUP_FROM`) on the scoring worker; the page says when it is not set
-up. `SHIELD_AGD_NOTIFY=off` stops all notifications.
+up. `SHIELD_AGD_NOTIFY=off` stops all notifications;
+`SHIELD_AGD_NOTIFY_RETURN=off` on the scoring worker stops only the "Came
+back" ones, for every tenant.
 
 ## 4. Enforce
 
@@ -348,7 +352,7 @@ little, because simple scanners do that all day, so a bare request never
 flags anyone. Following the instruction, or using the fake key, marks a
 clear agent and names its session.
 
-1. **Turn decoys on** under **AI Agent Detection**, then **Decoys**. Enter the
+1. **Turn decoys on** under **AI Agent Detection**, then **Decoy setup**. Enter the
    customer's own key format (for example `acme_pk_`; formats of cloud and
    SaaS providers are refused, so secret scanners never react) and what the
    site runs on.
@@ -368,6 +372,11 @@ clear agent and names its session.
 6. **Put the decoy key on pages:** tick **Decoy key on pages** on the site
    key. The tag then adds a small JSON block to the page code holding a fake
    key; people never see it and screen readers never reach it.
+
+Who opened a decoy, and what it did, is on **Detections**, view **Decoy
+hits**: one row per request, with search and filters. Click a row to see the
+visitor, its other decoy hits and any sessions that used its codes (one
+program runs them all, so they share the verdict).
 
 Decoy content is fake and harmless: no real secret, no tracking beyond the
 site, and nothing from the request is ever written back.
