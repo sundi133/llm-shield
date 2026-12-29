@@ -23,6 +23,8 @@ spec:
             - { name: SHIELD_TRUST_PROXY_HEADERS, value: "1" }
             - name: REDIS_URL
               valueFrom: { secretKeyRef: { name: shield-admin-secrets, key: REDIS_URL } }
+            - name: SHIELD_AGD_REDIS_URL       # optional: agent detection's own Redis (docs/agent-detection-deploy.md)
+              valueFrom: { secretKeyRef: { name: shield-admin-secrets, key: SHIELD_AGD_REDIS_URL, optional: true } }
             - name: SHIELD_AGENT_DETECTION_HASH_SALT
               valueFrom: { secretKeyRef: { name: shield-agent-detection, key: SHIELD_AGENT_DETECTION_HASH_SALT } }
             - name: SHIELD_AGENT_DETECTION_TRAP_SECRET

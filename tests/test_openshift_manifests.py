@@ -271,13 +271,19 @@ def test_every_component_builds_with_every_overlay(tmp_path, overlay, component)
         refs = {e["name"]: e["valueFrom"]["secretKeyRef"] for e in c["env"] if "valueFrom" in e}
         assert refs["REDIS_URL"] == {"name": "shield-admin-secrets", "key": "REDIS_URL"}
         assert set(refs) == {"REDIS_URL", "SHIELD_AGENT_DETECTION_HASH_SALT",
-                             "SHIELD_AGENT_DETECTION_TRAP_SECRET"}
+                             "SHIELD_AGENT_DETECTION_TRAP_SECRET", "SHIELD_AGD_REDIS_URL"}
+        agd_ref = {"name": "shield-admin-secrets", "key": "SHIELD_AGD_REDIS_URL", "optional": True}
+        assert refs["SHIELD_AGD_REDIS_URL"] == agd_ref       # agd-separate-redis test 10: unset key = shared
         np = _one(docs, "NetworkPolicy", "redis-ingress")
         allowed = {p["podSelector"]["matchLabels"]["app"] for p in np["spec"]["ingress"][0]["from"]}
         assert allowed == {"shield-guardrail", "shield-admin", "shield-agd-collector", "shield-agd-worker"}
         w = _container(deps["shield-agd-worker"])
         assert w["command"] == ["python3", "-m", "core.agent_detection.worker"] and "envFrom" not in w
-        assert {e["name"] for e in w["env"]} == {"REDIS_URL"}
+        assert {e["name"] for e in w["env"]} == {"REDIS_URL", "SHIELD_AGD_REDIS_URL"}
+        wrefs = {e["name"]: e["valueFrom"]["secretKeyRef"] for e in w["env"]}
+        assert wrefs["SHIELD_AGD_REDIS_URL"] == agd_ref
+        adm = _container(deps["shield-admin"])                # the portal gets every key of the secret
+        assert {"secretRef": {"name": "shield-admin-secrets"}} in adm.get("envFrom", [])
         assert not [d for d in docs if d["kind"] in ("Service", "Route")
                     and d["metadata"]["name"] == "shield-agd-worker"]
 

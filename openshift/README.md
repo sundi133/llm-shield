@@ -278,7 +278,9 @@ Add `components/external-redis` and put its address in `REDIS_URL` in both
 Only if you use the AI agent detection tag. Two deployments from the admin
 image: the collector, a small public service browsers send tag beacons to,
 and the worker, which scores them (internal, no Route). Both read only
-`REDIS_URL` from `shield-admin-secrets`. Create the secret, add
+`REDIS_URL` from `shield-admin-secrets`, plus `SHIELD_AGD_REDIS_URL` if you add
+that key to give agent detection its own Redis (optional; see the agent
+detection deployment runbook). Create the secret, add
 `components/agent-detection` to your overlay, and apply:
 
 ```bash
