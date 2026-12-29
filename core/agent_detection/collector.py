@@ -38,7 +38,6 @@ the stream, the logs or the session summary.
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 import logging
@@ -54,7 +53,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from core import agent_detection as _agd
-from core.agent_detection import beacons, decoys, sitekeys, stream, summaries, tag, tagless, traps
+from core.agent_detection import beacons, decoys, sitekeys, stream, summaries, tag, tagless, tagless_proof, traps
 
 log = logging.getLogger("shield.agent_detection.collector")
 
@@ -493,9 +492,7 @@ def create_app() -> FastAPI:
         cookie = (request.cookies.get("_shs") or "").strip()
         pseudo = not re.fullmatch(r"[0-9a-f]{24}", cookie)
         if pseudo:
-            from core.agent_detection import scoring
-            seed_ = f"pseudo|{req['net_hash']}|{scoring.client_hash(req)}|{traps.day()}"
-            who = hashlib.sha256(traps.tenant_key(tenant) + seed_.encode()).hexdigest()[:24]
+            who = tagless_proof.pseudo_session(tenant, req["net_hash"], req.get("ua", ""), req.get("hints") or {})
         else:
             who = cookie
         tkey = traps.tenant_key(tenant)
@@ -513,6 +510,14 @@ def create_app() -> FastAPI:
                 owner = traps.owner_of(tenant, presented)
                 if owner and owner != who:
                     followed, code_from = True, owner
+        hit_kind = kind
+        crumb = (request.query_params.get("c") or "").strip().lower()[:16]
+        if not followed and crumb:          # tagless H7: a breadcrumb from an API error, followed
+            bhit = tagless_proof.breadcrumb_hit(tenant, site.get("forward_secret") or "", crumb, who,
+                                                request.method, pseudo)
+            if bhit:
+                followed, hit_kind = True, tagless_proof.T7
+                code_from = bhit.get("code_from") or code_from
         key_seen = decoys.key_code(p, " ".join((request.headers.get("authorization") or "",
                                                 request.headers.get("x-api-key") or "",
                                                 request.query_params.get("key") or "")))
@@ -548,7 +553,7 @@ def create_app() -> FastAPI:
             try:
                 if issued.first(f"{tenant}|{who}|D|{traps.day()}"):
                     traps.record(tenant, [code, d3_code], who)
-                hit = {"decoy": kind, "followed": followed, "key_presented": key_presented,
+                hit = {"decoy": hit_kind, "followed": followed, "key_presented": key_presented,
                        "key_match": key_match, "pseudo": pseudo, "method": request.method}
                 if code_from:
                     hit["code_from"] = code_from
@@ -575,6 +580,25 @@ def create_app() -> FastAPI:
             tagless_cache.clear()
         tagless_cache[tenant] = (time.monotonic(), st)
         return st
+
+    def prove(tenant: str, k: str, site: dict, dst: dict, recs: list) -> None:
+        """Tagless task 4: a decoy key on a real route (T6) or a breadcrumb
+        brought back (T7) is proof, queued as a decoy hit on the client's
+        session; breadcrumb codes shown are remembered for linking."""
+        secret = site.get("forward_secret") or ""
+        plan = decoys.plan(tenant, dst) if dst.get("enabled") and dst.get("seed") else None
+        for rec in recs:
+            try:
+                who, hit, shown = tagless_proof.evaluate(tenant, rec, rec.get("_ip", ""), secret, plan)
+                if shown and issued.seen_or(f"{tenant}|bc|{shown}", lambda: may_record(tenant, k, "breadcrumb")):
+                    tagless_proof.remember_crumb(tenant, shown, who)
+                if hit is None or not per_ip.allow(rec.get("_ip") or who):
+                    continue
+                stream.append(tenant, {"v": 1, "site_key": k, "shs": who, "kind": "decoy", "page": rec["p"][:120],
+                                       "decoy": hit, "req": tagless_proof.req_block(rec)})
+                _record_proof_ip(tenant, who, rec.get("_ip", ""), tagless_proof.why(hit), "edge", rec.get("net", ""))
+            except Exception as exc:    # noqa: BLE001 - one bad record never stops the batch
+                log.warning("tagless proof skipped: %s", type(exc).__name__)
 
     async def request_summaries(request: Request):
         """Tagless spec 4.1: request summaries from the customer's app or edge.
@@ -611,6 +635,7 @@ def create_app() -> FastAPI:
             recs, dropped, skipped = parsed
             if recs or dropped:
                 summaries.append(tenant, k, recs, dropped, skipped=skipped)
+            prove(tenant, k, site, dst, recs)
         except Exception as exc:        # noqa: BLE001 - Redis down: drop, the recipe never waits
             log.warning("request summaries not queued: %s", type(exc).__name__)
         return _no_content()

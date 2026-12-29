@@ -329,7 +329,10 @@ def edge_app(p: dict) -> dict:
     (pepper): the variables it reads. Set the site key's decoys_via_app too."""
     return {"SHIELD_AGD_DECOY_PATHS": ",".join(paths(p)), "SHIELD_AGD_DECOY_HEADER": p["header"],
             "SHIELD_AGD_FORWARD_SECRET": "(shown once when you turn on 'Decoys come through your app')",
-            "robots_txt_line": robots_line(p)}
+            "robots_txt_line": robots_line(p),
+            # tagless recipes (examples/agd-tagless): merge with your route groups
+            "SHIELD_AGD_TAGLESS_CONFIG": {"decoyApi": p["api"], "decoyKeyPrefix": p["key_prefix"],
+                                          "decoyKeyTail": p["key_tail"]}}
 
 
 def _reset_memory_for_tests() -> None:
