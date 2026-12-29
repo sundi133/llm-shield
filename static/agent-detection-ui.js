@@ -124,6 +124,7 @@
         <button class="small" data-ad-sec="fleets">Fleets</button>
         <button class="small" data-ad-sec="enforcement">Enforcement</button>
         <button class="small" data-ad-sec="decoys">Decoys</button>
+        <button class="small" data-ad-sec="raw">Raw clients</button>
         <button class="small" data-ad-sec="notifications">Notifications</button>
         <button class="small" data-ad-sec="agents">Signed agents</button>
       </div>
@@ -207,7 +208,10 @@
           </select>
           <button class="small" data-ad-act="toggle-via-app" data-key="${esc(k.site_key)}"
             data-on="${k.decoys_via_app ? '1' : ''}">${k.decoys_via_app ? 'Turn off' : 'Turn on'}</button>
-          ${k.decoys_via_app || k.xff_hops === 2 ? `<button class="small" data-ad-act="rotate-forward" data-key="${esc(k.site_key)}">New forward secret</button>` : ''}</div>
+          · request summaries (raw clients): ${k.summaries ? 'on' : 'off'}
+          <button class="small" data-ad-act="toggle-summaries" data-key="${esc(k.site_key)}"
+            data-on="${k.summaries ? '1' : ''}">${k.summaries ? 'Turn off' : 'Turn on'}</button>
+          ${k.decoys_via_app || k.summaries || k.xff_hops === 2 ? `<button class="small" data-ad-act="rotate-forward" data-key="${esc(k.site_key)}">New forward secret</button>` : ''}</div>
         <pre data-ad-secret="${esc(k.site_key)}" style="white-space:pre-wrap;word-break:break-all;font-size:11px;display:none;"></pre>
         <div style="font-size:13px;margin-bottom:0.5rem;">${status}</div>
         <div style="font-size:12px;font-weight:600;">Snippet, first-party (route /_shs/ on your CDN to the collector)</div>
@@ -221,7 +225,7 @@
       if (!box) return;
       box.style.display = '';
       box.textContent = `Shown only once; copy it now.\nYour CDN or proxy: add the header X-Shield-Edge: ${secret}` +
-        ` (and X-Shield-Visitor: the visitor's address).\nAn app that forwards decoys: SHIELD_AGD_FORWARD_SECRET=${secret}`;
+        ` (and X-Shield-Visitor: the visitor's address).\nAn app that forwards decoys or sends request summaries: SHIELD_AGD_FORWARD_SECRET=${secret}`;
     }
     async function createKey() {
       const origins = $('origins').value.split(/\s+/).map(s => s.trim()).filter(Boolean);
@@ -505,6 +509,75 @@
         channels }) });
       toast('Notifications saved', 'success');
       await loadNotifications();
+    }
+
+    // ── Raw clients (docs/specs/tagless-agent-detection.md 4.5) ──────
+    async function loadRaw() {
+      body().innerHTML = 'Loading...';
+      const [ts, t] = await Promise.all([call('/v1/agent-detection/tagless'), call('/v1/agent-detection/tag')]);
+      st.raw = ts;
+      const keys = t.site_keys || [];
+      const r = ts.routes || {}, a = ts.allow || {}, b = ts.breadcrumbs || {};
+      const lines = (arr) => esc((arr || []).join('\n'));
+      const on = keys.filter(k => k.summaries);
+      body().innerHTML = `
+        <div class="card">
+          <div style="font-weight:600;margin-bottom:0.25rem;">Raw clients ${ts.enabled ? '<span class="badge badge-success">on</span>' : '<span class="badge badge-basic">off</span>'}</div>
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:0.5rem;">AI pentest and attack agents often skip your pages and send
+            requests straight to your sign-in and API routes, so the tag never loads. Your app or edge sends Shield a short summary of each
+            request (method, path shape, status, browser name; never bodies, query values or cookies). With debug hints on, error answers on
+            your API routes carry a header only an AI agent reading the error would follow. Following it is proof.</div>
+          <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center;font-size:13px;">
+            <label><input type="checkbox" data-ad="tl-enabled" ${ts.enabled ? 'checked' : ''}> Raw client detection on</label>
+            <label><input type="checkbox" data-ad="tl-crumbs" ${b.enabled ? 'checked' : ''}> Debug hints in API errors (401, 403, 404, 405)</label>
+          </div>
+          <div style="display:flex;gap:1rem;flex-wrap:wrap;margin-top:0.5rem;font-size:12px;">
+            <label style="flex:1;min-width:200px;">Sign-in and sign-up pages (one per line, * at the end for a prefix)
+              <textarea data-ad="tl-browser" rows="3" style="width:100%;min-height:0;height:64px;">${lines(r.browser)}</textarea></label>
+            <label style="flex:1;min-width:200px;">API routes (one per line, e.g. /api/*)
+              <textarea data-ad="tl-api" rows="3" style="width:100%;min-height:0;height:64px;">${lines(r.api)}</textarea></label>
+          </div>
+          <div style="display:flex;gap:1rem;flex-wrap:wrap;margin-top:0.5rem;font-size:12px;">
+            <label style="flex:1;min-width:200px;">Never flag: IP ranges of your scanners and monitors (one per line)
+              <textarea data-ad="tl-cidrs" rows="3" style="width:100%;min-height:0;height:64px;">${lines(a.cidrs)}</textarea></label>
+            <label style="flex:1;min-width:200px;">Never flag: user agent contains (one per line)
+              <textarea data-ad="tl-uas" rows="3" style="width:100%;min-height:0;height:64px;">${lines(a.uas)}</textarea></label>
+          </div>
+          <div style="display:flex;gap:0.5rem;margin-top:0.5rem;">
+            <button class="primary small" data-ad-act="tl-save">Save</button>
+          </div>
+        </div>
+        <div class="card">
+          <div style="font-weight:600;margin-bottom:0.25rem;">Set up your app or edge</div>
+          <div style="font-size:13px;">${on.length ? `Request summaries are on for ${on.map(k => esc(k.label || k.site_key)).join(', ')}.`
+            : 'Turn on <b>Request summaries</b> on a site key in the Tag section first; it gives you the forward secret.'}</div>
+          <div style="font-size:13px;margin-top:0.5rem;">Variables for
+            <select data-ad="tl-key">${keys.map(k => `<option value="${esc(k.site_key)}">${esc(k.label || k.site_key)}</option>`).join('')}</select>
+            <button class="small" data-ad-act="tl-vars" ${keys.length ? '' : 'disabled'}>Show</button></div>
+          <pre data-ad="tl-out" style="white-space:pre-wrap;word-break:break-all;font-size:11px;display:none;"></pre>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:0.25rem;">Add the recipe for your stack (Node or Next.js server,
+            Cloudflare Worker, or Python WSGI) and set these variables on it. Then check: call one of your API routes without signing in;
+            the answer should carry an <code>x-debug-hint</code> header.</div>
+        </div>`;
+    }
+    function rawLines(sel) { return $(sel).value.split('\n').map(x => x.trim()).filter(Boolean); }
+    async function saveRaw() {
+      const allow = { ...((st.raw || {}).allow || {}), cidrs: rawLines('tl-cidrs'), uas: rawLines('tl-uas') };
+      await call('/v1/agent-detection/tagless', { method: 'PUT', body: JSON.stringify({
+        enabled: $('tl-enabled').checked, breadcrumbs: { enabled: $('tl-crumbs').checked },
+        routes: { browser: rawLines('tl-browser'), api: rawLines('tl-api') }, allow }) });
+      toast('Raw client settings saved', 'success'); await loadRaw();
+    }
+    async function rawVars() {
+      const key = $('tl-key').value;
+      const r = await call(`/v1/agent-detection/decoys/edge?format=json&site_key=${encodeURIComponent(key)}`);
+      const ts = st.raw || {}, dec = ((r.app || {}).SHIELD_AGD_TAGLESS_CONFIG) || {};
+      const cfg = { routes: ts.routes || {}, breadcrumbs: { enabled: !!(ts.breadcrumbs || {}).enabled } };
+      ['decoyApi', 'decoyKeyPrefix', 'decoyKeyTail'].forEach(k => { if (dec[k]) cfg[k] = dec[k]; });
+      const box = $('tl-out'); box.style.display = '';
+      box.textContent = `SHIELD_AGD_TAGLESS=on\nSHIELD_AGD_COLLECTOR_URL=${r.collector || ''}\nSHIELD_AGD_SITE_KEY=${key}\n` +
+        `SHIELD_AGD_FORWARD_SECRET=(the forward secret shown once for this site key; New forward secret in the Tag section if lost)\n` +
+        `SHIELD_AGD_TAGLESS_CONFIG=${JSON.stringify(cfg)}\n`;
     }
 
     // ── Decoys (rev 9) ───────────────────────────────────────────────
@@ -795,6 +868,14 @@
           toast('Site key updated', 'success'); await loadTag();
           if (r.forward_secret) showSecret(el.dataset.key, r.forward_secret);
         }
+        if (act === 'toggle-summaries') {
+          const r = await call(`/v1/agent-detection/sitekeys/${encodeURIComponent(el.dataset.key)}`, { method: 'PATCH',
+            body: JSON.stringify({ summaries: !el.dataset.on }) });
+          toast('Site key updated', 'success'); await loadTag();
+          if (r.forward_secret) showSecret(el.dataset.key, r.forward_secret);
+        }
+        if (act === 'tl-save') await saveRaw();
+        if (act === 'tl-vars') await rawVars();
         if (act === 'rotate-forward' && confirm('Draw a new forward secret? Decoy visitors are attributed to your app until you set the new one there.')) {
           const r = await call(`/v1/agent-detection/sitekeys/${encodeURIComponent(el.dataset.key)}/forward-secret`, { method: 'POST' });
           showSecret(el.dataset.key, r.forward_secret);
@@ -870,7 +951,7 @@
       root.querySelectorAll('[data-ad-sec]').forEach(b => b.classList.toggle('primary', b.getAttribute('data-ad-sec') === st.section));
       loadStats();
       const f = { tag: loadTag, detections: loadDetections, fleets: loadFleets, enforcement: loadEnforcement,
-                  decoys: loadDecoys, notifications: loadNotifications, agents: loadAgents }[st.section];
+                  decoys: loadDecoys, raw: loadRaw, notifications: loadNotifications, agents: loadAgents }[st.section];
       return f().catch(() => {});
     }
     return { load };

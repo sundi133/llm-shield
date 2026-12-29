@@ -89,7 +89,7 @@ Every recipe reads the same settings:
 
 | Variable | Value |
 |---|---|
-| `SHIELD_AGD_COLLECTOR` | your Shield collector URL |
+| `SHIELD_AGD_COLLECTOR_URL` | your Shield collector URL (`SHIELD_AGD_COLLECTOR` also works) |
 | `SHIELD_AGD_SITE_KEY` | the site key (`shs_pk_...`) |
 | `SHIELD_AGD_FORWARD_SECRET` | the site key's forward secret (`shs_fw_...`). Keep it secret |
 | `SHIELD_AGD_TAGLESS_CONFIG` | JSON: `routes`, `breadcrumbs`, `otherPct`, `decoyApi`, `decoyKeyPrefix`, `decoyKeyTail` |

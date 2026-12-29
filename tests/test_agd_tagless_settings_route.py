@@ -66,3 +66,17 @@ def test_tenants_are_separate_and_runtime_keys_cannot_write(admin):
     assert admin.put("/v1/agent-detection/tagless", headers=_k(ACME_RUNTIME), json={"enabled": False}).status_code == 403
     assert admin.get("/v1/agent-detection/tagless").status_code in (401, 403)
 
+
+
+def test_edge_json_carries_the_collector_and_tagless_config(admin, monkeypatch):
+    from core.agent_detection import decoys, sitekeys
+    monkeypatch.setenv("SHIELD_AGENT_DETECTION_COLLECTOR_URL", "https://collect.votal.ai")
+    decoys._reset_memory_for_tests()
+    sitekeys._reset_memory_for_tests()
+    assert admin.put("/v1/agent-detection/decoys", headers=_k(ACME_ADMIN),
+                     json={"enabled": True, "key_prefix": "acme_pk_"}).status_code == 200
+    key = admin.post("/v1/agent-detection/sitekeys", headers=_k(ACME_ADMIN),
+                     json={"origins": ["https://shop.acme.test"], "summaries": True}).json()["site_key"]
+    r = admin.get(f"/v1/agent-detection/decoys/edge?format=json&site_key={key}", headers=_k(ACME_ADMIN)).json()
+    assert r["collector"] == "https://collect.votal.ai"
+    assert set(r["app"]["SHIELD_AGD_TAGLESS_CONFIG"]) == {"decoyApi", "decoyKeyPrefix", "decoyKeyTail"}

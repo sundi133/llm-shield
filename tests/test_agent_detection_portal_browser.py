@@ -26,14 +26,18 @@ API = {
     "/v1/agent-detection/stats": {"days": [{"day": "20261118", "beacons": 5}], "fleets_active": 1,
                                   "indicators_active": 1, "enforcement": {"modes": {"shs": "enforce"}, "paused": False}},
     "/v1/agent-detection/tag": {"version": X, "integrity": X, "configured": False, "site_keys": [{
-        "site_key": X, "label": X, "origins": [X], "consent": X, "traps": True, "xff_hops": 1,
+        "site_key": X, "label": X, "origins": [X], "consent": X, "traps": True, "xff_hops": 1, "summaries": True,
         "reporting": {"last_beacon": 1, "kinds": {X: 1}, "traps_shown": True},
         "snippet_first_party": X, "snippet_direct": X}]},
     "/v1/agent-detection/detections": {"detections": [{
         "shs": SHS, "last": 1, "band": X, "score": X, "reasons": [X], "fleet_id": X, "pages": [X], "browser": X,
         "findings": [{"detector": X, "strength": X, "text": X, "detail": X}],
         "decoys": [{"decoy": X, "followed": True, "key_match": True}], "pseudo": True, "display": X}]},
-    "/v1/agent-detection/decoys/edge": {"nginx": X, "forward": [], "robots_txt_line": X},
+    "/v1/agent-detection/decoys/edge": {"nginx": X, "forward": [], "robots_txt_line": X, "collector": X,
+        "app": {"SHIELD_AGD_TAGLESS_CONFIG": {"decoyApi": X, "decoyKeyPrefix": X, "decoyKeyTail": X}}},
+    "/v1/agent-detection/tagless": {"enabled": True, "routes": {"browser": [X], "api": [X]},
+        "allow": {"cidrs": [X], "uas": [X], "auth_service": True}, "breadcrumbs": {"enabled": True},
+        "sample": {"other_pct": 10}, "updated": 1, "updated_by": X},
     "/v1/agent-detection/decoys": {"enabled": True, "key_prefix": X, "stack": X, "stacks": [X],
         "avoid": [X], "scanners": {"cidrs": [X], "uas": [X]}, "decoys": {X: [X], "D1 admin login": X},
         "robots_txt_line": X, "paths": [X]},
@@ -102,7 +106,8 @@ def _settle(page):
     page.wait_for_timeout(150)
 
 
-@pytest.mark.parametrize("section", ["tag", "detections", "fleets", "enforcement", "decoys", "notifications", "agents"])
+@pytest.mark.parametrize("section", ["tag", "detections", "fleets", "enforcement", "decoys", "raw", "notifications",
+                                     "agents"])
 def test_hostile_values_never_become_markup(page, section):
     page.click(f"[data-ad-sec={section}]")
     _settle(page)
@@ -111,6 +116,9 @@ def test_hostile_values_never_become_markup(page, section):
         _settle(page)
     if section == "decoys":
         page.click("[data-ad-act=edge-rules]")
+        _settle(page)
+    if section == "raw":
+        page.click("[data-ad-act=tl-vars]")
         _settle(page)
     assert page.evaluate("window.__xss") is None
     assert page.evaluate("document.querySelectorAll('#root img').length") == 0
@@ -403,3 +411,49 @@ def test_companies_add_remove_and_trust_again(page):
                      ("/v1/kya/operators/seed.example%3A8443", "DELETE", None),
                      ("/v1/kya/operators", "POST", {"origin": "https://gone.example"})]
     own.close()
+
+
+# ── tagless: Raw clients section and the site key summaries toggle ───
+
+
+def test_raw_clients_save_vars_and_the_summaries_toggle(page):
+    page.set_content("<!doctype html><div id=root></div>")
+    page.add_script_tag(content=(REPO / "static" / "agent-detection-ui.js").read_text())
+    page.evaluate("""() => { window.__calls = [];
+        const ts = { enabled: false, routes: { browser: ['/login'], api: [] }, breadcrumbs: { enabled: false },
+                     allow: { cidrs: [], uas: [], auth_service: true }, sample: { other_pct: 10 } };
+        window.AgentDetectionUI.mount({ root: document.getElementById('root'), toast: () => {},
+          api: async (path, o) => {
+            if (o && o.method) window.__calls.push([o.method, path, o.body ? JSON.parse(o.body) : null]);
+            if (path.startsWith('/v1/agent-detection/tagless')) return ts;
+            if (path.startsWith('/v1/agent-detection/tag')) return { site_keys: [{ site_key: 'shs_pk_' + 'a'.repeat(24),
+              label: 'Shop', origins: [], summaries: false, reporting: {} }] };
+            if (path.startsWith('/v1/agent-detection/decoys/edge')) return { collector: 'https://collect.example',
+              app: { SHIELD_AGD_TAGLESS_CONFIG: { decoyApi: '/_internal/v1', decoyKeyPrefix: 'acme_pk_', decoyKeyTail: 'zz' } } };
+            if (path.startsWith('/v1/agent-detection/sitekeys/')) return { forward_secret: 'shs_fw_' + '1'.repeat(48) };
+            return {}; } }); }""")
+    page.click("[data-ad-sec=raw]")
+    _settle(page)
+    page.check('[data-ad="tl-enabled"]')
+    page.check('[data-ad="tl-crumbs"]')
+    page.fill('[data-ad="tl-api"]', "/api/*\n\n /v2/* ")
+    page.fill('[data-ad="tl-cidrs"]', "10.0.0.0/8")
+    page.click("[data-ad-act=tl-save]")
+    _settle(page)
+    method, path, body = page.evaluate("window.__calls[0]")
+    assert method == "PUT" and path == "/v1/agent-detection/tagless"
+    assert body == {"enabled": True, "breadcrumbs": {"enabled": True},
+                    "routes": {"browser": ["/login"], "api": ["/api/*", "/v2/*"]},
+                    "allow": {"cidrs": ["10.0.0.0/8"], "uas": [], "auth_service": True}}
+    page.click("[data-ad-act=tl-vars]")
+    _settle(page)
+    out = page.inner_text('[data-ad="tl-out"]')
+    assert "SHIELD_AGD_TAGLESS=on" in out and "SHIELD_AGD_COLLECTOR_URL=https://collect.example" in out
+    assert '"decoyApi":"/_internal/v1"' in out and '"decoyKeyTail":"zz"' in out and "shs_fw_" not in out
+    page.click("[data-ad-sec=tag]")
+    _settle(page)
+    page.click("[data-ad-act=toggle-summaries]")
+    _settle(page)
+    patch = [c for c in page.evaluate("window.__calls") if c[0] == "PATCH"][0]
+    assert patch[1].startswith("/v1/agent-detection/sitekeys/shs_pk_") and patch[2] == {"summaries": True}
+    assert "shs_fw_" in page.inner_text("#root")                  # the new forward secret, shown once

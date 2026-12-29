@@ -1,7 +1,7 @@
 // Shield tagless agent detection on Cloudflare Workers, in front of your site.
 //
 // Deploy with agd-tagless.mjs next to this file. Worker variables / secrets:
-//   SHIELD_AGD_COLLECTOR         your collector URL
+//   SHIELD_AGD_COLLECTOR_URL     your collector URL (SHIELD_AGD_COLLECTOR also accepted)
 //   SHIELD_AGD_SITE_KEY          the site key (shs_pk_...)
 //   SHIELD_AGD_FORWARD_SECRET    its forward secret (secret)
 //   SHIELD_AGD_TAGLESS_CONFIG    the JSON the portal shows for this site key
