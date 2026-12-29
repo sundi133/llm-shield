@@ -23,6 +23,11 @@ delivered over the API or as self-contained code (public dependencies only).
 
 ---
 
+> **On Votal's cloud?** Your Shield URL is `https://api.guardrails.votal.ai`
+> and you make your own key in the portal, with no platform team or proxy
+> token needed. If you have not signed up yet, follow
+> [Start here (cloud)]({{ "/start/" | relative_url }}) first.
+
 ## Prerequisites (from your platform / security team)
 - `SHIELD_URL` — the Shield **data-plane** endpoint (the full app that serves
   guardrails/MCP, e.g. a RunPod URL like `https://xxxx.api.runpod.ai`). This is

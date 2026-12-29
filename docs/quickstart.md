@@ -10,6 +10,10 @@ description: Run LLM Shield locally in five minutes — admin portal only, full 
 {: .no_toc }
 
 Three ways to get LLM Shield running. Pick the smallest one that fits your task.
+
+> **Just want to use Shield?** You do not need to run anything. Sign up on
+> Votal's cloud and screen your first prompt in about ten minutes:
+> [Start here (cloud)]({{ "/start/" | relative_url }}).
 {: .fs-6 .fw-300 }
 
 <details open markdown="block">

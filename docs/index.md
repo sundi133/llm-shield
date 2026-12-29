@@ -15,7 +15,8 @@ permalink: /
     runtime audit, and compliance mappings out of the box.
   </p>
   <div class="hero__cta">
-    <a href="{{ '/quickstart/' | relative_url }}" class="btn btn-primary">Get started →</a>
+    <a href="{{ '/start/' | relative_url }}" class="btn btn-primary">Get started →</a>
+    <a href="{{ '/quickstart/' | relative_url }}" class="btn">Run it yourself</a>
     <a href="{{ '/faq/' | relative_url }}" class="btn">Read the FAQ</a>
     <a href="https://github.com/sundi133/llm-shield" class="btn">View on GitHub</a>
   </div>
@@ -97,6 +98,7 @@ permalink: /
 | Check GitHub Copilot's agent in VS Code and Copilot CLI on every laptop, with the same policies as Claude Code | [GitHub Copilot rollout]({{ "/copilot-hooks-rollout/" | relative_url }}) |
 | Check OpenCode on every laptop, before each tool call, after it and on each prompt, with the same policies as Claude Code | [OpenCode rollout]({{ "/opencode-hooks/" | relative_url }}) |
 | Pilot and roll out the device agent, browser extension and coding-agent hooks on Windows and Mac, end to end (a free Intune trial is enough to test) | [Endpoint runbook for SecOps]({{ "/endpoint-secops-runbook/" | relative_url }}) |
+| New here: sign up on Votal's cloud, make a key, screen your first prompt and pick how to connect | [Start here (cloud)]({{ "/start/" | relative_url }}) |
 | Create a workspace yourself and get an API key, or switch self-serve sign-up on as an operator | [Sign up and get an API key]({{ "/self-serve-signup/" | relative_url }}) |
 | Give a partner a webhook URL and see each delivery exactly as it arrived, with credentials masked | [Receive a partner's webhooks]({{ "/webhook-inbox/" | relative_url }}) |
 | Stop agents moving data between apps (Drive to public GitHub, CRM to external mail) | [Cross-App Flow Control]({{ "/cross-app-flow-control/" | relative_url }}) |

@@ -3,6 +3,13 @@
 How to integrate your agent with Votal Shield using only your **tenant API key**.
 No admin key, no admin portal access.
 
+> **On Votal's cloud**, the guardrail server below is
+> `https://api.guardrails.votal.ai` and the portal is
+> `https://shield.votal.ai/tenant`, where you sign in, make keys and set
+> policies yourself. The RunPod and "internal only" labels in the diagram
+> describe a self-hosted install. New customers start with
+> [Start here (cloud)](https://docs.shield.votal.ai/start/).
+
 ---
 
 ## Your Setup
