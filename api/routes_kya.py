@@ -24,9 +24,10 @@ from typing import Any, Optional
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from api.routes_agent_detection import AgdRoute     # 503 when the AGD store is down (agd-separate-redis 4.3)
 from core import kya
 
-router = APIRouter(tags=["know-your-agent"])
+router = APIRouter(tags=["know-your-agent"], route_class=AgdRoute)
 
 
 class OperatorIn(BaseModel):
