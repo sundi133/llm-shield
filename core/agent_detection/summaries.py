@@ -230,11 +230,21 @@ def append(tenant: str, site_key: str, recs: list, dropped: int, now: Optional[f
             _mem.setdefault(key(tenant), deque(maxlen=10_000)).append(data)
         return None
     if _is_upstash(r):
-        out = r.xadd(key(tenant), "*", data, maxlen=MAXLEN, approximate_trim=True)
+        out = r.xadd(key(tenant), "*", data, maxlen=maxlen(), approximate_trim=True)
     else:
-        out = r.xadd(key(tenant), data, maxlen=MAXLEN, approximate=True)
+        out = r.xadd(key(tenant), data, maxlen=maxlen(), approximate=True)
     trim(tenant, r, entry["recv"])
     return out.decode() if isinstance(out, (bytes, bytearray)) else out
+
+
+def maxlen() -> int:
+    """Stream cap in BATCHES (each up to 500 records), D4. Default 500000 as
+    before; an operator lowers it to fit the AGD Redis. 1000 to 5000000."""
+    try:
+        v = int(os.environ.get("SHIELD_AGD_SUMMARY_MAXLEN", "") or MAXLEN)
+    except ValueError:
+        v = MAXLEN
+    return max(1_000, min(v, 5_000_000))
 
 
 def retain_s() -> int:

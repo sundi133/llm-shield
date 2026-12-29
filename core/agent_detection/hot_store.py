@@ -25,6 +25,7 @@ where the others don't read them is a silent split brain.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -49,18 +50,20 @@ HOT_FAMILIES = (
     "agd:{t}:ntf:",
     # planned by tagless task 3 (tagless spec section 3)
     "agd:{t}:cli:", "agd:{t}:clients",
+    "agd:store_id",             # the AGD store's own random id (on the AGD store)
 )
 CONFIG_FAMILIES = (
     "agd:sitekey:", "agd:{t}:sitekeys", "agd:tag_tenants",
     "agd:{t}:tagless", "agd:{t}:decoys", "agd:{t}:enforcement", "agd:{t}:enforcement_log",
     "agd:{t}:notify", "agd:feedtoken:", "agd:{t}:feedtokens",
+    "agd:hot_store",            # split-mode marker, so a shared-mode process can tell (section 7)
 )
 # `indicators.get_json/set_json(tenant, name)` names, by class.
 HOT_JSON = frozenset({"fleet_sigs", "fleets_published", "notify_state"})
 CONFIG_JSON = frozenset({"enforcement", "notify"})
 
 
-_GLOBAL_PREFIXES = ("agd:sitekey:", "agd:feedtoken:", "agd:tag_tenants")
+_GLOBAL_PREFIXES = ("agd:sitekey:", "agd:feedtoken:", "agd:tag_tenants", "agd:hot_store", "agd:store_id")
 
 
 def _matches(template: str, key: str) -> bool:
@@ -314,10 +317,118 @@ def hot():
     memory mode, as today); else the guarded AGD client. Raises
     AgdStoreUnavailable when split and misconfigured or breaker-open."""
     if not split():
+        _check_marker()
         return config()
     if _breaker.is_open():
         raise AgdStoreUnavailable("agent detection store unavailable (breaker open)")
-    return _agd_client()
+    client = _agd_client()
+    _refresh_marker(client)
+    return client
+
+
+# ── split brain: services that disagree (section 7) ──────────────────────
+# A split process writes MARKER_KEY on the SHARED Redis (the AGD store's id,
+# expiring after MARKER_TTL_S) at most every MARKER_EVERY_S. A shared-mode
+# process that sees it warns: some service writes hot keys elsewhere, so the
+# portal or worker reading the shared copy sees stale or no data. One GET or
+# SET per process per 10 minutes. The marker expires 30 minutes after the
+# last split process stops, so a rollback silences the warning on its own.
+
+MARKER_KEY = "agd:hot_store"
+STORE_ID_KEY = "agd:store_id"
+MARKER_EVERY_S = 600
+MARKER_TTL_S = 1800
+_marker_at = 0.0
+_store_id = ""
+_mismatch = False
+
+
+def _due() -> bool:
+    global _marker_at
+    now = time.monotonic()
+    with _lock:
+        if _marker_at and now - _marker_at < MARKER_EVERY_S:
+            return False
+        _marker_at = now
+    return True
+
+
+def _refresh_marker(client) -> None:
+    global _store_id
+    if not _due():
+        return
+    try:
+        if not _store_id:
+            client.set(STORE_ID_KEY, os.urandom(8).hex(), nx=True)
+            sid = client.get(STORE_ID_KEY)
+            _store_id = sid.decode() if isinstance(sid, (bytes, bytearray)) else (sid or "")
+        main = config()
+        if main is not None and _store_id:
+            main.set(MARKER_KEY, json.dumps({"id": _store_id}), ex=MARKER_TTL_S)
+    except Exception as exc:        # noqa: BLE001 - the marker is advisory, never fails a request
+        log.warning("agent detection store marker not written: %s", type(exc).__name__)
+
+
+def _check_marker() -> None:
+    global _mismatch
+    if not _due():
+        return
+    try:
+        main = config()
+        seen = main is not None and main.get(MARKER_KEY) is not None
+    except Exception:               # noqa: BLE001
+        return
+    _mismatch = bool(seen)
+    if seen:
+        log.warning("agent detection store: another service runs with SHIELD_AGD_REDIS_URL set but this one "
+                    "does not; set the same AGD store variables on agd-collector, agd-worker and the portal")
+
+
+def _marker_id() -> Optional[str]:
+    main = config()
+    if main is None:
+        return None
+    raw = main.get(MARKER_KEY)
+    raw = raw.decode() if isinstance(raw, (bytes, bytearray)) else raw
+    try:
+        return json.loads(raw).get("id") if raw else None
+    except (ValueError, AttributeError):
+        return None
+
+
+def status() -> dict:
+    """For GET /v1/admin/storage/agd-redis: mode, health, memory and whether
+    services disagree. Names no host and no token. Never raises."""
+    out = {**mode(), "used_memory": None, "maxmemory": None, "maxmemory_policy": None,
+           "used_ratio": None, "status": "shared", "mismatch": False}
+    try:
+        marker = _marker_id()
+    except Exception:               # noqa: BLE001 - the shared Redis is the guard path's problem, not ours
+        marker = None
+    if not split():
+        out["mismatch"] = marker is not None
+        return out
+    if out.get("error"):
+        out["status"] = "misconfigured"
+        return out
+    try:
+        client = hot()
+        _refresh_marker(client)
+        out["mismatch"] = bool(marker and _store_id and marker != _store_id)
+        if out["backend"] == "redis":
+            info = client.info("memory") or {}
+            used, cap = int(info.get("used_memory") or 0), int(info.get("maxmemory") or 0)
+            ratio = round(used / cap, 4) if cap else None
+            out.update(used_memory=used, maxmemory=cap or None,
+                       maxmemory_policy=info.get("maxmemory_policy"), used_ratio=ratio,
+                       status="unknown" if ratio is None else
+                       "critical" if ratio >= 0.95 else "warn" if ratio >= 0.8 else "ok")
+        else:
+            out["status"] = "ok" if client.ping() else "unavailable"
+    except AgdStoreUnavailable:
+        out["status"] = "unavailable"
+    out["breaker_open"] = _breaker.is_open()
+    return out
 
 
 def unwrap(client):
@@ -334,7 +445,8 @@ def mode() -> dict:
 
 
 def _reset_for_tests() -> None:
-    global _client, _client_sig, _logged_error
+    global _client, _client_sig, _logged_error, _marker_at, _store_id, _mismatch
     with _lock:
         _client, _client_sig, _logged_error = None, None, ""
+        _marker_at, _store_id, _mismatch = 0.0, "", False
     _breaker.reset()

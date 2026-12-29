@@ -132,8 +132,17 @@
     const $ = sel => root.querySelector(`[data-ad="${sel}"]`);
     const body = () => $('body');
 
+    // The AGD store is down (docs/specs/agd-separate-redis.md 4.3): say so in
+    // place of the pane; configuration lives elsewhere and is unaffected.
+    const STORE_DOWN = 'agent_detection_store_unavailable';
+    const STORE_DOWN_TEXT = 'Agent detection data is temporarily unavailable. Configuration is unaffected.';
+    const storeDown = e => !!e && e.message === STORE_DOWN;
+
     async function call(path, o) {
-      try { return await api(path, o); } catch (e) { toast(e.message, 'error'); throw e; }
+      try { return await api(path, o); } catch (e) {
+        toast(storeDown(e) ? STORE_DOWN_TEXT : e.message, 'error');
+        throw e;
+      }
     }
 
     // ── header stats ─────────────────────────────────────────────────
@@ -154,7 +163,7 @@
         ].map(([k, v]) => `<div><div style="font-size:11px;color:var(--text-muted);">${esc(k)}</div>
           <div style="font-size:20px;font-weight:600;">${esc(v)}</div></div>`).join('') +
           `<div style="margin-left:auto;">${mode}</div>`;
-      } catch (e) { $('stats').textContent = e.message; }
+      } catch (e) { $('stats').textContent = storeDown(e) ? STORE_DOWN_TEXT : e.message; }
     }
 
     // ── Tag ──────────────────────────────────────────────────────────
@@ -986,7 +995,9 @@
       loadStats();
       const f = { tag: loadTag, detections: loadDetections, fleets: loadFleets, enforcement: loadEnforcement,
                   decoys: loadDecoys, raw: loadRaw, notifications: loadNotifications, agents: loadAgents }[st.section];
-      return f().catch(() => {});
+      return f().catch(e => {
+        if (storeDown(e)) body().innerHTML = `<div class="card" data-ad="store-down">${esc(STORE_DOWN_TEXT)}</div>`;
+      });
     }
     return { load };
   }

@@ -112,8 +112,9 @@ def test_hot_families_go_to_the_agd_store_and_config_stays(clean):
     sitekeys.tag_tenants()                                                # config
     ind.get_json("acme", "fleet_sigs", {})                                # hot by name
     ind.get_json("acme", "enforcement", {})                               # config by name
-    assert agd.keys == ["agd:acme:trapcode:abcdef0123", "agd:acme:fleet_sigs"]
-    assert main.keys == ["agd:tag_tenants", "agd:acme:enforcement"]
+    marker = {hot_store.STORE_ID_KEY, hot_store.MARKER_KEY}                # task 3: the split-mode marker
+    assert [k for k in agd.keys if k not in marker] == ["agd:acme:trapcode:abcdef0123", "agd:acme:fleet_sigs"]
+    assert [k for k in main.keys if k not in marker] == ["agd:tag_tenants", "agd:acme:enforcement"]
 
 
 def test_an_unclassified_json_name_is_refused():
@@ -179,6 +180,7 @@ def test_an_unreachable_redis_fails_fast_through_the_real_client(clean):
 def test_a_redis_py_pipeline_runs_with_execute_and_trips_the_breaker(clean):
     clean.setenv("SHIELD_AGD_REDIS_URL", "redis://127.0.0.1:1/0")
     clean.setenv("SHIELD_AGD_REDIS_TIMEOUT_S", "0.5")
+    clean.setattr(hot_store, "_refresh_marker", lambda c: None)          # its write would trip the breaker first
     pipe = hot_store.hot().pipeline()
     assert not callable(getattr(type(pipe), "exec", None))                # run_pipeline picks execute()
     pipe.get("a")
