@@ -8,7 +8,7 @@ botocore==1.45.9       # core/model_providers/bedrock.py; also in requirements.t
                        # here too because boto-based tools often leave it in a local venv.
 
 # Optional feature extras the tests exercise:
-mcp<2          # MCP transparent proxy (core/mcp/upstream.py) + generated MCP servers (codegen tests).
+mcp>=1.30,<2   # MCP transparent proxy (core/mcp/upstream.py) + generated MCP servers (codegen tests).
                # Pinned below 2.0: it removed mcp.server.fastmcp and streamablehttp_client,
                # which broke CI with no code change on our side. Unpin with a migration.
 ./packages/shield-mcp   # MCP onboarding scan (core/mcp_scan.py). Installed from the
