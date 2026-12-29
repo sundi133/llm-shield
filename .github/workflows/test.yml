@@ -120,7 +120,7 @@ jobs:
       - name: Run the store flows on both clients
         env:
           SHIELD_TEST_REDIS_URL: redis://localhost:6379/15
-        run: python -m pytest tests/test_redis_client_compat.py -q -rs
+        run: python -m pytest tests/test_redis_client_compat.py tests/test_agd_hot_store.py -q -rs
 
   clickhouse-live:
     # The ClickHouse telemetry store (docs/specs/clickhouse-telemetry.md) is unit
