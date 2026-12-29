@@ -309,10 +309,13 @@ def test_notifications_save_sends_the_settings_and_keeps_the_slack_url(page):
     _settle(page)
     page.fill('[data-ad="nt-email"]', f"a{at}x.example,  b{at}x.example")
     page.check('[data-ad="nt-grey"]')
+    assert page.input_value('[data-ad="nt-return"]') == "3600"            # 1 hour when nothing is stored
+    page.select_option('[data-ad="nt-return"]', "10800")
     page.click("[data-ad-act=nt-save]")
     _settle(page)
     put = page.evaluate("window.__puts[0]")
     assert put["enabled"] is True and put["triggers"]["grey"] is True and put["digest_s"] == 300
+    assert put["return_after_s"] == 10800
     assert put["channels"]["email"]["to"] == [f"a{at}x.example", f"b{at}x.example"]
     assert "url" not in put["channels"]["slack"] and put["channels"]["slack"]["enabled"] is True
 

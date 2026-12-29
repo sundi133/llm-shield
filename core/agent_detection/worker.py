@@ -544,8 +544,11 @@ def process_tenant(store, tenant: str, now: Optional[float] = None, owner: str =
             changed: dict[str, dict] = {}
             newly = {"clear_agent": 0, "grey": 0}       # sessions that entered a band this batch
             befores: dict[str, Optional[str]] = {}
+            quiet: dict[str, tuple[float, float]] = {}     # shs -> (last before the batch, first new)
             for shs, entries in by_shs.items():
                 sess = sessions.get(shs) or scoring.new_session(shs)
+                stamps = [float((e.get("req") or {}).get("ts") or 0) for e in entries]
+                quiet[shs] = (float(sess.get("last") or 0), min((t for t in stamps if t), default=0.0))
                 for e in entries:
                     scoring.add(sess, e)
                 before = (sess.get("verdict") or {}).get("band")
@@ -561,7 +564,8 @@ def process_tenant(store, tenant: str, now: Optional[float] = None, owner: str =
             publish_sessions(tenant, changed, sigs, now)
             if nst:
                 for shs, sess in changed.items():
-                    if _notify(lambda: notify.consider(tenant, nst, sess, befores.get(shs), now)):
+                    bl, fn = quiet.get(shs, (0.0, 0.0))
+                    if _notify(lambda: notify.consider(tenant, nst, sess, befores.get(shs), now, bl, fn)):
                         done["notified"] += 1
             store.set_cursor(tenant, batch[-1][0])     # only after the sessions are saved
             done["entries"] += len(batch)

@@ -206,3 +206,23 @@ since it changes what Detections shows.
 - Cookie reuse (`cookie_shs`) is not a code and links no owner.
 - `/v1/agent-detection/detections` rows carry `linked_by`.
 - Tests: `tests/test_agd_linked_owner.py`.
+
+**Task 2** (same branch, one PR with tasks 1 and 3 at the user's request):
+- `notify` stores the once-a-day mark as JSON `{"r", "last", "n"}`. It still reads
+  a bare rank from before (`_seen`), and fleet marks use the same helpers.
+- `consider(..., before_last, first_new)`: a stronger verdict is sent as before.
+  Otherwise, a session that is still caught (`_standing`: proof or Likely AI
+  agent, Needs review never) is sent again when `first_new - before_last >=
+  return_after_s` and `n < MAX_RETURNS` (6). The worker passes each session's
+  `last` from before the batch and the batch's earliest entry time.
+- The mark's 24 h TTL is refreshed on each alert, so "6 a day" means at most 6
+  until the session has been unalerted for 24 h.
+- Items carry `returned`, `quiet_s` and the label "Came back after 9 h: Likely
+  AI agent".
+- Settings: `return_after_s` (default 3600, 0 means off, 600 to 86400). Env
+  flag: `SHIELD_AGD_NOTIFY_RETURN=off`. The GET view returns `returns_on`, and
+  the Notifications page has the control (Off, 30 minutes, 1, 3 or 12 hours),
+  greyed out when the env flag is off.
+- Docs: `docs/agent-detection-integration.md` (Notifications).
+- Tests: `tests/test_agd_notify_return.py`, and the portal browser test saves
+  `return_after_s`.

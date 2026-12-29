@@ -626,7 +626,7 @@ def _notify_view(notify, tid: str) -> dict:
         hooks = 0
     return {"settings": notify.public(notify.load(tid)), "status": notify.status(tid),
             "email_ready": notify.email_ready(), "webhooks_subscribed": hooks, "event": notify.EVENT,
-            "queued": notify.queue_len(tid)}
+            "queued": notify.queue_len(tid), "returns_on": notify.returns_env()}
 
 
 @router.get("/v1/agent-detection/notifications")

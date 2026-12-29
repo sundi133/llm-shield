@@ -457,6 +457,9 @@
       const s = n.settings || {}, t = s.triggers || {};
       const DIGESTS = [[60, '1 minute'], [300, '5 minutes'], [900, '15 minutes'], [3600, '1 hour']];
       if (!DIGESTS.some(d => d[0] === s.digest_s)) DIGESTS.push([s.digest_s, `${Math.round(s.digest_s / 60)} minutes`]);
+      const RETURNS = [[0, 'Off'], [1800, '30 minutes'], [3600, '1 hour'], [10800, '3 hours'], [43200, '12 hours']];
+      const ret = Number.isInteger(s.return_after_s) ? s.return_after_s : 3600;
+      if (!RETURNS.some(d => d[0] === ret)) RETURNS.push([ret, `${Math.round(ret / 60)} minutes`]);
       const trig = (key, label, hint) => `<label style="display:block;font-size:13px;margin:0.3rem 0;">
         <input type="checkbox" data-ad="nt-${key}" ${t[key] ? 'checked' : ''}> ${esc(label)}
         ${hint ? `<span style="color:var(--text-muted);font-size:12px;">${esc(hint)}</span>` : ''}</label>`;
@@ -482,6 +485,13 @@
               <div style="font-size:12px;color:var(--text-muted);margin-top:0.4rem;max-width:280px;">The first detection goes out
                 within a minute. Later ones wait for the next message, which lists up to 10 and counts the rest.</div>
             </div>
+            <div style="min-width:220px;"><div style="font-size:13px;font-weight:600;">Tell me again when a caught agent comes back after</div>
+              <select data-ad="nt-return" ${n.returns_on === false ? 'disabled' : ''}>${RETURNS.map(([v, l]) => `<option value="${v}" ${v === ret ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+              <span style="font-size:12px;color:var(--text-muted);">quiet</span>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:0.4rem;max-width:280px;">${n.returns_on === false
+                ? 'Turned off for everyone on this server (SHIELD_AGD_NOTIFY_RETURN=off).'
+                : 'A session already caught today is told again, marked "Came back", when it is active after this long without activity. At most 6 times a day per session.'}</div>
+            </div>
           </div>
           <div style="font-size:13px;font-weight:600;margin-top:1rem;">Send to</div>
           ${ntChannels(n)}
@@ -503,7 +513,7 @@
       else if ($('nt-slack-remove') && $('nt-slack-remove').checked) channels.slack.url = '';
       await call('/v1/agent-detection/notifications', { method: 'PUT', body: JSON.stringify({
         enabled: $('nt-enabled').checked, include_declared: $('nt-declared').checked,
-        digest_s: Number($('nt-digest').value),
+        digest_s: Number($('nt-digest').value), return_after_s: Number($('nt-return').value),
         triggers: { proven: $('nt-proven').checked, clear_agent: $('nt-clear_agent').checked,
                     fleet: $('nt-fleet').checked, grey: $('nt-grey').checked },
         channels }) });

@@ -185,7 +185,9 @@ turns on messages to the team when an AI agent is detected:
 - **How often:** many detections become one message per channel every 5
   minutes (1 minute to 1 hour). The first one after a quiet spell goes out
   within a minute. A session is told once a day, again only if the news gets
-  stronger.
+  stronger, or when a caught agent comes back: active again after 1 hour of
+  quiet (off, 30 minutes to 12 hours), marked "Came back", at most 6 times a
+  day per session.
 - **Where:** a Slack incoming webhook URL (`https://hooks.slack.com/services/...`,
   never shown again after saving), up to 10 email addresses, and the
   `agent_detection.detected` webhook event (which also reaches the SIEM).
@@ -194,7 +196,9 @@ turns on messages to the team when an AI agent is detected:
 Messages never include an IP address, a cookie or browser details. Email
 needs `RESEND_API_KEY` and a sender (`SHIELD_ALERTS_FROM`, else
 `SHIELD_SIGNUP_FROM`) on the scoring worker; the page says when it is not set
-up. `SHIELD_AGD_NOTIFY=off` stops all notifications.
+up. `SHIELD_AGD_NOTIFY=off` stops all notifications;
+`SHIELD_AGD_NOTIFY_RETURN=off` on the scoring worker stops only the "Came
+back" ones, for every tenant.
 
 ## 4. Enforce
 
