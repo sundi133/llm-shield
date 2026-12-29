@@ -286,7 +286,7 @@ def _mem_get(k: str, now: float):
 def _seen(tenant: str, name: str, now: float) -> dict:
     """The once-a-day mark: {"r": rank sent, "last": when, "n": returns
     alerted}. A bare rank written before returns existed reads as r."""
-    r, k = ind._r(), _key(tenant, name)
+    r, k = ind._rh(), _key(tenant, name)
     if r is None:
         with _lock:
             v = _mem_get(k, now)
@@ -304,7 +304,7 @@ def _seen_rank(tenant: str, name: str, now: float) -> int:
 
 
 def _set_seen(tenant: str, name: str, mark: dict, now: float) -> None:
-    r, k = ind._r(), _key(tenant, name)
+    r, k = ind._rh(), _key(tenant, name)
     raw = json.dumps({"r": mark["r"], "last": round(mark["last"]), "n": mark["n"]}, separators=(",", ":"))
     if r is None:
         with _lock:
@@ -318,7 +318,7 @@ def _set_rank(tenant: str, name: str, rank: int, now: float) -> None:
 
 
 def _enqueue(tenant: str, item: dict, now: float) -> None:
-    r, qk, ck = ind._r(), _key(tenant, "notify_queue"), _key(tenant, "notify_count")
+    r, qk, ck = ind._rh(), _key(tenant, "notify_queue"), _key(tenant, "notify_count")
     raw = json.dumps(item, separators=(",", ":"))
     if r is None:
         with _lock:
@@ -337,7 +337,7 @@ def _enqueue(tenant: str, item: dict, now: float) -> None:
 
 def _take_queue(tenant: str, now: float) -> tuple[list[dict], int]:
     """Everything waiting, and how many detections it stands for."""
-    r, qk, ck = ind._r(), _key(tenant, "notify_queue"), _key(tenant, "notify_count")
+    r, qk, ck = ind._rh(), _key(tenant, "notify_queue"), _key(tenant, "notify_count")
     if r is None:
         with _lock:
             raw, count = _mem_get(qk, now) or [], _mem_get(ck, now) or 0
@@ -363,7 +363,7 @@ def _take_queue(tenant: str, now: float) -> tuple[list[dict], int]:
 
 def queue_len(tenant: str, now: Optional[float] = None) -> int:
     now = time.time() if now is None else now
-    r, qk = ind._r(), _key(tenant, "notify_queue")
+    r, qk = ind._rh(), _key(tenant, "notify_queue")
     if r is None:
         with _lock:
             return len(_mem_get(qk, now) or [])
@@ -371,7 +371,7 @@ def queue_len(tenant: str, now: Optional[float] = None) -> int:
 
 
 def clear_queue(tenant: str) -> None:
-    r = ind._r()
+    r = ind._rh()
     keys = (_key(tenant, "notify_queue"), _key(tenant, "notify_count"))
     if r is None:
         with _lock:
@@ -827,7 +827,7 @@ def flush(tenant: str, now: Optional[float] = None, st: Optional[dict] = None) -
 def test_allowed(tenant: str, now: Optional[float] = None) -> bool:
     """At most TESTS_PER_MINUTE test sends per tenant per minute."""
     now = time.time() if now is None else now
-    r, k = ind._r(), _key(tenant, f"notify_tests:{int(now // 60)}")
+    r, k = ind._rh(), _key(tenant, f"notify_tests:{int(now // 60)}")
     if r is None:
         with _lock:
             n = (_mem_get(k, now) or 0) + 1
