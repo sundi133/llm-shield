@@ -139,8 +139,10 @@ def test_mine_filter_and_badge(team, lap, signed_in):
     assert team.get(f"{REVIEW}/counts").json()["mine"] == 1
     everything = team.get(REVIEW).json()                 # reading is unchanged by default
     assert {r["request_id"] for r in everything["requests"]} == {jdoe_req, cfo_req}
-    assert [r["request_id"] for r in team.get(f"{REVIEW}?rule=finance").json()["requests"]] \
-        == sorted([jdoe_req, cfo_req], key=lambda i: pe.get(team.tenant_id, i)["expires_at"])
+    # Both are in finance (the CFO is in the Finance department too). Requests made
+    # in the same second tie on expires_at and are then ordered by id, so compare sets.
+    assert {r["request_id"] for r in team.get(f"{REVIEW}?rule=finance").json()["requests"]} \
+        == {jdoe_req, cfo_req}
 
 
 def test_reviewers_only_limits_reading(team, lap, signed_in):
