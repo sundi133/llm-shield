@@ -93,7 +93,9 @@ def test_settings_round_trip_with_defaults(client):
         "enabled": True, "non_appealable": ["a_one", "b_two"], "request_ttl_s": 86400,
         "grant_ttl_s": 900, "max_pending_per_user": 5, "auto_review": False,
         # docs/specs/redaction-exception-requests.md: off unless turned on.
-        "redactions": {"enabled": False, "notify": True, "non_appealable_rules": []}}
+        "redactions": {"enabled": False, "notify": True, "non_appealable_rules": []},
+        # docs/specs/identity-ai-access-exceptions.md D5: off unless turned on.
+        "reviewers_only": False}
     assert client.get(SETTINGS, headers=KEY).json()["settings"]["max_pending_per_user"] == 5
 
 

@@ -4429,6 +4429,56 @@
           <div id="ps-assigned-note" class="hidden ps-hint" style="font-size:13px;">
             Laptop users get this policy through assignments in <b>People and groups</b> below. No request header picks it.
           </div>
+          <!-- docs/specs/identity-ai-access-exceptions.md §4.4 -->
+          <div id="ps-id-sections" class="hidden" style="margin-top:0.75rem;font-size:13px;">
+            <details id="ps-id-ai">
+              <summary style="cursor:pointer;font-weight:500;">AI apps for these people <span class="muted">(optional)</span></summary>
+              <div class="ps-grid" style="margin-top:0.5rem;">
+                <div>
+                  <label for="ps-ai-mode">Mode</label>
+                  <select id="ps-ai-mode" onchange="psSectionsChanged()">
+                    <option value="inherit">Keep the lower layer's</option>
+                    <option value="open">Open: any AI app</option>
+                    <option value="allowlist">Approved AI only</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="ps-ai-approved">Approved apps</label>
+                  <input type="text" id="ps-ai-approved" placeholder="catalog ids or hostnames, comma separated" oninput="psSectionsChanged()">
+                  <div class="ps-hint">Or use Approve for a group on the AI inventory.</div>
+                </div>
+                <div>
+                  <label for="ps-ai-blocked">Blocked apps</label>
+                  <input type="text" id="ps-ai-blocked" placeholder="for example deepseek, perplexity.ai" oninput="psSectionsChanged()">
+                  <div class="ps-hint">Or use Block for a group on the AI inventory.</div>
+                </div>
+              </div>
+              <div class="ps-hint">The most specific layer wins. Apps blocked for everyone stay blocked. Needs device agent 0.20.0 or later.</div>
+            </details>
+            <details id="ps-id-exc" style="margin-top:0.5rem;">
+              <summary style="cursor:pointer;font-weight:500;">Exception requests <span class="muted">(optional)</span></summary>
+              <div class="ps-grid" style="margin-top:0.5rem;">
+                <div>
+                  <label for="ps-exc-requests">Requests</label>
+                  <select id="ps-exc-requests" onchange="psSectionsChanged()">
+                    <option value="inherit">Keep the lower layer's</option>
+                    <option value="on">On: these people may ask</option>
+                    <option value="off">Off: no Request exception link</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="ps-exc-hard">Hard rules</label>
+                  <input type="text" id="ps-exc-hard" placeholder="guardrail names, comma separated" oninput="psSectionsChanged()">
+                  <div class="ps-hint">Added to the company's hard rules for these people.</div>
+                </div>
+                <div>
+                  <label for="ps-exc-approvers">Approvers</label>
+                  <input type="text" id="ps-exc-approvers" placeholder="emails of workspace members, comma separated" oninput="psSectionsChanged()">
+                  <div class="ps-hint">They approve once or deny these people's requests under Exceptions, Requests I approve.</div>
+                </div>
+              </div>
+            </details>
+          </div>
           <div id="ps-match">
             <div class="ps-grid">
               <div>
@@ -6899,6 +6949,7 @@ if __name__ == "__main__":
           <button class="ex-tab" data-status="denied" onclick="exTab('denied')">Denied <span class="ex-tab-n muted"></span></button>
           <button class="ex-tab" data-status="expired" onclick="exTab('expired')">Expired <span class="ex-tab-n muted"></span></button>
           <button class="ex-tab" data-status="all" onclick="exTab('all')">All <span class="ex-tab-n muted"></span></button>
+          <button id="ex-mine" class="small secondary" style="display:none;margin-left:auto;" onclick="exMine()" title="Requests from the people your team rules name you approver for">Requests I approve <span id="ex-mine-n" class="badge"></span></button>
         </div>
         <div class="filter-bar">
           <select id="ex-f-kind" onchange="exList(true)" style="min-width:150px;"><option value="">All requests</option><option value="block">Blocks</option><option value="redaction">Masked values</option></select>
@@ -6949,6 +7000,10 @@ if __name__ == "__main__":
         <div style="margin-top:0.6rem;font-size:13px;">
           <label>Hard rules (guardrail names, comma separated)
             <input id="ex-hard" type="text" placeholder="for example keyword_blocklist" style="width:100%;margin-top:0.3rem;"></label>
+        </div>
+        <div style="margin-top:0.6rem;font-size:13px;">
+          <label><input type="checkbox" id="ex-reviewers-only"> Only admins and named approvers can read requests</label>
+          <div class="muted" style="margin-top:0.2rem;">Approvers are named on team rules (People and groups). With this on, an approver sees only the requests of the people their rules cover.</div>
         </div>
         <div style="margin-top:0.9rem;font-size:13px;"><b>Masked values</b>
           <div class="muted" style="margin:0.2rem 0 0.4rem;">The device agent masks values (emails, keys, account numbers) before a message leaves the laptop. With this on, the user can ask to keep some of them, and a desktop notification tells them when values were masked. Needs device agent 0.14.0 or later.</div>
@@ -11366,6 +11421,8 @@ function psSelect(view, force) {
       match: src.match || { exact: [], glob: [] },
       input_guardrails: src.input_guardrails || {},
       output_guardrails: src.output_guardrails || {},
+      ai_access: src.ai_access || null,
+      exceptions: src.exceptions || null,
     }));
   }
   psRenderChips();
@@ -11562,6 +11619,8 @@ function psRenderTeam() {
     : 'Requests carrying this header value get the global policy plus the additions you make below.';
   document.getElementById('ps-match').classList.toggle('hidden', unmatched || assigned);
   document.getElementById('ps-assigned-note').classList.toggle('hidden', !assigned);
+  document.getElementById('ps-id-sections').classList.toggle('hidden', !assigned);
+  if (assigned) psSectionsRender();
   document.getElementById('ps-delete-rule').classList.toggle('hidden', PS_NEW_RULE);
   document.getElementById('ps-delete-rule').textContent = unmatched ? 'Clear policy for other values' : 'Delete team rule';
   const editing = ['ps-match-header', 'ps-match-exact', 'ps-match-glob'].includes(document.activeElement?.id);
@@ -11909,9 +11968,41 @@ async function psSaveAssignedRule(version) {
       match: {}, assigned_only: true,
       input_guardrails: PS_DRAFT.input_guardrails || {},
       output_guardrails: PS_DRAFT.output_guardrails || {},
+      ai_access: PS_DRAFT.ai_access || null,
+      exceptions: PS_DRAFT.exceptions || null,
       expected_version: version,
     }),
   });
+}
+
+// The rule's AI apps and Exception requests sections
+// (docs/specs/identity-ai-access-exceptions.md §3). Empty means no section.
+function psSectionsList(id) {
+  return document.getElementById(id).value.split(',').map(x => x.trim()).filter(Boolean);
+}
+function psSectionsRender() {
+  const a = PS_DRAFT.ai_access || {}, x = PS_DRAFT.exceptions || {};
+  const editing = ['ps-ai-approved', 'ps-ai-blocked', 'ps-exc-hard', 'ps-exc-approvers'].includes(document.activeElement?.id);
+  if (editing) return;
+  document.getElementById('ps-ai-mode').value = a.mode || 'inherit';
+  document.getElementById('ps-ai-approved').value = (a.approved || []).join(', ');
+  document.getElementById('ps-ai-blocked').value = (a.blocked || []).join(', ');
+  document.getElementById('ps-exc-requests').value = x.requests || 'inherit';
+  document.getElementById('ps-exc-hard').value = (x.non_appealable || []).join(', ');
+  document.getElementById('ps-exc-approvers').value = (x.approvers || []).join(', ');
+  document.getElementById('ps-id-ai').open = !!PS_DRAFT.ai_access;
+  document.getElementById('ps-id-exc').open = !!PS_DRAFT.exceptions;
+}
+function psSectionsChanged() {
+  const mode = document.getElementById('ps-ai-mode').value;
+  const approved = psSectionsList('ps-ai-approved'), blocked = psSectionsList('ps-ai-blocked');
+  PS_DRAFT.ai_access = (mode === 'inherit' && !approved.length && !blocked.length) ? null
+    : { mode, approved, blocked };
+  const requests = document.getElementById('ps-exc-requests').value;
+  const hard = psSectionsList('ps-exc-hard'), approvers = psSectionsList('ps-exc-approvers');
+  PS_DRAFT.exceptions = (requests === 'inherit' && !hard.length && !approvers.length) ? null
+    : { requests, non_appealable: hard, approvers };
+  psMarkDirty();
 }
 
 async function psSaveTeam() {
@@ -12252,6 +12343,14 @@ function psEffFrom(from) {
   return `<span class="badge badge-basic">${psEsc(PS_ID_LAYERS[layer] || layer)}</span> ${psEsc(rest.join(':'))}`;
 }
 
+// Where an AI apps or exception setting came from: a layer's rule, or the
+// company's own setting (device policy, Exceptions settings).
+function psEffFromSetting(from) {
+  if (!from || from === 'default' || from === 'tenant') return '<span class="muted">company setting</span>';
+  if (from === 'fleet') return '<span class="muted">fleet setting</span>';
+  return psEffFrom(from);
+}
+
 function psEffRender(r) {
   const u = r.user;
   const who = u ? `<b>${psEsc(u.display || u.key || u.id || '')}</b>${u.email ? ` <span class="muted">${psEsc(u.email)}</span>` : ''}${u.department ? ` &middot; ${psEsc(u.department)}` : ''}${u.enabled === false ? ' <span class="badge badge-warn">disabled</span>' : ''}`
@@ -12270,6 +12369,12 @@ function psEffRender(r) {
       <td style="padding:0.3rem 0.5rem;"><code>${psEsc(name)}</code></td>
       <td style="padding:0.3rem 0.5rem;">${g.enabled === false ? '<span class="muted">off</span>' : psEsc(g.action || '')}</td>
       <td style="padding:0.3rem 0.5rem;">${psEffFrom(g.from)}</td></tr>`)).join('');
+  const apps = r.ai_access ? `<div style="margin-top:0.6rem;font-size:13px;"><b>AI apps</b> ${psEffFromSetting(r.ai_access.from)}:
+      ${r.ai_access.mode === 'allowlist' ? `approved AI only (${psEsc((r.ai_access.approved_names || r.ai_access.approved || []).join(', ') || 'nothing approved')})` : 'open'}${
+      (r.ai_access.blocked || []).length ? `; blocked ${psEsc(r.ai_access.blocked.slice(0, 12).join(', '))}${r.ai_access.blocked.length > 12 ? ', …' : ''}` : ''}</div>` : '';
+  const exc = r.exceptions ? `<div style="margin-top:0.3rem;font-size:13px;"><b>Exception requests</b> ${psEffFromSetting(r.exceptions.requests_from)}:
+      ${r.exceptions.requests ? 'on' : 'off'}${(r.exceptions.non_appealable || []).length ? `; hard rules ${psEsc(r.exceptions.non_appealable.join(', '))}` : ''}${
+      (r.exceptions.approvers || []).length ? `; approvers ${psEsc(r.exceptions.approvers.join(', '))}` : ''}</div>` : '';
   const raised = (r.floor_raised || []).map(f =>
     `<li><code>${psEsc(f.guardrail)}</code>: ${psEffFrom(f.by)} asks for ${psEsc(f.asked)}; the global policy keeps ${psEsc(f.kept)}.</li>`).join('');
   return `<div>${who}</div>
@@ -12278,7 +12383,8 @@ function psEffRender(r) {
     <table style="width:100%;border-collapse:collapse;margin-top:0.5rem;"><thead><tr style="text-align:left;color:var(--text-dim);">
       <th style="padding:0.3rem 0.5rem;">Stage</th><th style="padding:0.3rem 0.5rem;">Guardrail</th>
       <th style="padding:0.3rem 0.5rem;">Action</th><th style="padding:0.3rem 0.5rem;">Set by</th></tr></thead><tbody>${rows || '<tr><td colspan="4" class="muted" style="padding:0.3rem 0.5rem;">No guardrails.</td></tr>'}</tbody></table>
-    ${raised ? `<div style="margin-top:0.5rem;font-size:12px;">Held at the global policy:<ul style="margin:0.3rem 0 0 1rem;">${raised}</ul></div>` : ''}`;
+    ${raised ? `<div style="margin-top:0.5rem;font-size:12px;">Held at the global policy:<ul style="margin:0.3rem 0 0 1rem;">${raised}</ul></div>` : ''}
+    ${apps}${exc}`;
 }
 
 async function psLoadDiscovered() {
@@ -14707,11 +14813,43 @@ function aiInvActions(e) {
       ? `<button class="small secondary" data-entry="${id}" onclick="aiInvAct(this.dataset.entry, 'unblock')">Unblock</button>`
       : `<button class="small danger" data-entry="${id}" onclick="aiInvAct(this.dataset.entry, 'block')">Block</button>`);
   }
+  const groupNames = e.catalog_id ? [e.catalog_id] : ((e.signals || {}).domains || []);
+  if (hasHosts && groupNames.length) {
+    const names = pfpEsc(groupNames.join(','));
+    btns.push(`<button class="small secondary" data-names="${names}" onclick="aiInvForGroup(this.dataset.names, 'approved')">Approve for a group</button>`);
+    btns.push(`<button class="small secondary" data-names="${names}" onclick="aiInvForGroup(this.dataset.names, 'blocked')">Block for a group</button>`);
+  }
   if (e.kind === 'mcp_server') btns.push(`<button class="small" data-entry="${id}" onclick="aiInvAct(this.dataset.entry, 'route_through_gateway')">Route through the MCP gateway</button>`);
   if (e.kind === 'agent') btns.push(`<button class="small" data-entry="${id}" onclick="aiInvAct(this.dataset.entry, 'register')">Register agent</button>`);
   const flags = [e.approved ? 'approved' : '', e.inspected ? 'inspected by laptops and the proxy' : '', e.blocked ? 'blocked' : ''].filter(Boolean);
   return `<div style="margin-top:0.5rem;display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">${btns.join('')}${
     flags.length ? `<span class="muted">${pfpEsc(flags.join(', '))}</span>` : ''}</div>`;
+}
+// Add an inventory entry to one team rule's AI apps (approved or blocked),
+// for the people, groups, departments or fleets that rule is assigned to
+// (docs/specs/identity-ai-access-exceptions.md §4.4).
+async function aiInvForGroup(namesCsv, list) {
+  const names = String(namesCsv || '').split(',').filter(Boolean);
+  let scopes;
+  try { scopes = (await apiCall('/v1/tenant/me/policy-scopes')).policy_scopes; }
+  catch (e) { showToast(e.message, 'error'); return; }
+  const rules = (scopes.rules || []).filter(r => r.assigned_only);
+  if (!rules.length) { showToast('Create a team rule for people first: Policies, Team policies, New, For people.', 'error'); return; }
+  const pick = prompt(`${list === 'blocked' ? 'Block' : 'Approve'} ${names.join(', ')} for which team rule?\n\n${rules.map(r => r.id).join('\n')}`, rules[0].id);
+  if (pick === null) return;
+  const rule = rules.find(r => r.id === pick.trim());
+  if (!rule) { showToast(`No team rule for people is called "${pick}".`, 'error'); return; }
+  const cur = rule.ai_access || { mode: 'inherit', approved: [], blocked: [] };
+  const other = list === 'blocked' ? 'approved' : 'blocked';
+  const next = { mode: cur.mode || 'inherit',
+                 [list]: [...new Set([...(cur[list] || []), ...names])],
+                 [other]: (cur[other] || []).filter(n => !names.includes(n)) };
+  try {
+    await apiCall(`/v1/tenant/me/policy-scopes/rules/${encodeURIComponent(rule.id)}`, { method: 'PUT', body: JSON.stringify({
+      match: rule.match || {}, assigned_only: true, input_guardrails: rule.input_guardrails || {},
+      output_guardrails: rule.output_guardrails || {}, ai_access: next, expected_version: scopes.version }) });
+  } catch (e) { showToast(e.message, 'error'); return; }
+  showToast(`${list === 'blocked' ? 'Blocked' : 'Approved'} ${names.join(', ')} for team rule ${rule.id}. Laptops on agent 0.20.0 or later pick it up within a minute.`, 'success');
 }
 const AI_INV_CONFIRM = {
   inspect: 'Add its hosts to the device policy? Laptops and the proxy will decrypt and inspect them.',
@@ -26707,7 +26845,7 @@ async function ddDevices() {
         <td style="${DD_TD}">${ddUser(r)}</td>
         <td style="${DD_TD}white-space:nowrap;">${xfEsc(r.fleet)}${ddFleetState(r)}${r.pool ? `<div class="muted" style="font-size:var(--t-xs);" title="${r.persistent ? 'Persistent VDI desktop' : 'Non-persistent VDI seat: re-enrols at each reset as the same device'}">pool ${xfEsc(r.pool)}</div>` : ''}</td>
         <td style="${DD_TD}">${xfEsc(r.os)} ${xfEsc(r.os_version)}</td>
-        <td style="${DD_TD}">${xfEsc(r.agent_version)}${r.detectors_schema == null && r.last_seen ? '<div class="muted" style="font-size:var(--t-xs);" title="This agent build does not run the built-in financial detectors. Upgrade the agent.">no built-in detectors</div>' : ''}</td>
+        <td style="${DD_TD}">${xfEsc(r.agent_version)}${ddVerLt(r.agent_version, '0.20.0') && r.last_seen ? '<div class="muted" style="font-size:var(--t-xs);" title="Team rules can set AI apps and exception requests per person. This agent applies only the fleet\'s. Upgrade to 0.20.0 or later.">fleet AI apps and exception settings only</div>' : ''}${r.detectors_schema == null && r.last_seen ? '<div class="muted" style="font-size:var(--t-xs);" title="This agent build does not run the built-in financial detectors. Upgrade the agent.">no built-in detectors</div>' : ''}</td>
         <td style="${DD_TD}">${r.stale ? '<span class="badge badge-danger">stale</span> ' : ''}${xfEsc(ddAgo(r.last_seen))}</td>
         <td style="${DD_TD}"><span class="badge ${r.state === 'ok' ? '' : 'badge-warn'}">${xfEsc(r.state)}</span></td>
         <td style="${DD_TD}">${ddCapture(r.capture)}${ddExtension(r.extension)}</td>
@@ -27072,6 +27210,7 @@ async function exSettings() {
     document.getElementById('ex-rttl').value = Math.round(r.settings.request_ttl_s / 3600);
     document.getElementById('ex-gttl').value = Math.round(r.settings.grant_ttl_s / 60);
     document.getElementById('ex-hard').value = r.settings.non_appealable.join(', ');
+    document.getElementById('ex-reviewers-only').checked = !!r.settings.reviewers_only;
     const rx = r.settings.redactions || { enabled: false, notify: true, non_appealable_rules: [] };
     document.getElementById('ex-rx-enabled').checked = rx.enabled;
     document.getElementById('ex-rx-notify').checked = rx.notify;
@@ -27091,6 +27230,7 @@ async function exSave() {
       grant_ttl_s: Math.round(parseFloat(document.getElementById('ex-gttl').value) * 60),
       non_appealable: document.getElementById('ex-hard').value.split(',').map(x => x.trim()).filter(Boolean),
       redactions: exRxSettings(),
+      reviewers_only: document.getElementById('ex-reviewers-only').checked,
     };
     const r = await ddApi('/exceptions/settings', { method: 'PUT', body: JSON.stringify(body) });
     EX_SETTINGS = r.settings;
@@ -27126,11 +27266,27 @@ function exClearFilters() {
   for (const id of ['ex-f-kind', 'ex-f-policy', 'ex-f-user', 'ex-f-site', 'ex-f-q']) document.getElementById(id).value = '';
   exList(true);
 }
+// a < b for dotted versions ("0.19.3" < "0.20.0"). Unknown: false.
+function ddVerLt(a, b) {
+  const pa = String(a || '').split('.').map(n => parseInt(n, 10)), pb = String(b).split('.').map(n => parseInt(n, 10));
+  if (!pa.length || pa.some(isNaN)) return false;
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || 0, y = pb[i] || 0;
+    if (x !== y) return x < y;
+  }
+  return false;
+}
 async function exLoad() { exSettings(); exCounts(); exRules(); exTab(EX.status); }
 async function exCounts() {
   try {
     const c = await ddApi('/exceptions/counts');
     EX.counts = c;
+    // An approver (docs/specs/identity-ai-access-exceptions.md §4.3).
+    const mineBtn = document.getElementById('ex-mine');
+    mineBtn.style.display = c.mine || EX.mine ? '' : 'none';
+    mineBtn.classList.toggle('primary', !!EX.mine);
+    document.getElementById('ex-mine-n').textContent = c.mine ? String(c.mine) : '';
+    if (!c.by_policy) { exBadge(c.mine || 0); return; }      // reviewers_only: an approver's own count
     exBadge(c.pending);
     document.querySelectorAll('.ex-tab').forEach(b => {
       const n = b.dataset.status === 'all' ? null : c[b.dataset.status];
@@ -27161,18 +27317,25 @@ async function exCounts() {
       </div></div>`;
   } catch (e) { document.getElementById('ex-lead').innerHTML = ''; }
 }
+function exMine() {
+  EX.mine = !EX.mine;
+  document.getElementById('ex-mine').classList.toggle('primary', EX.mine);
+  exTab('pending');
+}
 function exShowPolicy(pk) {
   document.getElementById('ex-f-policy').value = pk;
   exTab('pending');
 }
 function exRow(rec) {
   const first = String(rec.reason || '').split('\n')[0];
+  // The team rules that apply to the requester (layers and rule ids, never people).
+  const scope = rec.chain_tag ? `<div class="muted" style="font-size:var(--t-xs);" title="The team rules that apply to this person">${xfEsc(rec.chain_tag)}</div>` : '';
   const policies = (rec.blocked_by || []).map(exPolicyName).join(', ');
   const pick = rec.status === 'pending'
     ? `<input type="checkbox" class="ex-pick" data-id="${rec.request_id}" ${EX.selected.has(rec.request_id) ? 'checked' : ''} onclick="event.stopPropagation();exPick(this)">` : '';
   return `<tr class="ex-row" data-id="${rec.request_id}" onclick="exToggle('${rec.request_id}')" style="cursor:pointer;border-top:1px solid var(--border);">
       <td style="${DD_TD}width:28px;">${pick}</td>
-      <td style="${DD_TD}"><b>${xfEsc(rec.device_name || rec.user_id)}</b>${rec.device_name ? `<div class="muted">${xfEsc(rec.user_id)}</div>` : ''}</td>
+      <td style="${DD_TD}"><b>${xfEsc(rec.device_name || rec.user_id)}</b>${rec.device_name ? `<div class="muted">${xfEsc(rec.user_id)}</div>` : ''}${scope}</td>
       <td style="${DD_TD}">${xfEsc(rec.destination)}${rec.kind === 'file' ? ' <span class="badge">File</span>' : rec.kind === 'site' ? ' <span class="badge">Access</span>' : rec.kind === 'redaction' ? ' <span class="badge">Masked values</span>' : ''}</td>
       <td style="${DD_TD}">${xfEsc(policies)}</td>
       <td style="${DD_TD}white-space:nowrap;" class="muted">${ddAgo(rec.created_at)}</td>
@@ -27290,6 +27453,7 @@ async function exList(reset) {
     const v = document.getElementById(id).value.trim();
     if (v) params.set(k, v);
   }
+  if (EX.mine) params.set('mine', '1');
   if (EX.cursor) params.set('cursor', EX.cursor);
   try {
     const r = await ddApi('/exceptions?' + params.toString());

@@ -131,7 +131,7 @@ def _list(scenario: str) -> dict:
         # The fleet move's row selection (docs/specs/device-fleet-reassign.md).
         "const ddSel = new Set(); const ddMoveBar = () => {}; const ddSelectNone = () => ddSel.clear();",
     ])
-    return _node(["ddSearchBy", "ddSetFilter", "ddQuery", "ddDevices", "ddUser", "ddWhen", "ddAgo",
+    return _node(["ddSearchBy", "ddSetFilter", "ddQuery", "ddDevices", "ddUser", "ddWhen", "ddAgo", "ddVerLt",
                   "ddFleetState"],
                  scenario, extra)
 

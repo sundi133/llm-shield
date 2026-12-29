@@ -235,6 +235,70 @@ other than the device agent keep header selection exactly as above. The
 device runbook (`docs/device-dlp-runbook.md`, "Policies by person, group,
 department and fleet") covers how fast changes apply and troubleshooting.
 
+## AI apps and exception requests by person (laptops)
+
+A team rule that you assign to people, groups, departments or fleets (People and
+groups) can also carry two optional sections. Leave both empty and the rule
+behaves exactly as before.
+
+**AI apps**
+
+| Setting | What it does |
+|---|---|
+| Mode: keep the lower layer's | The fleet's mode (open, or approved AI only) still applies. Approved apps you list here are added to it. |
+| Mode: open | Any AI app is allowed for the people this rule covers, except the ones you block. |
+| Mode: approved AI only | Only the apps you approve here are allowed. Others are refused with "is not approved for your account". |
+| Blocked | Apps from the AI inventory (by catalog id or hostname) refused for these people, in any mode. |
+
+The most specific layer wins (fleet, then department, then group, then user).
+Two rules in the same layer combine strictly: approved-only beats open, approved
+lists keep only what both approve, blocked lists add up. Apps blocked for
+everyone in the AI inventory, and the company's extra denied hosts, stay blocked
+whatever a rule says.
+
+On the AI inventory, **Block for a group** adds an app to one rule's blocked list.
+
+**Exception requests**
+
+| Setting | What it does |
+|---|---|
+| Requests: inherit, on or off | On lets these people ask for exceptions even while the company switch (Exceptions, Settings) is off. Off removes the Request exception link for them, and Shield refuses their requests with "not available for your account". |
+| Hard rules | Guardrails whose blocks these people cannot appeal, added to the company's hard rules. |
+| Approvers | Up to 20 workspace members who may approve once or deny these people's requests. |
+
+Approvers:
+
+- Must be members of the workspace (People). Saving refuses an email that is not.
+- Sign in to the portal and open **Exceptions, Requests I approve**. The badge counts
+  requests waiting for them. An email tells them when new requests arrive, at most
+  one per rule every 15 minutes, with no prompt, file, reason or requester in it.
+- May approve once and deny prompt, file and masked-value requests. Approve every
+  time, and requests for access to an AI app, stay with workspace admins.
+- Cannot decide their own request. Shield checks the requester's directory UPN and
+  mail as well as the device.
+- Lose the right as soon as they are removed from the rule.
+
+To let only admins and approvers read requests, turn on **Only admins and named
+approvers can read requests** in Exceptions, Settings. An approver then sees only
+the requests of the people their rules cover. It is off by default, so who can read
+the queue does not change.
+
+**What you need**
+
+| Requirement | Where |
+|---|---|
+| Device agent 0.20.0 or later | Older agents keep the fleet's AI apps and request setting. Devices shows a warning on them. Shield still refuses a request from someone whose requests are off. |
+| Record the signed-in user on | Device DLP, DLP policy |
+| Identity policies on | `SHIELD_IDENTITY_SCOPES=on` on both servers, and People and groups switched on |
+| Approver emails (optional) | `RESEND_API_KEY` and `SHIELD_ALERTS_FROM` on the guardrail server, and `SHIELD_PORTAL_BASE_URL` for the link |
+
+**Switches**
+
+| Setting | Effect |
+|---|---|
+| `SHIELD_IDENTITY_APP_ACCESS=off` | Both servers. Laptops get the fleet's AI apps again, request creation ignores the rule sections, and approvers can no longer decide. Read live. |
+| `SHIELD_EXCEPTION_APPROVER_EMAIL=off` | Guardrail server. Stops approver emails only; the portal badge still counts. |
+
 ## API
 
 Everything in the portal is available over the API, with the tenant's key or a
@@ -286,6 +350,8 @@ Platform operators have the same routes under
 |---|---|
 | `SHIELD_DISABLE_POLICY_SCOPES=1` | Every tenant gets its global policy only. Takes effect without a restart. |
 | `SHIELD_IDENTITY_SCOPES=on` | Set on both servers. Guardrail server: let device calls use policies by person. Admin portal: stop the "off on this server" warning. Off by default; read live. |
+| `SHIELD_IDENTITY_APP_ACCESS=off` | Set on both servers. Ignore the AI apps and Exception requests sections of team rules: laptops get the fleet's AI apps, request creation uses the company switch, approvers cannot decide. On by default (nothing changes until a rule has a section); read live. |
+| `SHIELD_EXCEPTION_APPROVER_EMAIL=off` | Guardrail server. Stop the emails that tell approvers about new requests (needs `RESEND_API_KEY` and `SHIELD_ALERTS_FROM` to send at all). |
 | `SHIELD_POLICY_SCOPE_DISCOVERY=off` | Stop recording discovered values. |
 | `SHIELD_POLICY_SCOPE_FLUSH_SECONDS` | How often discovered values are written to Redis (default 15). |
 | `SHIELD_POLICY_SCOPE_BODY_HEADERS=off` | Don't read team headers from `request_headers` in LiteLLM guardrail calls; real headers only. Takes effect without a restart. |

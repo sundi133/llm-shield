@@ -24,17 +24,20 @@ reviewer can read it; webhooks and audit rows never carry it.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
+from typing import Optional
 
 from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 
 from api.routes_classify import classify
-from api.routes_exception_review import audit as _audit, fail as _fail, signing_configured, \
-    tenant_of as _tenant
+from api.routes_exception_review import audit as _audit, fail as _fail, scope_fields as _scope_fields, \
+    signing_configured, tenant_of as _tenant
 from core import prompt_exceptions as pe
 
 router = APIRouter(prefix="/v1/shield/exceptions", tags=["exceptions"])
+logger = logging.getLogger("votal.exceptions")
 
 PROMPT_MAX = 200_000
 _DESTINATION = re.compile(r"^[\w .:/@-]{1,100}$")
@@ -47,7 +50,7 @@ def _who(request: Request) -> tuple[str, str, str]:
     (docs/specs/prompt-exception-always.md, task 3)."""
     from core.dlp import devices as dv
     try:
-        found = dv.caller_device(request)
+        found = _device(request)
     except dv.DeviceError as e:
         raise HTTPException(status_code=e.status, detail={"error": "device_key",
                                                           "message": str(e)})
@@ -57,13 +60,80 @@ def _who(request: Request) -> tuple[str, str, str]:
     return user_id, device_id, ""
 
 
-def _settings_or_404(tenant_id: str) -> dict:
+_UNSET = object()
+
+
+def _device(request: Request):
+    """caller_device, read once per request. Raises DeviceError."""
+    from core.dlp import devices as dv
+    state = getattr(request, "state", None)
+    hit = getattr(state, "shield_device", _UNSET) if state is not None else _UNSET
+    if hit is _UNSET:
+        hit = dv.caller_device(request)
+        if state is not None:
+            state.shield_device = hit
+    return hit
+
+
+def _person(request: Request, tenant_id: str, settings: dict) -> tuple[dict, Optional[dict]]:
+    """The requester's own settings and the record's identity fields
+    (docs/specs/identity-ai-access-exceptions.md §4.3). A caller that is not a
+    live device key keeps the tenant's settings, as before."""
+    from core import exception_approvers as xa
+    from core.dlp import devices as dv
+    try:
+        found = _device(request)
+    except dv.DeviceError:
+        found = None                    # _who answers 401 for it
+    if not found:
+        return settings, None
+    try:
+        return xa.person_settings(tenant_id, found[1], request.headers.get("x-shield-user") or "",
+                                  settings)
+    except Exception:                   # noqa: BLE001 - the tenant's settings, as before
+        logger.warning("exception settings by identity failed", exc_info=True)
+        return settings, None
+
+
+def _refuse_for_person(identity: Optional[dict]) -> None:
+    """404 naming the account, when a rule set this person's requests off."""
+    if identity is not None and identity.get("requests_set"):
+        raise HTTPException(status_code=404, detail={
+            "error": "exceptions_disabled",
+            "message": "Exception requests are not available for your account."})
+
+
+def _settings_or_404(tenant_id: str, request: Optional[Request] = None
+                     ) -> tuple[dict, Optional[dict]]:
+    """(settings, identity). Requests on or off per person when identity
+    layers set it; otherwise the tenant's switch, as before."""
     settings = pe.get_settings(tenant_id)
+    identity = None
+    if request is not None:
+        settings, identity = _person(request, tenant_id, settings)
     if not settings["enabled"]:
+        _refuse_for_person(identity)
         raise HTTPException(status_code=404, detail={
             "error": "exceptions_disabled",
             "message": "Exception requests are not enabled for this tenant."})
-    return settings
+    return settings, identity
+
+
+def _ukey(identity: Optional[dict]) -> str:
+    """The person a pending request is reused for (two users share a laptop)."""
+    return str((identity or {}).get("user_key") or "")
+
+
+def _tell_approvers(tenant_id: str, identity: Optional[dict]) -> None:
+    """The approvers of the requester's rules, by email, in the background."""
+    rules = (identity or {}).get("rules")
+    if not rules:
+        return
+    try:
+        from core import exception_approvers as xa
+        asyncio.get_running_loop().create_task(xa.notify_approvers(tenant_id, rules))
+    except Exception:
+        pass
 
 
 def _notify(tenant_id: str, event: str, rec: dict) -> None:
@@ -76,6 +146,7 @@ def _notify(tenant_id: str, event: str, rec: dict) -> None:
             "destination": rec["destination"], "expires_at": rec["expires_at"],
             "blocked_by": [{"guardrail": b["guardrail"], "policy": b["policy"]}
                            for b in rec["blocked_by"]],
+            **_scope_fields(rec),
         }
         asyncio.get_running_loop().create_task(dispatch_event(tenant_id, event, payload))
     except Exception:
@@ -85,7 +156,7 @@ def _notify(tenant_id: str, event: str, rec: dict) -> None:
 @router.post("")
 async def request_exception(request: Request, body: dict = Body(...)):
     tenant_id = _tenant(request)
-    settings = _settings_or_404(tenant_id)
+    settings, identity = _settings_or_404(tenant_id, request)
     if not signing_configured():
         raise HTTPException(status_code=503, detail={
             "error": "approvals_not_configured",
@@ -115,7 +186,8 @@ async def request_exception(request: Request, body: dict = Body(...)):
                                                      "errors": errors})
 
     # Cheap checks before the screen: an existing request, then the limit.
-    existing = pe.find_pending(tenant_id, user_id, pe.prompt_sha256(prompt), destination)
+    existing = pe.find_pending(tenant_id, user_id, pe.prompt_sha256(prompt), destination,
+                               _ukey(identity))
     if existing:
         return pe.for_requester(existing)
     try:
@@ -145,12 +217,13 @@ async def request_exception(request: Request, body: dict = Body(...)):
 
     rec = pe.create(tenant_id, user_id=user_id, device_id=device_id, destination=destination,
                     prompt=prompt, reason=reason.strip(), blocked_by=blocked_by,
-                    settings=settings, device_name=device_name)
+                    settings=settings, device_name=device_name, identity=identity)
     _audit(request, "prompt_exception_requested", tenant_id, f"user:{user_id}", {
         "request_id": rec["request_id"], "destination": destination,
         "prompt_sha256": rec["prompt_sha256"],
         "blocked_by": [b["guardrail"] for b in blocked_by]})
     _notify(tenant_id, "exception_requested", rec)
+    _tell_approvers(tenant_id, identity)
     return JSONResponse(pe.for_requester(rec), status_code=201)
 
 
@@ -164,7 +237,7 @@ async def request_file_exception(request: Request, file: UploadFile = File(...),
     from api.routes_classify import (_extract_file_text, _file_extract_max_chars,
                                      _file_max_bytes, screen_file_text)
     tenant_id = _tenant(request)
-    settings = _settings_or_404(tenant_id)
+    settings, identity = _settings_or_404(tenant_id, request)
     if not signing_configured():
         raise HTTPException(status_code=503, detail={
             "error": "approvals_not_configured",
@@ -192,7 +265,7 @@ async def request_file_exception(request: Request, file: UploadFile = File(...),
         raise HTTPException(status_code=400, detail={"error": "invalid_request",
                                                      "errors": errors})
     sha = hashlib.sha256(data).hexdigest()
-    existing = pe.find_pending(tenant_id, user_id, sha, destination)
+    existing = pe.find_pending(tenant_id, user_id, sha, destination, _ukey(identity))
     if existing:
         return pe.for_requester(existing)
     try:
@@ -230,6 +303,7 @@ async def request_file_exception(request: Request, file: UploadFile = File(...),
         "file_sha256": sha, "file_size": len(data),
         "blocked_by": [b["guardrail"] for b in blocked_by]})
     _notify(tenant_id, "exception_requested", rec)
+    _tell_approvers(tenant_id, identity)
     return JSONResponse(pe.for_requester(rec), status_code=201)
 
 
@@ -275,6 +349,9 @@ async def request_site_access(request: Request, body: dict = Body(...)):
         errors.append("fleet: lowercase letters, digits, . _ - (1-64 characters)")
     if errors:
         raise HTTPException(status_code=400, detail={"error": "invalid_request", "errors": errors})
+    settings, identity = _person(request, tenant_id, pe.get_settings(tenant_id))
+    if identity is not None and identity.get("requests_set") and not settings["enabled"]:
+        _refuse_for_person(identity)
     try:
         policy = device_store.get_policy(tenant_id)
     except PolicyError:
@@ -287,10 +364,9 @@ async def request_site_access(request: Request, body: dict = Body(...)):
         raise HTTPException(status_code=status, detail={"error": why, "message": message})
     sha = ai_access.site_sha(target)
     destination = target["host"]
-    existing = pe.find_pending_site(tenant_id, user_id, sha)
+    existing = pe.find_pending_site(tenant_id, user_id, sha, _ukey(identity))
     if existing:
         return pe.for_requester(existing)
-    settings = pe.get_settings(tenant_id)
     try:
         pe.check_limit(tenant_id, user_id, settings)
     except pe.ExceptionError as e:
@@ -300,11 +376,13 @@ async def request_site_access(request: Request, body: dict = Body(...)):
     rec = pe.create(tenant_id, user_id=user_id, device_id=device_id, destination=destination,
                     prompt=f"Access to {target['name']} ({target['host']}) for fleet {fleet}",
                     reason=reason.strip(), blocked_by=blocked_by, settings=settings,
-                    device_name=device_name, kind="site", sha=sha, site=target)
+                    device_name=device_name, kind="site", sha=sha, site=target,
+                    identity=identity)
     _audit(request, "ai_access_requested", tenant_id, f"user:{user_id}", {
         "request_id": rec["request_id"], "host": target["host"],
         "entry_id": target["entry_id"], "fleet": fleet})
     _notify(tenant_id, "exception_requested", rec)
+    _tell_approvers(tenant_id, identity)
     return JSONResponse(pe.for_requester(rec), status_code=201)
 
 
@@ -344,6 +422,11 @@ async def request_redaction_exception(request: Request, body: dict = Body(...)):
     from core import redaction_exceptions as rx
     tenant_id = _tenant(request)
     red_settings = _redaction_settings_or_404(tenant_id)
+    # Requests off for this person refuses; on does not open redaction requests
+    # the tenant has off (docs/specs/identity-ai-access-exceptions.md §3).
+    settings, identity = _person(request, tenant_id, pe.get_settings(tenant_id))
+    if identity is not None and identity.get("requests_set") and not settings["enabled"]:
+        _refuse_for_person(identity)
     destination = str(body.get("destination") or "").strip()
     user_id, device_id, device_name = _who(request)
     errors = []
@@ -360,10 +443,9 @@ async def request_redaction_exception(request: Request, body: dict = Body(...)):
         _fail(e)
     parts = rx.build_record_parts(tenant_id, clean, known)
     sha = rx.request_sha(destination, [v["h"] for v in parts["values"]])
-    existing = pe.find_pending(tenant_id, user_id, sha, destination)
+    existing = pe.find_pending(tenant_id, user_id, sha, destination, _ukey(identity))
     if existing:
         return pe.for_requester(existing)
-    settings = pe.get_settings(tenant_id)
     try:
         pe.check_limit(tenant_id, user_id, settings)
     except pe.ExceptionError as e:
@@ -373,11 +455,12 @@ async def request_redaction_exception(request: Request, body: dict = Body(...)):
                     reason=clean["reason"], blocked_by=parts["blocked_by"], settings=settings,
                     device_name=device_name, kind="redaction", sha=sha,
                     redaction={"rules": parts["rules"], "values": parts["values"],
-                               "masked_prompt": parts["masked_prompt"]})
+                               "masked_prompt": parts["masked_prompt"]}, identity=identity)
     _audit(request, "redaction_exception_requested", tenant_id, f"user:{user_id}", {
         "request_id": rec["request_id"], "destination": destination,
         "rules": [r["rule_id"] for r in parts["rules"]], "values": len(parts["values"])})
     _notify(tenant_id, "exception_requested", rec)
+    _tell_approvers(tenant_id, identity)
     return JSONResponse(pe.for_requester(rec), status_code=201)
 
 
@@ -409,7 +492,7 @@ async def exception_status(request_id: str, request: Request):
     if rec and rec.get("kind") == "redaction":
         _redaction_settings_or_404(tenant_id)
     elif not (rec and rec.get("kind") == "site"):
-        _settings_or_404(tenant_id)
+        _settings_or_404(tenant_id, request)
     # One answer for "no such request" and "not yours": no oracle for ids.
     if not rec or not user_id or rec["user_id"] != user_id[:256]:
         raise HTTPException(status_code=404, detail={"error": "not_found",

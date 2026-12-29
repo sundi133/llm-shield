@@ -239,25 +239,47 @@ class DeviceProxyAddon:
 
     def _blocked_response(self, host: str) -> http.Response:
         why = getattr(self.engine, "block_reason", lambda h: "blocked")(host)
+        scope = getattr(self.engine, "scope_of", lambda: None)()
+        extra = {"policy_scope": scope} if scope else {}
         if why == "not_approved":
             # Approved AI services only (docs/specs/ai-access-allowlist.md).
-            self.engine.note(host, "block", "not an approved AI service")
+            self.engine.note(host, "block", "not an approved AI service", **extra)
             body = self.engine.not_approved_notice(host)
             link = getattr(self.engine, "access_link", lambda h: "")(host)
             if link:
                 body += f" To ask for it, open {link}"
         else:
-            self.engine.note(host, "block", "this AI service is blocked by your company's AI inventory")
-            body = (f"{host} is blocked by your company's AI policy. Ask your security team "
-                    f"which AI services are approved.")
+            self.engine.note(host, "block", "this AI service is blocked by your company's AI inventory",
+                             **extra)
+            notice = getattr(self.engine, "blocked_notice", None)
+            body = notice(host) if notice else (
+                f"{host} is blocked by your company's AI policy. Ask your security team "
+                f"which AI services are approved.")
         return http.Response.make(403, body.encode(), {"Content-Type": "text/plain; charset=utf-8"})
+
+    def _host_owner(self, flow):
+        """The connection's owner for a host decision: looked up only when
+        per-user AI app settings are cached (docs/specs/identity-ai-access-
+        exceptions.md §4.2) and the owner lookup is on."""
+        if self.owners is None or getattr(self.engine, "people", None) is None \
+                or not self.engine.people.users():
+            return None
+        return self._owner(flow)
+
+    def _refuses(self, flow, host: str):
+        """(refused?, response) for a host, decided for the connection's owner."""
+        owner = self._host_owner(flow)
+        if not run_as(owner, self.engine.is_blocked_host, host):
+            return False, None
+        return True, run_as(owner, self._blocked_response, host)
 
     def http_connect(self, flow: http.HTTPFlow) -> None:
         """Refuse the tunnel to a blocked host, so it is never opened: the
         device CA cannot sign for it, and nothing needs decrypting."""
         host = flow.request.pretty_host
-        if self.engine.is_blocked_host(host):
-            flow.response = self._blocked_response(host)
+        refused, response = self._refuses(flow, host)
+        if refused:
+            flow.response = response
             return
         # Observe mode (docs/specs/unknown-ai-sites.md, task 4): count the
         # name of a host that is not an AI host. Its tunnel is never decrypted
@@ -391,8 +413,9 @@ class DeviceProxyAddon:
 
     async def request(self, flow: http.HTTPFlow) -> None:
         req = flow.request
-        if self.engine.is_blocked_host(req.pretty_host):        # plain HTTP
-            flow.response = self._blocked_response(req.pretty_host)
+        refused, response = self._refuses(flow, req.pretty_host)    # plain HTTP
+        if refused:
+            flow.response = response
             return
         host = req.pretty_host
         owner = None

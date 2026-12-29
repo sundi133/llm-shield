@@ -122,16 +122,28 @@ pre{{white-space:pre-wrap;word-break:break-word;background:#f3f4f6;padding:.6rem
 
 def ai_access_policy(engine) -> dict:
     """What the browser extension enforces for approved AI services only: the
-    trusted bundle's resolved lists, or mode "open" when there are none."""
-    mode = getattr(engine, "ai_access_mode", "open")
-    if mode != "allowlist":
+    trusted bundle's resolved lists, or mode "open" when there are none. For
+    the user calling, when the people set has an entry for them
+    (docs/specs/identity-ai-access-exceptions.md §4.2)."""
+    view = getattr(engine, "access_view", None)
+    if view is None:
+        mode = getattr(engine, "ai_access_mode", "open")
+        if mode != "allowlist":
+            return {"ai_access": {"mode": "open"}}
+        return {"ai_access": {"mode": "allowlist",
+                              "approved": list(getattr(engine, "approved_hosts", ())),
+                              "approved_names": list(getattr(engine, "approved_names", ())),
+                              "denied": list(getattr(engine, "denied_hosts", ())),
+                              "blocked": list(getattr(engine, "blocked_hosts", ())),
+                              "request_access": bool(getattr(engine, "request_access", False))}}
+    v = view()
+    if v.mode != "allowlist":
+        # Unchanged for the extension: in open mode the proxy refuses blocked
+        # hosts, per user too.
         return {"ai_access": {"mode": "open"}}
-    return {"ai_access": {"mode": "allowlist",
-                          "approved": list(getattr(engine, "approved_hosts", ())),
-                          "approved_names": list(getattr(engine, "approved_names", ())),
-                          "denied": list(getattr(engine, "denied_hosts", ())),
-                          "blocked": list(getattr(engine, "blocked_hosts", ())),
-                          "request_access": bool(getattr(engine, "request_access", False))}}
+    return {"ai_access": {"mode": "allowlist", "approved": list(v.approved),
+                          "approved_names": list(v.names), "denied": list(v.denied),
+                          "blocked": list(v.blocked), "request_access": bool(v.request_access)}}
 
 def _access_host(path: str) -> str:
     """The h= of /access?h=..., lowercased; "" when absent."""
@@ -243,7 +255,28 @@ class LocalApi:
                     return None
                 return body
 
+            def _as_caller(self, fn):
+                """Run fn for the user who opened this loopback connection: on
+                a multi-session host, the session owning the client socket
+                (docs/specs/identity-ai-access-exceptions.md §4.2); else the
+                console user, as before."""
+                from votal_device_agent.platform.sessions import run_as
+                owner = None
+                look = getattr(api.agent, "loopback_owner", None)
+                if look is not None:
+                    try:
+                        owner = look(int(self.client_address[1]))
+                    except Exception:       # noqa: BLE001 - the console user
+                        owner = None
+                return run_as(owner, fn)
+
             def do_GET(self):
+                return self._as_caller(self._do_GET)
+
+            def do_POST(self):
+                return self._as_caller(self._do_POST)
+
+            def _do_GET(self):
                 if self.path == "/proxy.pac":
                     if not self._host_ok():
                         return
@@ -488,7 +521,9 @@ placeholder="e.g. customer asked for this summary, ticket 4821"></textarea>
 
             def _access_asks(self, host: str) -> bool:
                 e = api.agent.engine
-                return bool(host) and getattr(e, "request_access", False) and \
+                view = getattr(e, "access_view", None)
+                asks = view().request_access if view else getattr(e, "request_access", False)
+                return bool(host) and asks and \
                     getattr(e, "block_reason", lambda h: None)(host) == "not_approved"
 
             def _access_page(self, host: str, note: str = "", status: int = 200) -> None:
@@ -550,7 +585,7 @@ placeholder="e.g. our vendor shares designs in this tool"></textarea>
                 self._page(409, "<h2>Not allowed</h2><p>The link has expired, or the reason is "
                                 "shorter than 3 characters.</p>")
 
-            def do_POST(self):
+            def _do_POST(self):
                 if self.path.startswith("/justify/"):
                     if not self._host_ok():
                         return

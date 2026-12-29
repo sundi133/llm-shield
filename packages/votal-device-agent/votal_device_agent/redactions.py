@@ -71,6 +71,7 @@ class Redacted:
     status: str = "redacted"     # redacted | pending | approved | denied | expired | error
     scope: str = ""
     answer: str = ""             # the reviewer's note, or why the request failed
+    user_key: str = ""           # whom it was masked for (identity-ai-access-exceptions §4.2)
 
     def rules(self) -> list[str]:
         return list(dict.fromkeys(r for r, _v in self.values))
@@ -102,6 +103,9 @@ class Redactions:
         self._next_fetch = 0.0
         self._refresh_s = REFRESH_S
         self._notified: dict[tuple, float] = {}
+        # Per-user request settings: set by the agent (people set, current user).
+        self.people = None
+        self.user_key_fn = None
 
     # ── settings ─────────────────────────────────────────────────────
 
@@ -168,6 +172,12 @@ class Redactions:
             s = self.settings()
             if s is None or not found:
                 return None, False
+            from votal_device_agent.exceptions import current_key, user_allows_requests
+            if user_allows_requests(self.people, self.user_key_fn) is False:
+                # Requests off for this person (docs/specs/identity-ai-access-
+                # exceptions.md §3): masked as before, nothing offered.
+                return None, False
+            who = current_key(self.user_key_fn)
             host = _host(destination)
             values: list = []
             for rid, v in found:
@@ -183,14 +193,16 @@ class Redactions:
             with self._lock:
                 self._prune(now)
                 for r in self._kept.values():
-                    if r.destination == host and r.values == values and r.status == "redacted":
+                    if r.destination == host and r.values == values and r.status == "redacted" \
+                            and r.user_key == who:
                         r.at, r.masked = now, masked[:MASKED_MAX]
                         token = r.token
                         break
                 else:
                     token = secrets.token_urlsafe(18)
                     self._kept[token] = Redacted(token=token, destination=host, at=now,
-                                                 masked=(masked or "")[:MASKED_MAX], values=values)
+                                                 masked=(masked or "")[:MASKED_MAX], values=values,
+                                                 user_key=who[:200])
                     self._prune(now)
                 notify = False
                 if s.get("notify", True):
@@ -224,11 +236,13 @@ class Redactions:
 
     # ── Shield ───────────────────────────────────────────────────────
 
-    def _headers(self, key: str, extra: Optional[dict] = None) -> dict:
+    def _headers(self, key: str, extra: Optional[dict] = None, user_key: str = "") -> dict:
         h = {"X-API-Key": key, "X-Shield-Source": "device-agent"}
         dev = self.shield.device_id()
         if dev:
             h["X-Device-Id"] = dev
+        if user_key:
+            h["X-Shield-User"] = user_key
         h.update(extra or {})
         return h
 
@@ -255,7 +269,8 @@ class Redactions:
         try:
             status, raw = self.shield.http(
                 "POST", self.base + REQUEST_PATH,
-                self._headers(key, {"Content-Type": "application/json"}), body, HTTP_TIMEOUT_S)
+                self._headers(key, {"Content-Type": "application/json"}, user_key=r.user_key),
+                body, HTTP_TIMEOUT_S)
         except (OSError, TimeoutError):
             return False, "Shield could not be reached. Try again in a minute."
         j = _json(raw)

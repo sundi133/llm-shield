@@ -121,6 +121,9 @@ class Decision:
     # were left in place by an approved exception (recorded, never the values).
     redaction_token: Optional[str] = None
     kept: list = field(default_factory=list)
+    # The identity rule behind a per-user AI app block
+    # (docs/specs/identity-ai-access-exceptions.md §4.2): {rule, value}.
+    policy_scope: Optional[dict] = None
 
     def public(self) -> dict:
         """For the loopback API: never the prompt, only the redacted text to send.
@@ -243,6 +246,18 @@ def _newest_turn(ex) -> Optional[str]:
         return ex.last_user or None
     return typed
 
+@dataclass(frozen=True)
+class AccessView:
+    """AI app settings for one decision: the fleet's, or one user's."""
+    mode: str
+    approved: tuple
+    denied: tuple
+    blocked: tuple
+    names: tuple
+    request_access: bool
+    scope: str
+
+
 class Engine:
     def __init__(self, trust: Trust, *, shield: Optional[ShieldModel] = None, audit=None,
                  justify_ttl_s: float = 60.0, pending_ttl_s: float = 300.0,
@@ -260,6 +275,11 @@ class Engine:
         self.redactions = None
         self.access_base = ""
         self.exception_base = ""
+        # Per-user AI apps (docs/specs/identity-ai-access-exceptions.md §4.2):
+        # a votal_device_agent.people.People, and who a decision is for. Set
+        # by the agent; None keeps the fleet's settings for everyone.
+        self.people = None
+        self.user_key_fn = None
         # One line per Shield decision for the agent's log (host, app, state,
         # length; never text). Set by the agent; None in tests that do not care.
         # Two hourly budgets so an app's background requests ("no typed
@@ -379,44 +399,106 @@ class Engine:
     def is_blocked_host(self, host: str) -> bool:
         return self.block_reason(host) is not None
 
-    def block_reason(self, host: str) -> Optional[str]:
+    def current_user_key(self) -> Optional[str]:
+        """Whom the decision in progress is for (the agent's current_user), or None."""
+        fn = getattr(self, "user_key_fn", None)
+        if fn is None:
+            return None
+        try:
+            k = fn()
+        except Exception:       # noqa: BLE001
+            return None
+        return k if isinstance(k, str) and k else None
+
+    def access_view(self, user_key: Optional[str] = None) -> "AccessView":
+        """The AI app settings a decision uses: the user's entry in the people
+        set (docs/specs/identity-ai-access-exceptions.md §4.2) when there is
+        one, else the fleet bundle's, as before. `user_key` None: the decision
+        in progress (current_user_key)."""
+        fleet = AccessView(getattr(self, "ai_access_mode", "open"),
+                           tuple(getattr(self, "approved_hosts", ())),
+                           tuple(getattr(self, "denied_hosts", ())),
+                           tuple(getattr(self, "blocked_hosts", ())),
+                           tuple(getattr(self, "approved_names", ())),
+                           bool(getattr(self, "request_access", False)), "")
+        people = getattr(self, "people", None)
+        if people is None:
+            return fleet
+        key = user_key if user_key is not None else self.current_user_key()
+        e = people.entry(key) if key else None
+        ai = e.get("ai_access") if isinstance(e, dict) and isinstance(e.get("ai_access"), dict) else None
+        if ai is None:
+            return fleet
+        cache = self.__dict__.setdefault("_views", {})
+        hit = cache.get(key)
+        if hit is not None and hit[0] is e and hit[1] is fleet.blocked:
+            return hit[2]
+        allow = ai.get("mode") == "allowlist"
+        low = lambda xs: tuple(str(h).lower() for h in xs or ())     # noqa: E731
+        blocked = fleet.blocked + tuple(h for h in low(ai.get("blocked")) if h not in fleet.blocked)
+        view = AccessView("allowlist" if allow else "open",
+                          low(ai.get("approved")) if allow else (),
+                          low(ai.get("denied")) if allow else (), blocked,
+                          tuple(str(n) for n in ai.get("approved_names") or ()) if allow else (),
+                          allow and ai.get("request_access", True) is not False,
+                          str(e.get("scope") or "")[:128])
+        if len(cache) > 64:
+            cache.clear()
+        cache[key] = (e, fleet.blocked, view)
+        return view
+
+    def block_reason(self, host: str, user_key: Optional[str] = None) -> Optional[str]:
         """Why this host is refused, or None. An explicit block from the AI
         inventory always wins ("blocked"); then, in allow-list mode, an
         approved host passes even under a denied parent (auth.openai.com for
         ChatGPT while openai.com is denied), and a denied host is refused
-        ("not_approved")."""
+        ("not_approved"). Per user when the people set has an entry for them."""
         h = _host(host)
         if not h:
             return None
-        if any(h == e or h.endswith("." + e) for e in self.blocked_hosts):
+        v = self.access_view(user_key)
+        if any(h == e or h.endswith("." + e) for e in v.blocked):
             return "blocked"
-        if self.is_approved_host(h):
+        if any(h == e or h.endswith("." + e) for e in v.approved):
             return None
-        if any(h == e or h.endswith("." + e) for e in getattr(self, "denied_hosts", ())):
+        if any(h == e or h.endswith("." + e) for e in v.denied):
             return "not_approved"
         return None
 
     def is_approved_host(self, host: str) -> bool:
         h = _host(host)
-        return bool(h) and any(h == e or h.endswith("." + e)
-                               for e in getattr(self, "approved_hosts", ()))
+        return bool(h) and any(h == e or h.endswith("." + e) for e in self.access_view().approved)
 
     def ai_mode_not_approved(self) -> bool:
         """Google AI Mode is a Gemini product: in allow-list mode it is refused
         unless Gemini is approved."""
-        return (getattr(self, "ai_access_mode", "open") == "allowlist"
-                and not self.is_approved_host("gemini.google.com"))
+        return self.access_view().mode == "allowlist" and not self.is_approved_host("gemini.google.com")
 
     def not_approved_notice(self, host: str) -> str:
-        names = list(getattr(self, "approved_names", ()))
+        v = self.access_view()
+        names = list(v.names)
         use = (" Use " + (", ".join(names[:-1]) + " or " + names[-1] if len(names) > 1
                           else names[0]) + " instead.") if names else ""
-        return (f"{_host(host) or host} is not an approved AI service at your company.{use}")
+        where = "for your account" if v.scope else "at your company"
+        return (f"{_host(host) or host} is not an approved AI service {where}.{use}")
+
+    def blocked_notice(self, host: str) -> str:
+        if self.access_view().scope:
+            return (f"{host} is not allowed for your account by your company's AI policy. Ask "
+                    f"your security team which AI services are approved.")
+        return (f"{host} is blocked by your company's AI policy. Ask your security team "
+                f"which AI services are approved.")
+
+    def scope_of(self) -> Optional[dict]:
+        """The telemetry policy_scope of a per-user block, or None."""
+        scope = self.access_view().scope
+        return {"rule": "identity", "value": scope} if scope else None
 
     def access_link(self, host: str) -> str:
         """The local page to ask for a refused AI service, or "" when this
         company takes no requests (docs/specs/ai-access-allowlist.md, task 6)."""
-        if not (self.access_base and self.request_access and self.block_reason(host) == "not_approved"):
+        if not (self.access_base and self.access_view().request_access
+                and self.block_reason(host) == "not_approved"):
             return ""
         from urllib.parse import quote
         return f"{self.access_base}/access?h={quote(_host(host) or host, safe='')}"
@@ -559,7 +641,8 @@ class Engine:
                     return reason
         return None
 
-    def note(self, destination: str, verdict: str, reason: str, source: str = "proxy") -> None:
+    def note(self, destination: str, verdict: str, reason: str, source: str = "proxy",
+             policy_scope: Optional[dict] = None) -> None:
         """Record something that is not a prompt decision, e.g. an app that
         refused the device certificate (spec §3.1, pinned apps)."""
         p = self.policy
@@ -567,7 +650,7 @@ class Engine:
                      enforced=p.get("mode") == "enforce", destination=_host(destination), app="",
                      source=source, prompt_sha256="", prompt_len=0, mode=p.get("mode", "monitor"),
                      trust=self.trust.status, bundle_version=self.trust.bundle_version,
-                     reason=reason, model_state="not_run")
+                     reason=reason, model_state="not_run", policy_scope=policy_scope)
         self._count("pinned_" + verdict)
         self._record(d)
 

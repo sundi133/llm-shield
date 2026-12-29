@@ -57,6 +57,10 @@ class Blocked:
     status: str = "blocked"       # blocked | pending | approved | denied | expired | used | error
     always: bool = False
     answer: str = ""              # the reviewer's note, or why the request failed
+    # Whom the block was decided for (docs/specs/identity-ai-access-exceptions.md
+    # §4.2), sent with the request so a request made after a user switch still
+    # names them. "" when nobody was signed in.
+    user_key: str = ""
 
     def preview(self) -> str:
         if self.kind == "file":
@@ -64,6 +68,28 @@ class Blocked:
         t = " ".join((self.text or "").split())
         return t if len(t) <= PREVIEW_CHARS else t[:PREVIEW_CHARS] + "..."
 
+
+
+def user_allows_requests(people, user_key_fn) -> "bool | None":
+    """The per-user exception_requests flag from the people set
+    (docs/specs/identity-ai-access-exceptions.md §4.2), or None when it has no
+    entry for the user (the fleet bundle's flag applies)."""
+    if people is None or user_key_fn is None:
+        return None
+    try:
+        e = people.entry(user_key_fn())
+    except Exception:       # noqa: BLE001
+        return None
+    v = e.get("exception_requests") if isinstance(e, dict) else None
+    return v if isinstance(v, bool) else None
+
+
+def current_key(user_key_fn) -> str:
+    try:
+        k = user_key_fn() if user_key_fn is not None else ""
+    except Exception:       # noqa: BLE001
+        k = ""
+    return k if isinstance(k, str) else ""
 
 class Exceptions:
     def __init__(self, shield, policy: Callable[[], dict], *, clock: Callable[[], float] = time.time,
@@ -74,10 +100,18 @@ class Exceptions:
         self._lock = threading.Lock()
         self._blocks: dict[str, Blocked] = {}
         self._grants: dict[tuple, tuple] = {}       # (sha, destination) -> (grant, expires_at)
+        # Per-user request settings: set by the agent (people set, current user).
+        self.people = None
+        self.user_key_fn = None
 
     # ── what is kept ─────────────────────────────────────────────────
 
     def enabled(self) -> bool:
+        """Whether a block offers "Ask for an exception": the signed-in user's
+        setting when the people set has one, else the fleet bundle's."""
+        mine = user_allows_requests(self.people, self.user_key_fn)
+        if mine is not None:
+            return mine
         try:
             return (self.policy() or {}).get("exception_requests") is True
         except Exception:
@@ -112,9 +146,11 @@ class Exceptions:
                 return None
             sha = prompt_sha(text or "") if kind == "prompt" else hashlib.sha256(data or b"").hexdigest()
             now = self.clock()
+            who = current_key(self.user_key_fn)
             with self._lock:
                 for b in self._blocks.values():
-                    if b.sha == sha and b.destination == destination and b.kind == kind:
+                    if b.sha == sha and b.destination == destination and b.kind == kind \
+                            and b.user_key == who:
                         b.at, b.reason = now, reason or b.reason
                         if b.kind == "file" and b.data is None:
                             b.data = data
@@ -125,7 +161,8 @@ class Exceptions:
                                               sha=sha, at=now, reason=(reason or "")[:300],
                                               text=text if kind == "prompt" else None,
                                               data=data if kind == "file" else None,
-                                              name=(name or "attachment")[:255], mime=mime[:100])
+                                              name=(name or "attachment")[:255], mime=mime[:100],
+                                              user_key=who[:200])
                 self._prune(now)
                 return token if token in self._blocks else None
         except Exception:
@@ -190,11 +227,15 @@ class Exceptions:
 
     # ── Shield ───────────────────────────────────────────────────────
 
-    def _headers(self, key: str, extra: Optional[dict] = None) -> dict:
+    def _headers(self, key: str, extra: Optional[dict] = None, user_key: str = "") -> dict:
         h = {"X-API-Key": key, "X-Shield-Source": "device-agent"}
         dev = self.shield.device_id()
         if dev:
             h["X-Device-Id"] = dev
+        if user_key:
+            # Whom the block was for; Shield takes it only when this laptop
+            # reported that user (docs/specs/identity-ai-access-exceptions.md §4.3).
+            h["X-Shield-User"] = user_key
         h.update(extra or {})
         return h
 
@@ -220,7 +261,7 @@ class Exceptions:
                 status, raw = self.shield.http(
                     "POST", self.base + REQUEST_PATH,
                     self._headers(key, {"Content-Type": "application/json",
-                                        "X-Shield-Destination": b.destination}),
+                                        "X-Shield-Destination": b.destination}, user_key=b.user_key),
                     body, HTTP_TIMEOUT_S)
             else:
                 if b.data is None:
@@ -237,7 +278,7 @@ class Exceptions:
                     f"--{boundary}--\r\n".encode()]
                 status, raw = self.shield.http(
                     "POST", self.base + REQUEST_PATH + "/file",
-                    self._headers(key, {"Content-Type": f"multipart/form-data; boundary={boundary}",
+                    self._headers(key, user_key=b.user_key, extra={"Content-Type": f"multipart/form-data; boundary={boundary}",
                                         "X-Shield-Destination": b.destination}),
                     b"".join(parts), HTTP_TIMEOUT_S)
         except (OSError, TimeoutError):
@@ -276,7 +317,8 @@ class Exceptions:
         try:
             status, raw = self.shield.http(
                 "POST", self.base + REQUEST_PATH + "/site",
-                self._headers(key, {"Content-Type": "application/json"}),
+                self._headers(key, {"Content-Type": "application/json"},
+                              user_key=current_key(self.user_key_fn)),
                 json.dumps({"host": host, "reason": reason[:500]}).encode(), HTTP_TIMEOUT_S)
         except (OSError, TimeoutError):
             return 503, {"message": "Shield could not be reached. Try again in a minute."}

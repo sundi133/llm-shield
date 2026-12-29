@@ -1044,6 +1044,22 @@ default, and header team rules behave exactly as before. To adopt: upgrade
 laptops to agent 0.12.0, set `SHIELD_IDENTITY_SCOPES=on` on the guardrail server
 and the admin portal, turn on Record the signed-in user, then the card's switch.
 
+**AI apps and exception requests by person (agent 0.20.0).** A team rule can
+also set which AI apps its people may open and whether they may request
+exceptions, with named approvers. See "AI apps and exception requests by person
+(laptops)" in `docs/team-policies.md`. The agent fetches a signed per-user set
+(`GET /v1/edge/ai-access/people`) after each heartbeat and when the signed-in
+user changes. It keeps the last good copy if Shield cannot be reached, and uses
+the fleet's settings when the set has no entry for the user, the set has
+expired, or Shield answers 204. A tampered `people.json` fails verification.
+
+| Check | What it means |
+|---|---|
+| Devices shows "fleet AI apps and exception settings only" | The laptop runs an agent older than 0.20.0. Upgrade it. Shield still refuses a request from someone whose requests are off. |
+| A person still opens an app their rule blocks | Their user is not one the heartbeat reported (console or a session), the laptop has not synced since the change (up to a minute), or `SHIELD_IDENTITY_APP_ACCESS=off` is set. The agent log shows `per-user AI apps: updated` on each change. |
+| The Request exception link is missing for one person | Their rule sets Exception requests to off, or a lower layer does and nothing more specific turns it on. Effective policy for a person shows which layer decided it. |
+| An approver gets 403 | They are not on the most specific layer that names approvers for that person, they tried Approve every time or an AI app access request (admins only), or it is their own request. |
+
 ## Move a laptop to another fleet (agent 0.10.0)
 
 Install everyone with one kit, then put each laptop in the fleet whose policy it
