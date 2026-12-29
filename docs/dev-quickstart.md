@@ -43,6 +43,11 @@ one decision per tool call.
 
 ## Step 0 — Point at a Shield
 
+> **On Votal's cloud?** Your Shield URL is `https://api.guardrails.votal.ai`
+> and you make your own key in the portal, with no platform team or proxy
+> token needed. If you have not signed up yet, follow
+> [Start here (cloud)]({{ "/start/" | relative_url }}) first.
+
 You need a Shield endpoint. Use the one your team already deployed (e.g. on RunPod), or
 run one yourself:
 
