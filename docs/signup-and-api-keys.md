@@ -68,6 +68,12 @@ policy under **I/O Guardrails**. To try a policy without blocking anything, an
 administrator can switch the workspace to **monitor**: findings are then
 recorded and reported in `would_block`, and `"safe"` stays `true`.
 
+## Next steps
+
+[Start here (cloud)]({{ "/start/" | relative_url }}) picks up from here: how to
+connect your app, LLM proxy, agents, MCP servers and employees' laptops,
+inviting your team, and running in monitor mode before you enforce.
+
 ## Sign in again
 
 On the sign-in page choose **Email me a sign-in link**, enter your email and
