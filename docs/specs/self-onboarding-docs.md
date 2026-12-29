@@ -1,6 +1,6 @@
 # Spec: Self-onboarding docs for Endpoint and AI Agent Detection
 
-Status: **DRAFT 2026-12-29, awaiting approval.** Decisions needed: section 10.
+Status: **APPROVED 2026-12-29** with the recommended answer to Q1 to Q5 (section 10).
 Branch `spec/self-onboarding-docs`.
 Builds on: `docs/signup-and-api-keys.md` (sign-up),
 `docs/endpoint-secops-runbook.md`, `docs/device-dlp-agent.md`,
@@ -233,8 +233,9 @@ on; the page says to leave it off for this test.
 ### 4.5 Trial and release wording (used in E1, E2 and E3)
 
 > **On a trial.** A trial includes 5,000 requests a day, for the whole
-> workspace. Each laptop uses about 600 a day just staying in sync, and one
-> more for each AI prompt it checks. Keep a trial to **5 laptops or fewer**.
+> workspace. Each laptop uses about 600 a day just staying in sync (about 900
+> with **Record the signed-in user** on), and one more for each AI prompt it
+> checks. Keep a trial to **5 laptops or fewer**.
 > When the trial ends, laptops stop getting policy updates and Shield's
 > guardrails no longer answer. Uninstall the agent, or contact Votal to
 > continue.

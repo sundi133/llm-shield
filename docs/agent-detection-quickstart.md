@@ -1,8 +1,6 @@
 ---
 title: "AI Agent Detection: add it to your web app"
 layout: default
-nav_exclude: true
-search_exclude: true
 permalink: /agent-detection-quickstart/
 description: "Add Shield's AI agent detection to any web app in about 15 minutes: create a site key, paste one script tag, check it reports, and test it with a real AI agent. Recipes for plain HTML, Next.js, React and other single-page apps, WordPress, tag managers, Nginx, Apache, Cloudflare and CloudFront."
 ---
@@ -62,7 +60,7 @@ In the portal: **AI Agent Detection**, **Tag**, **New site key**.
 | Time | 2 minutes | 15 to 30 minutes |
 | Ad blockers | Some may block it on some visitors | Treated as your own code |
 | Content-Security-Policy | Allow Shield's address (two entries) | No change |
-| Decoys | Not available | Available |
+| Decoys | Available, [set up separately](/agent-detection-integration/#5-decoys-optional) | Available, set up separately |
 
 **Start with option A.** It is enough to see detections. Move to option B
 before you enforce anything.
@@ -229,6 +227,15 @@ Everything is in **watch mode**: Shield shows what it would act on, and
 nothing reaches your edge or your SIEM. Results depend on your traffic, so let
 it watch real visitors for one to two weeks before deciding to enforce.
 
+## What this does not show
+
+The script sees visitors that load your pages. AI pentest and attack agents
+(PentAGI, Strix and similar) often never do: they send requests straight to
+your sign-in and API routes, so this page alone will not show them. To see
+those too, follow
+[Agents that never load your pages](/agent-detection-tagless/). It needs a
+developer to add a small recipe to your app or edge.
+
 ## Declared agents and the hidden instruction
 
 - **Declared agents.** Some AI agents say what they are, in their browser
@@ -388,7 +395,7 @@ option A on these platforms, or forward at a CDN in front of them.
 | `/_shs/...` answers `404` from your own server | The forwarding rule is missing or doesn't cover the whole `/_shs/` path |
 | **Reporting**, but never **traps shown** | The page has no `<form>`, or **Hidden traps** is off on the key |
 | Every session shows the same network | The **Our CDN forwards /_shs/** tick doesn't match your setup. Tick it only when `/_shs/` goes through your forwarding rule |
-| Nothing under **Detections** after a minute | The scoring service isn't running for your workspace. Contact your Shield administrator |
+| Nothing under **Detections** after a minute | The scoring service isn't running for your workspace. Contact Votal, or your own Shield administrator if your company hosts Shield |
 
 ## Turning it off
 

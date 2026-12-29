@@ -12,8 +12,8 @@ For the admins who run the Votal device agent once it is rolled out. Setting
 it up is in the [admin guide](/device-dlp-agent/). Every procedure here says
 what to do, how long it takes to take effect, and what to check afterwards.
 
-In the portal, everything is under **Enterprise Controls, then Device DLP**
-unless stated.
+In the portal, everything is under **Endpoints > Endpoint DLP** unless stated.
+The page itself is headed **Device DLP**.
 
 ## How fast changes reach laptops
 
@@ -115,8 +115,8 @@ The policy editor validates every change before saving.
 
 ## Users ask for an exception (agent 0.8.0)
 
-When **Let users request exceptions** is on (Enterprise Controls, Exception
-Requests), a person whose message or upload Shield blocked can ask for an
+When **Let users request exceptions** is on (**Policies > Policy
+Exceptions**), a person whose message or upload Shield blocked can ask for an
 exception from the laptop:
 
 - The block message in the app ends with "Ask for an exception at
@@ -694,7 +694,7 @@ Viewer, under Windows Logs > Application.
 
 Prompts typed into Google Search AI Mode (`www.google.com/search?udm=50`) are
 screened like any other AI prompt when the policy has `google_ai_mode: true`
-(Device DLP > Policy > Google Search AI Mode). Laptops need agent 0.5.7 or
+(Endpoint DLP > Policy > Google Search AI Mode). Laptops need agent 0.5.7 or
 later; older agents ignore the switch.
 
 1. **Turn it on** in the portal and save the policy. Do not add
@@ -732,7 +732,7 @@ What to know:
 
 Files and images attached in ChatGPT (web and desktop app) or Claude (web and
 Claude Desktop) are sent to Shield's `/guardrails/file` when the policy has
-`file_screening: true` (Device DLP > Policy > Screen files and images
+`file_screening: true` (Endpoint DLP > Policy > Screen files and images
 uploaded to ChatGPT and Claude). Laptops need agent 0.6.0 or later; older
 agents ignore the switch.
 
@@ -813,7 +813,7 @@ What to know:
 
 From agent 0.7.0 the agent shows a desktop notification with Shield's reason
 when it blocks an upload (default) or, with **Blocked uploads and prompts**,
-a prompt (Device DLP > Policy > Tell people when something is blocked). It
+a prompt (Endpoint DLP > Policy > Tell people when something is blocked). It
 exists because ChatGPT shows "Upload failed because of a network issue" for
 a blocked upload.
 
@@ -854,7 +854,7 @@ restart the agent.
 
 From agent 0.11.0 the agent can report who is signed in at each laptop, so
 Devices and Telemetry name a person, not only a hostname. It is off until you
-turn it on: Device DLP > DLP policy > **Record the signed-in user**, then
+turn it on: Endpoint DLP > Policy > **Record the signed-in user**, then
 Save. Laptops pick it up on their next policy sync.
 
 **What it records.**
@@ -969,7 +969,7 @@ customer guide is "Policies by person (laptops)" in `docs/team-policies.md`.
 | Requirement | Where |
 |---|---|
 | Agent 0.11.0 or later (0.12.0 to apply a user switch within 10 seconds) | `votal-device-agent version` |
-| **Record the signed-in user** on | Device DLP > DLP policy (see "See who is signed in" above) |
+| **Record the signed-in user** on | Endpoint DLP > Policy (see "See who is signed in" above) |
 | A connected directory, for user, group and department assignments | Endpoint DLP > Directory (see "Directory sync" above). Fleet assignments work without one. |
 | `SHIELD_IDENTITY_SCOPES=on` | Both planes: the guardrail server (it applies the policies) and the admin portal (it only decides whether the card warns that they are off). Off by default. Read live, no restart. |
 

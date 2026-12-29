@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OLD_GROUPS = ["AI Assets", "Runtime Protection", "Security Operations", "Governance & Reporting",
-              "Developer Tools", "Votal AI Platform", "Identity & Access"]
+              "Developer Tools", "Votal AI Platform", "Identity & Access", "Enterprise Controls"]
 # Old label, optional markdown emphasis, then ">", "→", "->", "," or "then".
 PATH = re.compile(r"(?:" + "|".join(re.escape(g) for g in OLD_GROUPS) + r")\**\s*(?:>|→|->|,|then\b)")
 
@@ -39,4 +39,5 @@ def test_no_portal_path_through_an_old_group():
 def test_guard_catches_the_known_shapes():
     assert PATH.search("open AI Assets > AI Inventory")
     assert PATH.search("**Security Operations**, then **AI Agent Detection**")
+    assert PATH.search("**Enterprise Controls > Device DLP**")
     assert not PATH.search("see the Security Operations Quickstart")

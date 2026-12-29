@@ -1,8 +1,6 @@
 ---
 title: "AI Agent Detection: partner integration guide"
 layout: default
-nav_exclude: true
-search_exclude: true
 permalink: /agent-detection-integration/
 description: "How a customer turns on Shield's AI agent detection: a site key, one script tag, watch mode, then enforcement through their own firewall or CDN with a pull feed."
 ---
@@ -476,8 +474,9 @@ everything expires, and one switch clears it all. Watch mode first shows
 exactly what would have been challenged.
 
 **Can an agent just skip the tag?** Then its session sends no reports, and
-the tag alone can't judge it. The detection from SIEM logs, coming next,
-flags protected-form submits that arrive with no tag reports.
+the tag alone can't judge it. Request summaries from the app or edge cover
+that case: see
+[Agents that never load your pages](/agent-detection-tagless/).
 
 **What about agents that behave exactly like people?** Shield prefers no
 false fleet to catching a perfect imitation: such agents link into a fleet

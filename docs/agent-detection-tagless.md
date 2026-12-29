@@ -1,19 +1,21 @@
 ---
-title: "AI Agent Detection: agents that never load your pages (draft)"
+title: "AI Agent Detection: agents that never load your pages"
 layout: default
-nav_exclude: true
-search_exclude: true
 permalink: /agent-detection-tagless/
-description: "Draft. Catch AI agents that send raw HTTP to your login and API: request summaries from your app or edge, and breadcrumbs only an agent follows."
+description: "Catch AI agents that send raw HTTP to your login and API: request summaries from your app or edge, and breadcrumbs only an agent follows."
 ---
 
 # AI Agent Detection: agents that never load your pages
 {: .no_toc }
 
-**Draft.** Proof works today: a client that follows a breadcrumb or uses
-the decoy key on a real route appears in Detections as a clear AI agent.
-Scoring of the other signals and the portal settings section arrive in
-later releases.
+**What it detects today.** Proof: a client that follows a debug hint, or uses
+the fake API key on a real route, appears in **Detections** as a likely AI
+agent. Behavior alone, such as fast probing or trying many paths, is stored
+but not scored yet. So "nothing detected" here does not mean that nobody
+probed your API.
+
+Turn it on in the portal under **Agents & Tools > AI Agent Detection**: first
+**Request summaries** on the site key (**Tag**), then **Raw clients**.
 
 1. TOC
 {:toc}

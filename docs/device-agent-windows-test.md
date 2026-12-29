@@ -39,7 +39,7 @@ Things to know:
 
 In the Votal portal:
 
-1. **Device DLP**, then **Rollout kits**. Enter a fleet (for example `pilot`)
+1. **Endpoints > Endpoint DLP > Enrollment > Rollout kits**. Enter a fleet (for example `pilot`)
    and choose **Kaseya / other RMM (Windows)**. Intune for Windows produces
    the same `.msi` command.
 2. To test Claude Code and Codex: under **Coding agents on laptops**, click

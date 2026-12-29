@@ -93,6 +93,30 @@ When the trial ends your keys stop working (`402 trial_ended`). You can still
 sign in to the portal, and your workspace and its settings are kept: contact
 Votal to continue on a paid plan.
 
+### Laptops on a trial
+
+Laptops running the [device agent](/device-dlp-agent/) share the workspace's
+daily requests. Each one makes about 600 a day just staying in sync, or about
+900 with **Record the signed-in user** on, and one more for each AI prompt it
+checks. Keep a trial to **5 laptops or fewer**.
+
+When the daily limit is used up, or the trial has ended:
+
+- Your own rules on the laptop still block and mask, from the last policy it
+  received: in full for 24 hours, then for 7 days of grace, then only known
+  secrets are masked.
+- Your Shield guardrails do not answer. With **fail mode** `allow` (the
+  default) the prompt is sent. With `block`, laptops in fleets set to
+  enforce block AI prompts until Shield answers again.
+
+Uninstall the agent when a trial ends and you are not continuing, above all if
+you chose `block`.
+
+### Website detection on a trial
+
+[AI Agent Detection](/agent-detection-quickstart/) uses a site key, not an API
+key. Visits to your site do not use the workspace's daily requests.
+
 ## For operators: switching sign-up on
 
 Sign-up runs on the admin service (`shield.votal.ai`) and is off unless it is

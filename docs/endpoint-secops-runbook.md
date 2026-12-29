@@ -49,16 +49,16 @@ agent's local proxy.
 
 ## Phase 1. Prepare the portal
 
-1. **Start in monitor mode.** **Enterprise Controls > Device DLP**. The DLP
+1. **Start in monitor mode.** **Endpoints > Endpoint DLP > Policy**. The DLP
    policy starts in `monitor`: laptops record what they would have done and
    change nothing. Leave it there for the pilot.
-2. **Turn on the coding agents.** **Runtime Profiles**, card **Coding agents
+2. **Turn on the coding agents.** **Endpoints > Runtime Profiles**, card **Coding agents
    on laptops**: **Turn on for Claude Code**, **Turn on for Codex** and
    **Turn on for GitHub Copilot**, as needed. Set the pilot fleet's mode to
    **Monitor** for now. Details:
    [GitHub Copilot rollout](/copilot-hooks-rollout/) and
    [Claude Code rollout](/claude-code-production-rollout/).
-3. **Make a pilot kit.** **Device DLP > Rollout kits**. Fleet: `pilot`. MDM:
+3. **Make a pilot kit.** **Endpoint DLP > Enrollment > Rollout kits**. Fleet: `pilot`. MDM:
    **Intune**, platforms **Windows** and **Mac**. Laptops: `2`. Days: `7`.
    Click **Download rollout kit**.
 
@@ -202,7 +202,7 @@ If a check fails, see
 ## Phase 5. Roll out
 
 1. **Restrict enrollment to your laptops.** Export your MDM's device list as
-   CSV and upload it under **Device DLP > Company inventory**. A laptop whose
+   CSV and upload it under **Endpoint DLP > Enrollment > Company inventory**. A laptop whose
    serial number is not on the list is refused, even with a valid token.
 2. **Make a kit per fleet** (for example `sales`, `engineering`), with a
    laptop count and expiry that fit the rollout. Use a signed release.

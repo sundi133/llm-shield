@@ -9,8 +9,8 @@ description: Set up and run certificate-based agent identity. Your proxy checks 
 # Agent certificate identity runbook
 
 For the administrators who set up how AI agents prove who they are to Shield.
-In the portal, everything here is under **Enterprise Controls, then Agent
-Identity**. Spec: `docs/specs/agent-cert-identity.md`.
+In the portal, everything here is under **Advanced >
+Agent Identities**. Spec: `docs/specs/agent-cert-identity.md`.
 
 ## How it works
 
