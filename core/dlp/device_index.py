@@ -57,8 +57,9 @@ from core.dlp import devices as dv
 logger = logging.getLogger(__name__)
 
 #: Bumped when the set of indexes changes: "1" was the serial index alone,
-#: "2" added the fleet indexes, "3" the user index.
-VERSION = "3"
+#: "2" added the fleet indexes, "3" the user index, "4" users' SID keys in it
+#: (a directory person is found by SID even when the laptop's UPN differs).
+VERSION = "4"
 #: How long built indexes are trusted before the next use rebuilds them.
 REFRESH_S = 3600
 LOCK_S = 60
@@ -116,9 +117,14 @@ def _users_index_key(tenant_id: str) -> str:
 
 
 def user_terms(user: dict) -> set[str]:
-    """What a search by user matches for one user: lowercased."""
+    """What a search by user matches for one user: lowercased. A SID key
+    (`sid:s-1-...`) is a term too, so People and groups finds a person's
+    laptops by SID when their directory UPN is not the one the laptop reports."""
     name = str(user.get("name") or "").strip().lower()
     terms = {name, name.rsplit("\\", 1)[-1], str(user.get("upn") or "").strip().lower()}
+    key = str(user.get("key") or "").strip().lower()
+    if key.startswith("sid:"):
+        terms.add(key)
     return {t for t in terms if t}
 
 

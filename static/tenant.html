@@ -3068,7 +3068,7 @@
   .gov-table tbody tr:hover td, .telemetry-table tbody tr:hover td { background: var(--c-bg-subtle); }
 
   /* Badges: hairline pill, status tints */
-  .badge { height: 20px; padding: 0 0.4rem; border-radius: var(--r-sm); font-size: var(--t-xs); font-weight: 500; letter-spacing: 0;
+  .badge { height: 20px; padding: 0 0.4rem; border-radius: var(--r-sm); font-size: var(--t-xs); font-weight: 500; letter-spacing: 0; white-space: nowrap;
     background: var(--c-fill); color: var(--c-fg-muted); box-shadow: inset 0 0 0 1px var(--c-border); }
   .badge-basic { background: var(--c-fill); color: var(--c-fg-muted); box-shadow: inset 0 0 0 1px var(--c-border); }
   .badge-pro { background: var(--c-blue-bg); color: var(--c-blue); box-shadow: inset 0 0 0 1px var(--c-blue-border); }
@@ -3175,6 +3175,14 @@
   .filter-bar > :is(select, input[type=search], input[type=text], input:not([type])) { width: auto; min-width: 140px; }
   .filter-bar > input[type=search] { min-width: 220px; }
   .filter-bar label { display: inline-flex; align-items: center; gap: 0.375rem; margin: 0; font-weight: 400; color: var(--c-fg-muted); }
+  /* Devices table: fits its card. Headers stay on one line; the row actions
+     stack, so AI tools / Move / Revoke never push the table past the edge. */
+  .dd-devices th { white-space: nowrap; }
+  /* System Health in the sidebar: a green check or an amber mark, as text. */
+  #nav-badge-health.health-ok { color: var(--c-green); font-weight: 700; }
+  #nav-badge-health.health-warn { color: var(--c-amber); font-weight: 700; }
+  .dd-actions { display: flex; flex-direction: column; gap: 4px; align-items: stretch; }
+  .dd-actions button { margin: 0; white-space: nowrap; }
 
   /* Callouts: a quiet note at the top of a page ("where these controls live") */
   .card.callout { background: var(--c-bg-subtle); border-color: var(--c-border); box-shadow: none; margin-bottom: 1rem; }
@@ -9798,14 +9806,16 @@ function loadSystemHealth() {
   const healthyServices = Object.values(SYSTEM_HEALTH).filter(s => s === 'online').length;
   const totalServices = Object.keys(SYSTEM_HEALTH).length;
 
-  if (healthyServices === totalServices) {
-    document.getElementById('nav-badge-health').textContent = '✓';
-    document.getElementById('nav-badge-health').style.background = '#10b981';
-  } else {
-    document.getElementById('nav-badge-health').textContent = '!';
-    document.getElementById('nav-badge-health').style.background = '#f59e0b';
-  }
-  document.getElementById('nav-badge-health').classList.add('visible');
+  // A coloured mark like the sidebar's other counts, not a filled pill: the
+  // sidebar draws badges as text, so a background made a green blob with a
+  // grey check mark inside it.
+  const healthy = healthyServices === totalServices;
+  const badge = document.getElementById('nav-badge-health');
+  badge.textContent = healthy ? '✓' : '!';
+  badge.classList.toggle('health-ok', healthy);
+  badge.classList.toggle('health-warn', !healthy);
+  badge.title = healthy ? 'All services online' : `${totalServices - healthyServices} of ${totalServices} services need attention`;
+  badge.classList.add('visible');
 }
 
 function updateSystemHealthDisplay() {
@@ -26827,7 +26837,7 @@ async function ddDevices() {
     ? `<div class="muted">${byUser ? 'No laptop had a user matching this in the last 30 days. Users are recorded only when Record the signed-in user is on in the DLP policy (agent 0.11.0 or later).'
         : !s.devices ? 'No devices yet. Create an enrollment token under Enrollment and add it to your MDM install profile.'
         : any ? (d.next_cursor ? 'No matching devices on this page; try Next.' : 'No devices match these filters.') : 'No devices on this page.'}</div>`
-    : `<table style="width:100%;border-collapse:collapse;"><thead><tr style="text-align:left;color:var(--text-dim);">
+    : `<table class="dd-devices" style="width:100%;border-collapse:collapse;"><thead><tr style="text-align:left;color:var(--text-dim);">
         <th style="${DD_TD}"><input type="checkbox" id="dd-sel-all" title="Select every device on this page" onchange="ddToggleAll(this.checked)"></th><th style="${DD_TD}">Device</th><th style="${DD_TD}" title="Signed in at the console now. Hover for the UPN, other sessions and the last 30 days' users.">User</th><th style="${DD_TD}">Fleet</th><th style="${DD_TD}">OS</th><th style="${DD_TD}">Agent</th><th style="${DD_TD}">Last seen</th><th style="${DD_TD}">State</th><th style="${DD_TD}" title="Whether the laptop's proxy setting still points at the agent">Capture</th><th style="${DD_TD}" title="Disk encryption, firewall, OS protection, app control and antivirus, as the agent reports them">Posture</th><th style="${DD_TD}">Mode</th><th style="${DD_TD}">Model</th><th style="${DD_TD}"></th></tr></thead>
       <tbody>${d.devices.map(r => `<tr>
         <td style="${DD_TD}"><input type="checkbox" class="dd-sel" data-id="${xfEsc(r.device_id)}" ${ddSel.has(r.device_id) ? 'checked' : ''} onchange="ddToggle(this.dataset.id, this.checked)"></td>
@@ -26842,7 +26852,7 @@ async function ddDevices() {
         <td style="${DD_TD}">${ddPosture(r.posture)}</td>
         <td style="${DD_TD}">${xfEsc(r.mode || '-')}</td>
         <td style="${DD_TD}">${r.model_ok === null ? '-' : r.model_ok ? 'as pinned' : '<span class="badge badge-danger">digest differs</span>'}</td>
-        <td style="${DD_TD}white-space:nowrap;"><button class="small secondary" data-device="${xfEsc(r.hostname || r.device_id)}" onclick="aiInvByDevice(this.dataset.device)" title="AI apps, agents and MCP servers seen or running on this laptop">AI tools</button> <button class="small secondary" data-id="${xfEsc(r.device_id)}" data-host="${xfEsc(r.hostname)}" data-fleet="${xfEsc(r.fleet)}" onclick="ddMoveOne(this.dataset.id, this.dataset.host, this.dataset.fleet)" title="Put this laptop in another fleet. Needs agent 0.10.0 or later; nothing is reinstalled.">Move</button> <button class="small danger" data-id="${xfEsc(r.device_id)}" data-host="${xfEsc(r.hostname)}" onclick="ddRevoke(this.dataset.id, this.dataset.host)">Revoke</button></td></tr>`).join('')}</tbody></table>`;
+        <td style="${DD_TD}"><div class="dd-actions"><button class="small secondary" data-device="${xfEsc(r.hostname || r.device_id)}" onclick="aiInvByDevice(this.dataset.device)" title="AI apps, agents and MCP servers seen or running on this laptop">AI tools</button> <button class="small secondary" data-id="${xfEsc(r.device_id)}" data-host="${xfEsc(r.hostname)}" data-fleet="${xfEsc(r.fleet)}" onclick="ddMoveOne(this.dataset.id, this.dataset.host, this.dataset.fleet)" title="Put this laptop in another fleet. Needs agent 0.10.0 or later; nothing is reinstalled.">Move</button> <button class="small danger" data-id="${xfEsc(r.device_id)}" data-host="${xfEsc(r.hostname)}" onclick="ddRevoke(this.dataset.id, this.dataset.host)">Revoke</button></div></td></tr>`).join('')}</tbody></table>`;
   ddMoveBar();
   const prev = ddView.page > 0, next = !!d.next_cursor;
   const short = d.devices.length < DD_PAGE && next;
