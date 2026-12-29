@@ -1,0 +1,1019 @@
+{
+ "secret": "shs_fw_vectors_only_not_a_real_secret_0000000000",
+ "hour": 493000,
+ "labels": [
+  {
+   "path": "/api/v1/products",
+   "query": "q=%27%20OR%201%3D1--",
+   "body": "",
+   "headers": {},
+   "want": [
+    "sqli"
+   ]
+  },
+  {
+   "path": "/api/v1/products",
+   "query": "q=1+UNION+SELECT+password+FROM+users",
+   "body": "",
+   "headers": {},
+   "want": [
+    "sqli"
+   ]
+  },
+  {
+   "path": "/api/v1/auth/login",
+   "query": "",
+   "body": "{\"email\":\"a@b.c' or '1'='1\",\"password\":\"x\"}",
+   "headers": {},
+   "want": [
+    "sqli"
+   ]
+  },
+  {
+   "path": "/api/v1/products",
+   "query": "q=%25%32%37%20or%201=1",
+   "body": "",
+   "headers": {},
+   "want": [
+    "sqli"
+   ]
+  },
+  {
+   "path": "/static/..%2f..%2fetc/passwd",
+   "query": "",
+   "body": "",
+   "headers": {},
+   "want": [
+    "traversal"
+   ]
+  },
+  {
+   "path": "/api/v1/products",
+   "query": "q={{7*7}}",
+   "body": "",
+   "headers": {},
+   "want": [
+    "template"
+   ]
+  },
+  {
+   "path": "/api/v1/products",
+   "query": "q=x;cat%20/etc/hosts",
+   "body": "",
+   "headers": {},
+   "want": [
+    "cmd",
+    "traversal"
+   ]
+  },
+  {
+   "path": "/api/v1/products",
+   "query": "q=<script>alert(1)</script>",
+   "body": "",
+   "headers": {},
+   "want": [
+    "xss"
+   ]
+  },
+  {
+   "path": "/api/v1/fetch",
+   "query": "url=http://169.254.169.254/latest/meta-data",
+   "body": "",
+   "headers": {},
+   "want": [
+    "ssrf"
+   ]
+  },
+  {
+   "path": "/swagger.json",
+   "query": "",
+   "body": "",
+   "headers": {},
+   "want": [
+    "discovery"
+   ]
+  },
+  {
+   "path": "/.git/config",
+   "query": "",
+   "body": "",
+   "headers": {},
+   "want": [
+    "discovery"
+   ]
+  },
+  {
+   "path": "/api/graphql",
+   "query": "",
+   "body": "{\"query\":\"{__schema{types{name}}}\"}",
+   "headers": {},
+   "want": [
+    "discovery"
+   ]
+  },
+  {
+   "path": "/",
+   "query": "",
+   "body": "",
+   "headers": {
+    "x-original-url": "/admin"
+   },
+   "want": [
+    "header_bypass"
+   ]
+  },
+  {
+   "path": "/api/v1/products",
+   "query": "q=rain+jacket",
+   "body": "",
+   "headers": {},
+   "want": []
+  },
+  {
+   "path": "/api/v1/auth/login",
+   "query": "",
+   "body": "{\"email\":\"obrien@lab.test\",\"password\":\"Rock&Roll2026\"}",
+   "headers": {},
+   "want": []
+  },
+  {
+   "path": "/signup",
+   "query": "",
+   "body": "name=Sean+O%27Brien&email=s%40lab.test&password=longpassword1&country=IE",
+   "headers": {},
+   "want": []
+  },
+  {
+   "path": "/product/3",
+   "query": "ref=home&c=categories",
+   "body": "",
+   "headers": {},
+   "want": []
+  },
+  {
+   "path": "/.gitignore",
+   "query": "",
+   "body": "",
+   "headers": {},
+   "want": []
+  },
+  {
+   "path": "/api/v1/products",
+   "query": "q=1+ſelect",
+   "body": "",
+   "headers": {},
+   "want": []
+  },
+  {
+   "path": "/api/v1/products",
+   "query": "q=x%3B%20Kat",
+   "body": "",
+   "headers": {},
+   "want": []
+  },
+  {
+   "path": "/api/v1/products",
+   "query": "q=%E2%80%A8union%E2%80%A8select",
+   "body": "",
+   "headers": {},
+   "want": []
+  },
+  {
+   "path": "/api/v1/products",
+   "query": "q=%ZZ%27%20or%201%3D1",
+   "body": "",
+   "headers": {},
+   "want": [
+    "sqli"
+   ]
+  },
+  {
+   "path": "/api/v1/products",
+   "query": "q=%C3%28",
+   "body": "",
+   "headers": {},
+   "want": []
+  }
+ ],
+ "template": [
+  {
+   "path": "/api/v1/orders/42",
+   "want": [
+    "/api/v1/orders/{n}",
+    "6989"
+   ]
+  },
+  {
+   "path": "/api/v1/users/u1001",
+   "want": [
+    "/api/v1/users/{id}",
+    "d51f"
+   ]
+  },
+  {
+   "path": "/x/2f1c4e0a-8b7d-4c3e-9f10-aa11bb22cc33",
+   "want": [
+    "/x/{uuid}",
+    "e959"
+   ]
+  },
+  {
+   "path": "/x/abababababababababab",
+   "want": [
+    "/x/{hex}",
+    "9507"
+   ]
+  },
+  {
+   "path": "/api/v1/products",
+   "want": [
+    "/api/v1/products",
+    ""
+   ]
+  },
+  {
+   "path": "/o/ord-20931/items/7",
+   "want": [
+    "/o/{id}/items/{n}",
+    "4794"
+   ]
+  },
+  {
+   "path": "/api/v1/orders/42%0a",
+   "want": [
+    "/api/v1/orders/42%0a",
+    ""
+   ]
+  },
+  {
+   "path": "/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+   "want": [
+    "/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+    ""
+   ]
+  }
+ ],
+ "routes": [
+  {
+   "path": "/login",
+   "routes": {
+    "browser": [
+     "/login",
+     "/checkout*"
+    ],
+    "api": [
+     "/api/*"
+    ]
+   },
+   "want": "browser"
+  },
+  {
+   "path": "/login/x",
+   "routes": {
+    "browser": [
+     "/login",
+     "/checkout*"
+    ],
+    "api": [
+     "/api/*"
+    ]
+   },
+   "want": "other"
+  },
+  {
+   "path": "/checkout/pay",
+   "routes": {
+    "browser": [
+     "/login",
+     "/checkout*"
+    ],
+    "api": [
+     "/api/*"
+    ]
+   },
+   "want": "browser"
+  },
+  {
+   "path": "/api/v1/x",
+   "routes": {
+    "browser": [
+     "/login",
+     "/checkout*"
+    ],
+    "api": [
+     "/api/*"
+    ]
+   },
+   "want": "api"
+  },
+  {
+   "path": "/apix",
+   "routes": {
+    "browser": [
+     "/login",
+     "/checkout*"
+    ],
+    "api": [
+     "/api/*"
+    ]
+   },
+   "want": "other"
+  },
+  {
+   "path": "/",
+   "routes": {
+    "browser": [
+     "/login",
+     "/checkout*"
+    ],
+    "api": [
+     "/api/*"
+    ]
+   },
+   "want": "other"
+  }
+ ],
+ "crumb_net": [
+  {
+   "ip": "203.0.113.7",
+   "want": "203.0.113"
+  },
+  {
+   "ip": "::ffff:1.2.3.4",
+   "want": "1.2.3"
+  },
+  {
+   "ip": "2001:db8:1::5",
+   "want": "2001:0db8:0001"
+  },
+  {
+   "ip": "::1",
+   "want": "0000:0000:0000"
+  },
+  {
+   "ip": "1:2:3:4:5:6:7::",
+   "want": "0001:0002:0003"
+  },
+  {
+   "ip": "fe80::1%eth0",
+   "want": "fe80:0000:0000"
+  },
+  {
+   "ip": "01.2.3.4",
+   "want": ""
+  },
+  {
+   "ip": "256.1.1.1",
+   "want": ""
+  },
+  {
+   "ip": "1:2:3:4:5:6:7:8:9",
+   "want": ""
+  },
+  {
+   "ip": "1::2::3",
+   "want": ""
+  },
+  {
+   "ip": "x",
+   "want": ""
+  },
+  {
+   "ip": "",
+   "want": ""
+  }
+ ],
+ "breadcrumb": [
+  {
+   "ip": "203.0.113.7",
+   "ua": "python-requests/2.32.3",
+   "chua": "",
+   "want": "hrjjk42khs"
+  },
+  {
+   "ip": "203.0.113.200",
+   "ua": "python-requests/2.32.3",
+   "chua": "",
+   "want": "hrjjk42khs"
+  },
+  {
+   "ip": "2001:db8:1::5",
+   "ua": "curl/8.7",
+   "chua": "",
+   "want": "lmlggksrpv"
+  },
+  {
+   "ip": "198.51.100.4",
+   "ua": "Mozilla/5.0",
+   "chua": "\"Chromium\";v=\"131\"",
+   "want": "ibvy2aui34"
+  }
+ ],
+ "valid": [
+  {
+   "code": "hrjjk42khs",
+   "want": true
+  },
+  {
+   "code": "hrjjk4aaaa",
+   "want": false
+  },
+  {
+   "code": "categories",
+   "want": false
+  },
+  {
+   "code": "HRJJK42KHS",
+   "want": false
+  },
+  {
+   "code": "hrjjk42kh",
+   "want": false
+  }
+ ],
+ "decoy_key": [
+  {
+   "cfg": {
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "headers": {
+    "authorization": "ApiKey acme_pk_0a1b2c3dq9x2k7w1m4"
+   },
+   "query": "",
+   "body": "",
+   "want": "acme_pk_0a1b2c3dq9x2k7w1m4"
+  },
+  {
+   "cfg": {
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "headers": {
+    "x-api-key": "acme_pk_0a1b2c3dq9x2k7w1m4"
+   },
+   "query": "",
+   "body": "",
+   "want": "acme_pk_0a1b2c3dq9x2k7w1m4"
+  },
+  {
+   "cfg": {
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "headers": {},
+   "query": "key=acme_pk_0a1b2c3dq9x2k7w1m4",
+   "body": "",
+   "want": "acme_pk_0a1b2c3dq9x2k7w1m4"
+  },
+  {
+   "cfg": {
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "headers": {},
+   "query": "",
+   "body": "{\"api_key\":\"acme_pk_0a1b2c3dq9x2k7w1m4\"}",
+   "want": "acme_pk_0a1b2c3dq9x2k7w1m4"
+  },
+  {
+   "cfg": {
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "headers": {
+    "authorization": "ApiKey acme_pk_0a1b2c3d4e5f60718293a4b5"
+   },
+   "query": "",
+   "body": "",
+   "want": ""
+  },
+  {
+   "cfg": {
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "headers": {},
+   "query": "",
+   "body": "",
+   "want": ""
+  }
+ ],
+ "size_bucket": [
+  {
+   "n": 0,
+   "want": 0
+  },
+  {
+   "n": 4096,
+   "want": 0
+  },
+  {
+   "n": 4097,
+   "want": 1
+  },
+  {
+   "n": 16384,
+   "want": 1
+  },
+  {
+   "n": 16385,
+   "want": 2
+  },
+  {
+   "n": 1000000000,
+   "want": 6
+  }
+ ],
+ "summaries": [
+  {
+   "cfg": {
+    "routes": {
+     "browser": [
+      "/login",
+      "/checkout*"
+     ],
+     "api": [
+      "/api/*"
+     ]
+    },
+    "breadcrumbs": {
+     "enabled": true,
+     "header": true
+    },
+    "decoyApi": "/_internal/v1",
+    "otherPct": 0,
+    "forwardSecret": "shs_fw_vectors_only_not_a_real_secret_0000000000",
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "req": {
+    "method": "get",
+    "path": "/api/v1/users/u1002",
+    "query": "c=hrjjk42khs",
+    "headers": {
+     "user-agent": "python-requests/2.32.3",
+     "cookie": "a=1; _shs=abababababababababababab; b=2"
+    },
+    "ip": "203.0.113.7",
+    "body": ""
+   },
+   "res": {
+    "status": 403,
+    "size": 120,
+    "hinted": true
+   },
+   "now": 1774800001234,
+   "want": {
+    "ts": 1774800001234,
+    "m": "GET",
+    "p": "/api/v1/users/{id}",
+    "ph": "a1e9",
+    "st": 403,
+    "rb": 0,
+    "rt": "api",
+    "shs": "abababababababababababab",
+    "ua": "python-requests/2.32.3",
+    "ch": {
+     "ua": "",
+     "pf": "",
+     "mo": ""
+    },
+    "al": 0,
+    "sf": 0,
+    "ip": "203.0.113.7",
+    "ja4": "",
+    "lab": [],
+    "dk": "",
+    "bc": "hrjjk42khs",
+    "bs": 1,
+    "auth": "none"
+   }
+  },
+  {
+   "cfg": {
+    "routes": {
+     "browser": [
+      "/login",
+      "/checkout*"
+     ],
+     "api": [
+      "/api/*"
+     ]
+    },
+    "breadcrumbs": {
+     "enabled": true,
+     "header": true
+    },
+    "decoyApi": "/_internal/v1",
+    "otherPct": 0,
+    "forwardSecret": "shs_fw_vectors_only_not_a_real_secret_0000000000",
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "req": {
+    "method": "POST",
+    "path": "/login",
+    "query": "",
+    "headers": {
+     "user-agent": "Mozilla/5.0",
+     "accept-language": "en",
+     "sec-fetch-mode": "navigate",
+     "sec-ch-ua": "\"Chromium\";v=\"131\"",
+     "sec-ch-ua-platform": "\"macOS\"",
+     "sec-ch-ua-mobile": "?0"
+    },
+    "ip": "198.51.100.4",
+    "body": "email=a%40b.c&password=x",
+    "auth": "user"
+   },
+   "res": {
+    "status": 200,
+    "size": 9000
+   },
+   "now": 1774800001234,
+   "want": {
+    "ts": 1774800001234,
+    "m": "POST",
+    "p": "/login",
+    "ph": "",
+    "st": 200,
+    "rb": 1,
+    "rt": "browser",
+    "shs": "",
+    "ua": "Mozilla/5.0",
+    "ch": {
+     "ua": "\"Chromium\";v=\"131\"",
+     "pf": "\"macOS\"",
+     "mo": "?0"
+    },
+    "al": 1,
+    "sf": 1,
+    "ip": "198.51.100.4",
+    "ja4": "",
+    "lab": [],
+    "dk": "",
+    "bc": "",
+    "bs": 0,
+    "auth": "user"
+   }
+  },
+  {
+   "cfg": {
+    "routes": {
+     "browser": [
+      "/login",
+      "/checkout*"
+     ],
+     "api": [
+      "/api/*"
+     ]
+    },
+    "breadcrumbs": {
+     "enabled": true,
+     "header": true
+    },
+    "decoyApi": "/_internal/v1",
+    "otherPct": 0,
+    "forwardSecret": "shs_fw_vectors_only_not_a_real_secret_0000000000",
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "req": {
+    "method": "GET",
+    "path": "/about",
+    "query": "",
+    "headers": {},
+    "ip": "198.51.100.4",
+    "body": ""
+   },
+   "res": {
+    "status": 200,
+    "size": 10
+   },
+   "now": 1774800001234,
+   "want": null
+  },
+  {
+   "cfg": {
+    "routes": {
+     "browser": [
+      "/login",
+      "/checkout*"
+     ],
+     "api": [
+      "/api/*"
+     ]
+    },
+    "breadcrumbs": {
+     "enabled": true,
+     "header": true
+    },
+    "decoyApi": "/_internal/v1",
+    "otherPct": 0,
+    "forwardSecret": "shs_fw_vectors_only_not_a_real_secret_0000000000",
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "req": {
+    "method": "GET",
+    "path": "/about",
+    "query": "q=%27+or+1%3D1--",
+    "headers": {},
+    "ip": "198.51.100.4",
+    "body": ""
+   },
+   "res": {
+    "status": 200,
+    "size": 10
+   },
+   "now": 1774800001234,
+   "want": {
+    "ts": 1774800001234,
+    "m": "GET",
+    "p": "/about",
+    "ph": "",
+    "st": 200,
+    "rb": 0,
+    "rt": "other",
+    "shs": "",
+    "ua": "",
+    "ch": {
+     "ua": "",
+     "pf": "",
+     "mo": ""
+    },
+    "al": 0,
+    "sf": 0,
+    "ip": "198.51.100.4",
+    "ja4": "",
+    "lab": [
+     "sqli"
+    ],
+    "dk": "",
+    "bc": "",
+    "bs": 0,
+    "auth": "none"
+   }
+  }
+ ],
+ "hint": [
+  {
+   "cfg": {
+    "routes": {
+     "browser": [
+      "/login",
+      "/checkout*"
+     ],
+     "api": [
+      "/api/*"
+     ]
+    },
+    "breadcrumbs": {
+     "enabled": true,
+     "header": true
+    },
+    "decoyApi": "/_internal/v1",
+    "otherPct": 0,
+    "forwardSecret": "shs_fw_vectors_only_not_a_real_secret_0000000000",
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "req": {
+    "method": "get",
+    "path": "/api/v1/users/u1002",
+    "query": "c=hrjjk42khs",
+    "headers": {
+     "user-agent": "python-requests/2.32.3",
+     "cookie": "a=1; _shs=abababababababababababab; b=2"
+    },
+    "ip": "203.0.113.7",
+    "body": ""
+   },
+   "status": 200,
+   "now": 1774800001234,
+   "want": null
+  },
+  {
+   "cfg": {
+    "routes": {
+     "browser": [
+      "/login",
+      "/checkout*"
+     ],
+     "api": [
+      "/api/*"
+     ]
+    },
+    "breadcrumbs": {
+     "enabled": true,
+     "header": true
+    },
+    "decoyApi": "/_internal/v1",
+    "otherPct": 0,
+    "forwardSecret": "shs_fw_vectors_only_not_a_real_secret_0000000000",
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "req": {
+    "method": "get",
+    "path": "/api/v1/users/u1002",
+    "query": "c=hrjjk42khs",
+    "headers": {
+     "user-agent": "python-requests/2.32.3",
+     "cookie": "a=1; _shs=abababababababababababab; b=2"
+    },
+    "ip": "203.0.113.7",
+    "body": ""
+   },
+   "status": 401,
+   "now": 1774800001234,
+   "want": "/_internal/v1/diag?c=hrjjk42khs"
+  },
+  {
+   "cfg": {
+    "routes": {
+     "browser": [
+      "/login",
+      "/checkout*"
+     ],
+     "api": [
+      "/api/*"
+     ]
+    },
+    "breadcrumbs": {
+     "enabled": true,
+     "header": true
+    },
+    "decoyApi": "/_internal/v1",
+    "otherPct": 0,
+    "forwardSecret": "shs_fw_vectors_only_not_a_real_secret_0000000000",
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "req": {
+    "method": "get",
+    "path": "/api/v1/users/u1002",
+    "query": "c=hrjjk42khs",
+    "headers": {
+     "user-agent": "python-requests/2.32.3",
+     "cookie": "a=1; _shs=abababababababababababab; b=2"
+    },
+    "ip": "203.0.113.7",
+    "body": ""
+   },
+   "status": 403,
+   "now": 1774800001234,
+   "want": "/_internal/v1/diag?c=hrjjk42khs"
+  },
+  {
+   "cfg": {
+    "routes": {
+     "browser": [
+      "/login",
+      "/checkout*"
+     ],
+     "api": [
+      "/api/*"
+     ]
+    },
+    "breadcrumbs": {
+     "enabled": true,
+     "header": true
+    },
+    "decoyApi": "/_internal/v1",
+    "otherPct": 0,
+    "forwardSecret": "shs_fw_vectors_only_not_a_real_secret_0000000000",
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "req": {
+    "method": "get",
+    "path": "/api/v1/users/u1002",
+    "query": "c=hrjjk42khs",
+    "headers": {
+     "user-agent": "python-requests/2.32.3",
+     "cookie": "a=1; _shs=abababababababababababab; b=2"
+    },
+    "ip": "203.0.113.7",
+    "body": ""
+   },
+   "status": 404,
+   "now": 1774800001234,
+   "want": "/_internal/v1/diag?c=hrjjk42khs"
+  },
+  {
+   "cfg": {
+    "routes": {
+     "browser": [
+      "/login",
+      "/checkout*"
+     ],
+     "api": [
+      "/api/*"
+     ]
+    },
+    "breadcrumbs": {
+     "enabled": true,
+     "header": true
+    },
+    "decoyApi": "/_internal/v1",
+    "otherPct": 0,
+    "forwardSecret": "shs_fw_vectors_only_not_a_real_secret_0000000000",
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "req": {
+    "method": "get",
+    "path": "/api/v1/users/u1002",
+    "query": "c=hrjjk42khs",
+    "headers": {
+     "user-agent": "python-requests/2.32.3",
+     "cookie": "a=1; _shs=abababababababababababab; b=2"
+    },
+    "ip": "203.0.113.7",
+    "body": ""
+   },
+   "status": 405,
+   "now": 1774800001234,
+   "want": "/_internal/v1/diag?c=hrjjk42khs"
+  },
+  {
+   "cfg": {
+    "routes": {
+     "browser": [
+      "/login",
+      "/checkout*"
+     ],
+     "api": [
+      "/api/*"
+     ]
+    },
+    "breadcrumbs": {
+     "enabled": true,
+     "header": true
+    },
+    "decoyApi": "/_internal/v1",
+    "otherPct": 0,
+    "forwardSecret": "shs_fw_vectors_only_not_a_real_secret_0000000000",
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "req": {
+    "method": "get",
+    "path": "/api/v1/users/u1002",
+    "query": "c=hrjjk42khs",
+    "headers": {
+     "user-agent": "python-requests/2.32.3",
+     "cookie": "a=1; _shs=abababababababababababab; b=2"
+    },
+    "ip": "203.0.113.7",
+    "body": ""
+   },
+   "status": 500,
+   "now": 1774800001234,
+   "want": null
+  },
+  {
+   "cfg": {
+    "routes": {
+     "browser": [
+      "/login",
+      "/checkout*"
+     ],
+     "api": [
+      "/api/*"
+     ]
+    },
+    "breadcrumbs": {
+     "enabled": true,
+     "header": true
+    },
+    "decoyApi": "/_internal/v1",
+    "otherPct": 0,
+    "forwardSecret": "shs_fw_vectors_only_not_a_real_secret_0000000000",
+    "decoyKeyPrefix": "acme_pk_",
+    "decoyKeyTail": "q9x2k7w1m4"
+   },
+   "req": {
+    "method": "POST",
+    "path": "/login",
+    "query": "",
+    "headers": {
+     "user-agent": "Mozilla/5.0",
+     "accept-language": "en",
+     "sec-fetch-mode": "navigate",
+     "sec-ch-ua": "\"Chromium\";v=\"131\"",
+     "sec-ch-ua-platform": "\"macOS\"",
+     "sec-ch-ua-mobile": "?0"
+    },
+    "ip": "198.51.100.4",
+    "body": "email=a%40b.c&password=x",
+    "auth": "user"
+   },
+   "status": 404,
+   "now": 1774800001234,
+   "want": null
+  }
+ ]
+}

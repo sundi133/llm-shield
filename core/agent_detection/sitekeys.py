@@ -7,7 +7,7 @@ else. The collector checks the request's Origin against the key's origins.
 Keys (Redis, or an in-memory fallback when there is none):
 
   agd:sitekey:{site_key}   JSON {site_key, tenant, origins, platform, consent,
-                                 xff_hops, traps, decoys, label, created, created_by}
+                                 xff_hops, traps, decoys, summaries, label, created, created_by}
   agd:{tenant}:sitekeys    set of the tenant's site keys
   agd:tag_tenants          set of tenants with at least one site key (the
                            worker reads only these tenants' beacon streams)
@@ -137,7 +137,8 @@ def tag_tenants() -> list[str]:
 
 def create(tenant: str, *, origins, platform: str = "web", consent: str = "none",
            xff_hops: int = 1, traps: bool = True, decoys: bool = False, label: str = "",
-           created_by: str = "", decoys_via_app: bool = False, trap_placement: str = "hidden") -> dict:
+           created_by: str = "", decoys_via_app: bool = False, trap_placement: str = "hidden",
+           summaries: bool = False) -> dict:
     if not tenant:
         raise SiteKeyError("no tenant")
     if platform not in PLATFORMS:
@@ -162,7 +163,9 @@ def create(tenant: str, *, origins, platform: str = "web", consent: str = "none"
         "decoys": bool(decoys),        # rev 9: the tag places D3 on this site's pages
         "decoys_via_app": bool(decoys_via_app),   # decoy paths reach the collector through the app
         "trap_placement": trap_placement,
-        "forward_secret": (FORWARD_PREFIX + secrets.token_hex(24)) if (xff_hops == 2 or decoys_via_app) else "",
+        "summaries": bool(summaries),   # tagless: the app or edge sends request summaries to /r
+        "forward_secret": (FORWARD_PREFIX + secrets.token_hex(24))
+                          if (xff_hops == 2 or decoys_via_app or summaries) else "",
         "label": (label or "")[:80],
         "created": int(time.time()),
         "created_by": (created_by or "")[:120],
@@ -181,11 +184,11 @@ def create(tenant: str, *, origins, platform: str = "web", consent: str = "none"
     return rec
 
 
-UPDATABLE = ("decoys", "decoys_via_app", "label", "trap_placement")
+UPDATABLE = ("decoys", "decoys_via_app", "label", "trap_placement", "summaries")
 
 
 def update(tenant: str, site_key: str, **changes) -> Optional[dict]:
-    """Change `decoys`, `decoys_via_app` or `label` on one of the tenant's keys.
+    """Change `decoys`, `decoys_via_app`, `summaries`, `trap_placement` or `label` on one of the tenant's keys.
     None when the key doesn't exist or belongs to another tenant."""
     unknown = set(changes) - set(UPDATABLE)
     if unknown:
@@ -199,7 +202,7 @@ def update(tenant: str, site_key: str, **changes) -> Optional[dict]:
         if v is None:
             continue
         rec[k] = str(v)[:80] if k == "label" else v if k == "trap_placement" else bool(v)
-    if rec.get("decoys_via_app") and not rec.get("forward_secret"):
+    if (rec.get("decoys_via_app") or rec.get("summaries")) and not rec.get("forward_secret"):
         rec["forward_secret"] = FORWARD_PREFIX + secrets.token_hex(24)
     _store(rec)
     return rec
