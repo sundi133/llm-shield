@@ -389,7 +389,8 @@ def _summary(s: dict) -> dict:
             "renderer": str(dev.get("renderer", ""))[:80], "renderer_class": dev.get("renderer_class"),
             "device": scoring.device_of(s), "clients": len(s.get("clients") or []),
             "networks": len(s.get("nets") or []), "traps": s.get("traps", {}),
-            "links": (s.get("links") or [])[:20], "pack": v.get("pack"),
+            "links": (s.get("links") or [])[:20], "linked_by": (s.get("linked_by") or [])[:20],
+            "pack": v.get("pack"),
             "decoys": (s.get("decoys") or [])[:20], "pseudo": bool(s.get("pseudo")),
             "decoy_total": s.get("decoy_total", len(s.get("decoys") or [])),
             "findings": scoring.findings_of(v), "browser": scoring.browser_label(s),
@@ -625,7 +626,7 @@ def _notify_view(notify, tid: str) -> dict:
         hooks = 0
     return {"settings": notify.public(notify.load(tid)), "status": notify.status(tid),
             "email_ready": notify.email_ready(), "webhooks_subscribed": hooks, "event": notify.EVENT,
-            "queued": notify.queue_len(tid)}
+            "queued": notify.queue_len(tid), "returns_on": notify.returns_env()}
 
 
 @router.get("/v1/agent-detection/notifications")
