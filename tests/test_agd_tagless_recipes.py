@@ -230,6 +230,19 @@ def test_config_from_env():
     assert T.config_from_env(env)["routes"] == {"api": ["/api/*"]}
     with pytest.raises(ValueError):
         T.config_from_env({})
+    url = {**env, "SHIELD_AGD_COLLECTOR_URL": "https://u"}       # the name the portal shows wins
+    del url["SHIELD_AGD_COLLECTOR"]
+    assert T.config_from_env(url)["collectorUrl"] == "https://u"
+    assert T.config_from_env({**url, "SHIELD_AGD_COLLECTOR": "https://c"})["collectorUrl"] == "https://u"
+
+
+@needs_node
+def test_js_config_from_env_reads_the_portal_name():
+    out = subprocess.run([NODE, "--input-type=module", "-e",
+        "import {configFromEnv} from './examples/agd-tagless/agd-tagless.mjs';"
+        "console.log(configFromEnv({SHIELD_AGD_COLLECTOR_URL:'https://u',SHIELD_AGD_SITE_KEY:'k',"
+        "SHIELD_AGD_FORWARD_SECRET:'s'}).collectorUrl)"], capture_output=True, text=True, cwd=ROOT, timeout=30)
+    assert out.stdout.strip() == "https://u", out.stderr
 
 
 # ── end to end: the recipe's batch through the collector (task 1) ───────

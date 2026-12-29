@@ -382,14 +382,15 @@ export class Sender {
 }
 
 /** Settings from environment variables (the same names in every wrapper):
- *    SHIELD_AGD_COLLECTOR         your collector URL, e.g. https://collect.votal.ai
+ *    SHIELD_AGD_COLLECTOR_URL     your collector URL, e.g. https://collect.votal.ai
+ *                                 (SHIELD_AGD_COLLECTOR also accepted)
  *    SHIELD_AGD_SITE_KEY          the site key (shs_pk_...)
  *    SHIELD_AGD_FORWARD_SECRET    its forward secret (shs_fw_...), a secret
  *    SHIELD_AGD_TAGLESS_CONFIG    JSON from the portal: {routes, breadcrumbs, otherPct,
  *                                 decoyApi, decoyKeyPrefix, decoyKeyTail}  */
 export function configFromEnv(env) {
   const extra = env.SHIELD_AGD_TAGLESS_CONFIG ? JSON.parse(env.SHIELD_AGD_TAGLESS_CONFIG) : {};
-  const cfg = { ...extra, collectorUrl: env.SHIELD_AGD_COLLECTOR, siteKey: env.SHIELD_AGD_SITE_KEY,
+  const cfg = { ...extra, collectorUrl: env.SHIELD_AGD_COLLECTOR_URL || env.SHIELD_AGD_COLLECTOR, siteKey: env.SHIELD_AGD_SITE_KEY,
     forwardSecret: env.SHIELD_AGD_FORWARD_SECRET };
   if (!cfg.collectorUrl || !cfg.siteKey || !cfg.forwardSecret) throw new Error("agd-tagless: missing settings");
   return cfg;

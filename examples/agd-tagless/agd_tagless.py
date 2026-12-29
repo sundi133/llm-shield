@@ -341,10 +341,10 @@ class Sender:
 
 
 def config_from_env(env) -> dict:
-    """The same variables as every wrapper: SHIELD_AGD_COLLECTOR,
+    """The same variables as every wrapper: SHIELD_AGD_COLLECTOR_URL (or SHIELD_AGD_COLLECTOR),
     SHIELD_AGD_SITE_KEY, SHIELD_AGD_FORWARD_SECRET, SHIELD_AGD_TAGLESS_CONFIG."""
     extra = json.loads(env.get("SHIELD_AGD_TAGLESS_CONFIG") or "{}")
-    cfg = {**extra, "collectorUrl": env.get("SHIELD_AGD_COLLECTOR"), "siteKey": env.get("SHIELD_AGD_SITE_KEY"),
+    cfg = {**extra, "collectorUrl": env.get("SHIELD_AGD_COLLECTOR_URL") or env.get("SHIELD_AGD_COLLECTOR"), "siteKey": env.get("SHIELD_AGD_SITE_KEY"),
            "forwardSecret": env.get("SHIELD_AGD_FORWARD_SECRET")}
     if not cfg["collectorUrl"] or not cfg["siteKey"] or not cfg["forwardSecret"]:
         raise ValueError("agd-tagless: missing settings")

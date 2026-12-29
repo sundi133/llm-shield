@@ -511,3 +511,20 @@ at most; only H6 and H7 (and existing decoy codes) make **caught by proof**.
   days). Approximate trimming removes whole stream nodes, so a few older
   batches can linger until their node fills. A failed trim is logged and
   never fails intake. `MAXLEN ~ 500000` stays as the hard cap.
+
+### Task 5, part 2 (2026-12-29): portal buttons
+
+- Tag section, each site key: **Request summaries (raw clients): Turn on /
+  Turn off** (`PATCH` `summaries`). Turning it on for a key without a forward
+  secret shows the new secret once, as decoys via app does.
+- New **Raw clients** section: on/off, debug hints in API errors, sign-in
+  pages, API routes, never-flag IP ranges and user agents (`PUT
+  /v1/agent-detection/tagless`); and **Set up your app or edge**: the
+  variables for a chosen site key (`SHIELD_AGD_TAGLESS`, `_COLLECTOR_URL`,
+  `_SITE_KEY`, `_FORWARD_SECRET` placeholder, `_TAGLESS_CONFIG` built from
+  the saved routes and breadcrumbs plus the decoy API and key format).
+- The decoy edge JSON now includes `collector`. The recipes accept
+  `SHIELD_AGD_COLLECTOR_URL` (the portal's name, as pepper uses) as well as
+  `SHIELD_AGD_COLLECTOR`.
+- Still to come in task 5: client rows in Detections and the clients routes
+  (they need task 3 scoring).
