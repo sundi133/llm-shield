@@ -1,6 +1,6 @@
 # Spec: forward only Shield's own cookie
 
-Status: draft, awaiting approval. 2026-12-29.
+Status: approved 2026-12-29 (Q1 to Q3 as recommended).
 
 ## 1. Problem and outcome
 
@@ -82,8 +82,8 @@ The `/_shs/` body stays: it is the script's report.
 ### 4.3 Customers who already pasted rules
 
 Their rules keep working and keep sending cookies until they are replaced. The
-Decoys guide and the quickstart get a short note: "Set this up before <release
-date>? Copy the rules again." The PR and release note say the same.
+Decoys guide and the quickstart get a short note: "Set this up before 30
+December 2026? Copy the rules again." The PR and release note say the same.
 
 ## 5. Security and compatibility
 
