@@ -352,7 +352,7 @@ little, because simple scanners do that all day, so a bare request never
 flags anyone. Following the instruction, or using the fake key, marks a
 clear agent and names its session.
 
-1. **Turn decoys on** under **AI Agent Detection**, then **Decoys**. Enter the
+1. **Turn decoys on** under **AI Agent Detection**, then **Decoy setup**. Enter the
    customer's own key format (for example `acme_pk_`; formats of cloud and
    SaaS providers are refused, so secret scanners never react) and what the
    site runs on.
@@ -372,6 +372,11 @@ clear agent and names its session.
 6. **Put the decoy key on pages:** tick **Decoy key on pages** on the site
    key. The tag then adds a small JSON block to the page code holding a fake
    key; people never see it and screen readers never reach it.
+
+Who opened a decoy, and what it did, is on **Detections**, view **Decoy
+hits**: one row per request, with search and filters. Click a row to see the
+visitor, its other decoy hits and any sessions that used its codes (one
+program runs them all, so they share the verdict).
 
 Decoy content is fake and harmless: no real secret, no tracking beyond the
 site, and nothing from the request is ever written back.

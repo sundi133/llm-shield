@@ -114,7 +114,7 @@
   function mount(opts) {
     const root = opts.root, api = opts.api, apiBase = opts.apiBase || '';
     const toast = opts.toast || ((m) => alert(m));
-    const st = { section: 'tag', band: 'flagged', detail: null };
+    const st = { section: 'tag', band: 'flagged', detView: 'visitors', detail: null };
 
     root.innerHTML = `
       <div class="card" style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;" data-ad="stats">Loading...</div>
@@ -123,7 +123,7 @@
         <button class="small" data-ad-sec="detections">Detections</button>
         <button class="small" data-ad-sec="fleets">Fleets</button>
         <button class="small" data-ad-sec="enforcement">Enforcement</button>
-        <button class="small" data-ad-sec="decoys">Decoys</button>
+        <button class="small" data-ad-sec="decoys">Decoy setup</button>
         <button class="small" data-ad-sec="raw">Raw clients</button>
         <button class="small" data-ad-sec="notifications">Notifications</button>
         <button class="small" data-ad-sec="agents">Signed agents</button>
@@ -239,12 +239,18 @@
     }
 
     // ── Detections ───────────────────────────────────────────────────
+    function detViews() {
+      const b = (v, label) => `<button class="small ${st.detView === v ? 'primary' : ''}" data-ad-act="det-view" data-view="${v}">${label}</button>`;
+      return `<div style="display:flex;gap:0.4rem;margin-bottom:0.75rem;">${b('visitors', 'Visitors')}${b('hits', 'Decoy hits')}</div>`;
+    }
     async function loadDetections() {
+      if (st.detView === 'hits') return loadDecoyHits();
       body().innerHTML = 'Loading...';
       const d = await call(`/v1/agent-detection/detections?band=${encodeURIComponent(st.band)}&limit=200`);
       const rows = d.detections || [];
       body().innerHTML = `
         <div class="card">
+          ${detViews()}
           <div style="display:flex;gap:0.5rem;align-items:center;margin-bottom:0.5rem;">
             <select data-ad="band">
               ${['flagged', 'clear_agent', 'grey', 'declared', 'all'].map(b => `<option value="${b}" ${b === st.band ? 'selected' : ''}>${
@@ -292,7 +298,14 @@
         <div style="font-size:13px;margin-top:0.5rem;"><b>Hidden traps</b> shown: ${esc(((s.traps || {}).shown || []).map(trapName).join(', ') || 'none')};
           set off: ${esc(((s.traps || {}).hits || []).map(h => trapName(h.trap) + (h.code_match ? ' with the code shown to this visit' : h.code_from ? ' with a code shown to another visit' : '')).join(', ') || 'none')}
           ${(s.links || []).length ? `; linked to ${s.links.map(short).join(' ')}` : ''}
-          ${(s.traps || {}).placement === 'assistive' ? '; the instruction was read out to screen readers on this visit' : ''}</div>`;
+          ${(s.traps || {}).placement === 'assistive' ? '; the instruction was read out to screen readers on this visit' : ''}</div>
+        ${(s.linked_by || []).length ? `<div style="font-size:13px;margin-top:0.5rem;"><b>Its codes were used by</b> ${s.linked_by.map(short).join(' ')}
+          <span style="color:var(--text-muted);">(one program runs them all)</span></div>` : ''}
+        <div style="font-size:13px;margin-top:0.5rem;"><b>Decoy hits for this visitor</b>${(s.decoys || []).length
+          ? `<ul style="margin:0.25rem 0 0 1.1rem;padding:0;">${s.decoys.map(h => `<li>${h.ts ? esc(when(h.ts)) + ' · ' : ''}${esc(decoyName(h.decoy))}
+              ${h.path ? `<code>${esc(h.path)}</code>` : ''} · ${esc(decoyHit(h).split(': ').slice(1).join(': '))}</li>`).join('')}</ul>`
+            + ((s.decoy_total || 0) > s.decoys.length ? `<div style="font-size:12px;color:var(--text-muted);">${esc(s.decoy_total - s.decoys.length)} more repeat hits were counted but not kept.</div>` : '')
+          : ' none'}</div>`;
       box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
@@ -593,13 +606,8 @@
     // ── Decoys (rev 9) ───────────────────────────────────────────────
     async function loadDecoys() {
       body().innerHTML = 'Loading...';
-      const [dc, t, det] = await Promise.all([call('/v1/agent-detection/decoys'), call('/v1/agent-detection/tag'),
-        call('/v1/agent-detection/detections?band=all&decoys=true&limit=500')]);
+      const [dc, t] = await Promise.all([call('/v1/agent-detection/decoys'), call('/v1/agent-detection/tag')]);
       const keys = t.site_keys || [];
-      const hits = (det.detections || []).filter(x => (x.decoys || []).length);
-      st.decoyRows = decoyRows(hits);
-      st.decoyMeta = { sessions: hits.length, scanned: det.scanned || 0,
-                       dropped: hits.reduce((n, x) => n + Math.max(0, (x.decoy_total || 0) - x.decoys.length), 0) };
       const lines = (arr) => esc((arr || []).join('\n'));
       body().innerHTML = `
         <div class="card">
@@ -639,8 +647,21 @@
             <button class="small" data-ad-act="edge-rules" ${keys.length ? '' : 'disabled'}>Show</button></div>
           <pre data-ad="dc-rules" style="white-space:pre-wrap;word-break:break-all;font-size:11px;display:none;"></pre>
         </div>
+        <div class="card" style="font-size:13px;">Who opened a decoy, and what it did, is on
+          <button class="small" data-ad-act="det-view" data-view="hits">Detections → Decoy hits</button></div>`;
+    }
+    async function loadDecoyHits() {
+      body().innerHTML = 'Loading...';
+      const det = await call('/v1/agent-detection/detections?band=all&decoys=true&limit=500');
+      const hits = (det.detections || []).filter(x => (x.decoys || []).length);
+      st.decoyRows = decoyRows(hits);
+      st.decoyMeta = { sessions: hits.length, scanned: det.scanned || 0,
+                       dropped: hits.reduce((n, x) => n + Math.max(0, (x.decoy_total || 0) - x.decoys.length), 0) };
+      body().innerHTML = `
         <div class="card">
-          <div style="font-weight:600;margin-bottom:0.25rem;">Decoy hits</div>
+          ${detViews()}
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:0.5rem;">Every request to a decoy, newest first.
+            Click a row to see the visitor.</div>
           <div data-ad="dh-summary" style="font-size:13px;margin-bottom:0.5rem;"></div>
           <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.5rem;font-size:13px;">
             <input data-ad="dh-q" type="search" placeholder="Search path, session, client, network, verdict" style="flex:1;min-width:220px;">
@@ -655,7 +676,8 @@
               <option value="none">Never loaded the tag (scanners, scripts)</option></select>
           </div>
           <div data-ad="dh-table"></div>
-        </div>`;
+        </div>
+        <div class="card" data-ad="session" style="display:none;"></div>`;
       renderDecoyHits();
     }
     function decoyRows(sessions) {
@@ -685,7 +707,7 @@
       if (!shown.length) { box.innerHTML = '<div style="font-size:13px;color:var(--text-muted);">No hits match.</div>'; return; }
       box.innerHTML = `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
         <th>When</th><th>Decoy</th><th>Path</th><th>What it did</th><th>Session</th><th>Verdict</th><th>Client</th><th>Network</th><th>Tag</th>
-        </tr></thead><tbody>${shown.slice(0, 500).map(h => `<tr>
+        </tr></thead><tbody>${shown.slice(0, 500).map(h => `<tr data-ad-act="open-session" data-shs="${esc(h.shs)}" style="cursor:pointer;">
           <td style="white-space:nowrap;" ${h.approx ? 'title="Recorded before hit times were kept: the session\'s last activity"' : ''}>${esc(when(h.at))}${h.approx ? ' ~' : ''}</td>
           <td>${esc(decoyName(h.decoy))}</td>
           <td style="font-size:12px;">${h.path ? `<code>${esc(h.path)}</code>` : '<span style="color:var(--text-muted);" title="Recorded before hit details were kept">not recorded</span>'}${h.method && h.method !== 'GET' ? ` ${esc(h.method)}` : ''}</td>
@@ -867,6 +889,8 @@
     root.addEventListener('click', async e => {
       const sec = e.target.closest('[data-ad-sec]');
       if (sec) { st.section = sec.getAttribute('data-ad-sec'); return load(); }
+      const view = e.target.closest('[data-ad-act="det-view"]');
+      if (view) { st.detView = view.dataset.view; st.section = 'detections'; return load(); }
       const el = e.target.closest('[data-ad-act]');
       if (!el) return;
       const act = el.getAttribute('data-ad-act');

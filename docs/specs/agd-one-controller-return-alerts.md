@@ -226,3 +226,20 @@ since it changes what Detections shows.
 - Docs: `docs/agent-detection-integration.md` (Notifications).
 - Tests: `tests/test_agd_notify_return.py`, and the portal browser test saves
   `return_after_s`.
+
+**Task 3** (same branch):
+- Detections has a **Visitors / Decoy hits** switch (`st.detView`). Each view
+  fetches what it shows: Visitors uses the band filter (limit 200), and Decoy
+  hits uses `band=all&decoys=true` (limit 500), the same call the Decoys tab
+  made. That is two calls, not the "one fetch" section 4 assumed: the views
+  need different rows.
+- Decoy hits keeps its search and 4 filters, and a row opens the visitor on the
+  same page.
+- The visitor drawer adds "Its codes were used by" (`linked_by`) and "Decoy hits
+  for this visitor" (up to 20, plus the count of repeat hits not kept).
+- Decoys is renamed **Decoy setup**. It has no hits table, only a button to
+  Detections → Decoy hits.
+- Docs: `docs/agent-detection-integration.md` (decoys section).
+- Tests: the portal browser decoy-hits test covers setup without hits, the link,
+  the filters and the drawer; hostile values are checked in the hits view and
+  the new drawer lines.
