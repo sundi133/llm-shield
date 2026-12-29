@@ -556,6 +556,37 @@ def reroll_decoys(request: Request):
     return _decoy_view(tid)
 
 
+class TaglessIn(BaseModel):
+    enabled: Optional[bool] = None
+    routes: Optional[dict] = None
+    allow: Optional[dict] = None
+    breadcrumbs: Optional[dict] = None
+    sample: Optional[dict] = None
+
+
+@router.get("/v1/agent-detection/tagless")
+def get_tagless(request: Request):
+    """Tagless detection settings (docs/specs/tagless-agent-detection.md 4.2)."""
+    _on()
+    from core.agent_detection import tagless
+    return tagless.load(_tenant(request))
+
+
+@router.put("/v1/agent-detection/tagless")
+def put_tagless(body: TaglessIn, request: Request):
+    _on()
+    from core.agent_detection import tagless
+    tid = _tenant(request)
+    _write(request, tid, "change agent detection tagless settings")
+    change = {k: v for k, v in body.model_dump().items() if v is not None}
+    try:
+        out = tagless.save(tid, change, who=_actor(request, tid))
+    except tagless.TaglessError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    _audit(request, tid, "agent_detection.tagless.change", change=change)
+    return out
+
+
 @router.get("/v1/agent-detection/decoys/edge")
 def decoy_edge_rules(request: Request, site_key: str, format: str = "nginx"):
     _on()

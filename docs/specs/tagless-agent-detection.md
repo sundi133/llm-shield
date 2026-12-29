@@ -492,3 +492,13 @@ at most; only H6 and H7 (and existing decoy codes) make **caught by proof**.
   `app`) now include `SHIELD_AGD_TAGLESS_CONFIG` with `decoyApi`,
   `decoyKeyPrefix` and `decoyKeyTail`.
 - Tests: `tests/test_agd_tagless_proof.py`.
+
+### Task 5, part 1 (2026-12-29): settings route
+
+- `GET/PUT /v1/agent-detection/tagless` built ahead of the portal section so
+  a tenant can turn tagless detection on (`enabled`, `routes`, `allow`,
+  `breadcrumbs`, `sample`). Tenant key or portal session; `PUT` passes the
+  config write gate, is validated by `tagless.save` (400 on bad input) and
+  audited as `agent_detection.tagless.change`. Admin plane only.
+- Tests: `tests/test_agd_tagless_settings_route.py`. The portal section and
+  the clients routes are still to come.
