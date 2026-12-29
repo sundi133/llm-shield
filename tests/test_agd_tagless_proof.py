@@ -143,9 +143,17 @@ def test_the_decoy_key_issued_to_another_session_is_proof(site):
     assert ind.proof_ips(ACME, e["shs"])["ips"] == [B_IP + "/32"]
 
 
+def _hands_out_key(path):
+    """Config decoys whose body carries the fake API key (decoys.config_body)."""
+    return path.startswith("/.env") or (path.endswith((".bak", ".old")) and not path.endswith(".sql"))
+
+
 def test_the_decoy_key_from_the_config_decoy_then_a_real_route(site):
-    col, key, secret, plan = site
+    col, key, secret, _ = site
+    decoys.save(ACME, {"avoid": [x for x in decoys.CONFIG_PATHS if not _hands_out_key(x)]})
+    plan = decoys.plan(ACME)
     path = plan["configs"][0]
+    assert _hands_out_key(path)
     body = col.get(f"/decoy{path}", headers=_visitor(key, A_IP, A_UA, path)).text            # D2 hands out this visitor's key
     d3 = traps.code(traps.tenant_key(ACME), _who(A_IP, A_UA), "D3", traps.day())
     presented = decoys.session_key(plan, d3)
