@@ -53,6 +53,14 @@ On the Overview, **Make your first key** opens the key dialog (or go to
 Choose **Create Key** and copy it at once: it is shown once and never stored.
 You can have up to 10 keys, and revoke any of them on the same page.
 
+## What do you want to protect?
+
+| You want to protect | Start here | Needs an API key first? |
+|---|---|---|
+| An AI app or agent you build | [Use it](#use-it), below | Yes |
+| Laptops: what people put into ChatGPT, Claude, Copilot and other AI tools | [Protect laptops](/endpoint/) | No. The rollout kit has what each laptop needs |
+| A website or API, from AI agents | [Detect AI agents](/agent-detection/) | No. It uses a site key |
+
 ## Use it
 
 Send the key in the `X-API-Key` header to `https://api.guardrails.votal.ai`:
@@ -64,7 +72,7 @@ curl -sS https://api.guardrails.votal.ai/guardrails/input -H "Content-Type: appl
 A new workspace **blocks** what its policy finds (`"safe": false`,
 `"action": "block"`), starting from the General Baseline policy: prompt
 attacks and toxic content are blocked, personal data is flagged. Change the
-policy under **I/O Guardrails**. To try a policy without blocking anything, an
+policy under **Policies > Input & Output Guardrails**. To try a policy without blocking anything, an
 administrator can switch the workspace to **monitor**: findings are then
 recorded and reported in `would_block`, and `"safe"` stays `true`.
 
@@ -92,6 +100,30 @@ you sign in with your identity provider.
 When the trial ends your keys stop working (`402 trial_ended`). You can still
 sign in to the portal, and your workspace and its settings are kept: contact
 Votal to continue on a paid plan.
+
+### Laptops on a trial
+
+Laptops running the [device agent](/device-dlp-agent/) share the workspace's
+daily requests. Each one makes about 600 a day just staying in sync, or about
+900 with **Record the signed-in user** on, and one more for each AI prompt it
+checks. Keep a trial to **5 laptops or fewer**.
+
+When the daily limit is used up, or the trial has ended:
+
+- Your own rules on the laptop still block and mask, from the last policy it
+  received: in full for 24 hours, then for 7 days of grace, then only known
+  secrets are masked.
+- Your Shield guardrails do not answer. With **fail mode** `allow` (the
+  default) the prompt is sent. With `block`, laptops in fleets set to
+  enforce block AI prompts until Shield answers again.
+
+Uninstall the agent when a trial ends and you are not continuing, above all if
+you chose `block`.
+
+### Website detection on a trial
+
+[AI Agent Detection](/agent-detection-quickstart/) uses a site key, not an API
+key. Visits to your site do not use the workspace's daily requests.
 
 ## For operators: switching sign-up on
 

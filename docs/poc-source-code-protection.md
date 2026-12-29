@@ -83,7 +83,7 @@ network, as the GitHub accounts page explains.
 2. **AI Inventory**: mark ChatGPT **unsanctioned** (or leave it unreviewed)
    and mark one AI app you approve, for example Claude, **sanctioned**. Source
    code protection applies only to AI sites that are not sanctioned.
-3. With the device agent: **Device DLP** > **Policy** > turn on **Screen files
+3. With the device agent: **Endpoint DLP** > **Policy** > turn on **Screen files
    and images**.
 
 ### Test files

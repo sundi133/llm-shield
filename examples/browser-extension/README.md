@@ -43,7 +43,7 @@ navigations through `ai_mode_check.html` first (spec:
 - The block banner names the policy and says why. If your organisation has
   turned on exception requests, it also has **Request exception**: the user
   gives a reason, an admin approves or denies it in the portal
-  (Enterprise Controls, then Exception Requests), and the answer appears in the
+  (Policies, then Policy Exceptions), and the answer appears in the
   banner. An approval lets that exact prompt through, for that user and that
   site, when they send it again: once, or every time if the admin chose
   "every time". Reviewers see the prompt; the form says so before anything is

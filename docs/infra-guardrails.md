@@ -77,7 +77,7 @@ only for local development.
 
 ## Quick start with NVIDIA OpenShell
 
-This takes about ten minutes and uses the portal (**Enterprise Controls >
+This takes about ten minutes and uses the portal (**Endpoints >
 Runtime Profiles**) or the API.
 
 ### 1. Create a profile from a template

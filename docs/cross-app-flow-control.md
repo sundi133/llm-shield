@@ -96,7 +96,7 @@ Calls that do not go through Shield (a direct SaaS API call) are not seen.
 
 ### 1. Load the starter policy in monitor mode
 
-In the portal, open **Enterprise Controls > Cross-App Flow**. The starter
+In the portal, open **Endpoints > Cross-App Flows**. The starter
 template is loaded when no policy is saved.
 
 - Edit the Gmail domain list (`example.com`) to your own domains.
