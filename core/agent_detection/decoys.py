@@ -238,18 +238,24 @@ def is_scanner(st: dict, ip: str, ua: str) -> bool:
 def edge_nginx(p: dict, site_key: str, collector: str) -> str:
     """Location blocks for the customer's server block. No variables in
     proxy_pass (so no resolver is needed), and a collector error answers 404,
-    so a decoy can't break anything a person uses."""
+    so a decoy can't break anything a person uses. The customer's own cookies
+    and anything typed into the fake login stay on their side
+    (docs/specs/agd-forward-only-shs.md): the collector reads only `_shs`."""
     base = (collector or "https://YOUR-COLLECTOR").rstrip("/") + "/decoy"
     common = ("        proxy_set_header X-Shield-Site \"{key}\";\n"
               "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
               "        proxy_set_header X-Shield-Visitor $remote_addr;\n"
               "        proxy_set_header X-Shield-Edge \"YOUR_FORWARD_SECRET\";\n"
+              "        proxy_set_header Cookie \"_shs=$cookie__shs\";\n"
+              "        proxy_pass_request_body off;\n"
+              "        proxy_set_header Content-Length \"\";\n"
               "        proxy_ssl_server_name on;\n"
               "        proxy_intercept_errors on;\n"
               "        error_page 500 502 503 504 =404 @shield_decoy_missing;\n").format(key=site_key)
     out = ["# Shield decoys: forward these paths to the collector. Generated from your",
            "# decoy settings; download again after changing them. Paste inside your",
            "# site's server { } block. Real visitors never request these paths.",
+           "# Of your visitors' cookies, only Shield's own (_shs) is sent, and no form data.",
            "location @shield_decoy_missing { return 404; }"]
     for path in [x for x in [p["admin"], *p["configs"]] if x]:
         out.append(f"location = {path} {{\n        proxy_pass {base}{path};\n{common}}}")
@@ -265,8 +271,10 @@ def edge_json(p: dict, site_key: str, collector: str) -> dict:
                          "to": base + x} for x in paths(p)],
             "add_headers": {"X-Shield-Site": site_key, "X-Shield-Visitor": "<the visitor's address>",
                             "X-Shield-Edge": "YOUR_FORWARD_SECRET"},
-            "keep_headers": ["Cookie", "User-Agent", "Sec-CH-UA", "Sec-CH-UA-Platform", "Sec-CH-UA-Mobile",
+            "keep_headers": ["User-Agent", "Sec-CH-UA", "Sec-CH-UA-Platform", "Sec-CH-UA-Mobile",
                              "X-Forwarded-For", "Authorization", p["header"]],
+            "keep_cookies": ["_shs"],        # and no other: the site's own cookies stay with the customer
+            "forward_body": False,
             "on_error": "answer 404",
             "robots_txt_line": robots_line(p)}
 

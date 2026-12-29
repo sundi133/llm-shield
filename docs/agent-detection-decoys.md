@@ -86,11 +86,20 @@ Paths that end in `/` include everything below them.
 | Add `X-Shield-Site` | Your site key |
 | Add `X-Shield-Visitor` | The visitor's address, as your CDN sees it |
 | Add `X-Shield-Edge` | The forward secret |
-| Keep | `User-Agent`, `Sec-CH-UA*`, `Authorization`, `X-API-Key`, the `_shs` cookie, and the header named under **This site's decoys** |
+| Keep | `User-Agent`, `Sec-CH-UA*`, `Authorization`, `X-API-Key`, and the header named under **This site's decoys** |
+| Cookies | Send only `_shs`. Drop your site's own cookies |
+| Request body | Do not send it. Shield does not read it |
 | If Shield does not answer | Return `404` |
 | Caching | Off for these paths |
 
 The collector address is in the rules that **Show** prints.
+
+### If you set this up before 30 December 2026
+
+The older rules also passed on your site's own cookies and anything typed into
+the fake login page. Shield never stored them, but they do not need to leave
+your site. Click **Show** and paste the new Nginx rules, or check the two rows
+above on your CDN. [Your app](#your-app) is not affected.
 
 ### Your app
 
