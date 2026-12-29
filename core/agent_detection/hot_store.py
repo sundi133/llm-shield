@@ -60,6 +60,32 @@ HOT_JSON = frozenset({"fleet_sigs", "fleets_published", "notify_state"})
 CONFIG_JSON = frozenset({"enforcement", "notify"})
 
 
+_GLOBAL_PREFIXES = ("agd:sitekey:", "agd:feedtoken:", "agd:tag_tenants")
+
+
+def _matches(template: str, key: str) -> bool:
+    return key.startswith(template) if template.endswith(":") else key == template
+
+
+def key_class(key: str) -> Optional[str]:
+    """"hot", "config", or None (not an agd key, or unclassified) for a
+    concrete key such as `agd:acme:sess:0123...`."""
+    if not key.startswith("agd:"):
+        return None
+    if key.startswith(_GLOBAL_PREFIXES):
+        norm = key
+    else:
+        parts = key.split(":", 2)                # agd, tenant, rest
+        if len(parts) < 3:
+            return None
+        norm = "agd:{t}:" + parts[2]
+    hot_ = any(_matches(f, norm) for f in HOT_FAMILIES)
+    cfg_ = any(_matches(f, norm) for f in CONFIG_FAMILIES)
+    if hot_ == cfg_:
+        return None
+    return "hot" if hot_ else "config"
+
+
 class AgdStoreUnavailable(ConnectionError):
     """The AGD store is down, slow, open-breakered or misconfigured. A
     ConnectionError, so every existing `except Exception` site catches it."""
