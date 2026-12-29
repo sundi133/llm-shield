@@ -438,7 +438,7 @@
     "decoyKeyTail": "q9x2k7w1m4"
    },
    "headers": {
-    "authorization": "Bearer acme_pk_0a1b2c3dq9x2k7w1m4"
+    "authorization": "ApiKey acme_pk_0a1b2c3dq9x2k7w1m4"
    },
    "query": "",
    "body": "",
@@ -482,7 +482,7 @@
     "decoyKeyTail": "q9x2k7w1m4"
    },
    "headers": {
-    "authorization": "Bearer acme_pk_0a1b2c3d4e5f60718293a4b5"
+    "authorization": "ApiKey acme_pk_0a1b2c3d4e5f60718293a4b5"
    },
    "query": "",
    "body": "",
