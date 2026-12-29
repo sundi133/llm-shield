@@ -38,7 +38,8 @@ from mitmproxy.tools.dump import DumpMaster
 from votal_device_agent.capture import rewrite_body, screen_http, screen_upload, screen_url
 from votal_device_agent.engine import shorten
 from votal_device_agent.platform.sessions import CACHE_MAX, run_as
-from votal_device_agent.uploads import MAX_FILES_ANSWER, NameBook, is_chatgpt_files_create
+from votal_device_agent.uploads import (MAX_FILES_ANSWER, NameBook, is_chatgpt_files_create,
+                                        is_gemini_upload_start)
 from votal_device_agent.ws import screen_ws_message
 
 PINNED_PASSTHROUGH_S = 3600
@@ -452,6 +453,9 @@ class DeviceProxyAddon:
                 if up.kind == "block" or getattr(up.decision, "warned", False):
                     self._notify(up.decision, owner)     # a block, or a warn (AG-40)
                 return
+        upload_only = getattr(self.engine, "is_upload_only_host", None)
+        if upload_only is not None and upload_only(host):
+            return                                       # routed for uploads only
         out = await asyncio.to_thread(
             run_as, owner, screen_http, self.engine, method=req.method, host=host, path=req.path,
             headers=dict(req.headers), raw_body=req.raw_content or b"",
@@ -516,14 +520,23 @@ class DeviceProxyAddon:
             self._notify(d)
 
     async def response(self, flow: http.HTTPFlow) -> None:
-        """Only to learn ChatGPT's file names: the answer to POST
-        /backend-api/files names the upload URL the file is PUT to next. No
-        other response is read."""
+        """Only to learn file names: the answer to ChatGPT's POST
+        /backend-api/files names the upload URL the file is PUT to next, and
+        the answer to a Gemini upload's start request names its upload_id (a
+        header). No other response is read."""
         if not getattr(self.engine, "file_screening", False):
             return
         req, resp = flow.request, flow.response
-        if resp is None or resp.status_code != 200 \
-                or not is_chatgpt_files_create(req.method, req.pretty_host, req.path):
+        if resp is None or resp.status_code != 200:
+            return
+        if getattr(self.engine, "screens_app", lambda _a: False)("gemini") and is_gemini_upload_start(
+                req.method, req.pretty_host, req.path, dict(req.headers)):
+            try:
+                self.names.remember_gemini(req.content or b"", resp.headers.get("x-goog-upload-url", ""))
+            except Exception:
+                pass
+            return
+        if not is_chatgpt_files_create(req.method, req.pretty_host, req.path):
             return
         try:
             if len(resp.raw_content or b"") > MAX_FILES_ANSWER:

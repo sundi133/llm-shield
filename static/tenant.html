@@ -27045,8 +27045,8 @@ const DD_FILE_HOSTS = ['oaiusercontent.com'];
 // written only when it differs from the default, so a policy keeps its hash.
 const DD_FILE_APPS = [['chatgpt', 'ChatGPT'], ['claude', 'Claude'], ['perplexity', 'Perplexity'], ['copilot', 'Microsoft Copilot'], ['gemini', 'Gemini'], ['grok', 'Grok'], ['deepseek', 'DeepSeek'], ['generic', 'Any other upload to an AI site (generic)']];
 const DD_FILE_APPS_DEFAULT = ['chatgpt', 'claude'];
-const DD_FILE_APPS_READY = ['chatgpt', 'claude'];
-const DD_FILE_APP_HOSTS = {"chatgpt": ["oaiusercontent.com"]};
+const DD_FILE_APPS_READY = ['chatgpt', 'claude', 'perplexity', 'gemini', 'grok', 'deepseek', 'generic'];
+const DD_FILE_APP_HOSTS = {"chatgpt": ["oaiusercontent.com"], "perplexity": ["ppl-ai-file-upload.s3.amazonaws.com"], "gemini": ["push.clients6.google.com"]};
 function ddFileApps(pol) {
   const apps = Array.isArray(pol && pol.file_screening_apps) ? pol.file_screening_apps : DD_FILE_APPS_DEFAULT;
   return DD_FILE_APPS.map(a => a[0]).filter(k => apps.includes(k));
@@ -27082,10 +27082,11 @@ function ddFileAppsHtml(apps) {
         const ready = DD_FILE_APPS_READY.includes(k);
         const tick = apps.includes(k) ? ' checked' : '';
         const off = ready ? '' : ' disabled';
-        const note = ready ? '' : ' <span class="muted">(not available yet)</span>';
+        const note = !ready ? ' <span class="muted">(not available yet)</span>'
+          : k === 'generic' ? ' <span class="muted">(agent 0.21.0 or later; every upload to an AI site waits for Shield)</span>' : '';
         return `<label style="display:block;"><input type="checkbox" data-config-write${tick}${off} onchange="ddSetFileApp('${k}', this.checked)"> ${xfEsc(label)}${note}</label>`;
       }).join('')
-    + '<div class="muted" style="font-size:12px;margin-top:0.2rem;">Agents 0.8.7 and earlier screen ChatGPT and Claude uploads whatever is ticked here.</div></div>';
+    + '<div class="muted" style="font-size:12px;margin-top:0.2rem;">Agents before 0.21.0 screen ChatGPT and Claude uploads whatever is ticked here, and nothing else.</div></div>';
 }
 function ddSetFileApp(app, on) {
   const pol = ddPolicyJson();
