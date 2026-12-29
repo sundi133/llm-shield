@@ -296,6 +296,11 @@ signature an AI agent made for your site. Keep the `Origin`, `Referer`,
 `Signature-Agent` headers as they are. Never cache `/_shs/` and never put it
 behind a login or a challenge.
 
+**Send only Shield's own cookie.** Each recipe below drops your site's cookies,
+your visitors' login cookie included, and keeps only `_shs`. Shield reads no
+other cookie. **Did you copy a recipe before 30 December 2026?** The older ones
+passed on every cookie. Copy yours again.
+
 The secret only travels from your CDN to Shield, never to browsers. Keep it in
 your CDN's configuration or secret store, not in page code. Without the two
 headers Shield falls back to `X-Forwarded-For`, which works for a collector
@@ -312,6 +317,7 @@ location /_shs/ {
     proxy_set_header X-Shield-Visitor $remote_addr;
     proxy_set_header X-Shield-Edge "YOUR_FORWARD_SECRET";
     proxy_set_header X-Shield-Host $host;
+    proxy_set_header Cookie "_shs=$cookie__shs";
     proxy_ssl_server_name on;
 }
 ```
@@ -330,10 +336,13 @@ ProxyPassReverse "/_shs/" "https://<collector>/_shs/"
     RequestHeader set X-Shield-Visitor "expr=%{REMOTE_ADDR}"
     RequestHeader set X-Shield-Edge "YOUR_FORWARD_SECRET"
     RequestHeader set X-Shield-Host "expr=%{HTTP_HOST}"
+    SetEnvIf Cookie "(?:^|;\s*)(_shs=[0-9a-f]{24})(?:;|$)" SHIELD_COOKIE=$1
+    RequestHeader unset Cookie
+    RequestHeader set Cookie "%{SHIELD_COOKIE}e" env=SHIELD_COOKIE
 </Location>
 ```
 
-This needs `mod_headers`. Apache also adds the visitor's address to
+This needs `mod_headers` and `mod_setenvif`. Apache also adds the visitor's address to
 `X-Forwarded-For` by itself.
 
 ### Cloudflare
@@ -350,6 +359,9 @@ export default {
     headers.set("X-Shield-Visitor", request.headers.get("CF-Connecting-IP") || "");
     headers.set("X-Shield-Edge", env.SHIELD_FORWARD_SECRET);   // a Worker secret
     headers.set("X-Shield-Host", url.host);
+    const shs = /(?:^|;\s*)(_shs=[0-9a-f]{24})(?:;|$)/.exec(request.headers.get("Cookie") || "");
+    headers.delete("Cookie");
+    if (shs) headers.set("Cookie", shs[1]);
     return fetch("https://<collector>" + url.pathname + url.search, {
       method: request.method, headers, body: request.body, redirect: "manual",
     });
@@ -363,8 +375,9 @@ export default {
 2. Add a behavior for the path `/_shs/*` pointing at it, with:
    allowed methods `GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE`, cache
    policy `CachingDisabled`, and an origin request policy that forwards all
-   viewer headers except `Host` and adds the CloudFront header
-   `CloudFront-Viewer-Address`.
+   viewer headers except `Host`, adds the CloudFront header
+   `CloudFront-Viewer-Address`, and for cookies includes only `_shs`. Do not
+   choose all cookies.
 3. On the origin, add the custom header `X-Shield-Edge` with your forward
    secret.
 
@@ -388,6 +401,9 @@ app.use("/_shs", createProxyMiddleware({
       proxyReq.setHeader("X-Shield-Visitor", req.ip);   // set "trust proxy" if behind a load balancer
       proxyReq.setHeader("X-Shield-Edge", process.env.SHIELD_FORWARD_SECRET);
       proxyReq.setHeader("X-Shield-Host", req.headers.host);
+      const shs = /(?:^|;\s*)(_shs=[0-9a-f]{24})(?:;|$)/.exec(req.headers.cookie || "");
+      proxyReq.removeHeader("Cookie");
+      if (shs) proxyReq.setHeader("Cookie", shs[1]);
     },
   },
 }));
@@ -397,11 +413,14 @@ Put this before any login, body-parsing or rate-limiting middleware.
 
 ### Hosting platform rewrites (Vercel, Netlify, Next.js `rewrites`)
 
-These forward the requests, but each platform adds its own proxies in
-between, so Shield may read your platform's address instead of the
-visitor's. Detection still works; only the "same network" link between
-sessions is lost. If **Fleets** shows every session on one network, use
-option A on these platforms, or forward at a CDN in front of them.
+**Use option A here.** Rewrites cannot drop cookies, so your visitors' cookies
+for your site, login cookie included, would be sent to Shield too. Shield does
+not store them, but there is no need to send them.
+
+Each platform also adds its own proxies in between, so Shield may read your
+platform's address instead of the visitor's. Detection still works; only the
+"same network" link between sessions is lost. To use option B, forward at a CDN
+in front of the platform.
 
 ## Troubleshooting
 
