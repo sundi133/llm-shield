@@ -8,8 +8,11 @@ description: "Let the guardrail data plane call any model on Azure AI Foundry or
 
 # Spec: data plane on any Azure AI Foundry or AWS model
 
-Status: draft, awaiting approval (2026-12-24). Revised: native providers in
-`core/llm_backend.py`, **no LiteLLM sidecar**.
+Status: approved. Task 1 (Azure, API key) merged in #724. Task 3 (Bedrock)
+built 2026-12-29: Converse, SigV4 with the AWS credential chain and optional
+assume-role, plus a Bedrock API key as the `key` option; customer guide
+`docs/data-plane-bedrock.md`. Tasks 2, 4, 5 and 6 are open. Revised: native
+providers in `core/llm_backend.py`, **no LiteLLM sidecar**.
 
 ## 1. Problem & outcome
 

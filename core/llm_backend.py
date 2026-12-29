@@ -317,7 +317,8 @@ def _get_env_backend_url() -> Optional[str]:
 
 
 def _get_backend_type() -> str:
-    """Backend type: 'vllm' (default), 'litellm', or 'ollama'."""
+    """Backend type: 'vllm' (default), 'ollama', 'openrouter', or a cloud type
+    (core.model_providers.CLOUD_TYPES)."""
     return os.getenv("LLM_BACKEND_TYPE", "vllm").strip().lower()
 
 
@@ -343,6 +344,13 @@ def _is_azure_mode() -> bool:
     docs/specs/data-plane-cloud-model-backends.md."""
     from core.model_providers import AZURE_TYPES
     return os.getenv("ENABLE_LITELLM") != "true" and _get_backend_type() in AZURE_TYPES
+
+
+def _is_bedrock_mode() -> bool:
+    """True for Amazon Bedrock (any model, through the Converse API).
+    docs/specs/data-plane-cloud-model-backends.md, task 3."""
+    from core.model_providers import BEDROCK_TYPES
+    return os.getenv("ENABLE_LITELLM") != "true" and _get_backend_type() in BEDROCK_TYPES
 
 
 def _is_vllm_mode() -> bool:
@@ -371,6 +379,9 @@ def _auth_headers() -> dict:
     if _is_azure_mode():
         from core.model_providers import azure
         return azure.auth_headers()
+    if _is_bedrock_mode():
+        from core.model_providers import bedrock
+        return bedrock.auth_headers()
     if _get_backend_type() in ("ollama", "openrouter"):
         key = _get_backend_api_key()
         if key:
@@ -731,6 +742,12 @@ def _build_payload(
         from core.model_providers import azure
         return azure.build_payload(messages, max_tokens, temperature, response_format,
                                    _get_backend_type(), _strictify_schema)
+    if _is_bedrock_mode():
+        from core.model_providers import bedrock
+        try:
+            return bedrock.build_payload(messages, max_tokens, temperature, response_format)
+        except bedrock.BedrockRequestError as e:
+            raise LLMResponseError(str(e)) from None
 
     if _nothink_suffix_enabled():
         messages = _ensure_no_think(messages)
@@ -945,6 +962,9 @@ def backend_config_errors() -> list[str]:
     if _is_azure_mode():
         from core.model_providers import azure
         return azure.config_errors(_get_backend_type())
+    if _is_bedrock_mode():
+        from core.model_providers import bedrock
+        return bedrock.config_errors()
     return []
 
 
@@ -953,6 +973,9 @@ def describe_backend() -> str:
     if _is_azure_mode():
         from core.model_providers import azure
         return azure.describe(_get_backend_type())
+    if _is_bedrock_mode():
+        from core.model_providers import bedrock
+        return bedrock.describe()
     return f"LLM backend type: {_get_backend_type()} (started externally)"
 
 
@@ -996,7 +1019,21 @@ def _endpoint_url(server_url: str) -> str:
     if _is_azure_mode():
         from core.model_providers import azure
         return azure.chat_url(server_url, _get_backend_type())
+    if _is_bedrock_mode():
+        from core.model_providers import bedrock
+        return bedrock.converse_url()
     return _chat_completions_url(server_url)
+
+
+def _adapt_provider_reply(result, res):
+    """Native replies in the OpenAI shape (Ollama, Bedrock Converse)."""
+    if _is_ollama_mode():
+        return _adapt_ollama_response(result)
+    if _is_bedrock_mode():
+        from core.model_providers import bedrock
+        headers = getattr(res, "headers", None) or {}
+        return bedrock.adapt(result, res.status_code, headers.get("x-amzn-ErrorType"))
+    return result
 
 
 def llm_call(
@@ -1012,17 +1049,22 @@ def llm_call(
     endpoint_url = _endpoint_url(url)
     _print_llm_request(endpoint_url, payload)
     session = _get_shared_session()
-    res = session.post(
-        endpoint_url,
-        json=payload,
-        headers=_auth_headers() or None,
-        timeout=300,
-    )
+    if _is_bedrock_mode():
+        # SigV4 signs the exact body bytes, so they are encoded here and sent as is.
+        from core.model_providers import bedrock
+        body = bedrock.encode(payload)
+        res = session.post(endpoint_url, data=body,
+                           headers=bedrock.signed(endpoint_url, body), timeout=300)
+    else:
+        res = session.post(
+            endpoint_url,
+            json=payload,
+            headers=_auth_headers() or None,
+            timeout=300,
+        )
     if res.status_code >= 400:
         _print_llm_response(endpoint_url, res.status_code, res.text)
-    result = _json_or_error(res, endpoint_url)
-    if _is_ollama_mode():
-        result = _adapt_ollama_response(result)
+    result = _adapt_provider_reply(_json_or_error(res, endpoint_url), res)
     _raise_for_provider_refusal(result, endpoint_url)
     _require_choices(result, res.status_code, endpoint_url)
     return result
@@ -1052,15 +1094,20 @@ async def async_llm_call(
     client = _get_shared_client()
     endpoint_url = _endpoint_url(url)
     _print_llm_request(endpoint_url, payload)
-    request_kwargs = {"json": payload, "headers": _auth_headers() or None}
+    if _is_bedrock_mode():
+        # SigV4 signs the exact body bytes, so they are encoded here and sent as is.
+        from core.model_providers import bedrock
+        body = bedrock.encode(payload)
+        request_kwargs = {"content": body,
+                          "headers": await bedrock.signed_async(endpoint_url, body)}
+    else:
+        request_kwargs = {"json": payload, "headers": _auth_headers() or None}
     if timeout is not None:
         request_kwargs["timeout"] = timeout
     res = await client.post(endpoint_url, **request_kwargs)
     if res.status_code >= 400:
         _print_llm_response(endpoint_url, res.status_code, res.text)
-    result = _json_or_error(res, endpoint_url)
-    if _is_ollama_mode():
-        result = _adapt_ollama_response(result)
+    result = _adapt_provider_reply(_json_or_error(res, endpoint_url), res)
     _raise_for_provider_refusal(result, endpoint_url)
     _require_choices(result, res.status_code, endpoint_url)
     llm_ms = (time.perf_counter() - llm_start) * 1000

@@ -12,7 +12,8 @@ description: Run the Shield data plane against a model in your own Azure AI Foun
 Shield's data plane asks a language model for its model-backed checks (custom
 policies, prompt injection, and others). By default that is Votal's own
 model. You can point it at a model in **your own Azure AI Foundry resource**
-instead, so the text being checked stays in your Azure tenancy.
+instead, so the text being checked stays in your Azure tenancy. For AWS, see
+[Guardrail model on Amazon Bedrock]({{ "/data-plane-bedrock/" | relative_url }}).
 {: .fs-6 .fw-300 }
 
 <details open markdown="block">

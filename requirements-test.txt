@@ -4,6 +4,8 @@
 defusedxml             # core/dlp/purview_labels.py; also in requirements.txt. Declared here
                        # too because it is often installed transitively and a polluted
                        # venv hides it.
+botocore==1.45.9       # core/model_providers/bedrock.py; also in requirements.txt. Declared
+                       # here too because boto-based tools often leave it in a local venv.
 
 # Optional feature extras the tests exercise:
 mcp<2          # MCP transparent proxy (core/mcp/upstream.py) + generated MCP servers (codegen tests).
