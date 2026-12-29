@@ -399,6 +399,8 @@ Keep the existing tables on what leaves your site and on safety.
   want to protect?** with three links: an AI app, laptops, a website. Laptops
   and websites do not need an API key first, and the page says so.
 - **`/` (docs home)**: the same three links, near the top.
+- **`/start/`** (added in #747 while this was being built): both products in
+  "Pick how you connect", and the page is in the docs menu.
 - **`/secops-quickstart/`**: add both products to "Where to next".
 - **Portal (task 5, optional):** a **Setup guide** link on **Endpoint DLP** and
   **AI Agent Detection**, and the first-run card offers the same three choices

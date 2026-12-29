@@ -63,8 +63,8 @@ def test_both_products_are_in_the_menu(group):
     assert GROUPS[group] <= set(_nav().get(group, [])), f"{group}: a page left the docs menu"
 
 
-def test_sign_up_is_in_get_started():
-    assert "/self-serve-signup/" in _nav()["Get Started"]
+def test_sign_up_and_the_cloud_start_page_are_in_get_started():
+    assert {"/self-serve-signup/", "/start/"} <= set(_nav()["Get Started"])
 
 
 def test_no_page_in_the_menu_is_hidden_from_search():
@@ -535,6 +535,11 @@ def test_a_new_customer_can_pick_what_to_protect(url):
     page = _text(url)
     part = page.split("## What do you want to protect?", 1)[1].split("\n## ", 1)[0]
     assert "/endpoint/" in part and "/agent-detection/" in part
+
+
+def test_the_cloud_start_page_leads_to_both_products():
+    part = _text("/start/").split("## 4. Pick how you connect", 1)[1].split("\n## ", 1)[0]
+    assert '"/endpoint/"' in part and '"/agent-detection/"' in part
 
 
 def test_secops_quickstart_points_at_both_products():

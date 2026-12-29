@@ -80,7 +80,7 @@ permalink: /
 
 | You want to protect | Start here |
 |---|---|
-| An AI app or agent you build | [Quickstart]({{ "/quickstart/" | relative_url }}) |
+| An AI app or agent you build | [Start here (cloud)]({{ "/start/" | relative_url }}) |
 | Laptops: what people put into ChatGPT, Claude, Copilot and other AI tools | [Protect laptops]({{ "/endpoint/" | relative_url }}) |
 | A website or API, from AI agents | [Detect AI agents]({{ "/agent-detection/" | relative_url }}) |
 

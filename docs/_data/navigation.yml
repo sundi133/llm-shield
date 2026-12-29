@@ -9,6 +9,7 @@ groups:
   - title: Get Started
     items:
       - { title: Overview, url: / }
+      - { title: Start Here (Cloud), url: /start/ }
       - { title: Quickstart, url: /quickstart/ }
       - { title: Create a Workspace, url: /self-serve-signup/ }
       - { title: FAQ, url: /faq/ }
