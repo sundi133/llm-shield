@@ -95,7 +95,8 @@ address and key from the steps above.
 | Add guardrails to a LiteLLM proxy you already run | A few lines of LiteLLM config | [LiteLLM guardrail]({{ "/litellm-generic-guardrail/" | relative_url }}) |
 | Control which tools an agent may call, per role | `pip install votal`, then wrap the tools | [Getting Started, path B]({{ "/getting-started/" | relative_url }}) and the [Developer Quickstart]({{ "/dev-quickstart/" | relative_url }}) |
 | Govern the MCP servers your agents and employees use | Route MCP clients through Shield's gateway | [MCP Gateway]({{ "/mcp-gateway/" | relative_url }}) |
-| Protect employees using ChatGPT, Claude, Copilot and other AI apps | The browser extension, the device agent for desktop apps, or both | [Endpoint runbook for SecOps]({{ "/endpoint-secops-runbook/" | relative_url }}) |
+| Protect employees using ChatGPT, Claude, Copilot and other AI apps | The browser extension, the device agent for desktop apps, or both | [Protect laptops]({{ "/endpoint/" | relative_url }}) |
+| See which visitors to your website or API are AI agents | One script on your pages. It uses a site key, not the API key | [Detect AI agents]({{ "/agent-detection/" | relative_url }}) |
 | Check Claude Code, Codex, Copilot and OpenCode on developer laptops | Install the coding-agent hooks | [Claude Code rollout]({{ "/claude-code-production-rollout/" | relative_url }}) |
 
 Not sure? Start with the first row: it takes one HTTP call and shows you what
@@ -140,7 +141,7 @@ and [Policy Lifecycle]({{ "/policy-lifecycle/" | relative_url }}).
 
 ## 7. Make the policy yours
 
-Under **Policies**, **I/O Guardrails**:
+Under **Policies**, **Input & Output Guardrails**:
 
 - Turn guardrails on or off and choose what each does when it finds something.
 - Add a **custom policy** in plain words, for example "Do not discuss our

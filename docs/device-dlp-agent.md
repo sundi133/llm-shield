@@ -20,6 +20,10 @@ guardrails](#the-model-your-shield-guardrails)).
 Laptops report the decision, the destination, the app, a hash and a length.
 Short excerpts with sensitive values masked are opt-in.
 
+Only want to try it? [Protect one laptop](/endpoint-quickstart/) installs it
+by hand on one Windows PC or Mac. For a step by step company rollout, use the
+[runbook for SecOps](/endpoint-secops-runbook/).
+
 ## What you need
 
 - **An MDM or RMM tool:** Jamf Pro or Kandji for Macs, Intune for Windows (and
@@ -27,8 +31,9 @@ Short excerpts with sensitive values masked are opt-in.
   installer as System.
 - **Laptops:** macOS 14 or later, or Windows 10 or 11 (x64). The installer is
   about 25 MB (Windows) or 30 MB (macOS); the agent runs no AI model.
-- **Shield set up for devices.** Your Shield administrator (Votal, if Votal
-  hosts your Shield) sets these on Shield:
+- **Shield set up for devices.** On Votal's hosted Shield this is already
+  done: skip the table. If your company runs its own Shield, its
+  administrator sets these:
 
   | Setting | What it is for |
   |---|---|
@@ -45,7 +50,7 @@ Short excerpts with sensitive values masked are opt-in.
 
 ### 1. Start in monitor mode
 
-In the portal, open **Enterprise Controls, then Device DLP**. The DLP policy
+In the portal, open **Endpoints > Endpoint DLP > Policy**. The DLP policy
 starts in `monitor`: laptops record what they would have done and change
 nothing. Leave it there until you have looked at the results. Rules come from
 your Data Policies.
@@ -308,7 +313,7 @@ runbook, "Microsoft 365 Copilot Chat on copilot.cloud.microsoft".
 
 ## Google Search AI Mode
 
-Turn on **Google Search AI Mode** under Device DLP > Policy to screen prompts
+Turn on **Google Search AI Mode** under Endpoint DLP > Policy to screen prompts
 typed into AI Mode on `www.google.com`, in any browser on the laptop. Normal
 Google searches are not read. A blocked first prompt shows a page that says
 "Not sent to Google AI Mode"; a blocked follow-up shows AI Mode's own error.
@@ -318,7 +323,7 @@ the runbook, "Google Search AI Mode", for the steps and trade-offs.
 ## Files and images uploaded to AI apps
 
 Turn on **Screen files and images uploaded to ChatGPT and Claude** under
-Device DLP > Policy to check every file or image a user attaches in ChatGPT
+Endpoint DLP > Policy to check every file or image a user attaches in ChatGPT
 (chatgpt.com and the ChatGPT desktop app) or Claude (claude.ai and Claude
 Desktop). The agent holds the upload, sends the file to your Shield's
 `/guardrails/file`, and in enforce mode stops it when a guardrail blocks it:
@@ -369,7 +374,7 @@ block:
 > Blocked by your company's AI data policy: Custom input policy 'PII data
 > block policy': ...
 
-Choose what is notified under Device DLP > Policy, **Tell people when
+Choose what is notified under Endpoint DLP > Policy, **Tell people when
 something is blocked**:
 
 | Setting | Notifies on |
@@ -529,8 +534,16 @@ decrypted. Java, WSL, Docker containers and the fish shell are not covered.
 
 ## Uninstall
 
-- **macOS:** run `packaging/macos/uninstall.sh` as root (Jamf and Kandji can
-  run it as a script), then remove the profile.
+- **macOS:** download the uninstall script and run it as root (Jamf and
+  Kandji can run it as a script), then remove the profile:
+
+  ```bash
+  curl -fsSLO https://raw.githubusercontent.com/sundi133/llm-shield/main/packages/votal-device-agent/packaging/macos/uninstall.sh
+  ```
+
+  ```bash
+  sudo sh uninstall.sh
+  ```
 - **Windows:** uninstall the app in Intune or your RMM tool (`msiexec /x`).
   From agent 0.4.0 this also removes the proxy, Firefox and extension
   policies the installer set, and puts back any value it replaced. With an

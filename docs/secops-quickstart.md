@@ -111,3 +111,5 @@ the docs for the control-by-control table.
 - [Policy lifecycle]({{ "/policy-lifecycle/" | relative_url }}) — monitor → enforce in the portal
 - [Glossary]({{ "/glossary/" | relative_url }}) — shared vocabulary with developers
 - [Developer guide]({{ "/developer-guide-mcp/" | relative_url }}) — how your developers connect agents
+- [Protect laptops]({{ "/endpoint/" | relative_url }}): control what people put into AI tools
+- [Detect AI agents]({{ "/agent-detection/" | relative_url }}): see which visitors to your website or API are AI agents

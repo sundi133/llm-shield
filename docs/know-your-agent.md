@@ -1,8 +1,6 @@
 ---
 title: "Know Your Agent: decide what signed AI agents may do"
 layout: default
-nav_exclude: true
-search_exclude: true
 permalink: /know-your-agent/
 description: "Set a policy per AI agent company (allow, agent lane, limit, challenge, block) and enforce it at your CDN or in your app with Shield's edge recipes."
 ---
