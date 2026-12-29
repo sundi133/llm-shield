@@ -25,8 +25,9 @@ from urllib.parse import parse_qs, urlsplit
 from votal_device_agent._deps import conversation_key, decode, extract, redact
 from votal_device_agent.blocks import block_response
 from votal_device_agent.engine import RULES_BUDGET_S, Decision, Engine, _newest_turn
-from votal_device_agent.uploads import (GEMINI, GENERIC, MAX_GENERIC_FILES, NameBook,
-                                        extract_upload, is_gemini_partial_upload,
+from votal_device_agent.uploads import (CLAUDE, GEMINI, GENERIC, MAX_GENERIC_FILES, NameBook,
+                                        claude_attachments, extract_upload,
+                                        is_claude_turn, is_gemini_partial_upload,
                                         is_multipart_upload, looks_like_unmatched_upload,
                                         match_upload, multipart_files)
 
@@ -206,6 +207,8 @@ def screen_upload(engine: Engine, *, method: str, host: str, path: str, headers:
     if not getattr(engine, "file_screening", False) or not engine.is_ai_host(host):
         return None
     h = {k.lower(): v for k, v in (headers or {}).items()}
+    if is_claude_turn(method, host, path):
+        return _screen_claude_attachments(engine, host, h, raw_body or b"", app)
     kind = match_upload(method, host, path, h)
     if kind is not None and not engine.screens_app(kind):
         kind = None                   # that app is not ticked: only generic may take it
@@ -235,6 +238,28 @@ def screen_upload(engine: Engine, *, method: str, host: str, path: str, headers:
         return Outcome("pass", d)
     status, hdrs, out = block_response(host, d.notice)
     return Outcome("block", d, status, hdrs, out)
+
+
+def _screen_claude_attachments(engine: Engine, host: str, h: dict, raw: bytes,
+                               app: str) -> Optional[Outcome]:
+    """Text files attached to a claude.ai turn, each checked as an uploaded
+    file. One Shield blocks blocks the turn. Otherwise None, so the prompt
+    screen still checks the typed text."""
+    if not engine.screens_app(CLAUDE) or not raw:
+        return None
+    body = raw
+    if h.get("content-encoding", "").strip().lower() not in ("", "identity"):
+        body, _applied = decode(raw, h.get("content-encoding", ""))
+    files = claude_attachments(body)
+    if not files:
+        return None
+    engine._count("file_claude_attached")
+    for f in files:
+        d = engine.check_file(f.name, f.mime, f.data, host, app=app)
+        if d.action == "block":
+            status, hdrs, out = block_response(host, d.notice)
+            return Outcome("block", d, status, hdrs, out)
+    return None
 
 
 def _screen_generic(engine: Engine, host: str, h: dict, body: bytes, app: str) -> Optional[Outcome]:
