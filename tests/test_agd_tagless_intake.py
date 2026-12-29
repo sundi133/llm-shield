@@ -250,3 +250,48 @@ def test_summaries_flag_is_off_by_default_and_draws_a_secret_shown_once(env):
     assert "forward_secret" not in again and again["forward_secret_set"] is True
     r = c.post("/v1/agent-detection/sitekeys", json={"origins": [SHOP], "summaries": True}, headers=h)
     assert r.json()["summaries"] is True and r.json()["forward_secret"].startswith("shs_fw_")
+
+
+# ── 24 h retention at intake ─────────────────────────────────────────────
+
+class _FakeRedis:
+    """Records XADD / XTRIM calls the way redis-py takes them."""
+    def __init__(self):
+        self.calls = []
+
+    def xadd(self, name, fields, maxlen=None, approximate=True):
+        self.calls.append(("xadd", name, maxlen))
+        return b"1-0"
+
+    def xtrim(self, name, maxlen=None, approximate=True, minid=None, limit=None):
+        self.calls.append(("xtrim", name, minid, approximate))
+        return 0
+
+
+def test_intake_trims_batches_older_than_a_day_once_a_minute(monkeypatch):
+    summaries._reset_memory_for_tests()
+    monkeypatch.delenv("SHIELD_AGD_SUMMARY_RETAIN_S", raising=False)
+    r, now = _FakeRedis(), 1_800_000_000.0
+    summaries.append("acme", "shs_pk_" + "a" * 24, [], 0, now=now, r=r)
+    summaries.append("acme", "shs_pk_" + "a" * 24, [], 0, now=now + 30, r=r)      # throttled
+    summaries.append("globex", "shs_pk_" + "b" * 24, [], 0, now=now + 30, r=r)    # per tenant
+    summaries.append("acme", "shs_pk_" + "a" * 24, [], 0, now=now + 61, r=r)
+    trims = [c for c in r.calls if c[0] == "xtrim"]
+    assert trims == [("xtrim", "agd:acme:requests", f"{int((now - 86400) * 1000)}-0", True),
+                     ("xtrim", "agd:globex:requests", f"{int((now + 30 - 86400) * 1000)}-0", True),
+                     ("xtrim", "agd:acme:requests", f"{int((now + 61 - 86400) * 1000)}-0", True)]
+    assert [c for c in r.calls if c[0] == "xadd"][0][2] == summaries.MAXLEN
+
+
+def test_retention_env_is_bounded_and_a_failed_trim_never_fails_intake(monkeypatch):
+    summaries._reset_memory_for_tests()
+    monkeypatch.setenv("SHIELD_AGD_SUMMARY_RETAIN_S", "3600")
+    assert summaries.retain_s() == 3600
+    for v, want in (("5", 300), ("99999999", 7 * 86400), ("junk", 86400)):
+        monkeypatch.setenv("SHIELD_AGD_SUMMARY_RETAIN_S", v)
+        assert summaries.retain_s() == want
+
+    class Broken(_FakeRedis):
+        def xtrim(self, *a, **k):
+            raise ConnectionError("down")
+    assert summaries.append("acme", "shs_pk_" + "a" * 24, [], 0, now=1.0e9, r=Broken()) == "1-0"

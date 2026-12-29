@@ -502,3 +502,12 @@ at most; only H6 and H7 (and existing decoy codes) make **caught by proof**.
   audited as `agent_detection.tagless.change`. Admin plane only.
 - Tests: `tests/test_agd_tagless_settings_route.py`. The portal section and
   the clients routes are still to come.
+
+### Retention at intake (2026-12-29)
+
+- `agd:{t}:requests` is trimmed at intake, not by the task 3 worker: after
+  each `XADD`, at most once a minute per tenant per process, `XTRIM MINID ~`
+  drops batches older than 24 h (`SHIELD_AGD_SUMMARY_RETAIN_S`, 300 s to 7
+  days). Approximate trimming removes whole stream nodes, so a few older
+  batches can linger until their node fills. A failed trim is logged and
+  never fails intake. `MAXLEN ~ 500000` stays as the hard cap.

@@ -7,7 +7,8 @@ batches, to the collector's `POST /r`. This module parses and stores them;
 the scoring worker reads them (task 3).
 
   agd:{tenant}:requests   stream, field `b` = JSON {site_key, recv, recs, dropped, skipped}
-                          XADD MAXLEN ~ 500,000
+                          XADD MAXLEN ~ 500,000; batches older than 24 h are
+                          trimmed at intake (XTRIM MINID ~, once a minute per tenant)
 
 A record as stored (the visitor address is used here and dropped):
 
@@ -32,6 +33,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import os
 import re
 import threading
@@ -39,7 +41,11 @@ import time
 from collections import deque
 from typing import Optional
 
+log = logging.getLogger(__name__)
+
 MAXLEN = 500_000
+RETAIN_S = 24 * 3600            # batches older than this are trimmed at intake (SHIELD_AGD_SUMMARY_RETAIN_S)
+TRIM_EVERY_S = 60               # at most one XTRIM per tenant per process per minute
 MAX_BATCH = 500
 MAX_BYTES = 256 * 1024
 PAST_S = 24 * 3600                  # a record older than this is dropped
@@ -227,7 +233,34 @@ def append(tenant: str, site_key: str, recs: list, dropped: int, now: Optional[f
         out = r.xadd(key(tenant), "*", data, maxlen=MAXLEN, approximate_trim=True)
     else:
         out = r.xadd(key(tenant), data, maxlen=MAXLEN, approximate=True)
+    trim(tenant, r, entry["recv"])
     return out.decode() if isinstance(out, (bytes, bytearray)) else out
+
+
+def retain_s() -> int:
+    try:
+        v = int(os.environ.get("SHIELD_AGD_SUMMARY_RETAIN_S", "") or RETAIN_S)
+    except ValueError:
+        v = RETAIN_S
+    return max(300, min(v, 7 * 24 * 3600))
+
+
+_last_trim: dict = {}
+
+
+def trim(tenant: str, r, now: float, force: bool = False) -> bool:
+    """Drop batches older than retain_s() (XTRIM MINID ~, ids are ms times).
+    Throttled per tenant; never raises: intake must not fail on a trim."""
+    with _lock:
+        if not force and now - _last_trim.get(tenant, 0.0) < TRIM_EVERY_S:
+            return False
+        _last_trim[tenant] = now
+    try:
+        r.xtrim(key(tenant), minid=f"{int((now - retain_s()) * 1000)}-0", approximate=True)
+        return True
+    except Exception as exc:    # noqa: BLE001
+        log.warning("tagless summaries trim failed: %s", type(exc).__name__)
+        return False
 
 
 def memory_entries(tenant: str) -> list[dict]:
@@ -238,3 +271,4 @@ def memory_entries(tenant: str) -> list[dict]:
 def _reset_memory_for_tests() -> None:
     with _lock:
         _mem.clear()
+        _last_trim.clear()
