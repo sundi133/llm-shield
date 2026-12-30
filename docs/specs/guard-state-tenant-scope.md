@@ -1,0 +1,98 @@
+---
+title: "Spec: Goals, taint labels and budgets kept per tenant"
+layout: default
+nav_exclude: true
+permalink: /specs/guard-state-tenant-scope/
+description: Agent goals, taint labels and budget counters are kept per tenant, and the routes that return them answer for the caller's tenant.
+---
+
+# Spec: Goals, taint labels and budgets kept per tenant
+
+> Status: **APPROVED and BUILT 2026-12-30.** Follows
+> `docs/specs/tool-rate-limit-tenant-scope.md`.
+
+## 1. Problem & outcome
+
+Agent goals, taint labels and budget counters are kept in memory by session id and agent
+name. Those names are chosen by the tenant, so two tenants can pick the same ones.
+
+**Outcome:** each tenant has its own goals, labels and budgets, and the routes that return
+them answer for the caller's tenant. Within one tenant nothing changes: same limits,
+windows and messages.
+
+**Non-goals:** sharing this state between replicas (it stays per process); any limit value
+or per-tenant limit setting.
+
+## 2. Plane & latency contract
+
+- **Data plane**, and the admin plane for `/v1/shield/tool/taint`, which it also serves.
+- **Guard path: yes** (`budget_controls` and the taint write after `/tool/output`). One
+  context variable read and a longer key. No added I/O, lock or model call.
+- The three read routes are off the guard path. Their store reads run in a worker thread.
+
+## 3. Data model
+
+In memory, where `T` is the tenant id:
+
+| State | Key |
+|---|---|
+| Goal, action list, drift score | `intent:{T}:{session}:...` |
+| Taint labels, graph | `taint:{T}:{session}:...` |
+| Budget per agent | `budget:{T}:agent:{agent}:{counter}` |
+| Budget per session | `budget:{T}:sess:{session}:{counter}` |
+
+Tenant ids match `^[a-zA-Z0-9_-]+$`, so an id never contains the `:` separator. Lifetimes
+are unchanged, and so are the Redis keys, which already have the tenant.
+
+## 4. API / interface
+
+Paths and success bodies are unchanged.
+
+**Guards** (`state_tenant` in `guardrails/base.py`): the tenant resolved from the API key,
+else the one the calling route passes, else an empty id that no tenant can have. A missing
+tenant never turns a limit off.
+
+**Routes** `POST` and `GET /v1/shield/agent/goal`, `POST /v1/shield/agent/budget` and
+`GET /v1/shield/tool/taint` (`stored_state_tenant` in `core/auth.py`), in order:
+
+1. A tenant key or portal session: its tenant. `X-Tenant-ID` is not used.
+2. An admin identity: the tenant named in `X-Tenant-ID`; 400 if none is named.
+3. No key resolved, but the request comes from the trusted proxy (`core/proxy_trust.py`):
+   the tenant the proxy names in `X-Tenant-ID`.
+4. Otherwise 401, or 503 when the key store cannot be reached.
+
+`sk-test-` keys keep working, as the shared sandbox tenant.
+
+## 5. Security & backward compatibility
+
+| Caller | After this change |
+|---|---|
+| Sends a tenant key | Works, for its own tenant |
+| `X-Tenant-ID` from a proxy that sends the shared secret | Works |
+| `X-Tenant-ID` alone, or nothing, on the three routes | 401 |
+| `X-Tenant-ID` on the guard checks | Unchanged |
+
+**Escape hatch:** `SHIELD_GUARD_STATE_TRUST_HEADER=true` accepts `X-Tenant-ID` alone on the
+three routes, and logs a warning. Off by default. It never lets the header replace a key's
+tenant. `README.md` and `docs/enterprise-features.md` carry the migration note.
+
+## 6. Packaging & deploy
+
+No new module or dependency. One env flag. Rebuild both images. In-memory state starts empty
+on restart, as on every deploy.
+
+## 7. Failure modes & edge cases
+
+| Case | Behavior |
+|---|---|
+| Key's tenant and the named tenant differ | The key's tenant is used |
+| Same session id or agent name in two tenants | Two separate states |
+| Agent named `sess` | Shares nothing with the session counters |
+| Label recorded after the response | The tenant is taken before the background write |
+| Key store down | Routes answer 503. Guards behave as before |
+
+## 8. Test plan
+
+`tests/test_guard_state_tenant_scope.py`: two tenants through the app for each route, the
+durable copy, no key, trusted proxy, escape hatch, admin, sandbox and store down; budgets
+per agent and per session; labels, goals and drift inside the guards.

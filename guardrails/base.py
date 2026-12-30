@@ -29,6 +29,17 @@ def request_tenant_id() -> Optional[str]:
     return _request_tenant.get()
 
 
+def state_tenant(ctx: Optional[dict]) -> str:
+    """Whose in-memory guard state a check reads and writes.
+
+    The tenant resolved from the API key first; else the one the calling route
+    put in the context, for calls where no key was resolved (lite gateway, MCP,
+    auth proxy). With neither, "": still tracked and limited, under an id no
+    tenant can have. docs/specs/guard-state-tenant-scope.md
+    """
+    return request_tenant_id() or (ctx or {}).get("tenant_id") or ""
+
+
 # What /guardrails/file found in an archive upload (core/file_archives.py
 # ArchiveRead.info()), and the AI site the content is going to (the
 # X-Shield-Destination header). Set by the route for the request, read by

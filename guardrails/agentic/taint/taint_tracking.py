@@ -9,7 +9,7 @@ originated from sensitive sources.
 from datetime import datetime
 from typing import Optional
 
-from guardrails.base import BaseGuardrail
+from guardrails.base import BaseGuardrail, state_tenant
 from core.models import GuardrailResult
 
 from guardrails.agentic.taint.taint_store import (
@@ -78,7 +78,8 @@ class DataTaintTrackingGuardrail(BaseGuardrail):
             )
 
         # Get inherited sensitivity tags from input sources
-        inherited_tags = get_inherited_tags(session_id, input_sources)
+        tenant_id = state_tenant(ctx)
+        inherited_tags = get_inherited_tags(session_id, input_sources, tenant_id=tenant_id)
 
         if not inherited_tags:
             elapsed = (datetime.now() - start).total_seconds() * 1000
@@ -117,13 +118,14 @@ class DataTaintTrackingGuardrail(BaseGuardrail):
         # Record flow edges for the taint graph
         if tool_call_id:
             for source_id in input_sources:
-                source_record = get_taint_labels(session_id, source_id)
+                source_record = get_taint_labels(session_id, source_id, tenant_id=tenant_id)
                 if source_record:
                     record_flow_edge(
                         session_id=session_id,
                         from_tool_call_id=source_id,
                         to_tool_call_id=tool_call_id,
                         propagated_tags=inherited_tags,
+                        tenant_id=tenant_id,
                     )
 
         elapsed = (datetime.now() - start).total_seconds() * 1000

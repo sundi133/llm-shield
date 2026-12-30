@@ -16,6 +16,9 @@ from storage.tenant_store import _get_redis, _fallback_store
 
 logger = logging.getLogger("votal.taint_store")
 
+# Every key carries the tenant: two tenants can use the same session id.
+# docs/specs/guard-state-tenant-scope.md
+
 _DEFAULT_TTL = 3600  # 1 hour session taint lifetime
 
 
@@ -36,7 +39,8 @@ def record_taint(
         tool_call_id: Unique ID for this tool call
         tool_name: Name of the tool that produced the output
         sensitivity_tags: List of sensitivity tags (e.g., ["SSN", "PII"])
-        tenant_id: Tenant identifier for Redis persistence
+        tenant_id: The tenant the session belongs to. Without one the label is
+            kept in memory only, apart from every tenant's
         ttl: Time-to-live in seconds
 
     Returns:
@@ -51,7 +55,7 @@ def record_taint(
     }
 
     # Store in StateStore (fast, in-memory)
-    key = f"taint:{session_id}:labels:{tool_call_id}"
+    key = f"taint:{tenant_id}:{session_id}:labels:{tool_call_id}"
     agentic_state.set(key, record, ttl=ttl)
 
     # Also store in Redis for durability
@@ -75,13 +79,13 @@ def record_taint(
     return record
 
 
-def get_taint_labels(session_id: str, tool_call_id: str) -> Optional[dict]:
+def get_taint_labels(session_id: str, tool_call_id: str, tenant_id: str = "") -> Optional[dict]:
     """Get taint labels for a specific tool call.
 
     Returns:
         Taint record dict or None if no taint.
     """
-    key = f"taint:{session_id}:labels:{tool_call_id}"
+    key = f"taint:{tenant_id}:{session_id}:labels:{tool_call_id}"
     return agentic_state.get(key)
 
 
@@ -92,7 +96,7 @@ def get_session_taints(session_id: str, tenant_id: str = "") -> dict[str, dict]:
         Dict mapping tool_call_id → taint record.
     """
     # Try StateStore first (covers recent taints)
-    prefix = f"taint:{session_id}:labels:"
+    prefix = f"taint:{tenant_id}:{session_id}:labels:"
     keys = agentic_state.keys(prefix)
     results = {}
     for k in keys:
@@ -130,6 +134,7 @@ def record_flow_edge(
     to_tool_call_id: str,
     propagated_tags: list[str],
     ttl: float = _DEFAULT_TTL,
+    tenant_id: str = "",
 ) -> None:
     """Record a data flow edge: data from one tool call feeds into another.
 
@@ -139,8 +144,9 @@ def record_flow_edge(
         to_tool_call_id: Destination tool call
         propagated_tags: Tags being propagated
         ttl: Time-to-live
+        tenant_id: The tenant the session belongs to
     """
-    graph_key = f"taint:{session_id}:graph"
+    graph_key = f"taint:{tenant_id}:{session_id}:graph"
     graph = agentic_state.get(graph_key) or {}
 
     if from_tool_call_id not in graph:
@@ -155,17 +161,17 @@ def record_flow_edge(
     agentic_state.set(graph_key, graph, ttl=ttl)
 
 
-def get_taint_graph(session_id: str) -> dict:
+def get_taint_graph(session_id: str, tenant_id: str = "") -> dict:
     """Get the full taint flow graph for a session.
 
     Returns:
         Adjacency list: {source_tool_call_id: [{to, tags, timestamp}, ...]}
     """
-    graph_key = f"taint:{session_id}:graph"
+    graph_key = f"taint:{tenant_id}:{session_id}:graph"
     return agentic_state.get(graph_key) or {}
 
 
-def get_inherited_tags(session_id: str, input_sources: list[str]) -> list[str]:
+def get_inherited_tags(session_id: str, input_sources: list[str], tenant_id: str = "") -> list[str]:
     """Get all sensitivity tags inherited from input sources.
 
     Walks the taint labels for each input source and collects all tags.
@@ -173,13 +179,14 @@ def get_inherited_tags(session_id: str, input_sources: list[str]) -> list[str]:
     Args:
         session_id: Session identifier
         input_sources: List of tool_call_ids whose outputs feed the current tool
+        tenant_id: The tenant the session belongs to
 
     Returns:
         Deduplicated list of inherited sensitivity tags.
     """
     all_tags = set()
     for source_id in input_sources:
-        record = get_taint_labels(session_id, source_id)
+        record = get_taint_labels(session_id, source_id, tenant_id=tenant_id)
         if record:
             all_tags.update(record.get("sensitivity_tags", []))
     return sorted(all_tags)

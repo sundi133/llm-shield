@@ -1,5 +1,7 @@
 """Agent checking routes — classification, scope, loops, budgets, delegation, monitoring."""
 
+import asyncio
+
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from typing import Optional
@@ -7,7 +9,9 @@ from typing import Optional
 from guardrails.agentic.scope.action_classification import ActionClassificationGuardrail
 from guardrails.agentic.scope.scope_boundaries import ScopeBoundariesGuardrail
 from guardrails.agentic.scope.loop_detection import LoopDetectionGuardrail
-from guardrails.agentic.scope.budget_controls import BudgetControlsGuardrail
+from guardrails.agentic.scope.budget_controls import (
+    BudgetControlsGuardrail, agent_budget_prefix, session_budget_prefix,
+)
 from guardrails.agentic.scope.delegation_control import DelegationControlGuardrail
 from guardrails.agentic.monitoring.chain_of_thought_monitoring import ChainOfThoughtMonitoringGuardrail
 from guardrails.agentic.monitoring.context_window_guardrails import ContextWindowGuardrailsGuardrail
@@ -15,6 +19,7 @@ from guardrails.agentic.intent.intent_store import register_goal as _register_go
 from guardrails.base import _request_configs
 from storage.audit_log import audit_logger
 from storage.decision_audit import log_decision
+from core.auth import stored_state_tenant
 from core.feature_flags import DECISION_AUDIT_ENABLED
 from storage.agentic_control_plane import get_control_plane_config
 
@@ -204,8 +209,9 @@ async def register_agent_goal(body: GoalRequest, request: Request):
     The goal is used by the goal_drift_detection guardrail to detect
     when the agent deviates from its assigned mission.
     """
-    tenant_id = request.headers.get("X-Tenant-ID") or request.headers.get("x-tenant-id") or ""
-    record = _register_goal(
+    tenant_id = stored_state_tenant(request)
+    record = await asyncio.to_thread(
+        _register_goal,
         session_id=body.session_id,
         agent_key=body.agent_key,
         goal=body.goal,
@@ -217,18 +223,19 @@ async def register_agent_goal(body: GoalRequest, request: Request):
 @router.get("/goal")
 async def get_agent_goal(session_id: str, request: Request):
     """Get the registered goal for a session."""
-    tenant_id = request.headers.get("X-Tenant-ID") or request.headers.get("x-tenant-id") or ""
-    goal = _get_goal(session_id, tenant_id=tenant_id)
+    tenant_id = stored_state_tenant(request)
+    goal = await asyncio.to_thread(_get_goal, session_id, tenant_id=tenant_id)
     if not goal:
         return {"session_id": session_id, "goal": None}
     return {"session_id": session_id, "goal": goal}
 
 
 @router.post("/budget")
-async def get_budget(body: BudgetRequest):
-    """Return current budget usage for an agent."""
+async def get_budget(body: BudgetRequest, request: Request):
+    """Return current budget usage for one of the caller's agents."""
     from storage.state_store import agentic_state
-    prefix = f"budget:{body.agent_key}:"
+    tenant_id = stored_state_tenant(request)
+    prefix = agent_budget_prefix(tenant_id, body.agent_key)
     keys = agentic_state.keys(prefix)
     usage = {}
     for key in keys:
@@ -236,7 +243,7 @@ async def get_budget(body: BudgetRequest):
         usage[short_key] = agentic_state.get(key)
 
     if body.session_id:
-        sess_prefix = f"budget:sess:{body.session_id}:"
+        sess_prefix = session_budget_prefix(tenant_id, body.session_id)
         for key in agentic_state.keys(sess_prefix):
             short_key = f"session_{key.replace(sess_prefix, '')}"
             usage[short_key] = agentic_state.get(key)
