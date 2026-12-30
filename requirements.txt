@@ -16,8 +16,8 @@ redis
 upstash-redis
 pytest
 pytest-asyncio
-cryptography>=42
-PyJWT[crypto]>=2.8
+cryptography>=50.0.2   # 50.0.2 clears known advisories and is the newest mitmproxy 12.3 accepts
+PyJWT[crypto]>=2.15
 python-multipart
 # File-attachment screening (/guardrails/file) — server-side text extraction
 pypdf
@@ -28,10 +28,10 @@ openpyxl
 defusedxml
 # Image screening on /guardrails/file (core/image_normalize.py): decode any
 # popular format and re-encode one small JPEG for the vision model.
-Pillow>=11.3     # 11.3+ reads AVIF natively
+Pillow>=13.0     # 11.3+ reads AVIF natively; 13.0 clears known advisories (vLLM 0.36 needs 13 too)
 pillow-heif      # HEIC/HEIF (iPhone photos)
 # MCP gateway: connect_upstream() uses the MCP client SDK (stdio/SSE/streamable-http)
-mcp>=1.2.0,<2   # 2.0 moved mcp.server.fastmcp and streamablehttp_client — migrate deliberately
+mcp>=1.30,<2   # 2.0 moved mcp.server.fastmcp and streamablehttp_client — migrate deliberately
 # Bedrock model backend (core/model_providers/bedrock.py): SigV4 signing and the
 # AWS credential chain (IRSA / pod identity / instance role). Imported only when
 # LLM_BACKEND_TYPE=bedrock. Not in requirements-admin.txt: the admin plane never signs.
