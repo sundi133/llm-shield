@@ -1,23 +1,23 @@
 ---
-title: "Spec: Goals, taint labels and budgets kept per tenant"
+title: "Spec: Guard session state kept per tenant"
 layout: default
 nav_exclude: true
 permalink: /specs/guard-state-tenant-scope/
-description: Agent goals, taint labels and budget counters are kept per tenant, and the routes that return them answer for the caller's tenant.
+description: Agent goals, taint labels, budgets, loop state, delegation chains and token counts are kept per tenant, and the routes that return them answer for the caller's tenant.
 ---
 
-# Spec: Goals, taint labels and budgets kept per tenant
+# Spec: Guard session state kept per tenant
 
 > Status: **APPROVED and BUILT 2026-12-30.** Follows
 > `docs/specs/tool-rate-limit-tenant-scope.md`.
 
 ## 1. Problem & outcome
 
-Agent goals, taint labels and budget counters are kept in memory by session id and agent
-name. Those names are chosen by the tenant, so two tenants can pick the same ones.
+Agent goals, taint labels, budget counters, loop state, delegation chains and context window
+token counts are kept in memory by session id and agent name. Those names are chosen by the tenant, so two tenants can pick the same ones.
 
-**Outcome:** each tenant has its own goals, labels and budgets, and the routes that return
-them answer for the caller's tenant. Within one tenant nothing changes: same limits,
+**Outcome:** each tenant has its own state, and the routes that return it answer for the
+caller's tenant. Within one tenant nothing changes: same limits,
 windows and messages.
 
 **Non-goals:** sharing this state between replicas (it stays per process); any limit value
@@ -40,6 +40,9 @@ In memory, where `T` is the tenant id:
 | Taint labels, graph | `taint:{T}:{session}:...` |
 | Budget per agent | `budget:{T}:agent:{agent}:{counter}` |
 | Budget per session | `budget:{T}:sess:{session}:{counter}` |
+| Loop cooldown, errors, calls | `loop:{T}:{session}:...` |
+| Delegation chain | `delegation:{T}:{session}:chain` |
+| Context window token counts | `ctx_window:{T}:{session}:tokens` |
 
 Tenant ids match `^[a-zA-Z0-9_-]+$`, so an id never contains the `:` separator. Lifetimes
 are unchanged, and so are the Redis keys, which already have the tenant.
@@ -96,3 +99,7 @@ on restart, as on every deploy.
 `tests/test_guard_state_tenant_scope.py`: two tenants through the app for each route, the
 durable copy, no key, trusted proxy, escape hatch, admin, sandbox and store down; budgets
 per agent and per session; labels, goals and drift inside the guards.
+
+`tests/test_session_guards_tenant_scope.py`: loop detection, delegation (also through A2A)
+and the context window, with two tenants on one session id, no tenant, and a key's tenant
+that differs from the named one.
