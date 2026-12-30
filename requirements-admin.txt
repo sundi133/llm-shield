@@ -8,8 +8,8 @@ upstash-redis
 httpx
 requests
 aiosqlite
-cryptography>=42
-PyJWT[crypto]>=2.8
+cryptography>=50.0.2
+PyJWT[crypto]>=2.15
 python-multipart
 # Deterministic DLP floor (core/dlp/floor.py), reached by admin_app and routes_data_policies
 regex
