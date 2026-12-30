@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from guardrails.base import BaseGuardrail
+from guardrails.base import BaseGuardrail, state_tenant
 from core.models import GuardrailResult
 from core.rbac import enforcer
 from storage.state_store import agentic_state
@@ -26,8 +26,9 @@ class DelegationControlGuardrail(BaseGuardrail):
         allow_circular = self.settings.get("allow_circular", False)
         prevent_escalation = self.settings.get("prevent_privilege_escalation", True)
 
-        # Get or build delegation chain
-        chain_key = f"delegation:{session_id}:chain"
+        # Get or build delegation chain, within a tenant: two tenants can use
+        # the same session id.
+        chain_key = f"delegation:{state_tenant(ctx)}:{session_id}:chain"
         chain = ctx.get("delegation_chain") or agentic_state.get(chain_key) or []
 
         # Add current agent if not already in chain

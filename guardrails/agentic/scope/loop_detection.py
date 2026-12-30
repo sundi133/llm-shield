@@ -3,7 +3,7 @@
 import time
 from typing import Optional
 
-from guardrails.base import BaseGuardrail
+from guardrails.base import BaseGuardrail, state_tenant
 from core.models import GuardrailResult
 from storage.state_store import agentic_state
 
@@ -28,15 +28,18 @@ class LoopDetectionGuardrail(BaseGuardrail):
         max_errors = self.settings.get("max_consecutive_errors", 5)
         cooldown = self.settings.get("cooldown_seconds", 30)
 
+        # Within a tenant: two tenants can use the same session id.
+        prefix = f"loop:{state_tenant(ctx)}:{session_id}"
+
         # Check cooldown
-        cooldown_key = f"loop:{session_id}:cooldown"
+        cooldown_key = f"{prefix}:cooldown"
         if agentic_state.get(cooldown_key):
             return GuardrailResult(
                 passed=False, action=self.configured_action, guardrail_name=self.name,
                 message="Agent in loop cooldown period")
 
         # Track consecutive errors
-        error_key = f"loop:{session_id}:errors"
+        error_key = f"{prefix}:errors"
         if is_error:
             error_count = (agentic_state.get(error_key) or 0) + 1
             agentic_state.set(error_key, error_count)
@@ -50,7 +53,7 @@ class LoopDetectionGuardrail(BaseGuardrail):
             agentic_state.set(error_key, 0)
 
         # Track action history
-        history_key = f"loop:{session_id}:history"
+        history_key = f"{prefix}:history"
         history = agentic_state.get(history_key) or []
         entry = f"{tool_name}:{params_hash}"
         history.append(entry)
