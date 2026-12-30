@@ -1,6 +1,6 @@
 # Spec: files attached in the Claude Code and Codex desktop apps
 
-Status: DRAFT 2026-12-29, awaiting approval. Extends
+Status: APPROVED 2026-12-29 (D1 to D3 as recommended). Extends
 `docs/specs/agent-hooks-prompt-check.md` and the rule in
 `docs/specs/agent-extension-one-upload-check.md` that a
 file gets the same answer however it is sent.
@@ -130,3 +130,33 @@ Regular files only; no devices, pipes or network paths.
   "Screen files and images uploaded to AI apps".
 - **D3. Files the model opens itself.** Recommended: a second spec. The agent sets up no
   after-call hook today, so tool results are not checked on laptops it manages.
+
+## 11. Task 0 results (2026-12-29, macOS)
+
+Method: each desktop app's own engine, a fake model on the same Mac, throwaway settings folders and
+made-up files. Codex used a recorder hook. Claude Code ran with the managed Votal hook left on, so
+its hook input could not be recorded.
+
+| Question | Codex 0.180.0-alpha.5.1 | Claude Code 2.1.358 |
+|---|---|---|
+| Does the prompt hook run? | Yes, once trusted | Yes, the managed Votal hook |
+| Does it receive the path? | **Yes**, the whole "Files mentioned" block, absolute path | Expected, not proven: the saved prompt holds `@"/path"`, and 2.1.289 was measured to pass the prompt text |
+| How do the contents reach the model? | The model runs a shell command; the second request holds the text | The app adds the text to the first request |
+| Is the hook done before contents are sent? | Yes | Yes. The app reads the file first, but calls the model after the hook |
+| Does a block stop it? | **Yes**: no model call | Yes on 2.1.289 (agent-hooks-prompt-check.md 9.1); not repeated |
+| Can a process started by the app read Downloads? | Not checked | Yes |
+
+Two findings change the work:
+
+- **F1. Codex does not load the agent's managed hooks this way.** The agent writes
+  `requirements.toml` with `hooks.managed_dir` and a `hooks.json` in that folder. With a test
+  install of the same shape, this version reads `managed_dir` but lists no hooks from the folder
+  and runs none. The requirements it reports have their own list for each event, all empty, so
+  the hooks probably belong in `requirements.toml` itself. Until this is fixed, Codex on managed
+  laptops may run no Votal hook at all.
+- **F2. The prompt check is a separate switch.** The managed Claude Code hook answered in 0.3 s and
+  let through typed text that is blocked in Claude chat. `before_prompt` is off unless the agent's
+  profile sets it. The attached file check must not depend on it.
+
+Revised tasks: **0b** (new, first): make the agent's managed Codex hooks load in the current
+desktop app, checked on a real Mac. Then 1 to 3 as in section 9.
