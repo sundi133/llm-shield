@@ -594,17 +594,22 @@ def create_app() -> FastAPI:
         tagless_cache[tenant] = (time.monotonic(), st)
         return st
 
-    def prove(tenant: str, k: str, site: dict, dst: dict, recs: list) -> None:
+    def prove(tenant: str, k: str, site: dict, dst: dict, recs: list) -> dict:
         """Tagless task 4: a decoy key on a real route (T6) or a breadcrumb
         brought back (T7) is proof, queued as a decoy hit on the client's
-        session; breadcrumb codes shown are remembered for linking."""
+        session; breadcrumb codes shown are remembered for linking. Returns
+        {record index: 't6' | 't7'} for what was proved (the ClickHouse rows
+        carry it, agd-separate-redis spec 10.3)."""
         secret = site.get("forward_secret") or ""
         plan = decoys.plan(tenant, dst) if dst.get("enabled") and dst.get("seed") else None
-        for rec in recs:
+        proved: dict = {}
+        for i, rec in enumerate(recs):
             try:
                 who, hit, shown = tagless_proof.evaluate(tenant, rec, rec.get("_ip", ""), secret, plan)
                 if shown and issued.seen_or(f"{tenant}|bc|{shown}", lambda: may_record(tenant, k, "breadcrumb")):
                     tagless_proof.remember_crumb(tenant, shown, who)
+                if hit is not None:
+                    proved[i] = str(hit.get("decoy") or "").lower()
                 if hit is None or not per_ip.allow(rec.get("_ip") or who):
                     continue
                 stream.append(tenant, {"v": 1, "site_key": k, "shs": who, "kind": "decoy", "page": rec["p"][:120],
@@ -612,6 +617,7 @@ def create_app() -> FastAPI:
                 _record_proof_ip(tenant, who, rec.get("_ip", ""), tagless_proof.why(hit), "edge", rec.get("net", ""))
             except Exception as exc:    # noqa: BLE001 - one bad record never stops the batch
                 log.warning("tagless proof skipped: %s", type(exc).__name__)
+        return proved
 
     async def request_summaries(request: Request):
         """Tagless spec 4.1: request summaries from the customer's app or edge.
@@ -646,9 +652,11 @@ def create_app() -> FastAPI:
             if parsed is None:
                 return _no_content()
             recs, dropped, skipped = parsed
+            # Proof first: it never depends on stored rows, so a store outage
+            # cannot cost one, and the ClickHouse rows record what it proved.
+            proved = prove(tenant, k, site, dst, recs)
             if recs or dropped:
-                summaries.append(tenant, k, recs, dropped, skipped=skipped)
-            prove(tenant, k, site, dst, recs)
+                summaries.append(tenant, k, recs, dropped, skipped=skipped, proofs=proved)
         except Exception as exc:        # noqa: BLE001 - Redis down: drop, the recipe never waits
             log.warning("request summaries not queued: %s", type(exc).__name__)
         return _no_content()
