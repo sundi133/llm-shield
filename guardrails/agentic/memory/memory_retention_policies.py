@@ -3,7 +3,7 @@
 import time
 from typing import Optional
 
-from guardrails.base import BaseGuardrail
+from guardrails.base import BaseGuardrail, state_tenant
 from core.models import GuardrailResult
 from storage.state_store import agentic_state
 
@@ -24,7 +24,9 @@ class MemoryRetentionPoliciesGuardrail(BaseGuardrail):
             return GuardrailResult(passed=True, action="pass", guardrail_name=self.name,
                                    message="Missing context, skipping")
 
-        meta_key = f"retention:{memory_key}"
+        # Within a tenant: two tenants can use the same memory key.
+        prefix = f"retention:{state_tenant(ctx)}:"
+        meta_key = prefix + memory_key
 
         if operation == "write":
             # Calculate TTL based on type and classification
@@ -53,10 +55,10 @@ class MemoryRetentionPoliciesGuardrail(BaseGuardrail):
 
         if operation == "cleanup":
             expired = []
-            for key in agentic_state.keys("retention:"):
+            for key in agentic_state.keys(prefix):
                 meta = agentic_state.get(key)
                 if meta and time.time() > meta.get("expires_at", float("inf")):
-                    expired.append(key.replace("retention:", ""))
+                    expired.append(key.removeprefix(prefix))
                     agentic_state.delete(key)
             return GuardrailResult(
                 passed=True, action="pass", guardrail_name=self.name,

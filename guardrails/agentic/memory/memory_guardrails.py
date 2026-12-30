@@ -3,7 +3,7 @@
 import re
 from typing import Optional
 
-from guardrails.base import BaseGuardrail
+from guardrails.base import BaseGuardrail, state_tenant
 from core.models import GuardrailResult
 from storage.state_store import agentic_state
 
@@ -53,9 +53,9 @@ class MemoryGuardrailsGuardrail(BaseGuardrail):
                     passed=False, action=self.configured_action, guardrail_name=self.name,
                     message=f"Memory value exceeds max size {max_size} bytes")
 
-        # Access frequency tracking
+        # Access frequency tracking, within a tenant
         if session_id:
-            counter_key = f"mem_guard:{session_id}:{operation}s"
+            counter_key = f"mem_guard:{state_tenant(ctx)}:{session_id}:{operation}s"
             count = (agentic_state.get(counter_key) or 0) + 1
             agentic_state.set(counter_key, count)
 

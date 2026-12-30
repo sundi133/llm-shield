@@ -333,7 +333,7 @@ curl -X POST $URL/guardrails/input \
 | `/v1/shield/tool/output` | POST | Sanitize tool output before returning to agent |
 | `/v1/shield/tool/confirm` | POST | Submit human confirmation for sensitive actions |
 | `/v1/shield/memory/check` | POST | Validate memory read/write operations |
-| `/v1/shield/memory/cleanup` | POST | Purge expired memory entries |
+| `/v1/shield/memory/cleanup` | POST | Purge your expired memory entries |
 | `/v1/shield/agent/check` | POST | Check scope, budget, loops, delegation, reasoning |
 | `/v1/shield/agent/budget` | POST | Query current budget usage (your tenant's agents) |
 
@@ -1081,8 +1081,10 @@ curl -X POST "https://your-endpoint/v1/shield/tool/check" \
 #   }]
 # }
 
-# Step 2: Human reviews and approves (via dashboard, Slack, webhook)
+# Step 2: Human reviews and approves (via dashboard, Slack, webhook).
+# Send it with a key of the tenant that made the call.
 curl -X POST "https://your-endpoint/v1/shield/tool/confirm" \
+  -H "X-API-Key: $TENANT_API_KEY" -H "Content-Type: application/json" \
   -d '{
     "session_id": "sess_456",
     "confirmation_token": "a1b2c3d4e5f6",

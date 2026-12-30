@@ -9,6 +9,7 @@ from guardrails.agentic.memory.memory_guardrails import MemoryGuardrailsGuardrai
 from guardrails.agentic.memory.memory_pii_scrubbing import MemoryPIIScrrubbingGuardrail
 from guardrails.agentic.memory.memory_injection_detection import MemoryInjectionDetectionGuardrail
 from guardrails.agentic.memory.memory_retention_policies import MemoryRetentionPoliciesGuardrail
+from core.auth import guard_check_tenant, stored_state_tenant
 from storage.audit_log import audit_logger
 
 router = APIRouter(prefix="/v1/shield/memory", tags=["memory"])
@@ -61,6 +62,7 @@ async def check_memory(body: MemoryCheckRequest, request: Request):
         "data_classification": body.data_classification or "",
         "source_agent": body.source_agent or "",
         "session_id": body.session_id or "",
+        "tenant_id": guard_check_tenant(request),
     }
 
     guards = _WRITE_GUARDS if body.operation == "write" else _READ_GUARDS
@@ -113,8 +115,9 @@ async def check_memory(body: MemoryCheckRequest, request: Request):
 
 
 @router.post("/cleanup")
-async def cleanup_memory(body: dict = None):
+async def cleanup_memory(request: Request, body: dict = None):
+    """Purge the caller's own expired entries."""
     guard = MemoryRetentionPoliciesGuardrail()
-    context = {"operation": "cleanup", "memory_key": "*"}
+    context = {"operation": "cleanup", "memory_key": "*", "tenant_id": stored_state_tenant(request)}
     r = await guard.check("", context)
     return {"message": r.message, "details": r.details}

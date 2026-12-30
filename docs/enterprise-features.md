@@ -467,15 +467,17 @@ curl -X POST http://localhost:8080/v1/shield/agent/goal \
 
 ### Who can read this state
 
-Goals, taint labels and budgets are kept per tenant. The routes that read or
-replace them (`/agent/goal`, `/agent/budget`, `/tool/taint`) answer for the tenant
+Goals, taint labels, budgets, memory records and confirmations are kept per tenant.
+The routes that read or replace them (`/agent/goal`, `/agent/budget`, `/tool/taint`,
+`/memory/cleanup`) answer for the tenant
 of the API key, so send `X-API-Key`. Behind an auth proxy that names the tenant in
 `X-Tenant-ID` instead, set `SHIELD_TRUSTED_PROXY_SECRET` and have the proxy send it
 as `X-Shield-Proxy-Token`. The proxy must set `X-Tenant-ID` itself and drop any value
 the client sent. An admin key names the tenant in `X-Tenant-ID`.
 
-**Upgrading:** calls to these three routes with only `X-Tenant-ID`, or with no key,
-now get a 401. To accept `X-Tenant-ID` alone while you move callers to keys, set
+**Upgrading:** calls to these routes with only `X-Tenant-ID`, or with no key,
+now get a 401. Send `/tool/confirm` with a key of the tenant that made the call.
+To accept `X-Tenant-ID` alone while you move callers to keys, set
 `SHIELD_GUARD_STATE_TRUST_HEADER=true`. It is off by default, and a key always wins
 over the header.
 
