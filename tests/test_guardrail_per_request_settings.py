@@ -309,7 +309,7 @@ def test_rate_budgets_are_per_tenant_through_guardrails_input(monkeypatch):
 
     monkeypatch.setattr(cs, "config", cs.config)
     cfg = cs.config if cs.config is not None else cs.load_config()
-    with patch("config.schema.load_config", return_value=cfg):
+    with patch("core.app.load_config", return_value=cfg):
         from core.app import create_app
         client = TestClient(create_app())
 

@@ -83,7 +83,7 @@ def test_request_emits_span(monkeypatch):
     original = cs.config
     cs.config = ShieldConfig(auth=AuthConfig(enabled=False))
     monkeypatch.setenv("SHIELD_SPAN_TRACING", "1")
-    with patch("config.schema.load_config", return_value=cs.config):
+    with patch("core.app.load_config", return_value=cs.config):
         from core.app import create_app
         app = create_app()
     try:

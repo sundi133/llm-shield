@@ -6,8 +6,10 @@ RBAC, quota, plan, or API keys — those are admin-only.
 """
 
 from typing import Optional, Union
+import asyncio
 import copy
 import json
+import logging
 import re
 import uuid
 from datetime import datetime
@@ -1278,62 +1280,20 @@ def _key_preview(api_key: str) -> str:
 async def list_my_api_keys(request: Request):
     """List this tenant's API keys, with what is known about each.
 
-    Two sources, merged, because they cover different keys:
+    A key minted before key lifecycle existed is listed with nulls: a rotation
+    runbook that cannot see the key you are trying to rotate is useless.
 
-      * apikeymeta:* — label, created, expires, last used. Everything minted
-        since key lifecycle existed.
-      * a scan of apikey:* — every key, including those minted before there
-        was anywhere to record any of this.
-
-    Dropping the scan would make older keys vanish from the list, which is
-    worse than showing them with nulls: a rotation runbook that cannot see the
-    key you are trying to rotate is useless. Dropping the metadata would leave
-    "created: null" on every row, which is where this started.
-
-    Never returns a plaintext key. Prefixes and fingerprints only.
+    Never returns a plaintext key. Prefixes and fingerprints only. On a thread:
+    the store calls block, and on the event loop they held up every other
+    request this worker had (docs/specs/admin-event-loop.md, task 4).
     """
     tenant_id = _require_tenant(request)
-    from storage.tenant_store import (
-        _get_redis, _fallback_store, list_tenant_api_keys)
-
-    described = {k["fingerprint"]: k for k in list_tenant_api_keys(tenant_id)}
-
-    # Every hash this tenant owns, so a key with no metadata still appears.
-    hashes = []
-    r = _get_redis()
-    if r:
-        cursor = 0
-        while True:
-            try:
-                cursor, keys = r.scan(cursor, match="apikey:*", count=100)
-            except Exception:
-                break
-            for key in keys:
-                try:
-                    if r.get(key) == tenant_id:
-                        hashes.append(key.split(":", 1)[1] if ":" in key else key)
-                except Exception:
-                    continue
-            if cursor == 0:
-                break
-    else:
-        hashes = [k.split(":", 1)[1] for k, v in _fallback_store.items()
-                  if k.startswith("apikey:") and not k.startswith("apikeymeta:")
-                  and not k.startswith("apikeyscope:") and v == tenant_id]
-
-    results = []
-    for h in hashes:
-        row = described.pop(h[:8], None)
-        results.append(row or {
-            # Predates key lifecycle. Honest nulls rather than invented values.
-            "label": "", "prefix": "", "fingerprint": h[:8], "scope": None,
-            "created_at": None, "expires_at": None, "last_used": None,
-            "legacy": True,
-        })
-    # Anything described but not found in the scan has been revoked out from
-    # under its metadata; do not list a credential that no longer resolves.
-    results.sort(key=lambda e: e.get("created_at") or 0, reverse=True)
-
+    from storage.tenant_store import list_working_api_keys
+    try:
+        results = await asyncio.to_thread(list_working_api_keys, tenant_id)
+    except Exception as e:      # noqa: BLE001 - never "no keys" for a failed read
+        logging.getLogger("votal.tenant").warning("API keys of %s not read: %s", tenant_id, e)
+        raise HTTPException(status_code=503, detail="API keys could not be read. Try again.")
     return {"tenant_id": tenant_id, "api_keys": results, "count": len(results)}
 
 
@@ -1354,26 +1314,11 @@ async def create_my_api_key(request: Request, body: dict = None):
         raise HTTPException(status_code=404, detail="Tenant not found")
 
     # Limit keys per tenant to prevent abuse
-    from storage.tenant_store import add_api_key, _get_redis, _fallback_store
-    r = _get_redis()
-    existing_count = 0
-    if r:
-        try:
-            cursor = 0
-            while True:
-                cursor, keys = r.scan(cursor, match="apikey:*", count=100)
-                for k in keys:
-                    if r.get(k) == tenant_id:
-                        existing_count += 1
-                if cursor == 0:
-                    break
-        except Exception:
-            pass
-    else:
-        existing_count = sum(
-            1 for k, v in _fallback_store.items()
-            if k.startswith("apikey:") and v == tenant_id
-        )
+    from storage.tenant_store import add_api_key, list_working_api_keys
+    try:
+        existing_count = len(await asyncio.to_thread(list_working_api_keys, tenant_id))
+    except Exception:      # noqa: BLE001 - as before, an unreadable count does not refuse
+        existing_count = 0
 
     if existing_count >= 10:
         raise HTTPException(

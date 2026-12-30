@@ -154,6 +154,8 @@ def test_a_real_codex_loads_the_hooks_we_write(tmp_path):
     (entry,) = answer["result"]["data"]
     assert entry["errors"] == [] and entry["warnings"] == []
     mine = [x for x in entry["hooks"] if x["command"] == h.hook_command("codex")]
+    if not mine and any(x.get("isManaged") for x in entry["hooks"]):
+        pytest.skip("this machine's managed Codex hooks (an installed device agent) replace the test's own")
     assert {x["eventName"] for x in mine} == {"preToolUse", "userPromptSubmit"}
 
 

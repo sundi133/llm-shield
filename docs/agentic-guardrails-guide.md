@@ -1285,7 +1285,7 @@ The `agent_key` you pass in API calls maps to a role via this config.
 |---|---|---|---|
 | tool_allowlist | fast | block | Strict deny-by-default tool list per role |
 | tool_use_control | fast | block | Conditional access — time windows, workflows, roles |
-| tool_call_rate_limiting | fast | block | Rate limit tool calls per agent/session |
+| tool_call_rate_limiting | fast | block | Rate limit tool calls per agent/session within a tenant |
 | tool_call_validation | fast | block | Parameter schema validation + injection detection |
 | tool_output_sanitization | fast | warn | PII/secret scrubbing in tool outputs |
 | sensitive_action_confirmation | fast | block | Human-in-the-loop for destructive actions |

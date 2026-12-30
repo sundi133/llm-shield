@@ -35,7 +35,7 @@ def app(classify_config):
     # Reset registry so guardrails are re-discovered with this config
     reg._registry.clear()
     reg._discovered = False
-    with patch("config.schema.load_config", return_value=classify_config):
+    with patch("core.app.load_config", return_value=classify_config):
         from core.app import create_app
 
         app = create_app()

@@ -73,7 +73,7 @@ def _make_app(cfg):
     # Set config before app creation so middleware sees it
     cs.config = cfg
     # Prevent load_config from overwriting
-    with patch("config.schema.load_config", return_value=cfg):
+    with patch("core.app.load_config", return_value=cfg):
         from core.app import create_app
 
         app = create_app()
