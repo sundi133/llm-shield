@@ -35,7 +35,8 @@ from icap.detectors import SCHEMA as DETECTORS_SCHEMA  # noqa: E402
 # compresses its request bodies), then pull the prompt out of the provider's shape.
 from icap.decompress import decode  # noqa: E402
 from icap.extract import Extracted, conversation_key, extract  # noqa: E402
+from icap.protowire import WireError, iter_fields  # noqa: E402
 
 __all__ = ["Bundle", "BundleError", "DETECTORS_SCHEMA", "Extracted", "OfflineAuditChain",
-           "VerifyResult", "compile_bundle", "conversation_key", "decode", "evaluate", "extract", "observe", "redact",
+           "VerifyResult", "WireError", "compile_bundle", "iter_fields", "conversation_key", "decode", "evaluate", "extract", "observe", "redact",
            "verify_bundle"]

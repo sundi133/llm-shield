@@ -347,6 +347,9 @@ verdict recorded.
   to check: the agent waits for an image for at least 15 seconds (or your
   wait, if longer). If Shield cannot answer, `fail_mode` decides, as for
   prompts.
+- **Claude text files.** Claude (web and desktop) sends a text file's
+  contents inside the chat message rather than uploading it. From agent
+  0.21.0 those files are checked as uploads too.
 - **Which apps.** ChatGPT and Claude are ticked by default. Perplexity,
   Gemini, Grok and DeepSeek can be ticked from agent 0.21.0. Perplexity
   uploads go to `ppl-ai-file-upload.s3.amazonaws.com` and Gemini uploads to
