@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -49,17 +50,23 @@ def test_claude_code_also_checks_prompts(tmp_path):
     assert vh.HOOK_VERSION == "4"         # 3: Copilot, 4: OpenCode
 
 
-def test_codex_gets_managed_requirements_pointing_at_our_hooks(tmp_path):
+def test_codex_hooks_are_listed_in_the_requirements_file_itself(tmp_path):
+    """Codex loads no hooks.json from managed_dir: hooks put there never ran."""
     h = _hooks(tmp_path)
     report = h.apply(BOTH)
     assert report["codex"]["state"] == "active" and report["claude_code"]["state"] == "active"
     req = tomllib.loads(h.paths.codex_requirements.read_text())
     assert req["allow_managed_hooks_only"] is True
-    assert Path(req["hooks"]["managed_dir"]) == h.codex_dir
-    hooks = json.loads((h.codex_dir / "hooks.json").read_text())["hooks"]
+    assert Path(req["hooks"]["managed_dir"]) == h.paths.hooks_dir == h.script_path.parent
+    hooks = {k: v for k, v in req["hooks"].items() if k != "managed_dir"}
     assert set(hooks) == {"PreToolUse", "UserPromptSubmit"}
-    assert hooks["PreToolUse"][0]["matcher"] == "*"
+    assert hooks["PreToolUse"][0]["matcher"] == "*" and "matcher" not in hooks["UserPromptSubmit"][0]
+    for (group,) in hooks.values():
+        (handler,) = group["hooks"]
+        assert handler["type"] == "command" and handler["timeout"] == vh.HOOK_TIMEOUT_S
+        assert handler["command"] == h.hook_command("codex")
     cmd = hooks["PreToolUse"][0]["hooks"][0]["command"]
+    assert not h.codex_dir.exists()
     assert "--target codex" in cmd and str(h.script_path) in cmd and cmd.endswith("|| exit 2")
     assert h.script_path.read_text() == hook_scripts.CLAUDE_CODE_HOOK_SH
 
@@ -69,8 +76,8 @@ def test_windows_codex_uses_the_windows_key_and_powershell(tmp_path):
     h.apply(BOTH)
     req = tomllib.loads(h.paths.codex_requirements.read_text())
     assert "managed_dir" not in req["hooks"]
-    assert Path(req["hooks"]["windows_managed_dir"]) == h.codex_dir
-    cmd = json.loads((h.codex_dir / "hooks.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    assert Path(req["hooks"]["windows_managed_dir"]) == h.paths.hooks_dir
+    cmd = req["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
     assert cmd.startswith("powershell.exe ") and cmd.endswith("-Target codex")
     # Codex runs it through Windows PowerShell 5.1, which cannot parse "||".
     assert "||" not in cmd
@@ -82,7 +89,62 @@ def test_a_requirements_path_with_quotes_and_backslashes_stays_valid_toml(tmp_pa
     paths = vh.HookPaths(tmp_path / "cc.json", odd, tmp_path / "req.toml")
     h = vh.AgentHooks(paths, tmp_path / "state", local_port=47823, os_name="macos")
     h.apply(BOTH)
-    assert tomllib.loads(paths.codex_requirements.read_text())["hooks"]["managed_dir"] == str(odd / "codex")
+    hooks = tomllib.loads(paths.codex_requirements.read_text())["hooks"]
+    assert hooks["managed_dir"] == str(odd)
+    assert hooks["PreToolUse"][0]["hooks"][0]["command"] == h.hook_command("codex")
+
+
+def test_an_upgrade_replaces_the_files_older_agents_wrote(tmp_path):
+    """Agents to 0.21.0 pointed Codex at hooks/codex/hooks.json."""
+    h = _hooks(tmp_path)
+    h.apply(BOTH)
+    old = f'allow_managed_hooks_only = true\n\n[hooks]\nmanaged_dir = "{h.codex_dir}"\n'
+    h.paths.codex_requirements.write_text(old)
+    h.codex_dir.mkdir()
+    (h.codex_dir / "hooks.json").write_text("{}")
+    data = h._load()
+    data["codex"]["settings_sha"] = vh._sha(old)
+    h._save(data)
+    assert h.apply(BOTH)["codex"]["state"] == "active"
+    assert "PreToolUse" in tomllib.loads(h.paths.codex_requirements.read_text())["hooks"]
+    assert not h.codex_dir.exists()
+
+
+def _codex_bin():
+    app = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
+    return shutil.which("codex") or (app if os.access(app, os.X_OK) else None)
+
+
+@pytest.mark.skipif(_codex_bin() is None, reason="Codex is not installed")
+def test_a_real_codex_loads_the_hooks_we_write(tmp_path):
+    """Its own hooks/list, on the generated tables. They go in a throwaway
+    config.toml, which takes the same tables: requirements.toml needs root."""
+    h = _hooks(tmp_path)
+    h.apply(BOTH)
+    home, work = tmp_path / "codex-home", tmp_path / "work"
+    home.mkdir(), work.mkdir()
+    text = h.paths.codex_requirements.read_text()
+    (home / "config.toml").write_text(text[text.index("[[hooks."):])
+    calls = [("initialize", {"clientInfo": {"name": "test", "version": "1"}}),
+             ("hooks/list", {"cwds": [str(work)]})]
+    p = subprocess.Popen([_codex_bin(), "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, text=True, cwd=work,
+                         env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "CODEX_HOME": str(home)})
+    timer = threading.Timer(30, p.kill)
+    timer.start()
+    try:
+        for i, (method, params) in enumerate(calls, 1):
+            p.stdin.write(json.dumps({"id": i, "method": method, "params": params}) + "\n")
+            p.stdin.flush()
+            answer = next(d for d in map(json.loads, p.stdout) if d.get("id") == i)
+    finally:
+        timer.cancel()
+        p.kill()
+        p.communicate()
+    (entry,) = answer["result"]["data"]
+    assert entry["errors"] == [] and entry["warnings"] == []
+    mine = [x for x in entry["hooks"] if x["command"] == h.hook_command("codex")]
+    assert {x["eventName"] for x in mine} == {"preToolUse", "userPromptSubmit"}
 
 
 def test_a_tenant_without_codex_gets_no_codex_file_and_no_codex_report(tmp_path):
@@ -98,7 +160,6 @@ def test_codex_off_after_on_keeps_valid_empty_files(tmp_path):
     report = h.apply(CLAUDE_ONLY)
     assert report["codex"]["state"] == "off" and report["claude_code"]["state"] == "active"
     assert tomllib.loads(h.paths.codex_requirements.read_text()) == {}
-    assert json.loads((h.codex_dir / "hooks.json").read_text()) == {"hooks": {}}
     assert h.apply(BOTH)["codex"]["state"] == "active"          # and back on
 
 
