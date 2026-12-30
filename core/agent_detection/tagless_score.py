@@ -301,6 +301,74 @@ def consume(tenant: str, records: list[dict]) -> None:
     score_batch(tenant, records, hot_store.hot())
 
 
+VERDICTS = {"flagged": ("needs_review", "proof"), "needs_review": ("needs_review",), "proof": ("proof",),
+            "all": ("none", "needs_review", "proof")}
+PAGE = 50
+SCAN = 2000
+
+
+def view(cli: dict) -> dict:
+    """What the portal and the clients route show: no internals, no raw `ph`."""
+    n = cli.get("n") or 0
+    ids = cli.get("ids") or {}
+    gs = cli.get("gaps") or {}
+    v = cli.get("verdict") or {}
+    return {"id": cli.get("id"), "first": cli.get("first"), "last": cli.get("last"), "requests": n,
+            "routes": cli.get("routes") or {}, "status": cli.get("status") or {},
+            "labels": cli.get("labels") or {}, "top": cli.get("top") or {},
+            "templates": len(cli.get("tpl") or []), "most_ids": max((len(x) for x in ids.values()), default=0),
+            "not_found_share": round((cli.get("err") or 0) / n, 2) if n else 0.0,
+            "browser_requests": cli.get("browser") or 0, "browser_no_tag": cli.get("no_tag") or 0,
+            "think_pauses": gs.get("think", 0), "retries": gs.get("retries", 0),
+            "ua": cli.get("ua") or "", "tool": bool(cli.get("tool")), "auth": cli.get("auth") or {},
+            "sessions": list(cli.get("shs") or []), "proof": cli.get("proof") or {},
+            "signals": cli.get("signals") or {}, "band": v.get("band", "none"), "reasons": v.get("reasons") or [],
+            "pack": v.get("pack"), "measured": bool(v.get("measured"))}
+
+
+def page(tenant: str, *, verdict: str = "flagged", since: float = 0.0, q: str = "", offset: int = 0,
+         limit: int = PAGE, r=None, now: Optional[float] = None) -> dict:
+    """Clients last seen since `since` (at most 24 h back), newest first,
+    filtered by verdict and a text match on user agent or route, paged."""
+    from core.agent_detection import hot_store
+    r = hot_store.hot() if r is None else r
+    now = time.time() if now is None else now
+    since = max(float(since or 0), now - CLIENT_TTL_S)
+    want = VERDICTS[verdict]
+    q = (q or "").strip().lower()[:100]
+    out = {"clients": [], "next": None, "scanned": 0}
+    if r is None:
+        return out
+    ids = r.zrevrangebyscore(index_key(tenant), "+inf", since, start=0, num=SCAN) or []
+    ids = [i.decode() if isinstance(i, (bytes, bytearray)) else i for i in ids]
+    out["scanned"] = len(ids)
+    matched = []
+    for i in range(0, len(ids), 500):
+        got = _load(r, tenant, ids[i:i + 500])
+        for cid in ids[i:i + 500]:
+            c = got.get(cid)
+            if not c or (c.get("verdict") or {}).get("band", "none") not in want:
+                continue
+            if q and q not in (c.get("ua") or "").lower() and not any(q in p.lower() for p in (c.get("top") or {})):
+                continue
+            matched.append(c)
+        if len(matched) > offset + limit:
+            break
+    out["clients"] = [view(c) for c in matched[offset:offset + limit]]
+    if len(matched) > offset + limit:
+        out["next"] = offset + limit
+    return out
+
+
+def get(tenant: str, cid: str, r=None) -> Optional[dict]:
+    from core.agent_detection import hot_store
+    r = hot_store.hot() if r is None else r
+    if r is None:
+        return None
+    c = _load(r, tenant, [cid]).get(cid)
+    return view(c) if c else None
+
+
 def recent(tenant: str, since: float, limit: int = 500, r=None) -> list[dict]:
     """Client summaries last seen since `since`, newest first (for the portal, task 5)."""
     from core.agent_detection import hot_store

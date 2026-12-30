@@ -559,3 +559,20 @@ at most; only H6 and H7 (and existing decoy codes) make **caught by proof**.
 - **Not in task 3:** client rows in Detections and the clients route (task 5;
   `tagless_score.recent()` is the reader for it), notifications for Needs
   review, and publishing (D2: proof only).
+
+### Task 5, part 3 (2026-12-30): client rows
+
+- `GET /v1/agent-detection/clients?verdict=flagged|needs_review|proof|all&since=&q=&offset=`:
+  newest first, 50 a page, `next` for the following page; `q` matches the user
+  agent or a top route; at most the last 24 h and 2,000 clients scanned.
+  `GET /v1/agent-detection/clients/{id}`: the client plus `linked`, its own id
+  when it set off a decoy or trap (proof lands there, task 4) and up to 10 tag
+  sessions it carried. Tenant key or portal session; reads only; 503 with the
+  AGD store down, like the other reads.
+- Both show `tagless_score.view()`: counts, top routes, signals, reasons, no IP
+  and no raw `ph` values or internals.
+- Portal: **Detections > Raw clients (no tag)**, next to Visitors and Decoy
+  hits: verdict menu, search, Show more, and a detail pane with links to the
+  linked sessions. Values pass through `esc()`; browser tests with hostile
+  values in every field.
+- Customer docs: "See the raw clients" in `docs/agent-detection-tagless.md`.

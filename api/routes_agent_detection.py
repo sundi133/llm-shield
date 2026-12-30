@@ -459,6 +459,45 @@ def get_session(shs: str, request: Request):
     return {**_summary(s), "interaction": scoring.interaction(s), "automation": s.get("automation", {})}
 
 
+@router.get("/v1/agent-detection/clients")
+def list_clients(request: Request, verdict: str = "flagged", since: float = 0.0, q: str = "", offset: int = 0):
+    """Raw clients (no tag) scored from request summaries, newest first, 50 a
+    page (docs/specs/tagless-agent-detection.md 4.2)."""
+    _on()
+    from core.agent_detection import tagless_score
+    tid = _tenant(request)
+    if verdict not in tagless_score.VERDICTS:
+        raise HTTPException(status_code=400, detail=f"verdict must be one of {', '.join(tagless_score.VERDICTS)}")
+    offset = max(0, min(int(offset), tagless_score.SCAN))
+    return tagless_score.page(tid, verdict=verdict, since=since, q=q, offset=offset)
+
+
+@router.get("/v1/agent-detection/clients/{cid}")
+def get_client(cid: str, request: Request):
+    """One raw client with its reasons, and the sessions it is linked to: its
+    own id when it set off a decoy or trap, and any tag session it carried."""
+    _on()
+    from core.agent_detection import tagless_score
+    tid = _tenant(request)
+    if not re.fullmatch(r"[0-9a-f]{24}", cid):
+        raise HTTPException(status_code=404, detail="no such client")
+    c = tagless_score.get(tid, cid)
+    if not c:
+        raise HTTPException(status_code=404, detail="no such client")
+    ids = [cid] + [x for x in c["sessions"] if x != cid and re.fullmatch(r"[0-9a-f]{24}", x)][:10]
+    got = _store().get_sessions(tid, ids)
+    linked = []
+    for shs in ids:
+        s = got.get(shs)
+        if not s:
+            continue
+        v = s.get("verdict") or {}
+        linked.append({"shs": shs, "self": shs == cid, "band": v.get("band"), "last": s.get("last"),
+                       "decoys": s.get("decoy_total", len(s.get("decoys") or [])),
+                       "links": (s.get("links") or [])[:20], "linked_by": (s.get("linked_by") or [])[:20]})
+    return {**c, "linked": linked}
+
+
 @router.get("/v1/agent-detection/fleets")
 def list_fleets(request: Request):
     _on()
