@@ -974,13 +974,15 @@ async def check_tool_output(body: ToolOutputRequest, request: Request):
 
 
 @router.post("/confirm")
-async def confirm_tool(body: ToolConfirmRequest):
+async def confirm_tool(body: ToolConfirmRequest, request: Request):
+    from core.auth import guard_check_tenant
     guard = SensitiveActionConfirmationGuardrail()
     context = {
         "session_id": body.session_id,
         "confirmation_token": body.confirmation_token,
         "tool_name": body.tool_name,
         "agent_key": "",
+        "tenant_id": guard_check_tenant(request),
     }
     r = await guard.check("", context)
     return {"allowed": r.passed, "action": r.action, "message": r.message, "details": r.details}

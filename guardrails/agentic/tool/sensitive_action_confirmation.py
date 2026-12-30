@@ -4,7 +4,7 @@ import secrets
 import time
 from typing import Optional
 
-from guardrails.base import BaseGuardrail
+from guardrails.base import BaseGuardrail, state_tenant
 from core.models import GuardrailResult
 from storage.state_store import agentic_state
 
@@ -30,10 +30,12 @@ class SensitiveActionConfirmationGuardrail(BaseGuardrail):
 
         ttl = self.settings.get("confirmation_ttl_seconds", 300)
         confirmation_token = ctx.get("confirmation_token")
+        # A token is good only in the tenant whose call asked for it.
+        tenant_id = state_tenant(ctx)
 
         if confirmation_token:
             # Validate existing token
-            key = f"confirm:{session_id}:{confirmation_token}"
+            key = f"confirm:{tenant_id}:{session_id}:{confirmation_token}"
             pending = agentic_state.get(key)
             if not pending:
                 return GuardrailResult(
@@ -57,7 +59,7 @@ class SensitiveActionConfirmationGuardrail(BaseGuardrail):
         # Same length (16 hex chars), so the stored key shape is unchanged.
         token = secrets.token_hex(8)
 
-        key = f"confirm:{session_id}:{token}"
+        key = f"confirm:{tenant_id}:{session_id}:{token}"
         agentic_state.set(key, {
             "tool_name": tool_name,
             "agent_key": agent_key,
