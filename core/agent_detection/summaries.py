@@ -295,6 +295,7 @@ def append(tenant: str, site_key: str, recs: list, dropped: int, now: Optional[f
     counters; returns None. `proofs` maps a record's index to what intake proved
     for it ('t6' or 't7'); only clickhouse rows carry it."""
     from core.agent_detection.stream import _is_upstash
+    report_mode("collector", r)
     if store() == "clickhouse":
         recv = round(time.time() if now is None else now, 3)
         _append_clickhouse(tenant, site_key, recs, dropped, skipped, recv, proofs, r)
@@ -503,6 +504,50 @@ def read_since(tenant: str, cursor: Optional[str], *, source: Optional[str] = No
     return _read_stream(tenant, cursor, limit, _r() if r is None else r)
 
 
+# ── which store each service uses (spec 10.7: services that disagree) ────
+
+MODE_KEY = "agd:summaries_store"
+MODE_EVERY_S = 600
+MODE_TTL_S = 1800
+_mode_reported: dict = {}
+
+
+def report_mode(role: str, r=None, now: Optional[float] = None) -> None:
+    """Note which summaries store this service ('collector' or 'worker') uses,
+    at most every 10 minutes, so the status route can show a collector on
+    clickhouse next to a worker on redis. Best effort, never raises."""
+    now = time.time() if now is None else now
+    with _lock:
+        if now - _mode_reported.get(role, 0.0) < MODE_EVERY_S:
+            return
+        _mode_reported[role] = now
+    try:
+        r = _r() if r is None else r
+        if r is None:
+            return
+        r.hset(MODE_KEY, role, f"{store()}|{int(now)}")
+        r.expire(MODE_KEY, MODE_TTL_S)
+    except Exception as exc:    # noqa: BLE001
+        log.warning("summaries store mode not noted: %s", type(exc).__name__)
+
+
+def modes(r=None, now: Optional[float] = None) -> dict:
+    """{'collector': 'redis' | 'clickhouse' | None, 'worker': ..., 'mismatch': bool}.
+    None: that service has not reported in the last 30 minutes."""
+    now = time.time() if now is None else now
+    out = {"collector": None, "worker": None}
+    r = _r() if r is None else r
+    raw = (r.hgetall(MODE_KEY) or {}) if r is not None else {}
+    for k, v in raw.items():
+        k = k.decode() if isinstance(k, (bytes, bytearray)) else str(k)
+        v = v.decode() if isinstance(v, (bytes, bytearray)) else str(v)
+        m, _, at = v.partition("|")
+        if k in out and m in ("redis", "clickhouse") and at.isdigit() and now - int(at) <= MODE_TTL_S:
+            out[k] = m
+    out["mismatch"] = bool(out["collector"] and out["worker"] and out["collector"] != out["worker"])
+    return out
+
+
 def memory_entries(tenant: str) -> list[dict]:
     with _lock:
         return [json.loads(d["b"]) for d in _mem.get(key(tenant), ())]
@@ -514,3 +559,4 @@ def _reset_memory_for_tests() -> None:
         _mem.clear()
         _last_trim.clear()
     _store_warned = False
+    _mode_reported.clear()

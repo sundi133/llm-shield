@@ -270,8 +270,16 @@ def test_every_component_builds_with_every_overlay(tmp_path, overlay, component)
         assert "envFrom" not in c, "the public pod must not get the whole admin secret"
         refs = {e["name"]: e["valueFrom"]["secretKeyRef"] for e in c["env"] if "valueFrom" in e}
         assert refs["REDIS_URL"] == {"name": "shield-admin-secrets", "key": "REDIS_URL"}
+        ch_keys = {"SHIELD_AGD_SUMMARIES_STORE", "SHIELD_CLICKHOUSE_URL", "SHIELD_CLICKHOUSE_USER",
+                   "SHIELD_CLICKHOUSE_PASSWORD"}
         assert set(refs) == {"REDIS_URL", "SHIELD_AGENT_DETECTION_HASH_SALT",
-                             "SHIELD_AGENT_DETECTION_TRAP_SECRET", "SHIELD_AGD_REDIS_URL"}
+                             "SHIELD_AGENT_DETECTION_TRAP_SECRET", "SHIELD_AGD_REDIS_URL"} | ch_keys
+        for k in ch_keys:                                    # agd-separate-redis test 18: all optional
+            assert refs[k] == {"name": "shield-clickhouse", "key": k, "optional": True}, k
+        spool = {e["name"]: e.get("value") for e in c["env"]}["SHIELD_CLICKHOUSE_SPOOL_DIR"]
+        assert {"name": "summaries-spool", "mountPath": spool} in c["volumeMounts"]
+        vols = deps["shield-agd-collector"]["spec"]["template"]["spec"]["volumes"]
+        assert {"name": "summaries-spool", "emptyDir": {"sizeLimit": "1Gi"}} in vols
         agd_ref = {"name": "shield-admin-secrets", "key": "SHIELD_AGD_REDIS_URL", "optional": True}
         assert refs["SHIELD_AGD_REDIS_URL"] == agd_ref       # agd-separate-redis test 10: unset key = shared
         np = _one(docs, "NetworkPolicy", "redis-ingress")
@@ -279,9 +287,11 @@ def test_every_component_builds_with_every_overlay(tmp_path, overlay, component)
         assert allowed == {"shield-guardrail", "shield-admin", "shield-agd-collector", "shield-agd-worker"}
         w = _container(deps["shield-agd-worker"])
         assert w["command"] == ["python3", "-m", "core.agent_detection.worker"] and "envFrom" not in w
-        assert {e["name"] for e in w["env"]} == {"REDIS_URL", "SHIELD_AGD_REDIS_URL"}
+        assert {e["name"] for e in w["env"]} == {"REDIS_URL", "SHIELD_AGD_REDIS_URL"} | ch_keys
         wrefs = {e["name"]: e["valueFrom"]["secretKeyRef"] for e in w["env"]}
         assert wrefs["SHIELD_AGD_REDIS_URL"] == agd_ref
+        for k in ch_keys:
+            assert wrefs[k] == {"name": "shield-clickhouse", "key": k, "optional": True}, k
         adm = _container(deps["shield-admin"])                # the portal gets every key of the secret
         assert {"secretRef": {"name": "shield-admin-secrets"}} in adm.get("envFrom", [])
         assert not [d for d in docs if d["kind"] in ("Service", "Route")

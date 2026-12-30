@@ -279,3 +279,64 @@ def test_the_pane_says_the_data_is_temporarily_unavailable():
         assert "Agent detection data is temporarily unavailable. Configuration is unaffected." in pg.evaluate(
             "window.__toasts.join('|')")
         b.close()
+
+
+# ── phase 2 task 10: which summaries store each service uses (spec 10.7) ──
+
+def test_the_status_route_shows_each_services_summaries_store(portal):
+    mp, _, admin = portal
+    from core.agent_detection import summaries
+    summaries._reset_memory_for_tests()
+    body = admin.get("/v1/admin/storage/agd-redis", headers={"X-Admin-Key": ROOT}).json()
+    assert body["summaries"] == {"store_here": "redis", "collector": None, "worker": None, "mismatch": False}
+    r = fakeredis.FakeRedis()
+    mp.setattr(summaries, "_r", lambda: r)
+    mp.setattr(summaries, "store", lambda: "clickhouse")
+    summaries.report_mode("collector")
+    mp.setattr(summaries, "store", lambda: "redis")
+    summaries.report_mode("worker")
+    body = admin.get("/v1/admin/storage/agd-redis", headers={"X-Admin-Key": ROOT}).json()
+    assert body["summaries"]["collector"] == "clickhouse" and body["summaries"]["worker"] == "redis"
+    assert body["summaries"]["mismatch"] is True
+    summaries._reset_memory_for_tests()
+
+
+def test_mode_reports_are_throttled_and_go_stale():
+    from core.agent_detection import summaries
+    summaries._reset_memory_for_tests()
+    r, now = fakeredis.FakeRedis(), 1_767_052_800.0
+    calls = []
+    real = r.hset
+    r.hset = lambda *a, **k: calls.append(a) or real(*a, **k)
+    summaries.report_mode("worker", r, now)
+    summaries.report_mode("worker", r, now + 60)                    # within 10 minutes: no write
+    assert len(calls) == 1 and 0 < r.ttl(summaries.MODE_KEY) <= summaries.MODE_TTL_S
+    assert summaries.modes(r, now)["worker"] == "redis"
+    assert summaries.modes(r, now + summaries.MODE_TTL_S + 1)["worker"] is None
+    summaries.report_mode("worker", r, now + summaries.MODE_EVERY_S)
+    assert len(calls) == 2
+    r.hset(summaries.MODE_KEY, "collector", "garbage")
+    assert summaries.modes(r, now + summaries.MODE_EVERY_S)["collector"] is None
+    summaries._reset_memory_for_tests()
+
+
+def test_a_mode_report_never_raises():
+    from core.agent_detection import summaries
+    summaries._reset_memory_for_tests()
+
+    class Broken:
+        def hset(self, *a, **k):
+            raise ConnectionError("down")
+
+    summaries.report_mode("collector", Broken(), 1.0)
+    summaries._reset_memory_for_tests()
+
+
+def test_both_services_report_their_mode(monkeypatch):
+    from core.agent_detection import summaries, worker
+    summaries._reset_memory_for_tests()
+    seen = []
+    monkeypatch.setattr(summaries, "report_mode", lambda role, *a, **k: seen.append(role))
+    worker.run_cycle(worker.MemoryStore(), tenants=[])
+    summaries.append("acme", "k", [], 1, r=fakeredis.FakeRedis())
+    assert seen == ["worker", "collector"]

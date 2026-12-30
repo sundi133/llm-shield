@@ -1,6 +1,7 @@
 # The collector: python -m core.agent_detection.collector (admin image).
 # Reads only REDIS_URL from shield-admin-secrets, never the admin key: this
-# pod faces the internet.
+# pod faces the internet. The ClickHouse keys come from shield-clickhouse and
+# are all optional: without them summaries stay in Redis.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,6 +30,18 @@ spec:
               valueFrom: { secretKeyRef: { name: shield-agent-detection, key: SHIELD_AGENT_DETECTION_HASH_SALT } }
             - name: SHIELD_AGENT_DETECTION_TRAP_SECRET
               valueFrom: { secretKeyRef: { name: shield-agent-detection, key: SHIELD_AGENT_DETECTION_TRAP_SECRET } }
+            # optional: request summaries to ClickHouse (docs/agent-detection-deploy.md)
+            - name: SHIELD_AGD_SUMMARIES_STORE
+              valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_AGD_SUMMARIES_STORE, optional: true } }
+            - name: SHIELD_CLICKHOUSE_URL
+              valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_CLICKHOUSE_URL, optional: true } }
+            - name: SHIELD_CLICKHOUSE_USER
+              valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_CLICKHOUSE_USER, optional: true } }
+            - name: SHIELD_CLICKHOUSE_PASSWORD
+              valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_CLICKHOUSE_PASSWORD, optional: true } }
+            - { name: SHIELD_CLICKHOUSE_SPOOL_DIR, value: /var/lib/shield/spool }
+          volumeMounts:
+            - { name: summaries-spool, mountPath: /var/lib/shield/spool }
           readinessProbe:
             httpGet: { path: /health, port: 8090 }
             periodSeconds: 10
@@ -39,6 +52,11 @@ spec:
           resources:
             requests: { cpu: 100m, memory: 128Mi }
             limits: { cpu: "1", memory: 512Mi }
+      volumes:
+        # Summary batches wait here while ClickHouse is down. Survives a container
+        # restart, not the pod being deleted. Unused unless ClickHouse is set.
+        - name: summaries-spool
+          emptyDir: { sizeLimit: 1Gi }
 ---
 apiVersion: v1
 kind: Service

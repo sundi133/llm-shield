@@ -51,6 +51,7 @@ HOT_FAMILIES = (
     # planned by tagless task 3 (tagless spec section 3)
     "agd:{t}:cli:", "agd:{t}:clients",
     "agd:store_id",             # the AGD store's own random id (on the AGD store)
+    "agd:summaries_store",      # hash: role -> "<redis|clickhouse>|<unix s>" (phase 2, spec 10.7)
 )
 CONFIG_FAMILIES = (
     "agd:sitekey:", "agd:{t}:sitekeys", "agd:tag_tenants",
@@ -63,7 +64,8 @@ HOT_JSON = frozenset({"fleet_sigs", "fleets_published", "notify_state"})
 CONFIG_JSON = frozenset({"enforcement", "notify"})
 
 
-_GLOBAL_PREFIXES = ("agd:sitekey:", "agd:feedtoken:", "agd:tag_tenants", "agd:hot_store", "agd:store_id")
+_GLOBAL_PREFIXES = ("agd:sitekey:", "agd:feedtoken:", "agd:tag_tenants", "agd:hot_store", "agd:store_id",
+                    "agd:summaries_store")
 
 
 def _matches(template: str, key: str) -> bool:
