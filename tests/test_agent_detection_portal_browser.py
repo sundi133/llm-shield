@@ -555,3 +555,64 @@ def test_raw_clients_save_vars_and_the_summaries_toggle(page):
     patch = [c for c in page.evaluate("window.__calls") if c[0] == "PATCH"][0]
     assert patch[1].startswith("/v1/agent-detection/sitekeys/shs_pk_") and patch[2] == {"summaries": True}
     assert "shs_fw_" in page.inner_text("#root")                  # the new forward secret, shown once
+
+
+def test_refresh_keeps_the_filters_and_the_open_visitor(page):
+    """The refresh icon on each Detections list: new rows and header numbers,
+    without losing what the analyst set or opened."""
+    own = page.context.browser.new_page()
+    own.set_content("<!doctype html><div id=root></div>")
+    own.add_script_tag(content=(REPO / "static" / "agent-detection-ui.js").read_text())
+    own.evaluate("""() => {
+        window.N = 1; window.HOLD = null; window.CALLS = [];
+        const hit = i => ({ shs: String(i).repeat(24), last: 100 + i, band: 'grey', score: 0.5, pages: ['/p' + i], findings: [],
+                            decoy_total: 1, decoys: [{ decoy: 'D2', path: '/.env' + i, ts: 100 + i, ua: 'curl/8' }] });
+        window.AgentDetectionUI.mount({ root: document.getElementById('root'), toast: () => {}, api: async p => {
+            window.CALLS.push(p);
+            if (window.HOLD && p.includes('/detections?')) await window.HOLD;
+            if (p.includes('/stats')) return { days: [{ beacons: 40 + window.N }] };
+            if (p.includes('/detections?')) return { scanned: 9, detections: Array.from({ length: window.N }, (_, i) => hit(i + 1)) };
+            if (p.includes('/sessions/')) return { shs: p.split('/').pop(), band: 'grey', score: 0.5, beacons: 700 + window.N };
+            if (p.includes('/clients?')) return { clients: [], next: null };
+            return {}; } });
+    }""")
+    button = "[data-ad-act=det-refresh]"
+    own.click("[data-ad-sec=detections]")
+    _settle(own)
+    assert own.get_attribute(button, "aria-label") == "Refresh detections"
+    own.click("[data-ad-act=open-session] >> nth=0")
+    _settle(own)
+    own.evaluate("() => { window.N = 2; window.HOLD = new Promise(r => { window.GO = r; }); }")
+    own.click(button)
+    assert own.is_disabled(button) and "/p1" in own.inner_text("#root")        # the old rows stay meanwhile
+    own.evaluate("() => { window.HOLD = null; window.GO(); }")
+    _settle(own)
+    text = own.inner_text("#root")
+    assert "/p2" in text and "42" in text and "702 reports" in text and not own.is_disabled(button)
+
+    own.click("[data-ad-act=det-view][data-view=hits]")
+    _settle(own)
+    own.fill("[data-ad=dh-q]", ".env")
+    own.evaluate("() => { window.N = 3; }")
+    own.click(button)
+    _settle(own)
+    assert own.input_value("[data-ad=dh-q]") == ".env"
+    assert own.locator("[data-ad=dh-table] tbody tr").count() == 3
+
+    # Leaving while it loads: the late answer does not draw over the new list.
+    own.evaluate("() => { window.HOLD = new Promise(r => { window.GO = r; }); }")
+    own.click("[data-ad-act=det-view][data-view=visitors]")
+    own.click("[data-ad-sec=detections]")
+    own.click("[data-ad-sec=fleets]")
+    own.evaluate("() => { window.HOLD = null; window.GO(); }")
+    _settle(own)
+    assert own.locator("[data-ad-act=det-refresh]").count() == 0
+    own.click("[data-ad-sec=detections]")
+    _settle(own)
+    own.evaluate("() => { document.querySelector('[data-ad-act=det-view][data-view=clients]').click(); }")
+    _settle(own)
+    before = own.evaluate("() => window.CALLS.filter(p => p.includes('/clients?')).length")
+    own.click(button)
+    _settle(own)
+    assert own.evaluate("() => window.CALLS.filter(p => p.includes('/clients?')).length") == before + 1
+    own.close()
