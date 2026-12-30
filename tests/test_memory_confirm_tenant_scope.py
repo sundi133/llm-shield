@@ -264,3 +264,30 @@ def test_every_guard_state_key_carries_the_tenant(monkeypatch):
              if re.search(r"\bagentic_state\b", p.read_text(encoding="utf-8"))}
     # api/routes_agent.py only reads, with the budget guard's own key builders.
     assert users - {"storage/state_store.py", "api/routes_agent.py"} == covered
+
+
+# ── SHIELD_GUARD_REQUIRE_KEY ─────────────────────────────────────────
+
+CALLS = {
+    "/v1/shield/agent/check": {"agent_key": "bot", "session_id": SESSION, "tool_name": "t"},
+    CHECK: {"agent_key": "bot", "operation": "read", "memory_key": "notes"},
+    CONFIRM: {"session_id": SESSION, "confirmation_token": "none", "tool_name": TOOL},
+}
+
+
+@pytest.mark.parametrize("path", CALLS)
+@pytest.mark.parametrize("mode,status", [("off", 200), ("warn", 200), ("enforce", 401)])
+def test_enforce_needs_a_key_on_the_checks(client, two, monkeypatch, path, mode, status):
+    a, ka, _, _ = two
+    monkeypatch.setenv("SHIELD_GUARD_REQUIRE_KEY", mode)
+    for headers in ({}, {"X-Tenant-ID": a}, {"X-API-Key": "sk-unknown"}):
+        assert client.post(path, headers=headers, json=CALLS[path]).status_code == status, headers
+    assert client.post(path, headers=ka, json=CALLS[path]).status_code == 200
+
+
+def test_enforce_leaves_an_admin_able_to_read_stored_state(client, two, monkeypatch):
+    monkeypatch.setenv("SHIELD_GUARD_REQUIRE_KEY", "enforce")
+    monkeypatch.setenv("SHIELD_ADMIN_KEY", "root-key")
+    r = client.post("/v1/shield/agent/budget", json={"agent_key": "bot"},
+                    headers={"X-Admin-Key": "root-key", "X-Tenant-ID": two[0]})
+    assert r.status_code == 200, r.text

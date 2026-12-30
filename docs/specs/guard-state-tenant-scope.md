@@ -83,6 +83,10 @@ other checks, so a confirmation is sent with a key of the tenant whose call aske
 | A confirmation sent with no key, for a call made with one | "Confirmation token expired or invalid" |
 | `X-Tenant-ID` on the guard checks | Unchanged |
 
+**`SHIELD_GUARD_REQUIRE_KEY=enforce`** now also covers `/v1/shield/agent/check`,
+`/v1/shield/memory/check` and `/v1/shield/tool/confirm`: a call there with no valid tenant
+key gets a 401. `warn` logs those calls first. No effect when it is `off`, the default.
+
 **Escape hatch:** `SHIELD_GUARD_STATE_TRUST_HEADER=true` accepts `X-Tenant-ID` alone on those
 routes, and logs a warning. Off by default. It never lets the header replace a key's
 tenant. `README.md` and `docs/enterprise-features.md` carry the migration note.

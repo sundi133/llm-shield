@@ -331,6 +331,11 @@ class ShieldMiddleware(BaseHTTPMiddleware):
     #                           (SHIELD_SSF_RECEIVER_TOKEN, closed by default,
     #                           constant-time compared).
     #
+    # /v1/shield/agent/goal, /agent/budget, /memory/cleanup and /tool/taint are
+    # not here either: they always refuse a caller with no credential
+    # (core/auth.py stored_state_tenant), and unlike this check they accept an
+    # admin identity and a trusted proxy.
+    #
     # /v1/shield/cap/mint already refuses without a verified agent token, and
     # /v1/tenant/* already refuses in _require_tenant, so neither needs to be
     # here. Adding a path is a deliberate act; a new route is NOT covered until
@@ -339,6 +344,7 @@ class ShieldMiddleware(BaseHTTPMiddleware):
         "/guardrails/input", "/guardrails/output", "/guardrails/file",
         "/classify", "/classify_output",
         "/v1/shield/tool/check", "/v1/shield/tool/output",
+        "/v1/shield/agent/check", "/v1/shield/memory/check", "/v1/shield/tool/confirm",
         "/v1/chat/completions",
         "/beta/litellm_basic_guardrail_api",
     }
