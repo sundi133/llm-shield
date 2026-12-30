@@ -437,7 +437,7 @@ def test_every_event_table_carries_the_envelope():
     names = [c for c, _, _ in sink.ENVELOPE]
     for table in sink.EVENT_TYPES:
         assert [c for c, _, _ in sink.TABLES[table][:len(names)]] == names, table
-    assert set(sink.EVENT_TYPES) == set(sink.TABLES) - {"sink_heartbeat"}
+    assert set(sink.EVENT_TYPES) == set(sink.TABLES) - {"sink_heartbeat", "agd_requests"}
     for table, cols in sink.TABLES.items():
         assert len({c for c, _, _ in cols}) == len(cols), f"duplicate column in {table}"
 
@@ -506,9 +506,102 @@ def test_schema_sql_rejects_bad_database():
 def test_schema_ttl_dedup_and_sort_keys():
     sql = sink.schema_sql()
     for table in sink.TABLES:
+        if table == "agd_requests":      # its own partition, TTL and settings: test below
+            continue
         block = sql.split(f"shield.{table}\n", 1)[1].split(";", 1)[0]
         assert "TTL toDateTime(ts) + INTERVAL" in block, table
         if table != "sink_heartbeat":
             assert "non_replicated_deduplication_window" in block, table
             assert "PARTITION BY toYYYYMM(ts)" in block, table
     assert "ORDER BY (tenant_id, trace_id, ts)" in sql.split("shield.spans\n", 1)[1].split(";", 1)[0]
+
+
+# ------------------------------------------------------------------ agd_requests
+# docs/specs/agd-separate-redis.md section 10.3, test 12 (phase 2 task 7).
+
+def _block(table, sql=None):
+    sql = sql or sink.schema_sql()
+    return sql.split(f"CREATE TABLE IF NOT EXISTS shield.{table}\n", 1)[1].split(";", 1)[0]
+
+
+def test_agd_requests_ddl():
+    b = _block("agd_requests")
+    assert "ENGINE = MergeTree" in b
+    assert "PARTITION BY toDate(inserted)\n" in b
+    assert "ORDER BY (tenant_id, toStartOfFiveMinutes(inserted), cid, shs, ts)\n" in b
+    assert "TTL toDateTime(inserted) + INTERVAL 86400 SECOND\n" in b
+    assert b.rstrip().endswith(
+        "SETTINGS ttl_only_drop_parts = 1, non_replicated_deduplication_window = 1000")
+    assert re.search(r"\n    inserted +DateTime64\(3, 'UTC'\) DEFAULT now64\(3\),\n", b)
+    assert "toYYYYMM" not in b and " DAY" not in b
+
+
+def test_agd_requests_columns_match_spec():
+    cols = {c: t for c, _, t in sink.TABLES["agd_requests"]}
+    assert list(cols) == [
+        "event_id", "tenant_id", "site_key", "recv", "inserted", "ts", "shs", "cid", "net",
+        "m", "p", "ph", "st", "rb", "rt", "ua", "ch_ua", "ch_pf", "ch_mo", "al", "sf", "bs",
+        "ja4", "lab", "dk_present", "bc_present", "proof", "auth"]
+    assert cols["event_id"] == "UUID" and cols["st"] == "UInt16"
+    assert cols["lab"] == "Array(LowCardinality(String))"
+    for c in ("rb", "al", "sf", "bs", "dk_present", "bc_present"):
+        assert cols[c] == "UInt8", c
+    for c in ("p", "ua", "shs", "cid", "net", "ja4"):
+        assert cols[c] == "String", c      # high-cardinality, never LowCardinality
+    assert not sink.EVENT_TYPES.get("agd_requests")
+    assert not {c for c, _, _ in sink.ENVELOPE} - {"event_id", "tenant_id", "ts"} & set(cols)
+
+
+def test_agd_requests_has_no_ip_or_secret_value_column():
+    """No IP column, ever, and decoy keys / breadcrumb codes only as flags."""
+    cols = {c for c, _, _ in sink.TABLES["agd_requests"]}
+    assert not cols & {"ip", "_ip", "source_ip", "client_ip", "addr", "remote_addr", "xff"}
+    assert not cols & {"dk", "bc", "decoy_key", "breadcrumb"}
+    assert {"dk_present", "bc_present"} <= cols
+
+
+def test_ddl_columns_are_never_sent(ch):
+    """`inserted` is ClickHouse's own insert time. The writer never sends it, even
+    when the caller passes one, so a late replayed batch still gets a fresh value."""
+    sink.enqueue("agd_requests", {
+        "tenant_id": "t1", "site_key": "sk_1", "inserted": "2020-01-01T00:00:00Z",
+        "recv": "2026-12-30T01:00:00.123Z", "ts": "2026-12-30T00:59:59.000Z",
+        "cid": "c1", "m": "POST", "p": "/api/login", "st": 401, "rb": 2,
+        "lab": ["auth", "probe"], "dk_present": 1, "proof": "t6", "auth": "none"})
+    assert wait_for(lambda: ch.rows("agd_requests"))
+    r = ch.rows("agd_requests")[0]
+    assert "inserted" not in r
+    assert list(r) == [c for c, k, _ in sink.TABLES["agd_requests"] if k != "ddl"]
+    assert r["recv"] == "2026-12-30 01:00:00.123" and r["ts"] == "2026-12-30 00:59:59.000"
+    assert r["st"] == 401 and r["lab"] == ["auth", "probe"] and r["dk_present"] == 1
+    assert r["bc_present"] == 0 and r["shs"] == "" and re.match(r"^[0-9a-f-]{36}$", r["event_id"])
+    for c in ("schema_version", "event_type", "shield_node", "shield_version"):
+        assert c not in r                  # not an event table: no envelope defaults
+
+
+def test_ddl_kind_only_on_default_columns():
+    for table, cols in sink.TABLES.items():
+        for c, kind, t in cols:
+            assert (kind == "ddl") == (" DEFAULT " in t), (table, c)
+
+
+def test_every_statement_is_idempotent():
+    sql = sink.schema_sql()
+    stmts = [s for s in sql.split(";\n") if s.strip() and not all(
+        ln.startswith("--") or not ln.strip() for ln in s.splitlines())]
+    assert len(stmts) == len(sink.TABLES) + 1
+    for st in stmts:
+        body = "\n".join(ln for ln in st.splitlines() if not ln.startswith("--")).strip()
+        assert body.startswith(("CREATE TABLE IF NOT EXISTS ", "CREATE DATABASE IF NOT EXISTS ")), body[:60]
+
+
+def test_other_tables_ddl_unchanged_by_overrides():
+    """The per-table overrides must not change any table that does not use them."""
+    sql = sink.schema_sql()
+    for table in ("decisions", "request_audit", "spans", "llm_usage", "runtime_events"):
+        b = _block(table, sql)
+        assert "PARTITION BY toYYYYMM(ts)\n" in b and "TTL toDateTime(ts) + INTERVAL 90 DAY\n" in b
+        assert b.rstrip().endswith("SETTINGS non_replicated_deduplication_window = 1000"), table
+    hb = _block("sink_heartbeat", sql)
+    assert "PARTITION BY" not in hb and "SETTINGS" not in hb
+    assert "TTL toDateTime(ts) + INTERVAL 7 DAY" in hb
