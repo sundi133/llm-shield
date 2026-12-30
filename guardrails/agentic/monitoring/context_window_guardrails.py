@@ -3,7 +3,7 @@
 import hashlib
 from typing import Optional
 
-from guardrails.base import BaseGuardrail
+from guardrails.base import BaseGuardrail, state_tenant
 from core.models import GuardrailResult
 from storage.state_store import agentic_state
 
@@ -62,9 +62,10 @@ class ContextWindowGuardrailsGuardrail(BaseGuardrail):
                 if current_hash != system_prompt_hash:
                     issues.append("System prompt integrity check failed — content has been modified")
 
-        # Token growth rate tracking
+        # Token growth rate tracking, within a tenant: two tenants can use the
+        # same session id.
         if session_id and total_tokens:
-            history_key = f"ctx_window:{session_id}:tokens"
+            history_key = f"ctx_window:{state_tenant(ctx)}:{session_id}:tokens"
             history = agentic_state.get(history_key) or []
             history.append(total_tokens)
             history = history[-10:]
