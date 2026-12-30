@@ -57,6 +57,16 @@ def test_a_person_is_human_like():
     assert v["band"] == "human_like" and v["score"] == 0 and v["reasons"] == []
 
 
+def test_a_decoy_opened_without_the_tag_is_not_called_automated():
+    """A person who types a decoy's address into a browser sends no tag session
+    either, so the words must not claim to know it was a program."""
+    import pathlib
+    js = (pathlib.Path(__file__).resolve().parent.parent / "static" / "agent-detection-ui.js").read_text()
+    words = js[js.index("const SHOWN = {"):js.index("no_typing: [")]
+    assert "Decoy only, not scored" in words and "types the address into a browser looks the same" in words
+    assert "automated" not in words.lower() and "not a person" not in words
+
+
 def test_display_label_never_calls_a_session_with_no_typing_human():
     """Display only: the band and score never change, only the words. A person
     typing keeps "Likely human"; no real key press, or decoy paths only, does not."""

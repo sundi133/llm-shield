@@ -309,9 +309,9 @@ def test_decoy_hits_are_one_row_each_searchable_and_filterable(page):
     own.select_option("[data-ad=dh-tag]", "none")
     assert rows().count() == 2
     own.select_option("[data-ad=dh-tag]", "")
-    own.select_option("[data-ad=dh-verdict]", "unscored")             # scanners: automated, not "Likely human"
+    own.select_option("[data-ad=dh-verdict]", "unscored")             # neither "Likely human" nor "automated": it can't tell
     assert rows().count() == 2
-    assert all(r.locator("td").nth(5).inner_text().split() == ["Automated,", "not", "scored"] for r in rows().all())
+    assert all(r.locator("td").nth(5).inner_text().split() == ["Decoy", "only,", "not", "scored"] for r in rows().all())
     own.select_option("[data-ad=dh-verdict]", "human_like")
     assert "No hits match." in own.inner_text("#root")
     own.select_option("[data-ad=dh-verdict]", "")
