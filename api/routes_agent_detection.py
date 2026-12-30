@@ -724,4 +724,10 @@ def agd_store_status(request: Request) -> dict:
     from core.auth import require_admin_scope
     require_admin_scope(request, "tenants:read", cross_tenant=True)
     from core.agent_detection import summaries
-    return {**hot_store.status(), "summary_maxlen": summaries.maxlen()}
+    out = {**hot_store.status(), "summary_maxlen": summaries.maxlen()}
+    try:
+        seen = summaries.modes()
+    except Exception:                   # noqa: BLE001 - the AGD store down: status above says so
+        seen = {"collector": None, "worker": None, "mismatch": False}
+    out["summaries"] = {"store_here": summaries.store(), **seen}
+    return out
