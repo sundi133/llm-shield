@@ -467,6 +467,11 @@ assumptions the code relies on.
    inside, instead of putting the hooks in the TOML. Still to check on a real
    machine: the Windows location of `requirements.toml`, and that managed
    hooks fire in an interactive session without a trust prompt.
+   **Corrected 2026-12-29:** Codex never loads a `hooks.json` from
+   `managed_dir` (measured on 0.155.1 and 0.180), so agents 0.4.0 to 0.21.0
+   installed no working Codex hook. The agent now lists the hooks in
+   `requirements.toml`; `managed_dir` only names the script's folder. See
+   `docs/specs/hook-attached-files.md` section 11.
 6. **Version.** Agent and kits move to 0.4.0 with task 1 (the installer
    behaves differently), not task 4.
 7. **Codex Windows path is a placeholder** (task 4):
