@@ -26,10 +26,10 @@
                  human_like: ['badge badge-basic', 'Likely human', 'None'] };
   const BAND_HELP = 'Score from 0 to 100: 40 and above needs review, 80 and above is likely an AI agent.';
   // Display only (scoring.display_label): a "Likely human" score with no evidence of a person.
-  const SHOWN = { unscored: ['badge badge-basic', 'Automated, not scored',
-                             'None: only requested decoy paths and never loaded a page (scanners do this on every site)',
-                             'Requested decoy paths only and never loaded a page with the tag, so there was nothing to score. ' +
-                             'Scanners do this on every site; it is automated, not a person.'],
+  const SHOWN = { unscored: ['badge badge-basic', 'Decoy only, not scored',
+                             'None: it only opened decoy paths, so there was nothing to score',
+                             'Opened decoy paths only and never loaded a page with the tag, so there was nothing to score. ' +
+                             'Usually a scanner, but a person who types the address into a browser looks the same.'],
                   no_typing: ['badge badge-basic', 'No typing seen', 'None, unless it repeats',
                               'No real key was pressed, so there is no evidence of a person. Not scored as an agent: ' +
                               'autofill, password managers and paste also fill fields without key presses.'] };
@@ -763,9 +763,9 @@
               .map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
             <select data-ad="dh-verdict"><option value="">Any verdict</option><option value="clear_agent">Likely AI agent</option>
               <option value="grey">Needs review</option><option value="human_like">Likely human</option>
-              <option value="no_typing">No typing seen</option><option value="unscored">Automated, not scored</option></select>
+              <option value="no_typing">No typing seen</option><option value="unscored">Decoy only, not scored</option></select>
             <select data-ad="dh-tag"><option value="">Tag or not</option><option value="tag">Visited pages with the tag</option>
-              <option value="none">Never loaded the tag (scanners, scripts)</option></select>
+              <option value="none">Never loaded the tag</option></select>
           </div>
           <div data-ad="dh-table"></div>
         </div>

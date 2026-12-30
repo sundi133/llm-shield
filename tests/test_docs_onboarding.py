@@ -407,7 +407,7 @@ def test_every_kind_of_finding_is_explained():
         "Create site key", "New forward secret", "no beacons yet", "Notifications", "Send test"]),
     ("/agent-detection-results/", [
         "Visitors", "Decoy hits", "Likely AI agent", "Needs review", "Likely human", "No typing seen",
-        "Automated, not scored", "Its codes were used by", "Verified agent", "Declared agent",
+        "Decoy only, not scored", "Its codes were used by", "Verified agent", "Declared agent",
         "Came back", "Decoy setup", "Your scanners", "Raw clients", "Never flag", "Indicators",
         "Revoke", "Kill switch: clear all", "Watch"]),
     ("/agent-detection-decoys/", [

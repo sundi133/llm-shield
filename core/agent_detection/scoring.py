@@ -553,8 +553,9 @@ def display_label(sess: dict, verdict: Optional[dict] = None) -> Optional[str]:
     never changes the score, band or enforcement.
 
     "unscored": the session only requested decoy paths and never loaded a
-    page with the tag (scanners request /.git/config on every site), so
-    nothing could be scored; it is automated, not human.
+    page with the tag, so nothing could be scored. Mostly scanners (they
+    request /.git/config on every site), but a person who types the address
+    looks the same, so the words must not call it automated or human.
     "no_typing": no real key was pressed in the session (a page view only,
     or fields filled with no key presses). Autofill, password managers and
     paste do this too, so it is not scored as an agent, but with no typing

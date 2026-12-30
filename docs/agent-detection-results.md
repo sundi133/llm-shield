@@ -25,7 +25,7 @@ last 24 hours.
 | **Needs review** | Look at the reasons, and watch whether it repeats. Challenge if you act at all, do not block: autofill and screen readers can look like this |
 | **Likely human** | Nothing |
 | **No typing seen** | Nothing, unless it repeats. No key was pressed, which is normal for someone who only looked at a page or used a password manager |
-| **Automated, not scored** | Nothing. It only asked for decoy paths. Scanners do this on every website |
+| **Decoy only, not scored** | Nothing. It only opened decoy paths and no page with the tag, so there was nothing to score. Usually a scanner, but a person who types the address into a browser looks the same |
 
 Click a visit for its pages, what the visitor did, and its decoy hits.
 
