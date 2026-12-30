@@ -52,6 +52,7 @@ only. None of it touches the guard path (`/guardrails/*`, `cap/mint`,
 | `SHIELD_AGD_REDIS_TIMEOUT_S` | collector, worker, admin | no | Timeout for each call to agent detection's own Redis (default 2) |
 | `SHIELD_AGD_REDIS_BREAKER_S` | collector, worker, admin | no | After a connection failure, seconds before agent detection tries its own Redis again (default 5) |
 | `SHIELD_AGD_SUMMARY_MAXLEN` | collector | no | Cap on each tenant's request summary stream, in batches of up to 500 records (default 500000, allowed 1000 to 5000000) |
+| `SHIELD_AGD_TAGLESS_SCORING` | worker | no | `off` stops scoring raw clients from request summaries (tagless detection). Default on; it only reads tenants that turned Raw clients on |
 | `SHIELD_AGD_SUMMARIES_STORE` | collector, worker | no | `clickhouse` writes request summaries to ClickHouse instead of the Redis stream (needs the `SHIELD_CLICKHOUSE_*` variables on the same service). Default `redis`. See [Request summaries in ClickHouse](#request-summaries-in-clickhouse) |
 | `SHIELD_AGD_SUMMARY_RETAIN_S` | collector, worker | no | How long request summaries are kept, in seconds (default 86400, allowed 300 to 604800) |
 | `SHIELD_AGD_SUMMARY_READ_LAG_S` | worker | no | The worker reads summaries inserted at least this long ago (default 10, allowed 0 to 300) |

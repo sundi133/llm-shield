@@ -583,7 +583,7 @@ def process_tenant(store, tenant: str, now: Optional[float] = None, owner: str =
                 done[band] += n
             if len(batch) < BATCH:
                 break
-        if _summary_consumers and _summaries_on(tenant):
+        if _summary_consumers and _summaries_on(tenant) and _tagless_on(tenant):
             try:
                 done["summaries"] = process_summaries(tenant, now, getattr(store, "r", None))
             except Exception as exc:    # noqa: BLE001 - summaries never stop the beacon cycle
@@ -717,8 +717,28 @@ def process_summaries(tenant: str, now: Optional[float] = None, r=None) -> dict:
     return done
 
 
+def register_tagless_scoring() -> bool:
+    """Tagless task 3: score raw clients from request summaries. Off with
+    SHIELD_AGD_TAGLESS=off or SHIELD_AGD_TAGLESS_SCORING=off."""
+    from core.agent_detection import summaries, tagless_score
+    if not (summaries.enabled() and tagless_score.enabled()):
+        log.info("tagless scoring off")
+        return False
+    register_summary_consumer(tagless_score.consume)
+    return True
+
+
 def _summaries_on(tenant: str) -> bool:
     return any(k.get("summaries") for k in sitekeys.list_for(tenant))
+
+
+def _tagless_on(tenant: str) -> bool:
+    """The tenant turned tagless detection on (the collector keeps nothing otherwise)."""
+    from core.agent_detection import tagless
+    try:
+        return bool((tagless.load(tenant) or {}).get("enabled"))
+    except Exception:                   # noqa: BLE001 - unknown: skip this cycle
+        return False
 
 
 _MEMORY = None
@@ -778,6 +798,7 @@ def main() -> None:
     store = store_for_env()
     if isinstance(store, MemoryStore):
         log.warning("no Redis configured: the worker sees only this process's memory")
+    register_tagless_scoring()
     while True:
         if _agd.enabled():
             _refresh_operators()

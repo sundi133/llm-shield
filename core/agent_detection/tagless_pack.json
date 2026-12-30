@@ -1,0 +1,15 @@
+{
+  "version": "2027.01.0-tagless.0",
+  "source": "first-guess thresholds from lab/agent-traffic/analysis/tagless.py (task 0 runs pending); docs/specs/tagless-agent-detection.md 4.6",
+  "measured": false,
+  "thresholds": {
+    "h1_min": 1,
+    "h2_labelled": 3, "h2_classes": 2,
+    "h3_templates": 15, "h3_err_share": 0.3, "h3_err_min_n": 10, "h3_discovery": 2, "h3_ids": 5,
+    "h4_think_min": 3, "h4_cv_max": 1.0, "h4_bimodal": 0.5, "h4_retries": 2,
+    "h5_bare_share": 0.8, "h5_bare_min_n": 5,
+    "service_share": 0.5
+  },
+  "gaps": {"burst_s": 1.0, "think_lo_s": 2.0, "think_hi_s": 60.0},
+  "tool_ua": "curl/|wget/|python-requests|python-urllib|httpx|aiohttp|go-http-client|okhttp|axios/|node-fetch|undici|java/|libwww-perl|ruby|sqlmap|nuclei|ffuf|gobuster|feroxbuster|dirbuster|nikto|nmap|masscan|zgrab|wpscan|headlesschrome|playwright|puppeteer|phantomjs|selenium|scrapy|httpie|postman"
+}
