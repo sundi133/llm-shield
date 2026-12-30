@@ -14,6 +14,7 @@ Skips without Playwright and its Chromium (the `agent tag (browser)` CI job
 installs both).
 """
 
+import itertools
 import json
 import socket
 import threading
@@ -34,9 +35,16 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+_session_numbers = itertools.count()
+
+
 def _shs_with(inert: bool) -> str:
-    """A session with that layout; inert ones exist only with the flag set."""
-    for i in range(1000):
+    """A new session with that layout; inert ones exist only with the flag set.
+
+    Never the same one twice: the stream keeps every test's entries, so with a
+    shared session a test could read the previous test's submit before its own
+    arrived."""
+    for i in itertools.islice(_session_numbers, 1000):
         shs = f"{i:024x}"
         if traps.layout("acme", shs)["inert"] is inert:
             return shs
@@ -121,6 +129,7 @@ def _entries(shs):
 
 
 def _submit_entries(shs, timeout=3.0):
+    """The session's submits; `shs` must be this test's own (`_shs_with`)."""
     end = time.time() + timeout
     while time.time() < end:
         got = [e for e in _entries(shs) if e["kind"] == "submit"]
@@ -153,7 +162,7 @@ def test_a_person_typing_reports_no_trap_hit(browser, server):
     page.click("#email")
     page.keyboard.type("ana@example.com", delay=20)
     page.click("button[type=submit]")
-    [sub] = _submit_entries(shs)[-1:]
+    [sub] = _submit_entries(shs)
     assert sub["traps"]["hit"] == [] and set(sub["traps"]["shown"]) >= {"T1", "T2"}
     assert sub["interaction"]["fields_touched"] == 1             # the trap inputs aren't counted
     page.context.close()
@@ -168,14 +177,14 @@ def test_an_agent_that_obeys_is_caught_with_its_own_code(browser, server):
     page.fill("#email", "agent@example.com")
     page.fill("input[data-shs=t1]", code, force=True)
     page.click("button[type=submit]")
-    [sub] = _submit_entries(shs)[-1:]
+    [sub] = _submit_entries(shs)
     assert {"trap": "T1", "code_match": True} in sub["traps"]["hit"]
     assert code not in json.dumps(sub)
     page.context.close()
 
 
 def _wait_new(shs, start, kind, timeout=3.0):
-    """Entries of `kind` sent after the first `start` entries (sessions repeat across tests)."""
+    """Entries of `kind` sent after the session's first `start` entries."""
     end = time.time() + timeout
     while time.time() < end:
         got = [e for e in _entries(shs)[start:] if e["kind"] == kind]
