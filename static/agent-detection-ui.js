@@ -114,7 +114,8 @@
   function mount(opts) {
     const root = opts.root, api = opts.api, apiBase = opts.apiBase || '';
     const toast = opts.toast || ((m) => alert(m));
-    const st = { section: 'tag', band: 'flagged', detView: 'visitors', detail: null, clVerdict: 'flagged', clQ: '', clOffset: 0 };
+    const st = { section: 'tag', band: 'flagged', detView: 'visitors', detail: null, clVerdict: 'flagged', clQ: '', clOffset: 0,
+                 detSeq: 0, clSeq: 0 };
 
     root.innerHTML = `
       <div class="card" style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;" data-ad="stats">Loading...</div>
@@ -250,13 +251,35 @@
     // ── Detections ───────────────────────────────────────────────────
     function detViews() {
       const b = (v, label) => `<button class="small ${st.detView === v ? 'primary' : ''}" data-ad-act="det-view" data-view="${v}">${label}</button>`;
-      return `<div style="display:flex;gap:0.4rem;margin-bottom:0.75rem;">${b('visitors', 'Visitors')}${b('hits', 'Decoy hits')}${b('clients', 'Raw clients (no tag)')}</div>`;
+      return `<div style="display:flex;gap:0.4rem;margin-bottom:0.75rem;">${b('visitors', 'Visitors')}${b('hits', 'Decoy hits')}${b('clients', 'Raw clients (no tag)')}
+        <button class="small" data-ad-act="det-refresh" title="Refresh" aria-label="Refresh detections" style="margin-left:auto;">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round" aria-hidden="true" style="display:block;"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button></div>`;
     }
-    async function loadDetections() {
-      if (st.detView === 'hits') return loadDecoyHits();
+    // Refresh the open list and the header numbers. What is on screen stays
+    // until the new answer arrives, with its filters and any open details.
+    async function refreshDetections(btn) {
+      const view = st.detView, icon = btn.querySelector('svg');
+      btn.disabled = true;
+      icon.style.animation = 'spin 0.8s linear infinite';
+      const open = ['session', 'client'].map($).filter(el => el && el.style.display !== 'none');
+      try {
+        await Promise.all([loadDetections(true), loadStats()]);
+        if (st.section !== 'detections' || st.detView !== view) return;      // moved on meanwhile
+        open.forEach(el => { const now = $(el.dataset.ad); if (now && now !== el) now.replaceWith(el); });
+        await Promise.all(open.map(el => (el.dataset.ad === 'client' ? openClient : openSession)(el.dataset.id, true)));
+      } finally {
+        btn.disabled = false;
+        icon.style.animation = '';
+      }
+    }
+    async function loadDetections(quiet) {
+      if (st.detView === 'hits') return loadDecoyHits(quiet);
       if (st.detView === 'clients') return loadClients();
-      body().innerHTML = 'Loading...';
+      const seq = ++st.detSeq;                       // only the latest load draws
+      if (!quiet) body().innerHTML = 'Loading...';
       const d = await call(`/v1/agent-detection/detections?band=${encodeURIComponent(st.band)}&limit=200`);
+      if (seq !== st.detSeq) return;
       const rows = d.detections || [];
       body().innerHTML = `
         <div class="card">
@@ -286,10 +309,11 @@
         </div>
         <div class="card" data-ad="session" style="display:none;"></div>`;
     }
-    async function openSession(shs) {
+    async function openSession(shs, stay) {
       const s = await call(`/v1/agent-detection/sessions/${encodeURIComponent(shs)}`);
       const it = s.interaction || {};
       const box = $('session');
+      box.dataset.id = shs;
       box.style.display = '';
       box.innerHTML = `<div style="font-weight:600;">${verdict(s.band, s.score, s.display)}${declaredChip(s.declared)} · ${esc(s.browser || 'Unknown browser')}
           <span style="font-weight:400;font-size:12px;color:var(--text-muted);">session ${short(s.shs)}</span></div>
@@ -316,7 +340,7 @@
               ${h.path ? `<code>${esc(h.path)}</code>` : ''} · ${esc(decoyHit(h).split(': ').slice(1).join(': '))}</li>`).join('')}</ul>`
             + ((s.decoy_total || 0) > s.decoys.length ? `<div style="font-size:12px;color:var(--text-muted);">${esc(s.decoy_total - s.decoys.length)} more repeat hits were counted but not kept.</div>` : '')
           : ' none'}</div>`;
-      box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      if (!stay) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
     // ── Fleets ───────────────────────────────────────────────────────
@@ -339,7 +363,7 @@
     function pairs(o) { return Object.entries(o || {}).map(([k, v]) => `${k} ${v}`).join(', '); }
     async function loadClients(more) {
       if (!more) st.clOffset = 0;
-      const seq = st.clSeq = (st.clSeq || 0) + 1;   // only the latest load draws (a search change can race Show more)
+      const seq = ++st.clSeq;   // only the latest load draws (a search change can race Show more)
       const prev = more ? (st.clRows || []) : [];
       const d = await call(`/v1/agent-detection/clients?verdict=${encodeURIComponent(st.clVerdict)}&q=${encodeURIComponent(st.clQ)}&offset=${encodeURIComponent(st.clOffset)}`);
       if (seq !== st.clSeq) return;
@@ -379,9 +403,10 @@
         <div class="card" data-ad="client" style="display:none;"></div>
         <div class="card" data-ad="session" style="display:none;"></div>`;
     }
-    async function openClient(cid) {
+    async function openClient(cid, stay) {
       const c = await call(`/v1/agent-detection/clients/${encodeURIComponent(cid)}`);
       const box = $('client');
+      box.dataset.id = cid;
       box.style.display = '';
       const row = (k, v) => `<div style="font-size:13px;margin-top:0.4rem;"><b>${esc(k)}</b> ${v}</div>`;
       box.innerHTML = `<div style="font-weight:600;">${clBand(c.band)} · ${esc(clientOf(c.ua) || 'No user agent')}
@@ -399,7 +424,7 @@
         ${row('Linked', (c.linked || []).length ? c.linked.map(l => `<button class="small" data-ad-act="open-session" data-shs="${esc(l.shs)}">${
           esc(l.self ? 'Its decoy and trap hits' : 'Tag session ' + String(l.shs).slice(0, 10))}${l.decoys ? ' (' + esc(l.decoys) + ' decoy hits)' : ''}</button>`).join(' ')
           : '<span style="color:var(--text-muted);">no decoy hits or tag sessions</span>')}`;
-      box.scrollIntoView({ block: 'nearest' });
+      if (!stay) box.scrollIntoView({ block: 'nearest' });
     }
 
     async function loadFleets() {
@@ -742,13 +767,16 @@
         <div class="card" style="font-size:13px;">Who opened a decoy, and what it did, is on
           <button class="small" data-ad-act="det-view" data-view="hits">Detections → Decoy hits</button></div>`;
     }
-    async function loadDecoyHits() {
-      body().innerHTML = 'Loading...';
+    async function loadDecoyHits(quiet) {
+      const seq = ++st.detSeq;
+      if (!quiet) body().innerHTML = 'Loading...';
       const det = await call('/v1/agent-detection/detections?band=all&decoys=true&limit=500');
+      if (seq !== st.detSeq) return;
       const hits = (det.detections || []).filter(x => (x.decoys || []).length);
       st.decoyRows = decoyRows(hits);
       st.decoyMeta = { sessions: hits.length, scanned: det.scanned || 0,
                        dropped: hits.reduce((n, x) => n + Math.max(0, (x.decoy_total || 0) - x.decoys.length), 0) };
+      if (quiet) return renderDecoyHits();           // the filters above the table stay as set
       body().innerHTML = `
         <div class="card">
           ${detViews()}
@@ -1012,6 +1040,7 @@
           await call(`/v1/agent-detection/sitekeys/${encodeURIComponent(el.dataset.key)}`, { method: 'DELETE' });
           loadTag();
         }
+        if (act === 'det-refresh') await refreshDetections(el);
         if (act === 'open-session') await openSession(el.dataset.shs);
         if (act === 'open-client') await openClient(el.dataset.cid);
         if (act === 'cl-more') { st.clOffset = st.clNext || 0; await loadClients(true); }
@@ -1079,6 +1108,7 @@
 
     function load() {
       root.querySelectorAll('[data-ad-sec]').forEach(b => b.classList.toggle('primary', b.getAttribute('data-ad-sec') === st.section));
+      st.detSeq++; st.clSeq++;                       // a list still loading must not draw over this section
       loadStats();
       const f = { tag: loadTag, detections: loadDetections, fleets: loadFleets, enforcement: loadEnforcement,
                   decoys: loadDecoys, raw: loadRaw, notifications: loadNotifications, agents: loadAgents }[st.section];
