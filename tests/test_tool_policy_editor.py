@@ -142,6 +142,10 @@ def redis(monkeypatch):
 
 @pytest.fixture
 def client(redis, monkeypatch):
+    # No server config: guardrails keep their built-in action, block. The shipped
+    # config caps tool results at warn, and an earlier test may have loaded it.
+    import config.schema as cs
+    monkeypatch.setattr(cs, "config", None)
     monkeypatch.setattr(tos, "_record_taint_for",
                         lambda *a, **k: pytest.fail("the dry run must not record taint"))
     app = FastAPI()

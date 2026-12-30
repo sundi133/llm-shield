@@ -163,7 +163,7 @@ def test_the_tool_check_route_records_an_observation():
     import config.schema as cs
     original = cs.config
     cfg = original if original is not None else cs.load_config()
-    with patch("config.schema.load_config", return_value=cfg):
+    with patch("core.app.load_config", return_value=cfg):
         from core.app import create_app
         app = create_app()
     cs.config = original

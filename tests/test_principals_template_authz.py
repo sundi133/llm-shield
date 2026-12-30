@@ -225,13 +225,13 @@ def test_reads_are_unchanged(client, world, monkeypatch):
 
 def _apps():
     """The real apps' live route tables. core.app is built under a patched
-    load_config, as every app test does (it binds load_config by name)."""
+    load_config, as every app test does (tests/conftest.py says how)."""
     from unittest.mock import patch
     import config.schema as cs
     import admin_app
     original = cs.config
     cfg = original if original is not None else cs.load_config()
-    with patch("config.schema.load_config", return_value=cfg):
+    with patch("core.app.load_config", return_value=cfg):
         from core.app import create_app
         data = create_app()
     cs.config = original

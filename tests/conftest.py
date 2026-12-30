@@ -35,6 +35,73 @@ def _sigma_time_limits_wide_enough_for_a_slow_machine(monkeypatch):
     monkeypatch.setenv("SHIELD_SIGMA_STAGE_BUDGET_MS", "120000")
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _server_state_stays_in_its_file(tmp_path_factory):
+    """create_app() loads config/default.yaml into `config.schema.config`, and
+    many test files never put the old value back. Later files then ran with the
+    shipped guardrail actions, so what they saw depended on the file order.
+
+    The same config turns on the telemetry file, `logs/` under the current
+    folder: it goes to a temporary folder instead, and off again afterwards."""
+    import config.schema as cs
+    import core.telemetry as ct
+    file_exporter, folder = ct.FileExporter, None
+
+    def in_temporary_folder(path="logs/votal-shield.json", **kw):
+        nonlocal folder
+        folder = folder or tmp_path_factory.mktemp("telemetry")
+        return file_exporter(path=str(folder / path), **kw)      # an absolute path is kept
+
+    before = cs.config, ct._enabled, list(ct._exporters)
+    ct.FileExporter = in_temporary_folder
+    yield
+    ct.FileExporter = file_exporter
+    cs.config, ct._enabled, ct._exporters[:] = before
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _stored_data_stays_in_its_file():
+    """Without Redis, tenants, settings and decisions live in one dict for the
+    whole run: put back what it held before the file.
+
+    Also, many modules import `_get_redis` and `_fallback_store` from
+    storage.tenant_store by name. One first imported while a test has those
+    patched keeps that test's fakes for the rest of the run: give it the real
+    ones back when the file is done."""
+    from storage import tenant_store
+    real_redis, real_store = tenant_store._get_redis, tenant_store._fallback_store
+    before = dict(real_store)
+    yield
+    real_store.clear()
+    real_store.update(before)
+    tenant_store._cache.clear()
+    here = str(Path(__file__).resolve().parent)
+    for name, module in list(sys.modules.items()):
+        if name.split(".")[0] not in ("api", "core", "guardrails", "storage"):
+            continue
+        kept = getattr(vars(module).get("_get_redis"), "__code__", None)
+        if kept and kept.co_filename.startswith(here):
+            module._get_redis = real_redis
+        if vars(module).get("_fallback_store", real_store) is not real_store:
+            module._fallback_store = real_store
+
+
+@pytest.fixture(autouse=True)
+def _tool_call_counts_start_at_zero():
+    """The tool call limits count per agent name for a minute, in memory, and
+    many tests share a name: late in a run, one could be over the limit."""
+    from storage.state_store import agentic_state
+    agentic_state._windows.clear()
+
+
+# Building the guardrail app under a test's own config: set
+# `config.schema.config`, then call create_app() inside
+# `patch("core.app.load_config", return_value=cfg)`. Not
+# "config.schema.load_config": core.app imports the function by name, so that
+# patch does nothing once core.app is loaded, and when it triggers the first
+# import the mock stays in core.app for every later test.
+
+
 @pytest.fixture
 def mock_config():
     """Provide a mock ShieldConfig with test values and patch it into config.schema.config."""

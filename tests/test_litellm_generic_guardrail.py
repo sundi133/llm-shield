@@ -43,7 +43,7 @@ def app(shield_config):
     cs.config = shield_config
     reg._registry.clear()
     reg._discovered = False
-    with patch("config.schema.load_config", return_value=shield_config):
+    with patch("core.app.load_config", return_value=shield_config):
         from core.app import create_app
 
         app = create_app()

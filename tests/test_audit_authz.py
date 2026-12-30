@@ -130,7 +130,7 @@ def app_and_calls(monkeypatch):
 
     original = cs.config
     cs.config = cfg
-    with patch("config.schema.load_config", return_value=cfg):
+    with patch("core.app.load_config", return_value=cfg):
         from core.app import create_app
 
         app = create_app()

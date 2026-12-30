@@ -335,7 +335,7 @@ def test_the_guard_path_marks_a_destination():
     from unittest.mock import patch
     original = cs.config
     cfg = original if original is not None else cs.load_config()
-    with patch("config.schema.load_config", return_value=cfg):
+    with patch("core.app.load_config", return_value=cfg):
         from core.app import create_app
         app = create_app()
     cs.config = original

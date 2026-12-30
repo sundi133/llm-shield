@@ -42,7 +42,7 @@ def app(monkeypatch):
                        auth=AuthConfig(enabled=False), telemetry={}, llm_backend={})
     original = cs.config
     cs.config = cfg
-    with patch("config.schema.load_config", return_value=cfg):
+    with patch("core.app.load_config", return_value=cfg):
         from core.app import create_app
         application = create_app()
     yield application

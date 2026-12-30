@@ -52,11 +52,7 @@ def app(monkeypatch):
     tenant_store.create_tenant(TENANT, dict(TENANT_CFG))
     tenant_store.add_api_key(TENANT, ADMIN_KEY, scope="admin")
     tenant_store.add_api_key(TENANT, RUNTIME_KEY, scope="runtime")
-    # core.app binds load_config when first imported; patch that name too, or
-    # an earlier test that imported core.app makes create_app load the real
-    # config (keyword blocklist off) and the guard-path test sees "pass".
-    with patch("config.schema.load_config", return_value=cfg), \
-         patch("core.app.load_config", return_value=cfg):
+    with patch("core.app.load_config", return_value=cfg):
         from core.app import create_app
         app = create_app()
     yield app

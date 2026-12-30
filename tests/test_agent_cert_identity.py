@@ -451,15 +451,10 @@ def test_an_unreadable_registry_does_not_invent_a_requirement(monkeypatch):
 def app():
     # create_app() calls load_config(), which replaces the config.schema.config
     # singleton; put it back, or every later test file sees this app's config.
-    #
-    # And create it as the other app tests do, under a patched load_config:
-    # core.app binds load_config by name when first imported, and tests that
-    # install their own config (tests/test_auth.py) depend on it not being the
-    # real one. This module sorts early and would otherwise be that first import.
     import config.schema as cs
     original = cs.config
     cfg = original if original is not None else cs.load_config()
-    with patch("config.schema.load_config", return_value=cfg):
+    with patch("core.app.load_config", return_value=cfg):
         from core.app import create_app
         application = create_app()
     yield application
