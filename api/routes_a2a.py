@@ -8,7 +8,8 @@ Implements:
 - GET  /a2a/tasks/sendSubscribe        -- SSE streaming for task updates
 
 All incoming A2A messages pass through Shield's guardrail pipeline.
-Auth: OAuth Bearer tokens or tenant API keys.
+Auth: a tenant API key, in X-API-Key or as a Bearer token. The key decides the
+tenant (docs/specs/a2a-tenant-scope.md).
 """
 
 from __future__ import annotations
@@ -18,9 +19,10 @@ import json
 import logging
 import uuid
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from core.auth import stored_state_tenant
 from core.a2a.agent_card import build_agent_card
 from core.a2a.task import (
     A2ATask,
@@ -57,6 +59,28 @@ def _unauthorized():
         content={"error": "Authentication required: provide a tenant API key "
                           "(X-API-Key) — A2A task endpoints are tenant-scoped."},
     )
+
+
+TRUST_HEADER_ENV = "SHIELD_A2A_TRUST_TENANT_HEADER"
+
+
+def _task_tenant(request: Request) -> tuple:
+    """(tenant_id, None) for the caller, or ("", the response refusing it).
+
+    /a2a/* is outside ShieldMiddleware, so the tenant is resolved here, by the
+    same rule as the other routes that return stored state: the credential
+    decides, and X-Tenant-ID counts only from a trusted proxy. It is put on
+    request.state so the guardrail checks and telemetry inside the call use the
+    same tenant.
+    """
+    try:
+        tenant_id = stored_state_tenant(request, TRUST_HEADER_ENV)
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            return "", _unauthorized()
+        return "", JSONResponse(status_code=exc.status_code, content={"error": exc.detail})
+    request.state.tenant_id = tenant_id
+    return tenant_id, None
 
 
 async def _get_task_scoped(task_id: str, tenant_id: str):
@@ -100,10 +124,9 @@ async def a2a_send_task(request: Request):
                 parts: [{"type": "text", "text": "..."}]
             metadata: optional dict
     """
-    from storage.tenant_store import resolve_request_tenant_id
-    tenant_id = resolve_request_tenant_id(request)
-    if not tenant_id:
-        return _unauthorized()
+    tenant_id, refusal = _task_tenant(request)
+    if refusal is not None:
+        return refusal
 
     body = await request.json()
     msg_id = body.get("id")
@@ -231,10 +254,9 @@ async def a2a_send_task(request: Request):
 @router.get("/a2a/tasks/{task_id}")
 async def a2a_get_task(task_id: str, request: Request):
     """Get task status and results (tenant-scoped)."""
-    from storage.tenant_store import resolve_request_tenant_id
-    tenant_id = resolve_request_tenant_id(request)
-    if not tenant_id:
-        return _unauthorized()
+    tenant_id, refusal = _task_tenant(request)
+    if refusal is not None:
+        return refusal
     task = await _get_task_scoped(task_id, tenant_id)
     if task is None:
         return JSONResponse(
@@ -247,10 +269,9 @@ async def a2a_get_task(task_id: str, request: Request):
 @router.post("/a2a/tasks/{task_id}/cancel")
 async def a2a_cancel_task(task_id: str, request: Request):
     """Cancel a running task (tenant-scoped)."""
-    from storage.tenant_store import resolve_request_tenant_id
-    tenant_id = resolve_request_tenant_id(request)
-    if not tenant_id:
-        return _unauthorized()
+    tenant_id, refusal = _task_tenant(request)
+    if refusal is not None:
+        return refusal
 
     body = await request.json()
     msg_id = body.get("id")
@@ -288,10 +309,9 @@ async def a2a_subscribe(request: Request):
     Query params:
         task_id: Task ID to subscribe to
     """
-    from storage.tenant_store import resolve_request_tenant_id
-    tenant_id = resolve_request_tenant_id(request)
-    if not tenant_id:
-        return _unauthorized()
+    tenant_id, refusal = _task_tenant(request)
+    if refusal is not None:
+        return refusal
 
     task_id = request.query_params.get("task_id", "")
     if not task_id:

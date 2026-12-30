@@ -16,9 +16,9 @@ import os
 import types
 
 import pytest
+from fastapi import HTTPException
 
 import api.routes_a2a as a2a
-from storage import tenant_store
 
 
 # ── helpers ────────────────────────────────────────────────────────────────
@@ -68,7 +68,11 @@ def _body(*, from_agent=None, to_agent=None, tool_name=None, user_role=None,
 
 
 def _set_tenant(monkeypatch, tenant_id="bankco"):
-    monkeypatch.setattr(tenant_store, "resolve_request_tenant_id", lambda r: tenant_id)
+    def resolve(request, trust_header_env=""):
+        if not tenant_id:
+            raise HTTPException(status_code=401)
+        return tenant_id
+    monkeypatch.setattr(a2a, "stored_state_tenant", resolve)
 
 
 def _allow_path_mocks(monkeypatch):
