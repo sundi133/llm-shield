@@ -14,6 +14,17 @@ shapes are the ones measured in the spec's section 10:
 The PUT carries no file name, so the name from step 1 is remembered by the
 <id> in its upload_url (NameBook).
 
+  claude, attached text (measured 2026-12-29, claude.ai web; Claude Desktop
+  loads the same app). A text file (.txt, .md, code) is never uploaded: the
+  browser reads it and sends its text inside the chat turn, the binary
+  protobuf POST .../ConversationService/PerformAction (application/proto):
+    2       the action
+      2.3   the text the user typed
+      2.15  one attached file, repeated: .1 name, .2 size, .3 type,
+            .4 the file's text, .7 its sha256
+  Each 2.15 is screened as an uploaded file; the typed text is still the
+  prompt screen's. PDFs and images still go to /api/<org>/upload.
+
   generic (opt-in, docs/specs/device-agent-more-app-uploads.md, task 4)
     POST or PUT on any AI host, multipart/form-data, with a part that has a
     filename. Every such part is a file. A named app's upload is screened
@@ -76,6 +87,10 @@ NAMED_APPS = (CHATGPT, CLAUDE, PERPLEXITY, GEMINI, GROK, DEEPSEEK)
 _MULTIPART_UPLOADS = {(PERPLEXITY_UPLOAD_HOST, ""): PERPLEXITY,
                       ("grok.com", "/http/upload-file-v2/direct"): GROK,
                       ("chat.deepseek.com", "/api/v0/file/upload_file"): DEEPSEEK}
+_CLAUDE_TURN_METHOD = "conversationservice/performaction"
+#: Field numbers in a claude.ai PerformAction turn (see the module docstring).
+_CLAUDE_ACTION, _CLAUDE_ATTACHMENT = 2, 15
+_ATT_NAME, _ATT_TYPE, _ATT_TEXT = 1, 3, 4
 #: At most this many files are read out of one generic request; a request
 #: with more is screened on these and the rest noted (an upload form sends
 #: one or a few).
@@ -155,6 +170,48 @@ def match_upload(method: str, host: str, path: str, headers: dict) -> Optional[s
     if app and method == "POST" and h.get("content-type", "").lower().startswith("multipart/form-data"):
         return app
     return None
+
+
+def is_claude_turn(method: str, host: str, path: str) -> bool:
+    """A claude.ai chat turn (web and Claude Desktop): the request that
+    carries the typed text and any attached text files."""
+    h = _host(host)
+    return (method or "").upper() == "POST" and (h == CLAUDE_HOST or h.endswith("." + CLAUDE_HOST)) \
+        and _path(path).lower().rstrip("/").endswith(_CLAUDE_TURN_METHOD)
+
+
+def claude_attachments(body: bytes) -> list:
+    """The text files attached to a claude.ai turn (field 2.15), up to
+    MAX_GENERIC_FILES. [] when the body is not that message or has none;
+    never raises."""
+    from votal_device_agent._deps import WireError, iter_fields
+    out: list = []
+    if not body:
+        return out
+    try:
+        for num, wire, action in iter_fields(body):
+            if num != _CLAUDE_ACTION or wire != 2:
+                continue
+            for anum, awire, att in iter_fields(action):
+                if anum != _CLAUDE_ATTACHMENT or awire != 2:
+                    continue
+                name, mime, text = None, "", None
+                for fnum, fwire, val in iter_fields(att):
+                    if fwire != 2:
+                        continue
+                    if fnum == _ATT_NAME:
+                        name = val.decode("utf-8", errors="replace")
+                    elif fnum == _ATT_TYPE:
+                        mime = val.decode("utf-8", errors="replace")
+                    elif fnum == _ATT_TEXT:
+                        text = bytes(val)
+                if text:
+                    out.append(UploadFile(_clean_name(name), _mime(mime or "text/plain"), text))
+                    if len(out) >= MAX_GENERIC_FILES:
+                        return out
+    except (WireError, ValueError):
+        return []
+    return out
 
 
 def _gemini_command(h: dict) -> set:

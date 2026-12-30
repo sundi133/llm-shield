@@ -783,6 +783,12 @@ What to know:
   Origin is gemini.google.com are screened; other Google uploads through
   that host pass untouched. A Gemini upload sent in parts (large files) is
   sent and noted (`file_unscreened`), never screened in part.
+- **Text files attached in Claude (agent 0.21.0).** claude.ai and Claude
+  Desktop never upload a text file (.txt, .md, code): they read it and send
+  its text inside the chat message. The agent takes each attached file out of
+  that message and checks it as an uploaded file, so a file Shield blocks
+  blocks the message, as pasting the same text would. The heartbeat counter
+  `file_claude_attached` counts these. Agents before 0.21.0 let them through.
 - **Upload hosts are upload-only.** A request on a host routed only for an
   app's uploads (`oaiusercontent.com`, the Perplexity bucket,
   `push.clients6.google.com`) that is not a screened upload is passed
