@@ -242,7 +242,7 @@ def test_clickhouse_mode_still_trims_the_old_stream(ch, monkeypatch):
     calls = []
     real = r.xtrim
     monkeypatch.setattr(r, "xtrim", lambda *a, **kw: calls.append(kw.get("minid")) or real(*a, **kw))
-    now = time.time()
+    now = round(time.time(), 3)                                     # append() keeps ms, as recv
     for days in (3, 2):                                               # left from before the switch
         r.xadd(summaries.key(ACME), {"b": "{}"}, id=f"{int((now - days * 86_400) * 1000)}-0")
     monkeypatch.setenv(FLAG, "clickhouse")
