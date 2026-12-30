@@ -1,8 +1,8 @@
-"""Rate limiting for tool calls per agent/session."""
+"""Rate limiting for tool calls per agent/session, within a tenant."""
 
 from typing import Optional
 
-from guardrails.base import BaseGuardrail
+from guardrails.base import BaseGuardrail, request_tenant_id
 from core.models import GuardrailResult
 from storage.state_store import agentic_state
 
@@ -23,10 +23,17 @@ class ToolCallRateLimitingGuardrail(BaseGuardrail):
 
         window = self.settings.get("window_seconds", 60)
 
+        # Counted per tenant: two tenants' agents or sessions can have the same
+        # name. The key's tenant first; the route's own value where no key was
+        # resolved (lite gateway, auth proxy). With neither, calls still count,
+        # under an empty id no tenant can have.
+        # docs/specs/tool-rate-limit-tenant-scope.md
+        prefix = f"tool_rate:{request_tenant_id() or ctx.get('tenant_id') or ''}"
+
         # Per-tool limit
         per_tool = self.settings.get("per_tool_limits", {})
         if tool_name in per_tool:
-            key = f"tool_rate:{agent_key}:{tool_name}"
+            key = f"{prefix}:tool:{agent_key}:{tool_name}"
             count = agentic_state.increment(key, window)
             limit = per_tool[tool_name]
             if count > limit:
@@ -38,7 +45,7 @@ class ToolCallRateLimitingGuardrail(BaseGuardrail):
         # Global agent limit
         global_limit = self.settings.get("global_limit")
         if global_limit:
-            key = f"tool_rate:{agent_key}:*"
+            key = f"{prefix}:agent:{agent_key}"
             count = agentic_state.increment(key, window)
             if count > global_limit:
                 return GuardrailResult(
@@ -50,7 +57,7 @@ class ToolCallRateLimitingGuardrail(BaseGuardrail):
         if session_id:
             session_limit = self.settings.get("per_session_limits", {}).get("global")
             if session_limit:
-                key = f"tool_rate:sess:{session_id}:*"
+                key = f"{prefix}:sess:{session_id}"
                 count = agentic_state.increment(key, window)
                 if count > session_limit:
                     return GuardrailResult(
