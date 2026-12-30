@@ -352,6 +352,157 @@ def trim(tenant: str, r, now: float, force: bool = False) -> bool:
         return False
 
 
+# ── reading (agd-separate-redis spec 10.4, phase 2 task 9) ───────────────
+#
+# read_since() is the one reader the tagless scorer uses (tagless task 3); it
+# never touches either store directly. Both stores return the same record
+# shape. Cursors are opaque strings: a stream id ("<ms>-<seq>") for Redis, or
+# "<inserted ms>|<event_id>" for ClickHouse; an index in memory mode.
+
+READ_LAG_S = 10
+READ_MAX = 50_000
+ZERO_ID = "00000000-0000-0000-0000-000000000000"
+STREAM_PAGE = 200                   # batches per XRANGE (each up to MAX_BATCH records)
+
+RECORD_KEYS = ("site_key", "recv", "ts", "m", "p", "ph", "st", "rb", "rt", "shs", "ua", "ch", "al", "sf",
+               "bs", "ja4", "lab", "dk_present", "bc_present", "proof", "auth", "net", "cid")
+
+READ_SQL = (
+    "SELECT toString(event_id) AS id, toUnixTimestamp64Milli(inserted) AS ins, site_key, "
+    "toUnixTimestamp64Milli(recv) AS recv, toUnixTimestamp64Milli(ts) AS ts, shs, cid, net, m, p, ph, st, "
+    "rb, rt, ua, ch_ua, ch_pf, ch_mo, al, sf, bs, ja4, lab, dk_present, bc_present, proof, auth\n"
+    "FROM agd_requests\n"
+    "WHERE tenant_id = {tenant_id:String}\n"
+    "  AND inserted >= fromUnixTimestamp64Milli({c_ms:Int64}, 'UTC')\n"
+    "  AND (inserted, event_id) > (fromUnixTimestamp64Milli({c_ms:Int64}, 'UTC'), toUUID({c_id:String}))\n"
+    "  AND inserted <= now64(3) - toIntervalSecond({lag:UInt32})\n"
+    "  AND inserted >= now64(3) - toIntervalSecond({retain:UInt32})\n"
+    "ORDER BY inserted, event_id\n"
+    "LIMIT {max:UInt32}")
+
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_SID = re.compile(r"^\d{1,20}-\d{1,20}$")
+
+
+def _env_int(name: str, default: int, lo: int, hi: int) -> int:
+    try:
+        v = int(os.environ.get(name, "") or default)
+    except ValueError:
+        v = default
+    return max(lo, min(v, hi))
+
+
+def read_lag_s() -> int:
+    """The reader only takes rows inserted at least this long ago (covers the
+    sink's flush and an insert in flight). SHIELD_AGD_SUMMARY_READ_LAG_S, 0 to 300."""
+    return _env_int("SHIELD_AGD_SUMMARY_READ_LAG_S", READ_LAG_S, 0, 300)
+
+
+def read_max() -> int:
+    """Records per tenant per read; the rest waits for the next cycle.
+    SHIELD_AGD_SUMMARY_READ_MAX, 100 to 500000."""
+    return _env_int("SHIELD_AGD_SUMMARY_READ_MAX", READ_MAX, 100, 500_000)
+
+
+def _record_from_stream(rec: dict, site_key: str, recv: float) -> dict:
+    """A stored stream record in the common shape: values of the decoy key and
+    the breadcrumb become flags, as in ClickHouse; proof was never stored."""
+    out = {k: rec.get(k) for k in RECORD_KEYS if k in rec}
+    out.update({"site_key": site_key, "recv": int(round(float(recv or 0) * 1000)),
+                "dk_present": 1 if rec.get("dk") else 0, "bc_present": 1 if rec.get("bc") else 0,
+                "proof": "", "ch": dict(rec.get("ch") or {}), "lab": list(rec.get("lab") or ())})
+    return out
+
+
+def _record_from_row(row: dict) -> dict:
+    def i(k):
+        try:
+            return int(row.get(k) or 0)
+        except (TypeError, ValueError):
+            return 0
+    return {
+        "site_key": row.get("site_key", ""), "recv": i("recv"), "ts": i("ts"), "m": row.get("m", ""),
+        "p": row.get("p", ""), "ph": row.get("ph", ""), "st": i("st"), "rb": i("rb"), "rt": row.get("rt", ""),
+        "shs": row.get("shs", ""), "ua": row.get("ua", ""),
+        "ch": {"ua": row.get("ch_ua", ""), "pf": row.get("ch_pf", ""), "mo": row.get("ch_mo", "")},
+        "al": i("al"), "sf": i("sf"), "bs": i("bs"), "ja4": row.get("ja4", ""), "lab": list(row.get("lab") or ()),
+        "dk_present": i("dk_present"), "bc_present": i("bc_present"), "proof": row.get("proof", ""),
+        "auth": row.get("auth", ""), "net": row.get("net", ""), "cid": row.get("cid", ""),
+    }
+
+
+def _ch_cursor(cursor: Optional[str], now: float) -> tuple[int, str]:
+    """(inserted ms, event id) after which to read. Missing or malformed: the
+    start of the retention window."""
+    if isinstance(cursor, str) and "|" in cursor:
+        ms, _, eid = cursor.partition("|")
+        if ms.isdigit() and _UUID.match(eid):
+            return int(ms), eid
+    return int((now - retain_s()) * 1000), ZERO_ID
+
+
+def _read_clickhouse(tenant: str, cursor: Optional[str], limit: int, now: float) -> tuple[list[dict], Optional[str]]:
+    from storage import clickhouse_sink
+    c_ms, c_id = _ch_cursor(cursor, now)
+    rows = clickhouse_sink.query(READ_SQL, {"c_ms": c_ms, "c_id": c_id, "lag": read_lag_s(),
+                                            "retain": retain_s(), "max": limit}, tenant_id=tenant)
+    if not rows:
+        return [], cursor
+    last = rows[-1]
+    return [_record_from_row(x) for x in rows], f"{int(last['ins'])}|{last['id']}"
+
+
+def _read_stream(tenant: str, cursor: Optional[str], limit: int, r) -> tuple[list[dict], Optional[str]]:
+    """Whole batches after the cursor until `limit` records (a batch is never
+    split, so a read can pass the limit by at most MAX_BATCH - 1)."""
+    out: list[dict] = []
+    if r is None:                                   # memory mode: the cursor is an index
+        with _lock:
+            entries = [json.loads(d["b"]) for d in _mem.get(key(tenant), ())]
+        start = int(cursor) + 1 if isinstance(cursor, str) and cursor.isdigit() else 0
+        last = cursor
+        for idx in range(start, len(entries)):
+            if len(out) >= limit:
+                break
+            b = entries[idx]
+            out += [_record_from_stream(x, b.get("site_key", ""), b.get("recv", 0)) for x in b.get("recs") or ()]
+            last = str(idx)
+        return out, last
+    last = cursor if isinstance(cursor, str) and _SID.match(cursor) else None
+    while len(out) < limit:
+        page = r.xrange(key(tenant), f"({last}" if last else "-", "+", count=STREAM_PAGE)
+        if not page:
+            break
+        for sid, fields in page:
+            sid = sid.decode() if isinstance(sid, (bytes, bytearray)) else str(sid)
+            raw = fields.get(b"b", fields.get("b")) if isinstance(fields, dict) else None
+            try:
+                b = json.loads(raw.decode() if isinstance(raw, (bytes, bytearray)) else (raw or "{}"))
+            except ValueError:
+                b = {}
+            out += [_record_from_stream(x, b.get("site_key", ""), b.get("recv", 0)) for x in b.get("recs") or ()]
+            last = sid
+            if len(out) >= limit:
+                break
+        if len(page) < STREAM_PAGE:
+            break
+    return out, last
+
+
+def read_since(tenant: str, cursor: Optional[str], *, source: Optional[str] = None, r=None,
+               limit: Optional[int] = None, now: Optional[float] = None) -> tuple[list[dict], Optional[str]]:
+    """Records stored after `cursor`, and the cursor to pass next time (the
+    same one when there is nothing new). `source` is 'redis' or 'clickhouse'
+    (default: store()). ClickHouse errors raise TelemetryStoreUnavailable, so
+    the caller keeps its cursor and retries next cycle."""
+    source = source or store()
+    limit = read_max() if limit is None else max(1, int(limit))
+    now = time.time() if now is None else now
+    if source == "clickhouse":
+        return _read_clickhouse(tenant, cursor, limit, now)
+    return _read_stream(tenant, cursor, limit, _r() if r is None else r)
+
+
 def memory_entries(tenant: str) -> list[dict]:
     with _lock:
         return [json.loads(d["b"]) for d in _mem.get(key(tenant), ())]

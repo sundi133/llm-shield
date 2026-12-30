@@ -25,6 +25,15 @@ per tenant over the sessions last seen in the window
 Rev 8 reads the stream with a cursor and a per-tenant lock instead of a
 consumer group: both Redis clients support XRANGE the same way, and one
 tenant's stream is read by one worker at a time either way.
+
+Request summaries (agd-separate-redis spec 10.4, phase 2 task 9) are read by
+process_summaries() for tenants with a summaries-on site key, and only once a
+consumer is registered (register_summary_consumer; the tagless scorer, tagless
+task 3). Until then the worker reads nothing, so it never queries ClickHouse
+just to throw the rows away.
+
+  agd:{tenant}:cursor:requests     last summaries stream id handed on
+  agd:{tenant}:cursor:requests_ch  "<inserted ms>|<event_id>" of the last ClickHouse row handed on
 """
 
 from __future__ import annotations
@@ -574,6 +583,12 @@ def process_tenant(store, tenant: str, now: Optional[float] = None, owner: str =
                 done[band] += n
             if len(batch) < BATCH:
                 break
+        if _summary_consumers and _summaries_on(tenant):
+            try:
+                done["summaries"] = process_summaries(tenant, now, getattr(store, "r", None))
+            except Exception as exc:    # noqa: BLE001 - summaries never stop the beacon cycle
+                log.warning("summaries cycle failed for %s: %s", tenant, type(exc).__name__)
+                done["summaries"] = {"error": type(exc).__name__}
         every = _env_float("SHIELD_AGENT_DETECTION_FLEET_S", 120)
         if now - _last_fleet_run.get(tenant, 0.0) >= every:
             _last_fleet_run[tenant] = now
@@ -583,6 +598,127 @@ def process_tenant(store, tenant: str, now: Optional[float] = None, owner: str =
     finally:
         store.unlock(tenant, owner)
     return done
+
+
+# ── request summaries (agd-separate-redis spec 10.4) ─────────────────────
+
+_summary_consumers: list = []
+# tenant -> [req_in value, monotonic-free wall time it was first seen, settled]
+_req_in_seen: dict[str, list] = {}
+
+
+def register_summary_consumer(fn) -> None:
+    """fn(tenant, records) folds a batch of request summaries (common shape,
+    summaries.RECORD_KEYS). Raising keeps the cursor where it was."""
+    if fn not in _summary_consumers:
+        _summary_consumers.append(fn)
+
+
+def _hand_on(tenant: str, records: list[dict]) -> None:
+    for fn in list(_summary_consumers):
+        fn(tenant, records)
+
+
+def _cursor_get(r, name: str) -> Optional[str]:
+    return _d(r.get(name)) if r is not None else _MEM_CURSORS.get(name)
+
+
+def _cursor_set(r, name: str, value: Optional[str]) -> None:
+    if value is None:
+        return
+    if r is None:
+        _MEM_CURSORS[name] = value
+    else:
+        r.set(name, value)
+
+
+_MEM_CURSORS: dict[str, str] = {}
+
+
+def _req_in(r, tenant: str, now: float) -> Optional[str]:
+    if r is None:
+        return None
+    return _d(r.hget(f"agd:{tenant}:stats:{time.strftime('%Y%m%d', time.gmtime(now))}", "req_in"))
+
+
+def _idle(r, tenant: str, now: float) -> tuple[bool, Optional[str]]:
+    """True when today's req_in has not moved and a full read that began more
+    than the read lag after it last moved already ran. Rows inserted just
+    before a read are held back by the lag, so 'unchanged since the last
+    cycle' alone would leave them unread until the tenant's next traffic."""
+    try:
+        v = _req_in(r, tenant, now)
+    except Exception as exc:            # noqa: BLE001 - unknown: read, never skip
+        log.warning("summary counter not read for %s: %s", tenant, type(exc).__name__)
+        return False, None
+    seen = _req_in_seen.get(tenant)
+    if seen is None or seen[0] != v:
+        _req_in_seen[tenant] = [v, now, False]
+        return False, v
+    return bool(seen[2]), v
+
+
+def _settle(tenant: str, v: Optional[str], read_started: float, capped: bool) -> None:
+    from core.agent_detection import summaries
+    seen = _req_in_seen.get(tenant)
+    if seen is None or seen[0] != v or capped:
+        return
+    if read_started - seen[1] > summaries.read_lag_s() + 1:     # + the sink's flush
+        seen[2] = True
+
+
+def process_summaries(tenant: str, now: Optional[float] = None, r=None) -> dict:
+    """One cycle of request summaries for one tenant (spec 10.4):
+    1. drain the Redis stream after cursor:requests (entries from before a
+       switch to ClickHouse, or from a collector whose ClickHouse config is
+       broken and fell back to Redis);
+    2. in clickhouse mode, unless the tenant is idle, read ClickHouse after
+       cursor:requests_ch;
+    3. move each cursor only after its records were handed on.
+    A ClickHouse error leaves its cursor where it was; the tenant retries next
+    cycle. Called under the tenant's worker lock."""
+    from core.agent_detection import hot_store, summaries
+    from storage.clickhouse_sink import TelemetryStoreUnavailable
+    now = time.time() if now is None else now
+    r = hot_store.hot() if r is None else r
+    done = {"stream": 0, "clickhouse": 0, "idle": 0, "error": ""}
+    cap = summaries.read_max()
+    key_s, key_c = f"agd:{tenant}:cursor:requests", f"agd:{tenant}:cursor:requests_ch"
+
+    cur = _cursor_get(r, key_s)
+    recs, nxt = summaries.read_since(tenant, cur, source="redis", r=r, limit=cap, now=now)
+    if recs:
+        _hand_on(tenant, recs)
+        done["stream"] = len(recs)
+    if nxt != cur:
+        _cursor_set(r, key_s, nxt)
+
+    if summaries.store() != "clickhouse":
+        return done
+    idle, v = _idle(r, tenant, now)
+    if idle:
+        done["idle"] = 1
+        return done
+    left = max(1, cap - done["stream"])
+    started = time.time()
+    try:
+        cur = _cursor_get(r, key_c)
+        recs, nxt = summaries.read_since(tenant, cur, source="clickhouse", limit=left, now=now)
+    except TelemetryStoreUnavailable as exc:
+        log.warning("summaries not read for %s: ClickHouse unavailable (%s)", tenant, str(exc)[:120])
+        done["error"] = "clickhouse_unavailable"
+        return done
+    if recs:
+        _hand_on(tenant, recs)
+        done["clickhouse"] = len(recs)
+    if nxt != cur:
+        _cursor_set(r, key_c, nxt)
+    _settle(tenant, v, started, capped=len(recs) >= left)
+    return done
+
+
+def _summaries_on(tenant: str) -> bool:
+    return any(k.get("summaries") for k in sitekeys.list_for(tenant))
 
 
 _MEMORY = None
@@ -605,6 +741,9 @@ def _reset_memory_for_tests() -> None:
     global _MEMORY
     _MEMORY = None
     _last_fleet_run.clear()
+    _summary_consumers.clear()
+    _req_in_seen.clear()
+    _MEM_CURSORS.clear()
 
 
 def run_cycle(store, tenants: Optional[Iterable[str]] = None, now: Optional[float] = None) -> dict:
