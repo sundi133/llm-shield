@@ -747,6 +747,8 @@ def _reset_memory_for_tests() -> None:
 
 
 def run_cycle(store, tenants: Optional[Iterable[str]] = None, now: Optional[float] = None) -> dict:
+    from core.agent_detection import summaries
+    summaries.report_mode("worker", getattr(store, "r", None), now)
     out = {}
     for tenant in (sitekeys.tag_tenants() if tenants is None else tenants):
         try:

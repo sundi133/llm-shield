@@ -52,6 +52,10 @@ only. None of it touches the guard path (`/guardrails/*`, `cap/mint`,
 | `SHIELD_AGD_REDIS_TIMEOUT_S` | collector, worker, admin | no | Timeout for each call to agent detection's own Redis (default 2) |
 | `SHIELD_AGD_REDIS_BREAKER_S` | collector, worker, admin | no | After a connection failure, seconds before agent detection tries its own Redis again (default 5) |
 | `SHIELD_AGD_SUMMARY_MAXLEN` | collector | no | Cap on each tenant's request summary stream, in batches of up to 500 records (default 500000, allowed 1000 to 5000000) |
+| `SHIELD_AGD_SUMMARIES_STORE` | collector, worker | no | `clickhouse` writes request summaries to ClickHouse instead of the Redis stream (needs the `SHIELD_CLICKHOUSE_*` variables on the same service). Default `redis`. See [Request summaries in ClickHouse](#request-summaries-in-clickhouse) |
+| `SHIELD_AGD_SUMMARY_RETAIN_S` | collector, worker | no | How long request summaries are kept, in seconds (default 86400, allowed 300 to 604800) |
+| `SHIELD_AGD_SUMMARY_READ_LAG_S` | worker | no | The worker reads summaries inserted at least this long ago (default 10, allowed 0 to 300) |
+| `SHIELD_AGD_SUMMARY_READ_MAX` | worker | no | Summaries read per tenant per cycle; the rest waits for the next cycle (default 50000, allowed 100 to 500000) |
 
 The collector refuses to start without the salt and the trap secret, so a
 missing secret shows up at deploy time, not as silent data loss. Keep both
@@ -262,6 +266,122 @@ oc patch secret shield-admin-secrets --type merge -p '{"stringData":{"SHIELD_AGD
 Then restart the three deployments so they pick it up. Leaving the key out
 keeps today's behavior. You bring the Redis; the bundle does not deploy one
 for agent detection.
+
+## Request summaries in ClickHouse
+
+Request summaries (tagless detection) are the one part of agent detection that
+grows with traffic: a busy site can fill gigabytes of Redis memory a day. With
+ClickHouse configured, you can send them to the `agd_requests` table instead.
+ClickHouse keeps them compressed on disk and drops them after 24 hours.
+Sessions, trap codes, indicators and settings stay in Redis.
+
+It is optional. Without it, summaries stay in the Redis stream as before, and
+agent detection never needs ClickHouse.
+
+### What changes
+
+- The collector queues one row per summary and answers at once. It never waits
+  on ClickHouse, so `/r` gets faster, not slower.
+- No IP address is stored, and a decoy key or breadcrumb code is stored only as
+  a yes or no flag, never its value.
+- Proof (a decoy key on a real route, a breadcrumb brought back) is checked when
+  the summary arrives, from Redis, so a ClickHouse outage never costs a proof.
+- When ClickHouse is down, rows wait in the collector's spool directory and are
+  sent when it is back (the same spool as Shield's other telemetry). A full
+  queue drops rows and counts them.
+
+### Before you turn it on
+
+1. Apply the current `deploy/clickhouse/schema.sql` (it adds `agd_requests`;
+   every statement is `IF NOT EXISTS`, so running it again is safe).
+2. Shield's ClickHouse user already needs only INSERT and SELECT on `shield.*`.
+
+Until the tagless scorer is released, nothing reads the rows yet, so there is
+no reason to turn this on in production before then.
+
+### Turn it on
+
+Set the same values on both `agd-collector` and `agd-worker`:
+
+| Variable | Value |
+|---|---|
+| `SHIELD_CLICKHOUSE_URL`, `SHIELD_CLICKHOUSE_USER`, `SHIELD_CLICKHOUSE_PASSWORD` | the same as the admin service |
+| `SHIELD_AGD_SUMMARIES_STORE` | `clickhouse` |
+| `SHIELD_CLICKHOUSE_SPOOL_DIR` | collector only, a path on a volume (optional) |
+
+No copy is needed. Summaries already in the Redis stream are read once by the
+worker and then age out within a day, because nothing new is added.
+
+On **Railway**, set the variables as references to the admin service's values
+(for example `${{llm-shield.SHIELD_CLICKHOUSE_URL}}`), then redeploy both
+services, because Railway applies variable changes only on the next deploy.
+Without a volume for the spool directory, the collector spools to its temp
+directory, which a restart loses (it logs this).
+
+On **OpenShift**, the collector and worker already reference these keys in
+the `shield-clickhouse` secret, all optional. Add the switch to that secret and
+restart them:
+
+```bash
+oc patch secret shield-clickhouse --type merge -p '{"stringData":{"SHIELD_AGD_SUMMARIES_STORE":"clickhouse"}}'
+```
+
+```bash
+oc rollout restart deployment/shield-agd-collector deployment/shield-agd-worker
+```
+
+The collector spools to a 1 GiB `emptyDir`, which survives a container
+restart but not the pod being deleted.
+
+### Check it
+
+`GET /v1/admin/storage/agd-redis` (super admin) now has a `summaries` block:
+
+- `collector` and `worker`: the store each one reported in the last 30
+  minutes (`redis`, `clickhouse`, or `null` if it has not reported);
+- `mismatch`: `true` when they disagree. A collector on `clickhouse` with a
+  worker on `redis` means rows are written but not read: set the variable on
+  the worker too.
+
+In ClickHouse, new rows appear within a few seconds:
+
+```sql
+SELECT count(), max(inserted) FROM shield.agd_requests WHERE tenant_id = '<tenant>'
+```
+
+If `SHIELD_AGD_SUMMARIES_STORE=clickhouse` is set without the ClickHouse
+variables, the service logs one error and keeps using Redis.
+
+### Keep summaries longer than a day
+
+`SHIELD_AGD_SUMMARY_RETAIN_S` sets what the worker reads. The table drops rows
+after 24 hours by itself; to keep them longer on disk too, run once:
+
+```sql
+ALTER TABLE shield.agd_requests MODIFY TTL toDateTime(inserted) + INTERVAL <seconds> SECOND
+```
+
+### Turn it off
+
+Unset `SHIELD_AGD_SUMMARIES_STORE` (or set it to `redis`) on both services and
+redeploy. The collector goes back to the Redis stream. Rows already in
+ClickHouse expire by themselves; a worker on `redis` does not read them, so at
+most a day of summaries goes unscored.
+
+### Size (estimates)
+
+These are estimates, not measurements: rows are assumed to take 20 to 80 bytes
+each on disk. Measure your own with
+`SELECT sum(bytes_on_disk) / sum(rows) FROM system.parts WHERE table = 'agd_requests' AND active`.
+
+| Summaries per second, one tenant | Redis stream, 24 h, memory | ClickHouse, 24 h, disk |
+|---|---|---|
+| 10 | about 0.4 to 0.5 GB | about 17 to 70 MB |
+| 100 | about 4 to 5 GB | about 0.17 to 0.7 GB |
+| 500 | about 21 to 26 GB | about 0.9 to 3.5 GB |
+
+The worker runs one indexed query per active tenant per cycle. Tenants with no
+new summaries cost no query.
 
 ## Rehearse it locally
 
