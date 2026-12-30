@@ -335,7 +335,7 @@ curl -X POST $URL/guardrails/input \
 | `/v1/shield/memory/check` | POST | Validate memory read/write operations |
 | `/v1/shield/memory/cleanup` | POST | Purge expired memory entries |
 | `/v1/shield/agent/check` | POST | Check scope, budget, loops, delegation, reasoning |
-| `/v1/shield/agent/budget` | POST | Query current budget usage |
+| `/v1/shield/agent/budget` | POST | Query current budget usage (your tenant's agents) |
 
 All endpoints require `Authorization: Bearer <your-api-key>` header.
 
@@ -1203,6 +1203,7 @@ curl -X POST "https://your-endpoint/v1/shield/agent/check" \
 
 # Query budget usage
 curl -X POST "https://your-endpoint/v1/shield/agent/budget" \
+  -H "X-API-Key: $TENANT_API_KEY" -H "Content-Type: application/json" \
   -d '{"agent_key": "analyst-bot", "session_id": "sess_789"}'
 ```
 

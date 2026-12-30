@@ -1,11 +1,21 @@
-"""Track and enforce token/cost/API call budgets per agent and session."""
+"""Track and enforce token/cost/API call budgets per agent and session, within a tenant."""
 
 from typing import Optional
 
-from guardrails.base import BaseGuardrail
+from guardrails.base import BaseGuardrail, state_tenant
 from core.models import GuardrailResult
 from core.rbac import enforcer
 from storage.state_store import agentic_state
+
+
+def agent_budget_prefix(tenant_id: str, agent_key: str) -> str:
+    """Where one agent's counters are kept. POST /v1/shield/agent/budget reads
+    them back, so both sides build the key here."""
+    return f"budget:{tenant_id}:agent:{agent_key}:"
+
+
+def session_budget_prefix(tenant_id: str, session_id: str) -> str:
+    return f"budget:{tenant_id}:sess:{session_id}:"
 
 
 class BudgetControlsGuardrail(BaseGuardrail):
@@ -24,6 +34,8 @@ class BudgetControlsGuardrail(BaseGuardrail):
         tokens_used = ctx.get("tokens_used", 0)
         cost_usd = ctx.get("cost_usd", 0.0)
         api_calls = ctx.get("api_calls", 1)
+
+        tenant_id = state_tenant(ctx)
 
         # Resolve role-specific limits
         role = enforcer.resolve_role(agent_key)
@@ -47,7 +59,7 @@ class BudgetControlsGuardrail(BaseGuardrail):
             max_val = limits.get(limit_key)
             if not max_val or not increment:
                 continue
-            key = f"budget:{agent_key}:{counter_name}"
+            key = agent_budget_prefix(tenant_id, agent_key) + counter_name
             current = (agentic_state.get(key) or 0) + increment
             agentic_state.set(key, current, ttl=window)
 
@@ -66,7 +78,7 @@ class BudgetControlsGuardrail(BaseGuardrail):
                 max_val = session_cfg.get(limit_key)
                 if not max_val or not increment:
                     continue
-                key = f"budget:sess:{session_id}:{counter_name}"
+                key = session_budget_prefix(tenant_id, session_id) + counter_name
                 current = (agentic_state.get(key) or 0) + increment
                 agentic_state.set(key, current)
                 if current > max_val:

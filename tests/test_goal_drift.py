@@ -1,5 +1,7 @@
 """Tests for Goal Drift Detection (P0-A)."""
 
+import uuid
+
 import pytest
 from unittest.mock import patch, AsyncMock
 
@@ -66,7 +68,7 @@ class TestIntentStore:
     def test_get_goal_fallback_to_redis(self, mock_redis):
         register_goal("sess1", "agent1", "Test goal", tenant_id="t1")
         # Clear StateStore but not fallback
-        agentic_state.delete("intent:sess1:goal")
+        assert agentic_state.delete("intent:t1:sess1:goal")
         # Should still find it via fallback
         goal = get_goal("sess1", tenant_id="t1")
         assert goal is not None
@@ -291,32 +293,38 @@ class TestGoalDriftRouteIntegration:
         from starlette.testclient import TestClient
         return TestClient(app)
 
+    @pytest.fixture
+    def tenant(self):
+        """A tenant and its key: these routes answer for the key's tenant."""
+        from storage.tenant_store import create_tenant
+        tid, key = f"t-{uuid.uuid4().hex[:8]}", "sk-" + uuid.uuid4().hex
+        create_tenant(tid, {"name": tid, "plan": "enterprise"}, api_keys=[key])
+        return tid, {"X-API-Key": key}
+
     @patch("guardrails.agentic.intent.intent_store._get_redis", return_value=None)
-    def test_goal_registration_endpoint(self, mock_redis, client):
+    def test_goal_registration_endpoint(self, mock_redis, client, tenant):
         resp = client.post("/v1/shield/agent/goal", json={
             "session_id": "test_sess",
             "agent_key": "agent1",
             "goal": "Summarize quarterly earnings",
-        }, headers={"X-Tenant-ID": "t1"})
+        }, headers=tenant[1])
         assert resp.status_code == 200
         data = resp.json()
         assert data["registered"] is True
         assert data["goal"]["goal"] == "Summarize quarterly earnings"
 
     @patch("guardrails.agentic.intent.intent_store._get_redis", return_value=None)
-    def test_goal_query_endpoint(self, mock_redis, client):
-        register_goal("test_sess", "agent1", "Answer questions", tenant_id="t1")
+    def test_goal_query_endpoint(self, mock_redis, client, tenant):
+        register_goal("test_sess", "agent1", "Answer questions", tenant_id=tenant[0])
 
-        resp = client.get("/v1/shield/agent/goal?session_id=test_sess",
-                          headers={"X-Tenant-ID": "t1"})
+        resp = client.get("/v1/shield/agent/goal?session_id=test_sess", headers=tenant[1])
         assert resp.status_code == 200
         data = resp.json()
         assert data["goal"]["goal"] == "Answer questions"
 
     @patch("guardrails.agentic.intent.intent_store._get_redis", return_value=None)
-    def test_goal_query_not_found(self, mock_redis, client):
-        resp = client.get("/v1/shield/agent/goal?session_id=nonexistent",
-                          headers={"X-Tenant-ID": "t1"})
+    def test_goal_query_not_found(self, mock_redis, client, tenant):
+        resp = client.get("/v1/shield/agent/goal?session_id=nonexistent", headers=tenant[1])
         assert resp.status_code == 200
         assert resp.json()["goal"] is None
 

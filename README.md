@@ -530,7 +530,8 @@ curl -X POST http://localhost:8080/v1/shield/tool/check \
 #    Inherited tags: ['SSN']. Violations: 1 tag(s) require higher clearance."
 
 # Step 3: View the full taint flow graph
-curl "http://localhost:8080/v1/shield/tool/taint?session_id=sess-42"
+curl -H "X-API-Key: $TENANT_KEY" \
+  "http://localhost:8080/v1/shield/tool/taint?session_id=sess-42"
 # → {"active_taints": {"tc-1": {"tool_name": "patient_lookup", "sensitivity_tags": ["SSN"]}},
 #    "taint_graph": {"tc-1": [{"to": "tc-2", "tags": ["SSN"]}]}}
 ```
@@ -542,7 +543,7 @@ Scenario: Agent is told to "summarize Q3 financials." A prompt injection redirec
 ```bash
 # Register the goal at session start
 curl -X POST http://localhost:8080/v1/shield/agent/goal \
-  -H "X-Tenant-ID: acme" \
+  -H "X-API-Key: $TENANT_KEY" -H "Content-Type: application/json" \
   -d '{"session_id": "sess-42", "agent_key": "finance-bot", "goal": "Summarize Q3 financials"}'
 # → {"registered": true}
 
@@ -568,6 +569,18 @@ curl -X POST http://localhost:8080/v1/shield/agent/check \
 # → {"allowed": false, "guardrail_results": [{"guardrail": "goal_drift_detection",
 #    "passed": false, "message": "Goal drift detected: adversarial_redirect (confidence: 0.92)"}]}
 ```
+
+Goals, taint labels and budgets are kept per tenant. The routes that read or
+replace them (`/agent/goal`, `/agent/budget`, `/tool/taint`) answer for the tenant
+of the API key, so send `X-API-Key`. Behind an auth proxy that names the tenant in
+`X-Tenant-ID` instead, set `SHIELD_TRUSTED_PROXY_SECRET` and have the proxy send it
+as `X-Shield-Proxy-Token`. The proxy must set `X-Tenant-ID` itself and drop any value
+the client sent. An admin key names the tenant in `X-Tenant-ID`.
+
+**Upgrading:** calls to these three routes with only `X-Tenant-ID`, or with no key,
+now get a 401. To accept `X-Tenant-ID` alone while you move callers to keys, set
+`SHIELD_GUARD_STATE_TRUST_HEADER=true`. It is off by default, and a key always wins
+over the header.
 
 #### Framework Integration (LangChain / CrewAI / OpenAI)
 

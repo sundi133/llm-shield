@@ -1,5 +1,7 @@
 """Tests for Data Taint Tracking (P0-B)."""
 
+import uuid
+
 import pytest
 from unittest.mock import patch
 
@@ -271,12 +273,20 @@ class TestTaintTrackingRouteIntegration:
         from starlette.testclient import TestClient
         return TestClient(app)
 
-    @patch("guardrails.agentic.taint.taint_store._get_redis", return_value=None)
-    def test_taint_query_endpoint(self, mock_redis, client):
-        # Record some taints
-        record_taint("test_sess", "tc1", "tool_a", ["SSN"])
+    @pytest.fixture
+    def tenant(self):
+        """A tenant and its key: these routes answer for the key's tenant."""
+        from storage.tenant_store import create_tenant
+        tid, key = f"t-{uuid.uuid4().hex[:8]}", "sk-" + uuid.uuid4().hex
+        create_tenant(tid, {"name": tid, "plan": "enterprise"}, api_keys=[key])
+        return tid, {"X-API-Key": key}
 
-        resp = client.get("/v1/shield/tool/taint?session_id=test_sess")
+    @patch("guardrails.agentic.taint.taint_store._get_redis", return_value=None)
+    def test_taint_query_endpoint(self, mock_redis, client, tenant):
+        # Record some taints
+        record_taint("test_sess", "tc1", "tool_a", ["SSN"], tenant_id=tenant[0])
+
+        resp = client.get("/v1/shield/tool/taint?session_id=test_sess", headers=tenant[1])
         assert resp.status_code == 200
         data = resp.json()
         assert data["session_id"] == "test_sess"
@@ -284,8 +294,8 @@ class TestTaintTrackingRouteIntegration:
         assert "tc1" in data["active_taints"]
 
     @patch("guardrails.agentic.taint.taint_store._get_redis", return_value=None)
-    def test_taint_query_empty_session(self, mock_redis, client):
-        resp = client.get("/v1/shield/tool/taint?session_id=empty_sess")
+    def test_taint_query_empty_session(self, mock_redis, client, tenant):
+        resp = client.get("/v1/shield/tool/taint?session_id=empty_sess", headers=tenant[1])
         assert resp.status_code == 200
         data = resp.json()
         assert data["tainted_tool_calls"] == 0

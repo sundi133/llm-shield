@@ -414,7 +414,8 @@ Taint tracker sees: `tc-1` has SSN (requires `restricted` clearance). Agent role
 
 ### Query taint graph
 ```bash
-curl "http://localhost:8080/v1/shield/tool/taint?session_id=sess-001"
+curl -H "X-API-Key: $TENANT_API_KEY" \
+  "http://localhost:8080/v1/shield/tool/taint?session_id=sess-001"
 ```
 ```json
 {
@@ -460,9 +461,23 @@ guardrails:
 ### Register a goal
 ```bash
 curl -X POST http://localhost:8080/v1/shield/agent/goal \
-  -H "X-Tenant-ID: acme" \
+  -H "X-API-Key: $TENANT_API_KEY" -H "Content-Type: application/json" \
   -d '{"session_id": "sess-001", "agent_key": "finance-bot", "goal": "Summarize Q3 financials"}'
 ```
+
+### Who can read this state
+
+Goals, taint labels and budgets are kept per tenant. The routes that read or
+replace them (`/agent/goal`, `/agent/budget`, `/tool/taint`) answer for the tenant
+of the API key, so send `X-API-Key`. Behind an auth proxy that names the tenant in
+`X-Tenant-ID` instead, set `SHIELD_TRUSTED_PROXY_SECRET` and have the proxy send it
+as `X-Shield-Proxy-Token`. The proxy must set `X-Tenant-ID` itself and drop any value
+the client sent. An admin key names the tenant in `X-Tenant-ID`.
+
+**Upgrading:** calls to these three routes with only `X-Tenant-ID`, or with no key,
+now get a 401. To accept `X-Tenant-ID` alone while you move callers to keys, set
+`SHIELD_GUARD_STATE_TRUST_HEADER=true`. It is off by default, and a key always wins
+over the header.
 
 ### Subsequent agent checks compare against the goal
 ```bash

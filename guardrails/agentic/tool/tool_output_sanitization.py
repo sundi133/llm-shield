@@ -12,7 +12,7 @@ import logging
 from typing import Optional, Any
 
 from core.check_alerts import note_unchecked
-from guardrails.base import BaseGuardrail, safe_float
+from guardrails.base import BaseGuardrail, safe_float, state_tenant
 from core.models import GuardrailResult
 from core.llm_backend import async_llm_call, parse_csv_response
 from core.dlp_settings import (
@@ -256,7 +256,8 @@ def _record_taint_for(ctx: dict, result: GuardrailResult) -> None:
         from guardrails.agentic.taint.taint_store import record_taint
     except Exception:
         return
-    tenant_id = ctx.get("tenant_id") or ctx.get("X-Tenant-ID") or ""
+    # Taken here, not in the write below, which may run after the response.
+    tenant_id = state_tenant(ctx) or ctx.get("X-Tenant-ID") or ""
     tool_name = ctx.get("tool_name", "")
 
     def _write() -> None:

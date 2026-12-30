@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 import time
 from collections import defaultdict
 
@@ -40,6 +41,9 @@ _SELF_AUTHENTICATED_PATHS = frozenset({"/v1/devices/enroll", "/v1/agent-detectio
 _failed_attempts: dict[str, list[float]] = defaultdict(list)
 
 _TRUTHY = ("1", "true", "yes", "on")
+
+# The shape storage/tenant_models.py accepts for a tenant id.
+_TENANT_ID_RE = re.compile(r"[a-zA-Z0-9_-]+")
 
 
 def _client_ip(request: Request) -> str:
@@ -634,6 +638,75 @@ def authorized_tenant_scope(request: Request, claimed_tenant_id: str = "") -> tu
             status_code=403,
             detail="tenant mismatch: this credential is not authorized for that tenant")
     return tenant, scope
+
+
+def guard_check_tenant(request: Request):
+    """The tenant a guard check runs for, or None.
+
+    The one resolved from the key, else the one named in ``X-Tenant-ID``, else
+    the shared sandbox tenant for a sandbox key. No store read. A sandbox key
+    must land where stored_state_tenant reads it back.
+    """
+    tenant = getattr(getattr(request, "state", None), "tenant_id", None) \
+        or request.headers.get("X-Tenant-ID") or request.headers.get("x-tenant-id")
+    if tenant:
+        return tenant
+    from storage.tenant_store import SANDBOX_KEY_PREFIX
+    if (_extract_api_key(request) or "").startswith(SANDBOX_KEY_PREFIX):
+        return _SANDBOX_TENANT_ID
+    return None
+
+
+GUARD_STATE_TRUST_HEADER_ENV = "SHIELD_GUARD_STATE_TRUST_HEADER"
+
+
+def stored_state_tenant(request: Request,
+                        trust_header_env: str = GUARD_STATE_TRUST_HEADER_ENV) -> str:
+    """The tenant whose stored state this request may read or replace.
+
+    In order:
+
+    * A tenant key or a portal session: its tenant. ``X-Tenant-ID`` is not
+      looked at.
+    * An admin identity: the tenant named in ``X-Tenant-ID`` (400 if none).
+    * No key resolved, and the request comes from the trusted proxy
+      (core/proxy_trust.py): the tenant the proxy names in ``X-Tenant-ID``.
+    * Otherwise 401, or 503 when the key store cannot be reached.
+
+    ``trust_header_env`` names the flag that accepts the header without a
+    trusted proxy, for deployments still moving to keys. It never lets the
+    header replace a key's tenant. docs/specs/guard-state-tenant-scope.md
+    """
+    from fastapi import HTTPException
+
+    named = (request.headers.get("X-Tenant-ID") or "").strip()
+    if not _TENANT_ID_RE.fullmatch(named):
+        named = ""
+    try:
+        scope, tenant = caller_tenant_scope(
+            request, unauthenticated_detail="Provide a tenant API key (X-API-Key).")
+    except HTTPException as exc:
+        if exc.status_code != 401:
+            raise
+        from storage.tenant_store import SANDBOX_KEY_PREFIX
+        # The shared sandbox tenant, as on the guard routes.
+        if (_extract_api_key(request) or "").startswith(SANDBOX_KEY_PREFIX):
+            return _SANDBOX_TENANT_ID
+        if named:
+            from core.proxy_trust import peer_is_trusted
+            if peer_is_trusted(request):
+                return named
+            if os.environ.get(trust_header_env, "").strip().lower() in _TRUTHY:
+                logger.warning("%s accepted X-Tenant-ID without a key (%s is on)",
+                               request.url.path, trust_header_env)
+                return named
+        raise
+    if scope == SCOPE_ADMIN:
+        if not named:
+            raise HTTPException(status_code=400,
+                                detail="An admin caller must name a tenant in X-Tenant-ID.")
+        return named
+    return tenant
 
 
 # ---------------------------------------------------------------------------

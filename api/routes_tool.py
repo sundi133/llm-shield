@@ -889,11 +889,8 @@ async def check_tool_output(body: ToolOutputRequest, request: Request):
     guard = ToolOutputSanitizationGuardrail()
 
     # Extract tenant and user context from headers for policy enforcement
-    tenant_id = (
-        getattr(request.state, "tenant_id", None)
-        if hasattr(request, "state")
-        else None
-    ) or request.headers.get("X-Tenant-ID") or request.headers.get("x-tenant-id")
+    from core.auth import guard_check_tenant
+    tenant_id = guard_check_tenant(request)
     # Same seam as /tool/check. Defaults to "user" when absent, as before.
     _rid = resolve_identity(request, body_agent_key=body.agent_key)
     user_role = _rid.user_role or "user"
@@ -990,15 +987,18 @@ async def confirm_tool(body: ToolConfirmRequest):
 
 
 @router.get("/taint")
-async def get_taint_info(session_id: str):
-    # NB: reads the in-process taint store, whose keys omit the tenant (a
-    # known gap, tracked outside cross-app flow control). The tenant-scoped
-    # lineage view is GET /v1/tenant/me/flow-control/sessions/{session_id}.
-    """Query the taint graph and active taints for a session."""
+async def get_taint_info(session_id: str, request: Request):
+    """Query the taint graph and active taints for one of the caller's sessions.
+
+    The lineage of apps and tools across the session is
+    GET /v1/tenant/me/flow-control/sessions/{session_id}.
+    """
+    from core.auth import stored_state_tenant
     from guardrails.agentic.taint.taint_store import get_session_taints, get_taint_graph
 
-    labels = get_session_taints(session_id)
-    graph = get_taint_graph(session_id)
+    tenant_id = stored_state_tenant(request)
+    labels = await asyncio.to_thread(get_session_taints, session_id, tenant_id=tenant_id)
+    graph = get_taint_graph(session_id, tenant_id=tenant_id)
 
     return {
         "session_id": session_id,

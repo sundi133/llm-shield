@@ -14,7 +14,7 @@ import re
 import time
 from typing import Optional
 
-from guardrails.base import BaseGuardrail
+from guardrails.base import BaseGuardrail, state_tenant
 from core.models import GuardrailResult
 
 from guardrails.agentic.intent.intent_store import (
@@ -84,7 +84,7 @@ class GoalDriftDetectionGuardrail(BaseGuardrail):
                 latency_ms=round(elapsed, 2),
             )
 
-        tenant_id = ctx.get("tenant_id", "")
+        tenant_id = state_tenant(ctx)
 
         # Check if goal exists; if not, try to register one
         goal_record = get_goal(session_id, tenant_id=tenant_id)
@@ -134,7 +134,8 @@ class GoalDriftDetectionGuardrail(BaseGuardrail):
 
         # Record action in history
         history_window = self.settings.get("history_window", 10)
-        append_action(session_id, current_action, max_history=history_window)
+        append_action(session_id, current_action, max_history=history_window,
+                      tenant_id=tenant_id)
 
         goal_text = goal_record["goal"]
 
@@ -159,7 +160,7 @@ class GoalDriftDetectionGuardrail(BaseGuardrail):
 
         # LLM-based drift classification
         threshold = self.settings.get("sensitivity_threshold", 0.7)
-        history = get_action_history(session_id)
+        history = get_action_history(session_id, tenant_id=tenant_id)
         history_text = "; ".join(history[-5:]) if history else "(no prior actions)"
 
         try:
@@ -196,7 +197,8 @@ class GoalDriftDetectionGuardrail(BaseGuardrail):
         category = result.get("category", "on_task")
 
         # Update rolling drift score
-        update_drift_score(session_id, confidence if is_drifting else 0.0)
+        update_drift_score(session_id, confidence if is_drifting else 0.0,
+                           tenant_id=tenant_id)
 
         if is_drifting and confidence >= threshold:
             return GuardrailResult(

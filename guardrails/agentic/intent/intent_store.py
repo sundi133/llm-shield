@@ -15,6 +15,9 @@ from storage.tenant_store import _get_redis, _fallback_store
 
 logger = logging.getLogger("votal.intent_store")
 
+# Every key carries the tenant: two tenants can use the same session id.
+# docs/specs/guard-state-tenant-scope.md
+
 _DEFAULT_GOAL_TTL = 86400  # 24 hours
 _DEFAULT_HISTORY_SIZE = 10
 
@@ -32,7 +35,8 @@ def register_goal(
         session_id: Session identifier
         agent_key: Agent identifier
         goal: The goal/mission text
-        tenant_id: Tenant identifier for Redis persistence
+        tenant_id: The tenant the goal belongs to. Without one it is kept in
+            memory only, apart from every tenant's
         ttl: Time-to-live in seconds
 
     Returns:
@@ -46,7 +50,7 @@ def register_goal(
     }
 
     # Store in StateStore (fast, in-memory)
-    key = f"intent:{session_id}:goal"
+    key = f"intent:{tenant_id}:{session_id}:goal"
     agentic_state.set(key, record, ttl=ttl)
 
     # Persist to Redis
@@ -71,7 +75,7 @@ def get_goal(session_id: str, tenant_id: str = "") -> Optional[dict]:
     Returns:
         Goal record dict or None.
     """
-    key = f"intent:{session_id}:goal"
+    key = f"intent:{tenant_id}:{session_id}:goal"
     record = agentic_state.get(key)
     if record:
         return record
@@ -104,6 +108,7 @@ def append_action(
     session_id: str,
     action_summary: str,
     max_history: int = _DEFAULT_HISTORY_SIZE,
+    tenant_id: str = "",
 ) -> list[str]:
     """Append an action to the session's action history.
 
@@ -113,11 +118,12 @@ def append_action(
         session_id: Session identifier
         action_summary: Short description of what the agent did
         max_history: Maximum history entries to keep
+        tenant_id: The tenant the session belongs to
 
     Returns:
         The updated action history list.
     """
-    key = f"intent:{session_id}:history"
+    key = f"intent:{tenant_id}:{session_id}:history"
     history = agentic_state.get(key) or []
     history.append(action_summary)
     if len(history) > max_history:
@@ -126,30 +132,32 @@ def append_action(
     return history
 
 
-def get_action_history(session_id: str) -> list[str]:
+def get_action_history(session_id: str, tenant_id: str = "") -> list[str]:
     """Get the action history for a session."""
-    key = f"intent:{session_id}:history"
+    key = f"intent:{tenant_id}:{session_id}:history"
     return agentic_state.get(key) or []
 
 
-def get_drift_score(session_id: str) -> float:
+def get_drift_score(session_id: str, tenant_id: str = "") -> float:
     """Get the rolling drift score for a session (0.0 = on track, 1.0 = fully drifted)."""
-    key = f"intent:{session_id}:drift_score"
+    key = f"intent:{tenant_id}:{session_id}:drift_score"
     return agentic_state.get(key) or 0.0
 
 
-def update_drift_score(session_id: str, new_score: float, alpha: float = 0.3) -> float:
+def update_drift_score(session_id: str, new_score: float, alpha: float = 0.3,
+                       tenant_id: str = "") -> float:
     """Update the rolling drift score using exponential moving average.
 
     Args:
         session_id: Session identifier
         new_score: Latest drift confidence from LLM (0-1)
         alpha: Smoothing factor (higher = more weight on new score)
+        tenant_id: The tenant the session belongs to
 
     Returns:
         Updated rolling drift score.
     """
-    key = f"intent:{session_id}:drift_score"
+    key = f"intent:{tenant_id}:{session_id}:drift_score"
     current = agentic_state.get(key) or 0.0
     updated = alpha * new_score + (1 - alpha) * current
     agentic_state.set(key, updated)
