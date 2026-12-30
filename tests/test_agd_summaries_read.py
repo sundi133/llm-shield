@@ -262,6 +262,7 @@ def test_the_worker_reads_nothing_without_a_consumer(ch, monkeypatch):
     monkeypatch.setenv(FLAG, "clickhouse")
     ch.add(T1, _rec(), _now_ms() - 60_000)
     monkeypatch.setattr(worker, "_summaries_on", lambda t: True)
+    monkeypatch.setattr(worker, "_tagless_on", lambda t: True)
     store = worker.RedisStore(fakeredis.FakeRedis())
     out = worker.process_tenant(store, T1)
     assert "summaries" not in out and ch.queries == []

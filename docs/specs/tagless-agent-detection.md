@@ -528,3 +528,34 @@ at most; only H6 and H7 (and existing decoy codes) make **caught by proof**.
   `SHIELD_AGD_COLLECTOR`.
 - Still to come in task 5: client rows in Detections and the clients routes
   (they need task 3 scoring).
+
+### Task 3 (2026-12-30): worker scoring
+
+- **Where:** `core/agent_detection/tagless_score.py`, registered by the worker
+  as the summary consumer of `summaries.read_since` (agd-separate-redis spec
+  task 9), so it reads the Redis stream or ClickHouse alike. Only tenants with
+  a summaries-on site key and tagless turned on are read. Escape hatch:
+  `SHIELD_AGD_TAGLESS_SCORING=off` (and `SHIELD_AGD_TAGLESS=off` as before).
+- **Client id:** the visitor's `_shs` when the tag runs, otherwise the same
+  pseudo session the decoy route and proof use (network, client hints, day),
+  not the raw `cid`. A raw client's score and its proof hits share one id, and
+  one row per client per day.
+- **Stored:** `agd:{t}:cli:{id}` (24 h) with counts per route group and status
+  class, label counts, the top 10 templates, up to 64 template hashes and 16
+  `ph` values per template (for H3), gap statistics (for H4), `shs` seen, the
+  signals and the verdict; index `agd:{t}:clients`. No IP.
+- **Thresholds:** the lab's first guesses, in
+  `core/agent_detection/tagless_pack.json` (`2027.01.0-tagless.0`,
+  `"measured": false`). The task 0 runs replace them in that file only.
+- **Verdict:** `none`, `needs_review` (H4 or H5 together with H1, H2 or H3:
+  D5, and H5 never alone), or `proof` when the records carry it (ClickHouse
+  rows). Proof still lands on the session as a decoy hit, as built in task 4.
+  Clients that are at least half `auth: service` are never flagged while the
+  tenant allows service accounts (`allow.auth_service`, default on).
+- **Counters:** `clients_scored`, `clients_needs_review`, `clients_proof` (on
+  entering the band), and `req_in` in redis mode (in clickhouse mode the
+  collector counts it). `req_dropped` stays uncounted in redis mode: the
+  reader returns records, not the batch counts.
+- **Not in task 3:** client rows in Detections and the clients route (task 5;
+  `tagless_score.recent()` is the reader for it), notifications for Needs
+  review, and publishing (D2: proof only).
