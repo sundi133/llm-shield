@@ -801,6 +801,18 @@
     gap: 0.75rem;
     margin-bottom: 1rem;
   }
+  /* A tile whose number is still being read: a grey bar, never a 0. */
+  .stat-value.tel-loading {
+    width: 3.5rem; color: transparent; border-radius: 6px; user-select: none;
+    background: var(--c-border); animation: tel-pulse 1.2s ease-in-out infinite;
+  }
+  @keyframes tel-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+  .tel-status { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.75rem; font-size: 13px; color: var(--text-muted); }
+  .tel-status.hidden { display: none; }
+  .tel-status::before {
+    content: ""; width: 14px; height: 14px; flex: none; border-radius: 50%;
+    border: 2px solid var(--border); border-top-color: var(--accent); animation: spin 0.8s linear infinite;
+  }
   .telemetry-table-wrap {
     overflow-x: auto;
     border: 1px solid var(--border);
@@ -4996,32 +5008,33 @@
       <div class="telemetry-summary-grid">
         <div class="stat">
           <div class="stat-label">Messages</div>
-          <div id="telemetry-stat-messages" class="stat-value">0</div>
+          <div id="telemetry-stat-messages" class="stat-value tel-loading">--</div>
           <div class="muted">logged agent-chat requests</div>
         </div>
         <div class="stat">
           <div class="stat-label">Blocked</div>
-          <div id="telemetry-stat-blocked" class="stat-value">0</div>
+          <div id="telemetry-stat-blocked" class="stat-value tel-loading">--</div>
           <div class="muted">input or output hard blocks</div>
         </div>
         <div class="stat">
           <div class="stat-label">Would block</div>
-          <div id="telemetry-stat-monitor" class="stat-value">0</div>
+          <div id="telemetry-stat-monitor" class="stat-value tel-loading">--</div>
           <div class="muted">let through by monitor mode</div>
         </div>
         <div class="stat">
           <div class="stat-label">Warnings</div>
-          <div id="telemetry-stat-warn" class="stat-value">0</div>
+          <div id="telemetry-stat-warn" class="stat-value tel-loading">--</div>
           <div class="muted">messages with blocked tools</div>
         </div>
         <div class="stat">
           <div class="stat-label">Tool Calls</div>
-          <div id="telemetry-stat-tools" class="stat-value">0</div>
-          <div id="telemetry-stat-tools-note" class="muted">0 blocked</div>
+          <div id="telemetry-stat-tools" class="stat-value tel-loading">--</div>
+          <div id="telemetry-stat-tools-note" class="muted">&nbsp;</div>
         </div>
       </div>
 
       <div id="telemetry-error" class="toast error hidden"></div>
+      <div id="telemetry-status" class="tel-status hidden" role="status" aria-live="polite"></div>
       <div id="telemetry-list"></div>
       <div id="telemetry-pager" class="tel-pager"></div>
     </div>
@@ -13239,6 +13252,36 @@ function telemetryPage(dir) {
   return loadTelemetry(false, Math.max(0, TEL_OFFSET + (dir < 0 ? -TEL_PAGE : TEL_PAGE)));
 }
 
+const TEL_TILES = ['messages', 'blocked', 'monitor', 'warn', 'tools'].map(k => `telemetry-stat-${k}`);
+
+// Reading: the tiles show a grey bar and the page says so, because a 0 (or the
+// last filter's numbers) reads as an answer. `tiles` is false when only the
+// page of rows changes. telemetryLoaded() ends it.
+let TEL_SLOW = null;
+function telemetryLoading(tiles) {
+  const status = document.getElementById('telemetry-status');
+  status.textContent = 'Loading telemetry...';
+  status.classList.remove('hidden');
+  clearTimeout(TEL_SLOW);
+  TEL_SLOW = setTimeout(() => { status.textContent = 'Still loading. A long time range can take a while.'; }, 6000);
+  if (!tiles) return;
+  TEL_TILES.forEach(id => document.getElementById(id).classList.add('tel-loading'));
+  document.getElementById('telemetry-stat-tools-note').textContent = '\u00a0';
+  document.getElementById('telemetry-list').innerHTML = '';
+  document.getElementById('telemetry-pager').innerHTML = '';
+}
+
+// `failed`: tiles still waiting for a number show "--", never 0.
+function telemetryLoaded(failed) {
+  clearTimeout(TEL_SLOW);
+  document.getElementById('telemetry-status').classList.add('hidden');
+  TEL_TILES.forEach(id => {
+    const el = document.getElementById(id);
+    if (failed && el.classList.contains('tel-loading')) el.textContent = '--';
+    el.classList.remove('tel-loading');
+  });
+}
+
 async function loadTelemetry(reloadTeams = false, offset = 0) {
   const errorEl = document.getElementById('telemetry-error');
   errorEl.classList.add('hidden');
@@ -13248,9 +13291,12 @@ async function loadTelemetry(reloadTeams = false, offset = 0) {
   // from the newest row; later pages keep the end the first page fixed.
   if (offset === 0 || !TEL_UNTIL) TEL_UNTIL = new Date().toISOString();
   const seq = ++TEL_LOAD;
+  telemetryLoading(offset === 0);
+  // The Team and Department lists fill in beside the read, not before it.
+  const filters = (reloadTeams || !TELEMETRY_TEAMS_LOADED)
+    ? Promise.all([loadTelemetryTeams(), loadTelemetryDepartments()]) : null;
 
   try {
-    if (reloadTeams || !TELEMETRY_TEAMS_LOADED) { await loadTelemetryTeams(); await loadTelemetryDepartments(); }
     const params = new URLSearchParams({ limit: String(TEL_PAGE), offset: String(offset) });
     const q = (document.getElementById('telemetry-search').value || '').trim();
     const status = document.getElementById('telemetry-status-filter').value;
@@ -13275,13 +13321,9 @@ async function loadTelemetry(reloadTeams = false, offset = 0) {
     params.set('since', _sinceDate(days));
     params.set('until', TEL_UNTIL);
 
-    let data = await apiCall(`/v1/tenant/me/telemetry?${params.toString()}`).catch(() => null);
-    if (!data) {
-      // Fall back without since param if backend doesn't support it yet
-      params.delete('since');
-      params.delete('until');
-      data = await apiCall(`/v1/tenant/me/telemetry?${params.toString()}`);
-    }
+    // A failed read is an error, never retried without the time range: that
+    // showed the newest rows of any age as if they were this range's.
+    const data = await apiCall(`/v1/tenant/me/telemetry?${params.toString()}`);
     if (seq !== TEL_LOAD) return;       // a newer page or filter won
     if (team && data.team !== team) {
       // An older server ignores the param and returns every team's rows;
@@ -13289,6 +13331,7 @@ async function loadTelemetry(reloadTeams = false, offset = 0) {
       updateTelemetrySummary({});
       throw new Error('This server does not support the Team filter yet. Choose "All teams" or update Shield.');
     }
+    telemetryLoaded(false);
     updateTelemetrySummary(data.summary || {});
     const entries = data.entries || [];
     renderTelemetryEntries(entries);
@@ -13301,8 +13344,15 @@ async function loadTelemetry(reloadTeams = false, offset = 0) {
     const pagerHtml = telemetryPagerHtml(offset, entries.length, data.total, repeated);
     TEL_MORE = pagerHtml.includes('telemetryPage(1)');
     document.getElementById('telemetry-pager').innerHTML = pagerHtml;
+    // The chosen team or department no longer exists: its list went back to
+    // "All", so read again to match.
+    if (filters) {
+      await filters;
+      if (seq === TEL_LOAD && ((team && teamEl.value !== team) || (dept && deptEl.value !== dept))) return loadTelemetry();
+    }
   } catch (e) {
     if (seq !== TEL_LOAD) return;
+    telemetryLoaded(true);
     errorEl.classList.remove('hidden');
     errorEl.textContent = e.message;
     document.getElementById('telemetry-list').innerHTML = '';
