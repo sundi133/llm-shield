@@ -9,6 +9,7 @@ Installed (the .pkg / .msi; settings come from MDM):
   votal-device-agent status             the running agent's own view (asked over loopback)
   votal-device-agent status --offline   build the agent here instead (rewrites agent.json)
   votal-device-agent native-host        started by Chrome or Edge (native messaging)
+  votal-device-agent hook-files         started by Claude Code's or Codex's prompt hook
 
 Development (an agent.json you wrote):
   votal-device-agent --config agent.json enroll --token vde....
@@ -54,6 +55,9 @@ def _main(argv=None) -> int:
     st.add_argument("--offline", action="store_true",
                     help="build the agent here instead of asking the running one")
     sub.add_parser("native-host")
+    hf = sub.add_parser("hook-files")
+    hf.add_argument("--target", required=True, choices=("claude-code", "codex"))
+    hf.add_argument("--on-failure", default="allow", choices=("allow", "block"))
     e = sub.add_parser("enroll")
     e.add_argument("--token", required=True)
     c = sub.add_parser("check")
@@ -116,6 +120,12 @@ def _main(argv=None) -> int:
         from votal_device_agent import native_host
         from votal_device_agent.platform import paths
         return native_host.main(config_path=args.config or str(paths().config))
+    if args.cmd == "hook-files":
+        # As the signed-in person, from a coding agent's prompt hook
+        # (docs/specs/hook-attached-files.md).
+        from votal_device_agent import hook_files
+        from votal_device_agent.platform import paths
+        return hook_files.main(args.target, args.on_failure, args.config or str(paths().config))
     if args.cmd == "install-hooks":
         from votal_device_agent.installed import install_hooks
         print(json.dumps(install_hooks(), indent=2))

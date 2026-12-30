@@ -22,6 +22,7 @@ import json
 import os
 import platform
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -35,7 +36,7 @@ from votal_device_agent.platform import proxy_settings
 from votal_device_agent.platform import system as os_system
 from votal_device_agent.agent_hooks import AgentHooks, HookPaths, default_paths
 from votal_device_agent.audit import AuditLog
-from votal_device_agent.engine import Engine
+from votal_device_agent.engine import Engine, shield_notice_reason
 from votal_device_agent.exceptions import prompt_sha
 from votal_device_agent.local_api import LocalApi, load_or_create_secret
 from votal_device_agent.trust import TrustStore
@@ -139,7 +140,8 @@ class Agent:
         from votal_device_agent import platform as plat
         os_name = plat.system()
         self.hooks = AgentHooks(hook_paths or default_paths(os_name, plat.paths(os_name).install_dir),
-                                cfg.state_dir, local_port=cfg.local_port, os_name=os_name)
+                                cfg.state_dir, local_port=cfg.local_port, os_name=os_name,
+                                helper=sys.executable if getattr(sys, "frozen", False) else "")
         self.hook_http = hook_http or _hook_urllib
         # Which browsers can reach this agent, and when an extension last did
         # (docs/specs/browser-exception-agent-identity.md): a laptop whose
@@ -373,7 +375,7 @@ class Agent:
         if self.engine.trust.status not in ("verified", "grace"):
             return
         try:
-            self.hooks.apply(self.engine.policy.get("agent_hooks"))
+            self.hooks.apply(self.engine.policy.get("agent_hooks"), files=self._hook_files())
         except Exception:
             pass
 
@@ -382,6 +384,56 @@ class Agent:
     def _hook_setting(self) -> dict:
         s = self.engine.policy.get("agent_hooks") or {}
         return s if isinstance(s, dict) else {}
+
+    # ── files attached to a prompt (docs/specs/hook-attached-files.md) ──
+
+    #: Read by the service, so an administrator sets it, not the person. It
+    #: can only turn the check off.
+    HOOK_FILES_ENV = "VOTAL_HOOK_FILES"
+
+    def _hook_files(self) -> str:
+        """"" when attached files are not checked, else what happens to the
+        prompt when they cannot be: "allow" or "block" (the policy's fail_mode,
+        and only where a block would be enforced)."""
+        s, p = self._hook_setting(), self.engine.policy
+        if s.get("check_attached_files") is not True or s.get("mode") not in ("monitor", "enforce") \
+                or os.environ.get(self.HOOK_FILES_ENV, "").strip().lower() in ("off", "0", "false",
+                                                                               "no"):
+            return ""
+        enforced = s["mode"] == "enforce" and p.get("mode") == "enforce"
+        return "block" if enforced and p.get("fail_mode") == "block" else "allow"
+
+    def hook_file(self, coding_agent: str, name: str, mime: str, data: bytes, *, state: str = "ok",
+                  size: int = 0) -> dict:
+        """One file attached to a prompt, read by the person's own helper
+        (hook_files.py): {"action": "allow"} or {"action": "block", "reason"}.
+        The same check as an upload in a browser."""
+        s, on_failure = self._hook_setting(), self._hook_files()
+        if not on_failure or coding_agent not in ("claude_code", "codex") \
+                or coding_agent not in (s.get("agents") or {}):
+            return {"action": "allow"}
+        if state not in ("ok", "too_large"):
+            # A folder, a file the person cannot read, or the files past the
+            # helper's limit: nothing to screen. Only the last can block.
+            self.engine._count("hook_file_unreadable")
+            if state == "too_many" and on_failure == "block":
+                return {"action": "block", "reason": "too many files to check at once"}
+            return {"action": "allow"}
+        name = "".join(c for c in name.replace("\\", "/").rsplit("/", 1)[-1]
+                       if c.isprintable())[:200] or "file"
+        app = self.HOOK_DESTINATIONS[coding_agent]
+        d = self.engine.check_file(name, mime, data, app, app=app, source="hook-file",
+                                   enforce=s["mode"] == "enforce",
+                                   declared_size=size if state == "too_large" else 0)
+        self.engine._count("hook_file_checked")
+        if d.action != "block":
+            return {"action": "allow"}
+        self.engine._count("hook_file_blocked")
+        why = getattr(d, "_shield_reason", None)
+        reason = shield_notice_reason(why) if why else d.reason
+        ask = self.engine.exception_url(d)
+        return {"action": "block",
+                "reason": reason.rstrip() + (f" Ask for an exception at {ask}" if ask else "")}
 
     #: The coding agent -> Shield's hook route for it.
     HOOK_ROUTES = {"claude_code": "claude-code", "codex": "codex", "copilot": "copilot",

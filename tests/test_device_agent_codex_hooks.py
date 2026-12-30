@@ -47,7 +47,7 @@ def test_claude_code_also_checks_prompts(tmp_path):
     assert "matcher" not in prompt
     assert prompt["hooks"][0]["command"] == s["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
     assert "--target claude-code" in prompt["hooks"][0]["command"]
-    assert vh.HOOK_VERSION == "4"         # 3: Copilot, 4: OpenCode
+    assert vh.HOOK_VERSION == "5"         # 3: Copilot, 4: OpenCode, 5: attached files
 
 
 def test_codex_hooks_are_listed_in_the_requirements_file_itself(tmp_path):
@@ -115,7 +115,17 @@ def _codex_bin():
     return shutil.which("codex") or (app if os.access(app, os.X_OK) else None)
 
 
+def _managed_only():
+    """This computer's own Codex ignores the test's hooks (a managed laptop)."""
+    try:
+        with open("/etc/codex/requirements.toml", "rb") as f:
+            return bool(tomllib.load(f).get("allow_managed_hooks_only"))
+    except (OSError, ValueError):
+        return False
+
+
 @pytest.mark.skipif(_codex_bin() is None, reason="Codex is not installed")
+@pytest.mark.skipif(_managed_only(), reason="this computer allows managed Codex hooks only")
 def test_a_real_codex_loads_the_hooks_we_write(tmp_path):
     """Its own hooks/list, on the generated tables. They go in a throwaway
     config.toml, which takes the same tables: requirements.toml needs root."""

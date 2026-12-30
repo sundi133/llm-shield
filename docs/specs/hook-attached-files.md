@@ -170,3 +170,19 @@ and Windows.
 
 Revised tasks: **0b** (new, first): make the agent's managed Codex hooks load in the current
 desktop app, checked on a real Mac. Then 1 to 3 as in section 9.
+
+## 12. As built, task 1 (2026-12-29)
+
+- **A second prompt hook, not a change to the first.** The shared hook script is part of a released,
+  checksummed plugin, so it stays as it is. The agent adds its own hook beside it: `hook_files.sh`
+  on macOS and Linux, the agent's binary directly on Windows. The apps run both; either can refuse
+  the prompt. Not yet seen in the apps themselves (task 3).
+- **No attached file.** On macOS and Linux a text search decides whether to start the binary, so a
+  prompt with an `@` that is not a file starts it once and nothing is sent. On Windows it always starts.
+- **`VOTAL_HOOK_FILES=off`** is read by the agent service, not from the person's environment, which
+  they could change.
+- **Monitoring.** A block needs the fleet's hooks and the device policy both on enforce. Otherwise
+  the file is checked and recorded, and the prompt goes through.
+- **Limits.** Uploads and attached files share Shield's 20 files a minute per laptop; past that,
+  `fail_mode` decides.
+- **Task 0b** is done (section 11): the managed Codex hooks load and run.
