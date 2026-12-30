@@ -47,6 +47,16 @@ API = {
         "renderer": X, "renderer_class": X, "interaction": {"keys": X, "inputs": X}, "browser": X,
         "findings": [{"detector": X, "strength": "strong", "text": X, "detail": X}],
         "traps": {"shown": [X], "hits": [{"trap": X, "code_from": X}]}, "links": [X]},
+    # Tagless task 5: raw client rows (every value from the visitor's requests)
+    "/v1/agent-detection/clients/": {"id": X, "first": 1, "last": 2, "requests": X, "routes": {X: X},
+        "status": {X: X}, "labels": {X: X}, "top": {X: X}, "templates": X, "most_ids": X, "not_found_share": X,
+        "browser_requests": X, "browser_no_tag": X, "think_pauses": X, "retries": X, "ua": X, "tool": True,
+        "auth": {X: X}, "sessions": [X], "proof": {X: X}, "signals": {"H1": True, X: True}, "band": X,
+        "reasons": [X], "pack": X, "measured": False,
+        "linked": [{"shs": X, "self": True, "band": X, "last": 1, "decoys": X}]},
+    "/v1/agent-detection/clients": {"clients": [{"id": X, "last": 1, "requests": X, "ua": X, "top": {X: X},
+        "band": X, "signals": {"H5": True, X: True}}, {"id": X + "2", "last": 1, "requests": 1, "ua": X,
+        "top": {}, "band": "__proto__", "signals": {"__proto__": True}}], "next": 50, "scanned": X},
     "/v1/agent-detection/fleets": {"fleets": [{"id": X, "member_count": X, "networks": X, "first_seen": 1,
         "last_seen": 2, "traits": {X: X}, "bands": {X: X}, "pages": {X: X},
         "devices": [{"hash": X, "rare": True}], "clients": [{"hash": X, "value": X, "rare": False}]}]},
@@ -107,13 +117,20 @@ def _settle(page):
     page.wait_for_timeout(150)
 
 
-@pytest.mark.parametrize("section", ["tag", "detections", "hits", "fleets", "enforcement", "decoys", "raw",
-                                     "notifications", "agents"])
+@pytest.mark.parametrize("section", ["tag", "detections", "hits", "clients", "fleets", "enforcement", "decoys",
+                                     "raw", "notifications", "agents"])
 def test_hostile_values_never_become_markup(page, section):
-    page.click(f"[data-ad-sec={'detections' if section == 'hits' else section}]")
+    page.click(f"[data-ad-sec={'detections' if section in ('hits', 'clients') else section}]")
     _settle(page)
-    if section == "hits":
-        page.click("[data-ad-act=det-view][data-view=hits]")
+    if section in ("hits", "clients"):
+        page.click(f"[data-ad-act=det-view][data-view={section}]")
+        _settle(page)
+    if section == "clients":
+        page.click("[data-ad-act=open-client] >> nth=0")
+        _settle(page)
+        page.click("[data-ad=client] [data-ad-act=open-session]")
+        _settle(page)
+        page.click("[data-ad-act=cl-more]")
         _settle(page)
     if section in ("detections", "hits"):
         page.click("[data-ad-act=open-session]")
@@ -157,6 +174,60 @@ def test_detections_read_in_plain_words(page):
     for gone in ("clear agent", "grey", "human-like", "0.766", "navigator.webdriver"):
         assert gone not in text, gone
     assert own.locator("[title*='navigator.webdriver is set']").count() == 1    # the detail stays on hover
+    own.close()
+
+
+def test_raw_clients_read_in_plain_words_filter_and_page(page):
+    """Tagless task 5: client rows in Detections, the detail pane, the verdict
+    filter and search reach the route, Show more asks for the next page."""
+    rows = {"clients": [
+        {"id": "a" * 24, "last": 1, "requests": 21, "ua": "python-requests/2.32.3", "top": {"/api/v1/users/{id}": 9},
+         "band": "needs_review", "signals": {"H3": True, "H4": True, "H5": True, "H1": False}},
+        {"id": "b" * 24, "last": 1, "requests": 1, "ua": "curl/8.7.1", "top": {"/api/v1/keys": 1}, "band": "proof",
+         "signals": {"H6": True}}], "next": 50}
+    one = {"id": "a" * 24, "first": 1, "last": 2, "requests": 21, "routes": {"api": 21}, "status": {"4xx": 14, "2xx": 7},
+           "labels": {"sqli": 2}, "top": {"/api/v1/users/{id}": 9}, "templates": 12, "most_ids": 9, "not_found_share": 0.48,
+           "browser_requests": 0, "browser_no_tag": 0, "think_pauses": 6, "retries": 2, "ua": "python-requests/2.32.3",
+           "band": "needs_review", "reasons": ["Tried many pages or IDs, with many not-found answers"],
+           "pack": "2027.01.0-tagless.0", "measured": False, "linked": []}
+    own = page.context.browser.new_page()
+    own.set_content("<!doctype html><div id=root></div>")
+    own.add_script_tag(content=(REPO / "static" / "agent-detection-ui.js").read_text())
+    own.evaluate("""([rows, one]) => { window.__calls = [];
+        window.AgentDetectionUI.mount({ root: document.getElementById('root'), toast: () => {},
+          api: async p => { window.__calls.push(p);
+            if (p.startsWith('/v1/agent-detection/clients/')) return JSON.parse(JSON.stringify(one));
+            if (p.startsWith('/v1/agent-detection/clients')) return JSON.parse(JSON.stringify(rows));
+            return {}; } }); }""", [rows, one])
+    own.click("[data-ad-sec=detections]")
+    _settle(own)
+    own.click("[data-ad-act=det-view][data-view=clients]")
+    _settle(own)
+    text = own.inner_text("#root")
+    for want in ("Raw clients (no tag)", "Needs review", "Caught by proof", "Many pages or IDs tried",
+                 "AI-like pauses and retries", "HTTP tool or script", "Used the decoy key", "/api/v1/users/{id}",
+                 "Suggested action", "2 shown"):
+        assert want in text, want
+    for gone in ("needs_review", "H3", "No tag on sign-in pages"):
+        assert gone not in text, gone
+    own.click(f"[data-ad-act=open-client][data-cid={'a' * 24}]")
+    _settle(own)
+    detail = own.inner_text("[data-ad=client]")
+    for want in ("Tried many pages or IDs, with many not-found answers", "12 different routes", "48% not found",
+                 "6 pauses", "2 retries", "first-guess thresholds", "no decoy hits or tag sessions"):
+        assert want in detail, want
+    own.select_option("[data-ad=cl-verdict]", "proof")
+    _settle(own)
+    own.fill("[data-ad=cl-q]", "curl")
+    own.dispatch_event("[data-ad=cl-q]", "change")
+    _settle(own)
+    own.click("[data-ad-act=cl-more]")
+    _settle(own)
+    calls = [c for c in own.evaluate("window.__calls") if c.startswith("/v1/agent-detection/clients")]
+    assert f"/v1/agent-detection/clients/{'a' * 24}" in calls
+    assert "/v1/agent-detection/clients?verdict=proof&q=&offset=0" in calls
+    assert calls[-1] == "/v1/agent-detection/clients?verdict=proof&q=curl&offset=50"
+    assert own.locator("[data-ad-act=open-client]").count() == 4          # the next page is appended
     own.close()
 
 

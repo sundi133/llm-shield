@@ -114,7 +114,7 @@
   function mount(opts) {
     const root = opts.root, api = opts.api, apiBase = opts.apiBase || '';
     const toast = opts.toast || ((m) => alert(m));
-    const st = { section: 'tag', band: 'flagged', detView: 'visitors', detail: null };
+    const st = { section: 'tag', band: 'flagged', detView: 'visitors', detail: null, clVerdict: 'flagged', clQ: '', clOffset: 0 };
 
     root.innerHTML = `
       <div class="card" style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;" data-ad="stats">Loading...</div>
@@ -250,10 +250,11 @@
     // ── Detections ───────────────────────────────────────────────────
     function detViews() {
       const b = (v, label) => `<button class="small ${st.detView === v ? 'primary' : ''}" data-ad-act="det-view" data-view="${v}">${label}</button>`;
-      return `<div style="display:flex;gap:0.4rem;margin-bottom:0.75rem;">${b('visitors', 'Visitors')}${b('hits', 'Decoy hits')}</div>`;
+      return `<div style="display:flex;gap:0.4rem;margin-bottom:0.75rem;">${b('visitors', 'Visitors')}${b('hits', 'Decoy hits')}${b('clients', 'Raw clients (no tag)')}</div>`;
     }
     async function loadDetections() {
       if (st.detView === 'hits') return loadDecoyHits();
+      if (st.detView === 'clients') return loadClients();
       body().innerHTML = 'Loading...';
       const d = await call(`/v1/agent-detection/detections?band=${encodeURIComponent(st.band)}&limit=200`);
       const rows = d.detections || [];
@@ -319,6 +320,88 @@
     }
 
     // ── Fleets ───────────────────────────────────────────────────────
+    // ── Raw clients: scored from request summaries, no tag (tagless spec tasks 3 and 5) ──
+    const CL_BAND = { none: ['badge badge-basic', 'Nothing unusual'], needs_review: ['badge badge-warn', 'Needs review'],
+                      proof: ['badge badge-danger', 'Caught by proof'] };
+    const CL_SIGNAL = { H1: 'No tag on sign-in pages', H2: 'Attack-style input', H3: 'Many pages or IDs tried',
+                        H4: 'AI-like pauses and retries', H5: 'HTTP tool or script', H6: 'Used the decoy key',
+                        H7: 'Followed a breadcrumb' };
+    const CL_ACTION = { none: 'Nothing to do', needs_review: 'Look at what it tried; block it at your edge if it is not yours',
+                        proof: 'Blocked by the indicator feed when enforcement is on' };
+    function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+    function clBand(b) {
+      const x = own(CL_BAND, b) ? CL_BAND[b] : ['badge badge-basic', String(b || '')];
+      return `<span class="${x[0]}">${esc(x[1])}</span>`;
+    }
+    function clSignals(sig) {
+      return Object.keys(CL_SIGNAL).filter(h => sig && sig[h] === true).map(h => esc(CL_SIGNAL[h])).join(', ');
+    }
+    function pairs(o) { return Object.entries(o || {}).map(([k, v]) => `${k} ${v}`).join(', '); }
+    async function loadClients(more) {
+      if (!more) st.clOffset = 0;
+      const seq = st.clSeq = (st.clSeq || 0) + 1;   // only the latest load draws (a search change can race Show more)
+      const prev = more ? (st.clRows || []) : [];
+      const d = await call(`/v1/agent-detection/clients?verdict=${encodeURIComponent(st.clVerdict)}&q=${encodeURIComponent(st.clQ)}&offset=${encodeURIComponent(st.clOffset)}`);
+      if (seq !== st.clSeq) return;
+      st.clRows = prev.concat(d.clients || []);
+      st.clNext = d.next;
+      const rows = st.clRows;
+      body().innerHTML = `
+        <div class="card">
+          ${detViews()}
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:0.5rem;">Clients that sent requests straight to
+            your site or API without running the tag, such as AI pentest agents and scripts. Scored from the request
+            summaries your app or edge sends. <b>Needs review</b> means an AI-like pattern, not proof; <b>Caught by proof</b>
+            means it used a decoy key or followed a breadcrumb. Click a row for the details.</div>
+          <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;margin-bottom:0.5rem;">
+            <select data-ad="cl-verdict">
+              ${[['flagged', 'Needs review and caught by proof'], ['needs_review', 'Needs review'], ['proof', 'Caught by proof'],
+                 ['all', 'All raw clients']].map(([v, t]) => `<option value="${v}" ${v === st.clVerdict ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+            </select>
+            <input data-ad="cl-q" type="search" placeholder="Search user agent or route" value="${esc(st.clQ)}" style="flex:1;min-width:200px;">
+            <span style="font-size:12px;color:var(--text-muted);">${esc(rows.length)} shown, last 24 h</span>
+          </div>
+          ${rows.length ? `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
+            <th>Last seen</th><th>Client</th><th>Requests</th><th>Verdict</th><th>Why</th><th>Suggested action</th></tr></thead><tbody>
+            ${rows.map(r => `<tr data-ad-act="open-client" data-cid="${esc(r.id)}" style="cursor:pointer;">
+              <td>${esc(when(r.last))}</td>
+              <td style="font-size:12px;" title="${esc(r.ua)}">${esc(clientOf(r.ua) || 'No user agent')}<br>
+                <span style="color:var(--text-muted);">${esc(Object.keys(r.top || {}).slice(0, 3).join(', '))}</span></td>
+              <td>${esc(r.requests)}</td>
+              <td style="white-space:nowrap;">${clBand(r.band)}</td>
+              <td style="font-size:12px;">${clSignals(r.signals) || '<span style="color:var(--text-muted);">Nothing unusual</span>'}</td>
+              <td style="font-size:12px;">${esc(own(CL_ACTION, r.band) ? CL_ACTION[r.band] : '')}</td></tr>`).join('')}
+            </tbody></table></div>
+            ${st.clNext != null ? '<button class="small" data-ad-act="cl-more" style="margin-top:0.5rem;">Show more</button>' : ''}`
+            : `<div style="font-size:13px;color:var(--text-muted);">No raw clients flagged in the last 24 hours. Turn on
+               <b>Request summaries</b> for a site key (Tag) and <b>Raw clients</b>, then set up your app or edge.</div>`}
+        </div>
+        <div class="card" data-ad="client" style="display:none;"></div>
+        <div class="card" data-ad="session" style="display:none;"></div>`;
+    }
+    async function openClient(cid) {
+      const c = await call(`/v1/agent-detection/clients/${encodeURIComponent(cid)}`);
+      const box = $('client');
+      box.style.display = '';
+      const row = (k, v) => `<div style="font-size:13px;margin-top:0.4rem;"><b>${esc(k)}</b> ${v}</div>`;
+      box.innerHTML = `<div style="font-weight:600;">${clBand(c.band)} · ${esc(clientOf(c.ua) || 'No user agent')}
+          <span class="badge badge-id">${esc(String(c.id || '').slice(0, 10))}</span></div>
+        <div style="font-size:12px;color:var(--text-muted);margin:0.25rem 0 0.5rem;">${esc(when(c.first))} to ${esc(when(c.last))}
+          · ${esc(c.requests)} requests · detector pack ${esc(c.pack)}${c.measured ? '' : ' (first-guess thresholds: Needs review at most)'}</div>
+        ${row('Why', (c.reasons || []).map(x => esc(x)).join('<br>') || 'Nothing unusual')}
+        ${row('User agent', `<code>${esc(c.ua || 'none')}</code>`)}
+        ${row('Routes', esc(pairs(c.routes) || 'none') + ' · status ' + esc(pairs(c.status) || 'none'))}
+        ${row('Most requested', esc(pairs(c.top) || 'none'))}
+        ${row('What it tried', `${esc(c.templates)} different routes, up to ${esc(c.most_ids)} IDs on one route,
+          ${esc(Math.round((Number(c.not_found_share) || 0) * 100))}% not found; attack-style input: ${esc(pairs(c.labels) || 'none')}`)}
+        ${row('Pacing', `${esc(c.think_pauses)} pauses of a few seconds, ${esc(c.retries)} retries with a change after an error`)}
+        ${row('Sign-in pages', `${esc(c.browser_requests)} requests, ${esc(c.browser_no_tag)} without the tag running`)}
+        ${row('Linked', (c.linked || []).length ? c.linked.map(l => `<button class="small" data-ad-act="open-session" data-shs="${esc(l.shs)}">${
+          esc(l.self ? 'Its decoy and trap hits' : 'Tag session ' + String(l.shs).slice(0, 10))}${l.decoys ? ' (' + esc(l.decoys) + ' decoy hits)' : ''}</button>`).join(' ')
+          : '<span style="color:var(--text-muted);">no decoy hits or tag sessions</span>')}`;
+      box.scrollIntoView({ block: 'nearest' });
+    }
+
     async function loadFleets() {
       body().innerHTML = 'Loading...';
       const d = await call('/v1/agent-detection/fleets');
@@ -886,6 +969,8 @@
     root.addEventListener('input', e => { if (e.target.matches('[data-ad^="dh-"]')) renderDecoyHits(); });
     root.addEventListener('change', async e => {
       if (e.target.matches('[data-ad="band"]')) { st.band = e.target.value; loadDetections(); }
+      if (e.target.matches('[data-ad="cl-verdict"]')) { st.clVerdict = e.target.value; loadClients(); }
+      if (e.target.matches('[data-ad="cl-q"]')) { st.clQ = e.target.value; loadClients(); }
       if (e.target.matches('[data-ad-act-change="placement"]')) {
         try {
           await call(`/v1/agent-detection/sitekeys/${encodeURIComponent(e.target.dataset.key)}`, { method: 'PATCH',
@@ -928,6 +1013,8 @@
           loadTag();
         }
         if (act === 'open-session') await openSession(el.dataset.shs);
+        if (act === 'open-client') await openClient(el.dataset.cid);
+        if (act === 'cl-more') { st.clOffset = st.clNext || 0; await loadClients(true); }
         if (act === 'save-mode') await saveMode();
         if (act === 'revoke') {
           await call(`/v1/agent-detection/indicators/${encodeURIComponent(el.dataset.id)}/revoke`, { method: 'POST' });

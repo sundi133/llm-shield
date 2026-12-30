@@ -149,6 +149,44 @@ setup is broken: repeat step 5 to check the setup.
 [Decoys](/agent-detection-decoys/) give these agents more to find, and work well
 together with this.
 
+## See the raw clients
+
+Open **Detections** and click **Raw clients (no tag)**. Each row is one client
+that sent requests to your site or API without running the script, for the last
+24 hours, newest first.
+
+| Verdict | What it means | What to do |
+|---|---|---|
+| **Caught by proof** | It used the fake key or followed a debug hint | Nothing: your edge blocks it when enforcement is on |
+| **Needs review** | It acted like an AI agent: for example an HTTP tool trying many pages or ids, or pausing a few seconds between bursts and retrying after errors | Look at what it tried. If it is not one of yours, block it at your edge or add it to a deny list |
+| **Nothing unusual** | Shown only with **All raw clients** | Nothing |
+
+**Why** names the signs Shield saw:
+
+| Sign | What it means |
+|---|---|
+| No tag on sign-in pages | It used your sign-in or sign-up pages without the script running |
+| Attack-style input | Requests looked like SQL, path or script tricks |
+| Many pages or IDs tried | Many different routes, many ids on one route, or many not-found answers |
+| AI-like pauses and retries | Quick bursts with a few seconds of quiet between them, or a changed retry after an error |
+| HTTP tool or script | A tool's user agent, or no browser headers at all. Never counts on its own |
+
+One sign alone never makes **Needs review**. Clients that your app marks as a
+service account (`auth: service`, see the table below) are never flagged. To
+flag them too, set `allow.auth_service` to `false` with
+`PUT /v1/agent-detection/tagless`.
+
+Click a row for the details: what it requested, the status answers, how it paced
+itself, and any decoy hits or script sessions linked to it. Use the menu to show
+only one verdict, and the search box to find a user agent or route.
+
+**Needs review** is the highest verdict without proof for now. Shield shows
+**Likely AI agent** only with proof, until the thresholds are measured against
+real agent runs.
+
+The portal and the API answer the same: `GET /v1/agent-detection/clients`
+(`verdict`, `q`, `offset`, 50 a page) and `GET /v1/agent-detection/clients/{id}`.
+
 ## Debug hints
 
 With hints on, error answers from your API routes carry one extra header that
