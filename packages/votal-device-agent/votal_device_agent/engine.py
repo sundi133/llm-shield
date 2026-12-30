@@ -910,18 +910,24 @@ class Engine:
     # ── files and images (docs/specs/device-agent-file-screening.md) ───
 
     def check_file(self, name: str, mime: str, data: bytes, destination: str,
-                   app: str = "") -> Decision:
+                   app: str = "", *, source: str = "proxy-file", enforce: bool = True,
+                   declared_size: int = 0) -> Decision:
         """Shield's /guardrails/file on one upload. A file is passed or
         blocked, never rewritten. What Shield cannot answer follows fail_mode,
         except a file over the size cap, which is always sent (it cannot be
-        screened at all) and recorded."""
+        screened at all) and recorded.
+
+        A coding agent's attached file (docs/specs/hook-attached-files.md) has
+        its own `source`; `enforce` False when the fleet's hooks only monitor;
+        `declared_size` for a file over the cap, whose bytes were not read."""
         t0 = time.perf_counter()
         host = upload_destination(destination)
+        size = max(len(data), declared_size)
         p = self.policy
-        mode = p.get("mode", "monitor")
+        mode = p.get("mode", "monitor") if enforce else "monitor"
         d = Decision(action="allow", verdict="allow", enforced=mode == "enforce", destination=host,
-                     app=app, source="proxy-file", prompt_sha256=hashlib.sha256(data).hexdigest(),
-                     prompt_len=len(data), mode=mode, trust=self.trust.status,
+                     app=app, source=source, prompt_sha256=hashlib.sha256(data).hexdigest(),
+                     prompt_len=size, mode=mode, trust=self.trust.status,
                      bundle_version=self.trust.bundle_version)
         self._count("file_checked")
         if not self.uses_shield():
@@ -936,14 +942,14 @@ class Engine:
         # An archive over the cap is not skipped: its name and size go to
         # Shield, which can refuse it as not screenable (source_code_protection).
         # Other files over the cap are sent unscreened, as before.
-        probe = len(data) > FILE_MAX_BYTES and is_archive(name, mime)
+        probe = size > FILE_MAX_BYTES and is_archive(name, mime)
         try:
-            if len(data) > FILE_MAX_BYTES and not probe:
-                raise ModelUnavailable("shield_file_too_large", f"{len(data)} bytes")
+            if size > FILE_MAX_BYTES and not probe:
+                raise ModelUnavailable("shield_file_too_large", f"{size} bytes")
             if probe:
                 ans = self.shield.judge_file(name, mime, b"", destination=host,
                                              capture=self._shield_capture(), timeout_s=wait,
-                                             declared_size=len(data))
+                                             declared_size=size)
             else:
                 grant = self._exception_grant(d.prompt_sha256, host)
                 ans = self.shield.judge_file(name, mime, data, destination=host,

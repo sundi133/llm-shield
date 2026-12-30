@@ -6596,6 +6596,10 @@ if __name__ == "__main__":
         <div class="card-title" style="margin-top:1.25rem;">Fleets</div>
         <div class="card-desc" style="margin-bottom:0.5rem;"><b>Monitor</b> records what Shield would block and lets everything through, for a pilot. <b>Enforce</b> lets Shield decide. <b>If Shield can't be reached</b> applies when a laptop gets no answer. A fleet turned on for the first time covers coding-agent sessions started after its laptops' next sync (a few minutes); sessions already open are covered once restarted.</div>
         <div id="cc-fleets" style="font-size:13px;" class="muted">Loading...</div>
+        <label style="display:flex;gap:0.5rem;align-items:flex-start;margin-top:0.75rem;font-size:13px;">
+          <input type="checkbox" id="cc-files-check" disabled style="width:auto;margin-top:0.15rem;">
+          <span><b>Check files attached in Claude Code and Codex</b>
+            <span class="muted" style="display:block;font-size:12px;">A file attached to a message gets the same check as an upload in a browser, and a blocked file blocks the message. In monitor mode it is only recorded. Applies to every fleet that is not off. Needs device agent 0.22.0 or later; older agents ignore it.</span></span></label>
         <div style="display:flex;gap:0.5rem;margin-top:0.6rem;">
           <button class="primary small" onclick="ccSaveFleets()">Save fleet modes</button>
         </div>
@@ -25907,6 +25911,9 @@ async function ccFleets() {
   const el = document.getElementById('cc-fleets');
   try {
     const d = await ddApi('/hooks/fleets');
+    const files = document.getElementById('cc-files-check');
+    files.checked = d.check_attached_files === true;
+    files.disabled = false;
     el.classList.remove('muted');
     const banner = d.disabled_by_server ? '<div style="color:var(--warn);margin-bottom:0.5rem;">Turned off on this Shield (SHIELD_DEVICE_AGENT_HOOKS=off): every fleet is off whatever is set here.</div>' : '';
     if (!(d.fleets || []).length) {
@@ -25937,7 +25944,10 @@ async function ccSaveFleets() {
                                  on_unreachable: tr.querySelector('.cc-unreach').value };
   });
   try {
-    await ddApi('/hooks/fleets', { method: 'PUT', body: JSON.stringify({ fleets }) });
+    // Only once loaded: a save must never switch off what it could not show.
+    const files = document.getElementById('cc-files-check');
+    const body = files.disabled ? { fleets } : { fleets, check_attached_files: files.checked };
+    await ddApi('/hooks/fleets', { method: 'PUT', body: JSON.stringify(body) });
     xfMsg('cc-fleet-msg', 'Saved. Laptops pick it up at their next sync; Shield applies it at once.', 'ok');
     ccFleets();
   } catch (e) { xfMsg('cc-fleet-msg', xfErrors(e), 'error'); }

@@ -44,7 +44,7 @@ def test_copilot_gets_a_force_enabled_plugin_from_our_folder(tmp_path):
     report = h.apply(ALL)
     assert {k: v["state"] for k, v in report.items()} == \
         {"claude_code": "active", "codex": "active", "copilot": "active"}
-    assert report["copilot"]["hook_version"] == vh.HOOK_VERSION == "4"    # 4: OpenCode
+    assert report["copilot"]["hook_version"] == vh.HOOK_VERSION == "5"    # 5: attached files
     settings = json.loads(h.paths.copilot_managed.read_text())
     assert settings == {
         "extraKnownMarketplaces": {"votal": {"source": {"source": "directory",

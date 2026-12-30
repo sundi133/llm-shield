@@ -18,6 +18,10 @@
                           unless it is a recent file in the signed-in user's home.
   POST /v1/local/claude-code/hook  Claude Code's hook input (tool call or prompt) -> its answer
   POST /v1/local/codex/hook        Codex's hook input (tool call or prompt) -> its answer
+  POST /v1/local/{claude-code,codex}/hook-file
+                                   one file attached to a prompt (its bytes; name, size and
+                                   state in X-Votal-File-* headers) -> {action, reason?}
+                                   (hook_files.py, docs/specs/hook-attached-files.md)
   POST /v1/local/copilot/hook?event=<preToolUse|postToolUse|userPromptSubmitted>
                                    GitHub Copilot's hook input -> its answer
   POST /v1/local/opencode/hook?event=<the same>
@@ -73,7 +77,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
 MAX_BODY = 1 << 20
 #: A Write's hook input carries the whole file; Shield accepts 4 MB.
@@ -81,6 +85,9 @@ MAX_HOOK_BODY = 4 << 20
 #: Loopback hook routes -> the coding agent (docs/specs/rmm-kit-codex-hooks.md).
 HOOK_PATHS = {"/v1/local/claude-code/hook": "claude_code", "/v1/local/codex/hook": "codex",
               "/v1/local/copilot/hook": "copilot", "/v1/local/opencode/hook": "opencode"}
+#: Files attached to a prompt (docs/specs/hook-attached-files.md).
+HOOK_FILE_PATHS = {"/v1/local/claude-code/hook-file": "claude_code",
+                   "/v1/local/codex/hook-file": "codex"}
 SECRET_FILE = "local_secret"
 _RED_STATUS = {"redacted": "Not asked", "pending": "Waiting for review", "approved": "Approved",
                "denied": "Not approved", "expired": "Expired", "error": "Could not send"}
@@ -585,6 +592,20 @@ placeholder="e.g. our vendor shares designs in this tool"></textarea>
                 self._page(409, "<h2>Not allowed</h2><p>The link has expired, or the reason is "
                                 "shorter than 3 characters.</p>")
 
+            def _hook_file(self, coding_agent: str) -> None:
+                from votal_device_agent.model import FILE_MAX_BYTES
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                    size = int(self.headers.get("X-Votal-File-Size") or 0)
+                except ValueError:
+                    return self._send(400, {"error": "a length is not a number"})
+                if n < 0 or n > FILE_MAX_BYTES:
+                    return self._send(413, {"error": f"body over {FILE_MAX_BYTES} bytes"})
+                self._send(200, api.agent.hook_file(
+                    coding_agent, unquote(self.headers.get("X-Votal-File-Name") or ""),
+                    self.headers.get("Content-Type") or "", self.rfile.read(n),
+                    state=self.headers.get("X-Votal-File-State") or "ok", size=size))
+
             def _do_POST(self):
                 if self.path.startswith("/justify/"):
                     if not self._host_ok():
@@ -605,6 +626,8 @@ placeholder="e.g. our vendor shares designs in this tool"></textarea>
                 if not self._allowed():
                     return
                 path, _, query = self.path.partition("?")
+                if path in HOOK_FILE_PATHS:
+                    return self._hook_file(HOOK_FILE_PATHS[path])
                 hook = HOOK_PATHS.get(path)
                 body = self._body(MAX_HOOK_BODY if hook else MAX_BODY)
                 if body is None:
