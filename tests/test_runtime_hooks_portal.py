@@ -199,11 +199,46 @@ def test_put_fleets_sets_modes_keeps_coverage_and_applies_on_the_hook_route(app,
     ({"fleets": {"eng": {"mode": "block"}}}, "agent_hooks.fleets.eng.mode"),
     ({"fleets": {"eng": {"mode": "monitor"}}, "agents": {}}, "unknown field 'agents'"),
     ({"fleets": "all"}, "agent_hooks.fleets"),
+    ({"check_attached_files": "yes"}, "agent_hooks.check_attached_files"),
 ])
 def test_put_fleets_validation(app, tenant, body, needle):
     tenant.post("/v1/tenant/me/hooks/enable", json={})
     r = tenant.put("/v1/tenant/me/hooks/fleets", json=body)
     assert r.status_code == 422 and any(needle in e for e in r.json()["detail"]["errors"]), r.text
+
+
+def test_attached_files_switch_reaches_the_laptop_and_only_when_on(app, tenant):
+    """docs/specs/hook-attached-files.md task 2."""
+    tenant.post("/v1/tenant/me/hooks/enable", json={})
+    d = _device(app, tenant, "eng")
+    url, eng = "/v1/tenant/me/hooks/fleets", {"eng": {"mode": "enforce", "on_unreachable": "deny"}}
+    hooks_of = lambda: d.get("/v1/edge/dlp-bundle?fleet=eng").json()["policy"]["agent_hooks"]  # noqa: E731
+    stored = lambda: tenant.get("/v1/tenant/me/dlp-policy").json()["policy"]["agent_hooks"]    # noqa: E731
+    tenant.put(url, json={"fleets": eng})
+    before = stored()
+    assert tenant.get(url).json()["check_attached_files"] is False
+    assert "check_attached_files" not in before and "check_attached_files" not in hooks_of()
+
+    r = tenant.put(url, json={"check_attached_files": True})
+    assert r.status_code == 200 and r.json()["check_attached_files"] is True, r.text
+    assert tenant.get(url).json()["check_attached_files"] is True
+    assert hooks_of() == {"agents": {"claude_code": "claude-code"}, "mode": "enforce",
+                          "on_unreachable": "deny", "check_attached_files": True}
+    # Kept by a save that does not name it: an open portal tab from before.
+    assert tenant.put(url, json={"fleets": eng}).json()["check_attached_files"] is True
+
+    # Off again is exactly what was stored before it existed.
+    assert tenant.put(url, json={"check_attached_files": False}).json()["check_attached_files"] is False
+    assert stored() == before and "check_attached_files" not in hooks_of()
+
+
+def test_the_attached_files_checkbox_is_saved_only_once_loaded():
+    assert re.search(r'<input type="checkbox" id="cc-files-check" disabled', HTML)
+    load = SCRIPT[SCRIPT.index("async function ccFleets"):SCRIPT.index("function ccFleetRow")]
+    assert "files.checked = d.check_attached_files === true;" in load
+    assert load.index("ddApi('/hooks/fleets')") < load.index("files.disabled = false;")
+    save = SCRIPT[SCRIPT.index("async function ccSaveFleets"):SCRIPT.index("const CC_INSTALL")]
+    assert "files.disabled ? { fleets } : { fleets, check_attached_files: files.checked }" in save
 
 
 def test_server_switch_is_reported(app, tenant, monkeypatch):

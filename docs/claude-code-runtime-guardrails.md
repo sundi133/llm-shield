@@ -195,6 +195,38 @@ prompts** on: the tenant's input policies then refuse a prompt before the
 coding agent sees it ("Blocked by Votal Shield: ..."), and no tool runs.
 Otherwise the prompt goes through unchecked, as before.
 
+### Files attached to a prompt
+
+A file attached in the Code tab of the Claude desktop app, or in the Codex
+desktop app, is not part of the prompt's text: the app or the model reads it
+afterwards. To check those files, tick **Check files attached in Claude Code
+and Codex** in the **Coding agents on laptops** card and save. It is off by
+default and needs agent 0.22.0 or later; older agents ignore it.
+
+- Each attached file gets the check a browser upload gets (`/guardrails/file`).
+  If any is blocked, the whole message is refused before the model runs:
+  "Blocked by Votal Shield: plan.txt: ...".
+- It applies on every fleet that is not off, to the coding agents you turned
+  on. A file is blocked only when the fleet's mode here and the Endpoint DLP
+  mode are both **enforce**. Otherwise it is recorded and goes through.
+- It does not depend on **Check prompts** or on **Screen files and images
+  uploaded to AI apps**.
+- At most 20 files a message, 10 MB each, in 20 seconds. Files over 10 MB go
+  through and are recorded. For the rest that could not be checked, the
+  Endpoint DLP `fail_mode` decides. Uploads and attached files share the
+  limit of 20 files a minute from each laptop.
+- **Not covered:** a path typed as plain words, files the agent opens by
+  itself while it works, folders, network drives, and other coding agents.
+- **Source code protection** treats Claude Code and Codex as AI services you
+  have not approved. If developers may give them company code, add
+  `claude-code` and `codex` to that guardrail's `sanctioned_destinations`
+  before you turn this on.
+- To turn it off on one laptop, set `VOTAL_HOOK_FILES=off` in the agent's
+  environment and restart the agent.
+
+Try it on one laptop first: attach a harmless file, then one your policies
+block, in each app. On Windows this has not been tried on a real laptop yet.
+
 ### Claude Code and Codex settings you already manage
 
 The agent never overwrites a Claude Code managed settings file it did not

@@ -369,3 +369,22 @@ def test_input_that_is_no_hook_call_is_the_callers_failure():
     assert hf.main("codex", stdin=io.BytesIO(b"not json"), stdout=out) == 1
     assert hf.main("codex", stdin=io.BytesIO(b'{"prompt": 3}'), stdout=out) == 0
     assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize("listed,passed", [([], False), (["claude-code", "codex"], True)])
+@pytest.mark.parametrize("destination", ["claude-code", "codex"])
+def test_source_code_protection_can_approve_the_coding_agents(listed, passed, destination):
+    """What the admin guide tells people to set."""
+    import asyncio
+    from guardrails.base import _request_configs, _request_destination
+    from guardrails.input.source_code import SourceCodeProtectionGuardrail
+    g = SourceCodeProtectionGuardrail()
+    settings = {"markers": ["com.acme.internal"], "sanctioned_destinations": listed}
+    configs = _request_configs.set({g.name: {"enabled": True, "action": "block",
+                                             "settings": settings}})
+    sent_to = _request_destination.set(destination)
+    try:
+        assert asyncio.run(g.check("import com.acme.internal")).passed is passed
+    finally:
+        _request_destination.reset(sent_to)
+        _request_configs.reset(configs)

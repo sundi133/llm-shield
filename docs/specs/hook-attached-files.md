@@ -185,4 +185,9 @@ desktop app, checked on a real Mac. Then 1 to 3 as in section 9.
   the file is checked and recorded, and the prompt goes through.
 - **Limits.** Uploads and attached files share Shield's 20 files a minute per laptop; past that,
   `fail_mode` decides.
+- **The switch is for the tenant** (task 2): one checkbox in the **Coding agents on laptops** card,
+  stored as `agent_hooks.check_attached_files`, and it follows each fleet's mode. When off, the
+  stored policy and the laptops' bundles are what they were before it existed.
+- **Source code protection** sees the destinations `claude-code` and `codex`, which are not sites in
+  the AI Inventory. The guide says to list them in `sanctioned_destinations` where that is wanted.
 - **Task 0b** is done (section 11): the managed Codex hooks load and run.

@@ -401,6 +401,7 @@ async def get_fleets(request: Request):
     return {"configured": block is not None,
             "agents": (block or {}).get("agents", {}),
             "default": (block or {}).get("default", DEFAULT_SETTING),
+            "check_attached_files": bool((block or {}).get("check_attached_files")),
             "fleets": _fleet_rows(tenant_id, block or {}, os_block),
             "disabled_by_server": disabled(),
             "os_events_configured": os_block is not None,
@@ -410,7 +411,8 @@ async def get_fleets(request: Request):
 @router.put("/fleets")
 async def put_fleets(request: Request, body: dict = Body(...)):
     """Body: {default?: {mode, on_unreachable}, fleets?: {fleet: {mode,
-    on_unreachable}}, os_events?: {fleet: "on" | "off"}}. Replaces what is
+    on_unreachable}}, check_attached_files?: bool, os_events?: {fleet: "on" |
+    "off"}}. Replaces what is
     sent and keeps the rest: hook fleets only when `fleets` is sent, OS event
     fleets only when `os_events` is sent. Which coding agents the hooks cover
     is kept (set by /enable)."""
@@ -419,17 +421,19 @@ async def put_fleets(request: Request, body: dict = Body(...)):
     tenant_id = get_tenant_from_request(request)
     require_registry_write(request, tenant_id, "change coding-agent hook modes")
     for k in body:
-        if k not in ("default", "fleets", "os_events"):
+        if k not in ("default", "fleets", "check_attached_files", "os_events"):
             raise HTTPException(status_code=422, detail={
                 "message": "Could not save.",
-                "errors": [f"unknown field '{k}' (default, fleets, os_events)"]})
+                "errors": [f"unknown field '{k}' (default, fleets, check_attached_files, os_events)"]})
     policy = copy.deepcopy(device_store.get_policy(tenant_id))
-    if "default" in body or "fleets" in body:
+    if "default" in body or "fleets" in body or "check_attached_files" in body:
         block = copy.deepcopy(policy.get("agent_hooks") or {})
         if "default" in body:
             block["default"] = body["default"]
         if "fleets" in body:
             block["fleets"] = body["fleets"]
+        if "check_attached_files" in body:
+            block["check_attached_files"] = body["check_attached_files"]
         policy["agent_hooks"] = block
     if "os_events" in body:
         os_events = body["os_events"]
@@ -449,6 +453,7 @@ async def put_fleets(request: Request, body: dict = Body(...)):
     from core.dlp.agent_hooks import DEFAULT_SETTING
     return {"agents": hooks_block.get("agents", {}),
             "default": hooks_block.get("default", DEFAULT_SETTING),
+            "check_attached_files": bool(hooks_block.get("check_attached_files")),
             "fleets": _fleet_rows(tenant_id, hooks_block, saved.get("agent_os_events"))}
 
 
