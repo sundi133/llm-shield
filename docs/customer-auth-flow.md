@@ -745,3 +745,9 @@ For customers with existing IdPs (Keycloak, Okta, Auth0, Azure AD):
   │ POST   │ /v1/shield/auth/revoke                     │ X-Admin-Key        │
   └────────┴───────────────────────────────────────────┴────────────────────┘
 ```
+
+**A2A tenant.** The API key decides whose tasks an A2A call can use. `X-Tenant-ID` is
+accepted without a key only from a proxy that sends `SHIELD_TRUSTED_PROXY_SECRET` as
+`X-Shield-Proxy-Token`; otherwise the call gets a 401. When upgrading, set
+`SHIELD_A2A_TRUST_TENANT_HEADER=true` to keep accepting the header alone while you move
+callers to keys. It is off by default, and a key always wins over the header.

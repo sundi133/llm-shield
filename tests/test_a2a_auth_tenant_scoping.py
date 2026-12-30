@@ -13,9 +13,9 @@ import asyncio
 import types
 
 import pytest
+from fastapi import HTTPException
 
 import api.routes_a2a as a2a
-from storage import tenant_store
 
 
 class _FakeTask:
@@ -33,7 +33,11 @@ def _request():
 
 
 def _set_tenant(monkeypatch, tenant_id):
-    monkeypatch.setattr(tenant_store, "resolve_request_tenant_id", lambda r: tenant_id)
+    def resolve(request, trust_header_env=""):
+        if not tenant_id:
+            raise HTTPException(status_code=401)
+        return tenant_id
+    monkeypatch.setattr(a2a, "stored_state_tenant", resolve)
 
 
 def test_get_task_requires_tenant(monkeypatch):
