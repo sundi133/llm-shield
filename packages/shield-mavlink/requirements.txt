@@ -5,5 +5,5 @@
 # cryptography is a root dependency already, so bundle verification adds no new
 # crypto library. It is listed here so this package installs standalone on a
 # companion computer with no Shield checkout.
-cryptography>=42
+cryptography>=50.0.2
 mavsdk>=2.0.0      # only needed for the authorizer, not for bundle/audit

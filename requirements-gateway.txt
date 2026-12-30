@@ -5,7 +5,7 @@
 fastapi>=0.135,<0.144   # tested range; 0.141+ nests included routers (tests/route_tables.py)
 uvicorn
 httpx
-mcp>=1.2,<2   # 2.0 removed mcp.server.fastmcp and streamablehttp_client
+mcp>=1.30,<2   # 2.0 removed mcp.server.fastmcp and streamablehttp_client
 pyyaml
 pydantic
 pydantic-settings
