@@ -219,17 +219,15 @@ def _claim_key(key_hash: str, tenant_id: str) -> None:
     name = f"apikey:{key_hash}"
     r = _get_redis()
     if r:
-        if r.set(name, tenant_id, nx=True):
-            return
-        owner = _decode_owner(r.get(name))
+        owner = tenant_id if r.set(name, tenant_id, nx=True) else _decode_owner(r.get(name))
         if owner is None:                    # removed between the two calls
-            if r.set(name, tenant_id, nx=True):
-                return
-            owner = _decode_owner(r.get(name))
+            owner = tenant_id if r.set(name, tenant_id, nx=True) else _decode_owner(r.get(name))
     else:
         owner = _fallback_store.setdefault(name, tenant_id)
     if owner != tenant_id:
         raise KeyInUseError()
+    if r:
+        _index_key(r, tenant_id, key_hash)
 
 
 SANDBOX_KEY_PREFIX = "sk-test-"
@@ -499,6 +497,8 @@ def delete_tenant(tenant_id: str, soft: bool = True) -> bool:
                 break
         r.delete(f"tenant:{tenant_id}")
         r.srem("tenants:index", tenant_id)
+        r.delete(f"{_KEY_INDEX_PREFIX}{tenant_id}")
+        r.delete(f"{_KEY_INDEX_BUILT_PREFIX}{tenant_id}")
     else:
         _fallback_store.pop(f"tenant:{tenant_id}", None)
         to_remove = [k for k, v in _fallback_store.items()
@@ -911,51 +911,155 @@ def _record_last_used(key_hash: str) -> None:
         logger.debug("last_used not recorded: %s", e)
 
 
+# Which keys a tenant owns (docs/specs/admin-event-loop.md, task 4). Listing
+# them used to SCAN every tenant's apikey:* and GET each one: 15 to 34 seconds
+# on the hosted portal, during which its worker answered nobody.
+#
+# The set only says where to look. Every read checks apikey:{hash} itself, so a
+# revoked, expired or moved key is never listed because the set still names it.
+_KEY_INDEX_PREFIX = "tenant_apikeys:"
+_KEY_INDEX_BUILT_PREFIX = "tenant_apikeys_backfilled:"
+#: The set is rebuilt from a scan once a day, on the next listing: a server
+#: from before the index existed (the other plane, during a rollout) mints keys
+#: without adding them.
+_KEY_INDEX_REBUILD_S = 86400
+_KEY_SCAN_COUNT = 1000
+_KEY_BATCH = 200
+
+
+def _index_key(r, tenant_id: str, key_hash: str) -> None:
+    """Best effort: the key must still be minted when this fails, and the
+    rebuild it asks for adds it."""
+    try:
+        r.sadd(f"{_KEY_INDEX_PREFIX}{tenant_id}", key_hash)
+    except Exception as e:
+        logger.warning("API key index not updated for %s: %s", tenant_id, e)
+        try:
+            r.delete(f"{_KEY_INDEX_BUILT_PREFIX}{tenant_id}")
+        except Exception:
+            pass
+
+
+def _text(v):
+    return v.decode() if isinstance(v, bytes) else v
+
+
+def _mget(r, names: list) -> list:
+    out = []
+    for i in range(0, len(names), _KEY_BATCH):
+        out.extend(_text(v) for v in r.mget(*names[i:i + _KEY_BATCH]))
+    return out
+
+
+def _meta_record(value) -> dict:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _index_members(r, tenant_id: str) -> set:
+    return {_text(m) for m in (r.smembers(f"{_KEY_INDEX_PREFIX}{tenant_id}") or ())}
+
+
+def _rebuild_key_index(r, tenant_id: str) -> None:
+    """One pass over every tenant's keys: add this tenant's to its set, and
+    drop from the set the ones that are gone."""
+    names, cursor = set(), 0
+    while True:
+        cursor, page = r.scan(cursor, match="apikey*", count=_KEY_SCAN_COUNT)
+        names.update(_text(n) for n in page)
+        if int(cursor) == 0:
+            break
+    live = sorted(n for n in names if n.startswith("apikey:"))
+    described = sorted(n for n in names if n.startswith(_META_PREFIX))
+    mine = {n[len("apikey:"):] for n, owner in zip(live, _mget(r, live)) if owner == tenant_id}
+    mine |= {n[len(_META_PREFIX):] for n, v in zip(described, _mget(r, described))
+             if _meta_record(v).get("tenant_id") == tenant_id}
+    index, known = f"{_KEY_INDEX_PREFIX}{tenant_id}", _index_members(r, tenant_id)
+    new, maybe = sorted(mine - known), sorted(known - mine)
+    # Read again before dropping one: it may have been minted since the scan.
+    gone = [h for h, key, meta in zip(maybe, _mget(r, [f"apikey:{h}" for h in maybe]),
+                                      _mget(r, [_meta_key(h) for h in maybe]))
+            if key is None and meta is None]
+    for i in range(0, len(new), _KEY_BATCH):
+        r.sadd(index, *new[i:i + _KEY_BATCH])
+    for i in range(0, len(gone), _KEY_BATCH):
+        r.srem(index, *gone[i:i + _KEY_BATCH])
+    r.set(f"{_KEY_INDEX_BUILT_PREFIX}{tenant_id}", "1", ex=_KEY_INDEX_REBUILD_S)
+
+
+def _tenant_key_records(tenant_id: str) -> list:
+    """[(key hash, whether the key still works, its metadata or {}, its scope)].
+    Scans the first time and once a day, so an async caller runs it on a thread."""
+    r = _get_redis()
+    if r is None:
+        store = dict(_fallback_store)
+        hashes = sorted({k.split(":", 1)[1] for k in store
+                         if k.startswith(("apikey:", _META_PREFIX))})
+        owners, metas, scopes = ([store.get(p + h) for h in hashes]
+                                 for p in ("apikey:", _META_PREFIX, _scope_key("")))
+    else:
+        if not r.get(f"{_KEY_INDEX_BUILT_PREFIX}{tenant_id}"):
+            _rebuild_key_index(r, tenant_id)
+        hashes = sorted(_index_members(r, tenant_id))
+        owners, metas, scopes = (_mget(r, [p + h for h in hashes])
+                                 for p in ("apikey:", _META_PREFIX, _scope_key("")))
+    out = []
+    for h, owner, meta, scope in zip(hashes, owners, metas, scopes):
+        meta = _meta_record(meta)
+        if meta.get("tenant_id") != tenant_id:
+            meta = {}
+        if owner == tenant_id or meta:
+            out.append((h, owner == tenant_id, meta, scope if scope in KEY_SCOPES else None))
+    return out
+
+
+def _key_row(key_hash: str, record: dict, scope: Optional[str]) -> dict:
+    return {
+        "label": record.get("label", ""),
+        "prefix": record.get("prefix", ""),
+        # A short fingerprint matches a row to a key without being one.
+        "fingerprint": key_hash[:8],
+        "scope": scope,
+        "agent": record.get("agent"),
+        "created_at": record.get("created_at"),
+        "expires_at": record.get("expires_at"),
+        "last_used": record.get("last_used"),
+    }
+
+
+def _newest_first(rows: list) -> list:
+    return sorted(rows, key=lambda e: e.get("created_at") or 0, reverse=True)
+
+
 def list_tenant_api_keys(tenant_id: str) -> list:
     """Every key recorded for a tenant, newest first.
 
     Never returns a plaintext key or a full hash. Keys minted before metadata
-    existed do not appear — they cannot, since nothing recorded them — which is
-    stated in the docs rather than papered over with a scan of apikey:*.
+    existed do not appear: nothing recorded them. list_working_api_keys has them.
     """
     if not tenant_id:
         return []
-    out = []
     try:
-        r = _get_redis()
-        if r:
-            cursor, seen = 0, []
-            while True:
-                cursor, keys = r.scan(cursor, match=f"{_META_PREFIX}*", count=200)
-                seen.extend(keys)
-                if cursor == 0:
-                    break
-            records = [(k, kv_get(k)) for k in seen]
-        else:
-            records = [(k, kv_get(k)) for k in list(_fallback_store)
-                       if k.startswith(_META_PREFIX)]
+        return _newest_first([_key_row(h, meta, scope)
+                              for h, _, meta, scope in _tenant_key_records(tenant_id) if meta])
     except Exception as e:
         logger.warning("could not list API keys for %s: %s", tenant_id, e)
         return []
 
-    for k, record in records:
-        if not isinstance(record, dict) or record.get("tenant_id") != tenant_id:
-            continue
-        key_hash = k[len(_META_PREFIX):]
-        out.append({
-            "label": record.get("label", ""),
-            "prefix": record.get("prefix", ""),
-            # A short fingerprint matches a row to a key without being one.
-            "fingerprint": key_hash[:8],
-            "scope": key_scope_by_hash(key_hash),
-            "agent": record.get("agent"),
-            "created_at": record.get("created_at"),
-            "expires_at": record.get("expires_at"),
-            "last_used": record.get("last_used"),
-        })
-    out.sort(key=lambda e: e.get("created_at") or 0, reverse=True)
-    return out
 
+def list_working_api_keys(tenant_id: str) -> list:
+    """Every key that still resolves to this tenant, newest first. A key minted
+    before metadata existed is listed with honest nulls and "legacy": True.
+    Raises when the store cannot be read: that is not "no keys"."""
+    return _newest_first([
+        _key_row(h, meta, scope) if meta else {
+            "label": "", "prefix": "", "fingerprint": h[:8], "scope": None,
+            "created_at": None, "expires_at": None, "last_used": None, "legacy": True}
+        for h, works, meta, scope in _tenant_key_records(tenant_id) if works])
 
 #: An agent id a laptop key may be bound to (the hook route's X-Agent-Key).
 _BOUND_AGENT_RE = re.compile(r"^[A-Za-z0-9_.@:-]{1,200}$")

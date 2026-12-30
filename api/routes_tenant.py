@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, HTTPException, Request, Query
 from typing import Optional
+import asyncio
 import copy
 
 from storage.tenant_store import (
@@ -241,7 +242,8 @@ async def list_tenant_api_keys_endpoint(tenant_id: str, request: Request):
     """
     _scope(request, "tenants:read", tenant_id)
     from storage.tenant_store import list_tenant_api_keys
-    keys = list_tenant_api_keys(tenant_id)
+    # Off the event loop: the store calls block (docs/specs/admin-event-loop.md).
+    keys = await asyncio.to_thread(list_tenant_api_keys, tenant_id)
     return {"tenant_id": tenant_id, "count": len(keys), "keys": keys}
 
 

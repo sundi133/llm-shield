@@ -85,10 +85,11 @@ No new keys for tasks 2 and 3. Task 4 adds one per-tenant index:
 
 | Key | Type | Content | Written by |
 |---|---|---|---|
-| `tenant_apikeys:{tenant_id}` | set | key hashes owned by the tenant | key mint (add), revoke (remove), and a one-time backfill |
+| `tenant_apikeys:{tenant_id}` | set | key hashes owned by the tenant | key mint (add) and a daily rebuild (add, and remove what is gone) |
+| `tenant_apikeys_backfilled:{tenant_id}` | string, expires after 24 h | the set is complete | the rebuild |
 
-The backfill runs once per tenant on the first list after deploy (the existing
-SCAN, then `SADD`), guarded by `tenant_apikeys_backfilled:{tenant_id}`. This is
+The backfill runs on a tenant's first list after deploy and once a day after
+that (one SCAN, then `SADD`), guarded by `tenant_apikeys_backfilled:{tenant_id}`. This is
 the per-tenant-index pattern of `docs/specs/redis-scale.md` (draft); if that
 spec is approved first, task 4 folds into it.
 
@@ -195,7 +196,7 @@ New or newly used environment variables (admin image only):
 | Upstash slow or down | Same errors as today; they no longer freeze unrelated requests |
 | A cache invalidated in one worker only | Bounded by its TTL (from the audit), or moved to Redis |
 | Index missing for a tenant (task 4) | Backfill once with the existing SCAN, then serve from the set |
-| Key minted by an older admin image during rollout (task 4) | The backfill flag is cleared on deploy, so the first list after rollout rescans |
+| Key minted by an older admin image during rollout (task 4) | Missing from the list until the next daily rebuild; it works meanwhile |
 
 ## 8. Tasks (one PR each, in order)
 
@@ -217,7 +218,18 @@ New or newly used environment variables (admin image only):
    `/governance/agents/unowned`, `/me/aibom/drift`. A test lists them and fails
    if one goes back to a direct call.
 4. **API-keys list without a global SCAN:** the `tenant_apikeys:{tenant_id}`
-   set, maintained on mint and revoke, with the one-time backfill above.
+   set, maintained on mint, with the backfill above. **Built 2026-12-30**, ahead
+   of tasks 2 and 3. Railway's request log showed why: `GET /v1/tenant/me/api-keys`
+   took 16 to 34 s, and every request over 6 s on the portal in that hour ran
+   while one was in progress, on the worker it had blocked. As built:
+   - The set only says where to look. Each listing checks `apikey:{hash}` itself,
+     so a revoked, expired or moved key is never shown because the set names it.
+   - The rebuild (one SCAN, reads in batches of 200) repeats once a day
+     (`tenant_apikeys_backfilled:{tenant_id}` expires after 24 h), because a
+     server from before the index mints keys without adding them.
+   - `list_working_api_keys` and `list_tenant_api_keys` run on a thread in their
+     routes, so the daily rebuild holds up nobody else.
+   - A key store that cannot be read answers 503, not an empty list.
 
 ## 9. Test plan (Definition of Done)
 
