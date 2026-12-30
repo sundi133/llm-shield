@@ -46,7 +46,7 @@ def app(classify_config):
     cs.config = classify_config
     reg._registry.clear()
     reg._discovered = False
-    with patch("config.schema.load_config", return_value=classify_config):
+    with patch("core.app.load_config", return_value=classify_config):
         from core.app import create_app
         app = create_app()
     yield app

@@ -142,7 +142,7 @@ class TestDecisionAuditRoute:
         original = cs.config
         cs.config = test_config
 
-        with p("config.schema.load_config", return_value=test_config):
+        with p("core.app.load_config", return_value=test_config):
             from core.app import create_app
             application = create_app()
         yield application

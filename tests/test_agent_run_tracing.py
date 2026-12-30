@@ -78,7 +78,7 @@ def test_input_endpoint_echoes_and_stamps(monkeypatch):
 
     original = cs.config
     cs.config = ShieldConfig(auth=AuthConfig(enabled=False))
-    with patch("config.schema.load_config", return_value=cs.config):
+    with patch("core.app.load_config", return_value=cs.config):
         from core.app import create_app
         app = create_app()
     try:

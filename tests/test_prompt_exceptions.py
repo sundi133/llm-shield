@@ -46,7 +46,7 @@ def app(monkeypatch):
     pe._mem_z.clear()
     pe._mem_h.clear()
     monkeypatch.setenv("SHIELD_APPROVAL_TOKEN_PRIVATE_KEY", "11" * 32)
-    with patch("config.schema.load_config", return_value=cfg):
+    with patch("core.app.load_config", return_value=cfg):
         from core.app import create_app
         app = create_app()
     yield app

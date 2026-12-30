@@ -29,7 +29,7 @@ def client():
     cs.config = cfg
     reg._registry.clear()
     reg._discovered = False
-    with patch("config.schema.load_config", return_value=cfg):
+    with patch("core.app.load_config", return_value=cfg):
         from core.app import create_app
         app = create_app()
     yield TestClient(app, raise_server_exceptions=False)

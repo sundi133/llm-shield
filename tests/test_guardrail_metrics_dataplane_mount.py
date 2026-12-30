@@ -18,7 +18,7 @@ def _data_plane_app_no_auth():
     original = cs.config
     cs.config = cfg
     try:
-        with patch("config.schema.load_config", return_value=cfg):
+        with patch("core.app.load_config", return_value=cfg):
             from core.app import create_app
 
             app = create_app()
@@ -85,7 +85,7 @@ def test_metrics_route_returns_summary_shape(monkeypatch):
     try:
         from unittest.mock import patch
 
-        with patch("config.schema.load_config", return_value=cfg):
+        with patch("core.app.load_config", return_value=cfg):
             from core.app import create_app
 
             app = create_app()
