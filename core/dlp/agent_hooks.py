@@ -4,13 +4,19 @@ DLP policy. Spec: docs/specs/claude-code-fleet-rollout.md sections 3 and 4.1.
     "agent_hooks": {
       "agents":  {"claude_code": "claude-code", "codex": "codex"},
       "default": {"mode": "off", "on_unreachable": "allow"},
-      "fleets":  {"eng": {"mode": "enforce", "on_unreachable": "deny"}}
+      "fleets":  {"eng": {"mode": "enforce", "on_unreachable": "deny"}},
+      "check_attached_files": true
     }
 
 `agents` names the coding agents a tenant covers (only those with a hook the
 Votal device agent can install; CODING_AGENTS) and, for each, the registered
 agent whose runtime profile decides. A fleet's mode and on_unreachable apply
 to every covered coding agent on its laptops.
+
+`check_attached_files` (off unless true, and stored only then): files attached
+to a prompt in Claude Code and Codex are checked as uploads are, on fleets
+whose mode is not off (docs/specs/hook-attached-files.md). Laptops need agent
+0.22.0; older agents ignore it.
 
 Stored only when set, so a tenant that never uses it keeps its policy hash
 and its laptops keep their bundles. Each fleet's bundle carries only its own
@@ -43,7 +49,7 @@ DEFAULT_AGENTS = {"claude_code": "claude-code"}
 #: tenants' bundles do not change.
 DEFAULT_AGENT_IDS = {"claude_code": "claude-code", "codex": "codex", "copilot": "copilot",
                      "opencode": "opencode"}
-_KEYS = {"agents", "default", "fleets"}
+_KEYS = {"agents", "default", "fleets", "check_attached_files"}
 _SETTING_KEYS = {"mode", "on_unreachable"}
 _AGENT_ID = re.compile(r"^[A-Za-z0-9_.@:-]{1,200}$")
 CACHE_S = 30
@@ -76,7 +82,8 @@ def validate(raw: Any, errors: list[str], *, valid_fleet, max_fleets: int) -> di
         return {}
     for k in raw:
         if k not in _KEYS:
-            errors.append(f"agent_hooks: unknown field '{k}' (allowed: agents, default, fleets)")
+            errors.append(f"agent_hooks: unknown field '{k}' (allowed: agents, check_attached_files, "
+                          f"default, fleets)")
     agents_raw = raw.get("agents", DEFAULT_AGENTS)
     agents = {}
     if not isinstance(agents_raw, dict) or not agents_raw:
@@ -103,11 +110,18 @@ def validate(raw: Any, errors: list[str], *, valid_fleet, max_fleets: int) -> di
             errors.append(f"agent_hooks.fleets.{fleet}: fleet id is lowercase letters, digits, . _ -")
             continue
         fleets[fleet] = _setting(s, f"agent_hooks.fleets.{fleet}", errors)
-    return {"agents": agents, "default": default, "fleets": fleets}
+    files = raw.get("check_attached_files", False)
+    if not isinstance(files, bool):
+        errors.append("agent_hooks.check_attached_files: true or false")
+    out = {"agents": agents, "default": default, "fleets": fleets}
+    if files is True:
+        out["check_attached_files"] = True
+    return out
 
 
 def resolve(policy: dict, fleet: str) -> Optional[dict]:
-    """One fleet's {"agents", "mode", "on_unreachable"}, or None when the
+    """One fleet's {"agents", "mode", "on_unreachable"}, with
+    "check_attached_files" when the tenant turned it on, or None when the
     tenant has never set agent_hooks (the bundle then carries nothing)."""
     block = policy.get("agent_hooks")
     if not block:
@@ -115,6 +129,8 @@ def resolve(policy: dict, fleet: str) -> Optional[dict]:
     s = block["fleets"].get(fleet, block["default"])
     out = {"agents": dict(block["agents"]), "mode": s["mode"],
            "on_unreachable": s["on_unreachable"]}
+    if block.get("check_attached_files") is True:
+        out["check_attached_files"] = True
     if disabled():
         out["mode"] = "off"
     return out

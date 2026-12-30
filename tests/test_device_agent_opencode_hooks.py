@@ -40,7 +40,7 @@ def _hooks(tmp_path, os_name="macos", system=True):
 def test_opencode_gets_the_plugin_and_the_pin(tmp_path):
     h = _hooks(tmp_path)
     report = h.apply(OPENCODE)
-    assert report == {"opencode": {"state": "active", "hook_version": "4",
+    assert report == {"opencode": {"state": "active", "hook_version": vh.HOOK_VERSION,
                                    "settings_hash": report["opencode"]["settings_hash"]}}
     assert h.opencode_plugin_path == tmp_path / "opencode" / "plugins" / "votal-shield.js"
     text = h.opencode_plugin_path.read_text()
@@ -86,7 +86,7 @@ def test_off_after_on_leaves_a_plugin_that_does_nothing(tmp_path):
 def test_off_never_on_and_not_covered_write_nothing(tmp_path):
     h = _hooks(tmp_path)
     assert h.apply({**OPENCODE, "mode": "off"}) == {"opencode": {"state": "off",
-                                                                "hook_version": "4"}}
+                                                                "hook_version": vh.HOOK_VERSION}}
     assert h.apply({**OPENCODE, "agents": {"claude_code": "claude-code"}}).get("opencode") is None
     assert not (tmp_path / "opencode").exists()
 

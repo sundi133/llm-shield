@@ -56,7 +56,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from votal_device_agent import hook_scripts
+from votal_device_agent import hook_files, hook_scripts
 
 CLAUDE_CODE = "claude_code"
 CODEX = "codex"
@@ -64,8 +64,8 @@ COPILOT = "copilot"
 OPENCODE = "opencode"
 CODING_AGENTS = (CLAUDE_CODE, CODEX, COPILOT, OPENCODE)
 #: 2: UserPromptSubmit next to PreToolUse, and Codex. 3: GitHub Copilot.
-#: 4: OpenCode.
-HOOK_VERSION = "4"
+#: 4: OpenCode. 5: hooks that Codex loads, and files attached to a prompt.
+HOOK_VERSION = "5"
 CODEX_MATCHER = "*"
 #: The same matcher the portal's rollout files use (core/runtime_policy/hook_kit.py).
 MATCHER = "Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Glob|Grep|WebFetch|mcp__.*"
@@ -158,8 +158,12 @@ def _toml_str(value: str) -> str:
 
 class AgentHooks:
     def __init__(self, paths: HookPaths, state_dir: str | Path, *, local_port: int,
-                 os_name: str):
+                 os_name: str, helper: str = ""):
         self.paths, self.local_port, self.os_name = paths, local_port, os_name
+        #: This agent's own binary, which the attached-file hook starts as the
+        #: person. "" when run from source: that hook is then not written.
+        self.helper = helper
+        self.files = ""                 # "", "allow" or "block": see apply()
         self.state_path = Path(state_dir) / STATE_FILE
         self.secret_path = Path(state_dir) / "local_secret"
         self.report: dict = {}          # what the heartbeat sends: {coding_agent: state}
@@ -214,12 +218,33 @@ class AgentHooks:
                 return cmd
         return cmd + " || exit 2"
 
+    @property
+    def files_script_path(self) -> Path:
+        return self.paths.hooks_dir / "hook_files.sh"
+
+    def files_command(self, target: str) -> str:
+        """The second prompt hook, for files attached to the prompt. The first
+        stays as it is; the coding agent runs both at the same time, and either
+        can refuse the prompt."""
+        args = f"--target {target} --on-failure {self.files}"
+        block = self.files == "block"
+        if self.os_name == "windows":
+            cmd = f'"{self.helper}" hook-files {args}'
+            if target == "codex":           # run by PowerShell, which has no "||"
+                return f"& {cmd}" + ("; if (-not $?) { exit 2 }" if block else "")
+        else:
+            cmd = f"/bin/sh '{self.files_script_path}' --helper '{self.helper}' {args}"
+        return cmd + (" || exit 2" if block else " || exit 0")
+
     def settings_text(self) -> str:
         """Claude Code's managed settings: before each tool call and on each prompt."""
         cmd = {"type": "command", "command": self.hook_command("claude-code"),
                "timeout": HOOK_TIMEOUT_S}
+        prompt = [dict(cmd)]
+        if self.files:
+            prompt.append({**cmd, "command": self.files_command("claude-code")})
         settings = {"hooks": {"PreToolUse": [{"matcher": MATCHER, "hooks": [dict(cmd)]}],
-                              "UserPromptSubmit": [{"hooks": [dict(cmd)]}]},
+                              "UserPromptSubmit": [{"hooks": prompt}]},
                     "allowManagedHooksOnly": True}
         return json.dumps(settings, indent=2) + "\n"
 
@@ -235,9 +260,9 @@ class AgentHooks:
         docs/specs/hook-attached-files.md section 11)."""
         key = "windows_managed_dir" if self.os_name == "windows" else "managed_dir"
         q = _toml_str
-        command = self.hook_command("codex")
 
-        def hook(event: str, msg: str, matcher: str = "") -> str:
+        def hook(event: str, msg: str, matcher: str = "",
+                 command: str = self.hook_command("codex")) -> str:
             return (f"\n[[hooks.{event}]]\n"
                     + (f"matcher = {q(matcher)}\n" if matcher else "")
                     + f"[[hooks.{event}.hooks]]\n"
@@ -251,7 +276,9 @@ class AgentHooks:
                 "[hooks]\n"
                 f"{key} = {q(str(self.paths.hooks_dir))}\n"
                 + hook("PreToolUse", "Votal Shield: checking this call", CODEX_MATCHER)
-                + hook("UserPromptSubmit", "Votal Shield: checking this message"))
+                + hook("UserPromptSubmit", "Votal Shield: checking this message")
+                + (hook("UserPromptSubmit", "Votal Shield: checking attached files",
+                        command=self.files_command("codex")) if self.files else ""))
 
     def _drop_old_codex_hooks(self) -> None:
         """hooks/codex/hooks.json, which agents before this one wrote and Codex
@@ -434,10 +461,14 @@ class AgentHooks:
 
     # ── apply ───────────────────────────────────────────────────────
 
-    def apply(self, setting: Optional[dict]) -> dict:
+    def apply(self, setting: Optional[dict], files: str = "") -> dict:
         """Make this laptop match the fleet's resolved agent_hooks setting
         ({"agents", "mode", "on_unreachable"} or None). Returns the report:
-        one entry per coding agent that is covered or was ever on."""
+        one entry per coding agent that is covered or was ever on.
+
+        files: "" when files attached to a prompt are not checked, else what
+        happens to the prompt when they cannot be, "allow" or "block"."""
+        self.files = files if self.helper else ""
         data = self._load()
         mode_on = bool(setting) and setting.get("mode") in ON_MODES
         covered = set((setting or {}).get("agents") or {})
@@ -526,6 +557,8 @@ class AgentHooks:
         self._write_if_changed(self.script_path, script, 0o755)
         self._write_if_changed(self.conf_path, self.conf_text(
             setting.get("on_unreachable", "allow")), 0o644)
+        if self.files and self.os_name != "windows":
+            self._write_if_changed(self.files_script_path, hook_files.HOOK_FILES_SH, 0o755)
         os.chmod(self.paths.hooks_dir, 0o755)
         self._grant_users_read()
 

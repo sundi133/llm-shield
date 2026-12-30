@@ -806,6 +806,11 @@ What to know:
 - **One laptop, fewer apps:** `VOTAL_FILE_SCREENING_APPS=chatgpt,claude` in
   the agent's environment limits that laptop to the apps listed. It can only
   narrow the policy, never add an app.
+- **Files attached in Claude Code and Codex** (agent 0.22.0) have their own
+  switch, with the coding agent hooks: see
+  [Files attached to a prompt]({{ "/claude-code-runtime-guardrails/#files-attached-to-a-prompt" | relative_url }}).
+  The heartbeat counters are `hook_file_checked`, `hook_file_blocked` and
+  `hook_file_unreadable`.
 - **Is an app changing its uploads?** The heartbeat counter
   `file_unmatched_ai_upload` counts multipart and binary bodies over 64 KB on
   AI hosts that no matcher took.
