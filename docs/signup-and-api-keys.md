@@ -39,8 +39,8 @@ address sends you a sign-in link instead.
 
 ## Make your first API key
 
-On the Overview, **Make your first key** opens the key dialog (or go to
-**APIs & SDKs**, **API Keys**, **+ New Key**):
+On the Overview, under **What do you want to protect?**, **Create a key** opens
+the key dialog (or go to **APIs & SDKs**, **API Keys**, **+ New Key**):
 
 - **Label**: what will use the key, for example `my-app`.
 - **What is this key for?**
@@ -53,6 +53,29 @@ On the Overview, **Make your first key** opens the key dialog (or go to
 Choose **Create Key** and copy it at once: it is shown once and never stored.
 You can have up to 10 keys, and revoke any of them on the same page.
 
+## What do you want to protect?
+
+| You want to protect | Start here | Needs an API key first? |
+|---|---|---|
+| An AI app or agent you build | [Use it](#use-it), below | Yes |
+| Laptops: what people put into ChatGPT, Claude, Copilot and other AI tools | [Protect laptops](/endpoint/) | Yes, to open the laptop pages: [sign in with a key](#sign-in-with-a-key). The laptops themselves need none, the rollout kit has what they need |
+| A website or API, from AI agents | [Detect AI agents](/agent-detection/) | No. It uses a site key |
+
+## Sign in with a key
+
+Some portal pages, **Endpoints > Endpoint DLP** among them, open only when you
+sign in with an API key. With an emailed link, a password or SSO they show
+**Invalid tenant context. Please check your API key.**
+
+1. Go to **APIs & SDKs**, **API Keys**, **+ New Key**. For **What is this key
+   for?** choose **Managing this workspace's settings**, then **Create Key**.
+   Copy the key.
+2. Open **Account**, at the bottom left, and choose **Sign out**.
+3. On the sign-in page choose **Use an API key instead** and paste the key.
+
+This key has full access to your workspace. Keep it in a password manager,
+never in an app or a script, and revoke it when you no longer need it.
+
 ## Use it
 
 Send the key in the `X-API-Key` header to `https://api.guardrails.votal.ai`:
@@ -64,9 +87,15 @@ curl -sS https://api.guardrails.votal.ai/guardrails/input -H "Content-Type: appl
 A new workspace **blocks** what its policy finds (`"safe": false`,
 `"action": "block"`), starting from the General Baseline policy: prompt
 attacks and toxic content are blocked, personal data is flagged. Change the
-policy under **I/O Guardrails**. To try a policy without blocking anything, an
+policy under **Policies > Input & Output Guardrails**. To try a policy without blocking anything, an
 administrator can switch the workspace to **monitor**: findings are then
 recorded and reported in `would_block`, and `"safe"` stays `true`.
+
+## Next steps
+
+[Start here (cloud)]({{ "/start/" | relative_url }}) picks up from here: how to
+connect your app, LLM proxy, agents, MCP servers and employees' laptops,
+inviting your team, and running in monitor mode before you enforce.
 
 ## Sign in again
 
@@ -86,6 +115,30 @@ you sign in with your identity provider.
 When the trial ends your keys stop working (`402 trial_ended`). You can still
 sign in to the portal, and your workspace and its settings are kept: contact
 Votal to continue on a paid plan.
+
+### Laptops on a trial
+
+Laptops running the [device agent](/device-dlp-agent/) share the workspace's
+daily requests. Each one makes about 600 a day just staying in sync, or about
+900 with **Record the signed-in user** on, and one more for each AI prompt it
+checks. Keep a trial to **5 laptops or fewer**.
+
+When the daily limit is used up, or the trial has ended:
+
+- Your own rules on the laptop still block and mask, from the last policy it
+  received: in full for 24 hours, then for 7 days of grace, then only known
+  secrets are masked.
+- Your Shield guardrails do not answer. With **fail mode** `allow` (the
+  default) the prompt is sent. With `block`, laptops in fleets set to
+  enforce block AI prompts until Shield answers again.
+
+Uninstall the agent when a trial ends and you are not continuing, above all if
+you chose `block`.
+
+### Website detection on a trial
+
+[AI Agent Detection](/agent-detection-quickstart/) uses a site key, not an API
+key. Visits to your site do not use the workspace's daily requests.
 
 ## For operators: switching sign-up on
 

@@ -29,7 +29,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-test.txt
 
+      - name: Web servers for the forwarding recipes
+        # tests/test_agd_forward_only_shs.py runs our Nginx and Apache rules for
+        # real. The runner image ships both; install whichever is missing.
+        run: command -v nginx && command -v apache2 || (sudo apt-get update -qq && sudo apt-get install -y -qq nginx apache2)
+
       - name: Run test suite
+        env:
+          SHIELD_REQUIRE_WEB_SERVERS: "1"
         # `python -m pytest` puts the repo root on sys.path so the top-level
         # packages (core/, api/, storage/) import without a src layout.
         run: python -m pytest tests -q
@@ -120,7 +127,7 @@ jobs:
       - name: Run the store flows on both clients
         env:
           SHIELD_TEST_REDIS_URL: redis://localhost:6379/15
-        run: python -m pytest tests/test_redis_client_compat.py -q -rs
+        run: python -m pytest tests/test_redis_client_compat.py tests/test_agd_hot_store.py -q -rs
 
   clickhouse-live:
     # The ClickHouse telemetry store (docs/specs/clickhouse-telemetry.md) is unit

@@ -21,7 +21,8 @@ Keys (tenant-scoped):
   agd:{t}:notify_state      JSON {"last_sent", "channels": {...}, "pending": {...}}
   agd:{t}:notify_queue      LIST of item JSON, newest last, capped at 200, 1 day
   agd:{t}:notify_count      detections in the window, exact past the cap, 1 day
-  agd:{t}:ntf:{shs}         rank of the strongest trigger sent, 24 h
+  agd:{t}:ntf:{shs}         JSON {"r": rank of the strongest trigger sent, "last": when,
+                            "n": returns alerted}, 24 h (a bare rank from before is read too)
   agd:{t}:ntf:fleet:{id}    "1", 24 h
   agd:{t}:notify_tests:{m}  test sends in minute m, 120 s
 """
@@ -45,6 +46,10 @@ log = logging.getLogger("votal.agent_detection.notify")
 
 EVENT = "agent_detection.detected"
 KILL_ENV = "SHIELD_AGD_NOTIFY"
+RETURN_ENV = "SHIELD_AGD_NOTIFY_RETURN"
+DEFAULT_RETURN_S = 3600
+RETURN_RANGE = (600, 86_400)            # 0 turns returns off
+MAX_RETURNS = 6                         # per session per day
 CHANNELS = ("webhook", "slack", "email")
 TRIGGERS = ("proven", "clear_agent", "fleet", "grey")
 RANK = {"grey": 1, "clear_agent": 2, "proven": 3}
@@ -85,6 +90,12 @@ def enabled_env() -> bool:
     return (os.environ.get(KILL_ENV, "on") or "on").strip().lower() not in ("off", "0", "false", "no")
 
 
+def returns_env() -> bool:
+    """Spec agd-one-controller-return-alerts (B): SHIELD_AGD_NOTIFY_RETURN=off
+    stops "came back" alerts for every tenant."""
+    return (os.environ.get(RETURN_ENV, "on") or "on").strip().lower() not in ("off", "0", "false", "no")
+
+
 def _reset_memory_for_tests() -> None:
     with _lock:
         _mem.clear()
@@ -96,7 +107,7 @@ def _reset_memory_for_tests() -> None:
 def default_settings() -> dict:
     return {"enabled": False,
             "triggers": {"proven": True, "clear_agent": True, "fleet": True, "grey": False},
-            "include_declared": False, "digest_s": DEFAULT_DIGEST_S,
+            "include_declared": False, "digest_s": DEFAULT_DIGEST_S, "return_after_s": DEFAULT_RETURN_S,
             "channels": {"webhook": True, "slack": {"url": "", "enabled": True},
                          "email": {"to": [], "enabled": True}},
             "updated_by": "", "updated_at": 0}
@@ -116,6 +127,9 @@ def load(tenant: str) -> dict:
     d = st.get("digest_s")
     if isinstance(d, int) and DIGEST_RANGE[0] <= d <= DIGEST_RANGE[1]:
         out["digest_s"] = d
+    r = st.get("return_after_s")
+    if isinstance(r, int) and not isinstance(r, bool) and (r == 0 or RETURN_RANGE[0] <= r <= RETURN_RANGE[1]):
+        out["return_after_s"] = r
     ch = st.get("channels") or {}
     if isinstance(ch.get("webhook"), bool):
         out["channels"]["webhook"] = ch["webhook"]
@@ -152,7 +166,7 @@ def apply_update(cur: dict, new: dict) -> dict:
     if not isinstance(new, dict):
         raise ValueError("send a JSON object")
     out = copy.deepcopy(cur)
-    _unknown(new, ("enabled", "triggers", "include_declared", "digest_s", "channels"), "settings")
+    _unknown(new, ("enabled", "triggers", "include_declared", "digest_s", "return_after_s", "channels"), "settings")
     if "enabled" in new:
         out["enabled"] = _bool(new["enabled"], "enabled")
     if "triggers" in new:
@@ -169,6 +183,12 @@ def apply_update(cur: dict, new: dict) -> dict:
         if isinstance(d, bool) or not isinstance(d, int) or not DIGEST_RANGE[0] <= d <= DIGEST_RANGE[1]:
             raise ValueError(f"digest_s must be a whole number of seconds from {DIGEST_RANGE[0]} to {DIGEST_RANGE[1]}")
         out["digest_s"] = d
+    if "return_after_s" in new:
+        r = new["return_after_s"]
+        if isinstance(r, bool) or not isinstance(r, int) or not (r == 0 or RETURN_RANGE[0] <= r <= RETURN_RANGE[1]):
+            raise ValueError(f"return_after_s must be 0 (off) or a whole number of seconds from "
+                             f"{RETURN_RANGE[0]} to {RETURN_RANGE[1]}")
+        out["return_after_s"] = r
     ch = new.get("channels")
     if ch is not None:
         if not isinstance(ch, dict):
@@ -263,30 +283,42 @@ def _mem_get(k: str, now: float):
     return v[0]
 
 
-def _seen_rank(tenant: str, name: str, now: float) -> int:
-    r, k = ind._r(), _key(tenant, name)
+def _seen(tenant: str, name: str, now: float) -> dict:
+    """The once-a-day mark: {"r": rank sent, "last": when, "n": returns
+    alerted}. A bare rank written before returns existed reads as r."""
+    r, k = ind._rh(), _key(tenant, name)
     if r is None:
         with _lock:
             v = _mem_get(k, now)
     else:
         v = ind._d(r.get(k))
     try:
-        return int(v or 0)
-    except (TypeError, ValueError):
-        return 0
+        d = json.loads(v) if isinstance(v, str) and v.startswith("{") else {"r": int(v or 0)}
+        return {"r": int(d.get("r") or 0), "last": float(d.get("last") or 0), "n": int(d.get("n") or 0)}
+    except (TypeError, ValueError, AttributeError):
+        return {"r": 0, "last": 0.0, "n": 0}
+
+
+def _seen_rank(tenant: str, name: str, now: float) -> int:
+    return _seen(tenant, name, now)["r"]
+
+
+def _set_seen(tenant: str, name: str, mark: dict, now: float) -> None:
+    r, k = ind._rh(), _key(tenant, name)
+    raw = json.dumps({"r": mark["r"], "last": round(mark["last"]), "n": mark["n"]}, separators=(",", ":"))
+    if r is None:
+        with _lock:
+            _mem[k] = (raw, now + SEEN_TTL_S)
+    else:
+        r.set(k, raw, ex=SEEN_TTL_S)
 
 
 def _set_rank(tenant: str, name: str, rank: int, now: float) -> None:
-    r, k = ind._r(), _key(tenant, name)
-    if r is None:
-        with _lock:
-            _mem[k] = (str(rank), now + SEEN_TTL_S)
-    else:
-        r.set(k, str(rank), ex=SEEN_TTL_S)
+    _set_seen(tenant, name, {"r": rank, "last": now, "n": 0}, now)
 
 
 def _enqueue(tenant: str, item: dict, now: float) -> None:
-    r, qk, ck = ind._r(), _key(tenant, "notify_queue"), _key(tenant, "notify_count")
+    r, qk, ck = ind._rh(), _key(tenant, "notify_queue"), _key(tenant, "notify_count")
     raw = json.dumps(item, separators=(",", ":"))
     if r is None:
         with _lock:
@@ -305,7 +337,7 @@ def _enqueue(tenant: str, item: dict, now: float) -> None:
 
 def _take_queue(tenant: str, now: float) -> tuple[list[dict], int]:
     """Everything waiting, and how many detections it stands for."""
-    r, qk, ck = ind._r(), _key(tenant, "notify_queue"), _key(tenant, "notify_count")
+    r, qk, ck = ind._rh(), _key(tenant, "notify_queue"), _key(tenant, "notify_count")
     if r is None:
         with _lock:
             raw, count = _mem_get(qk, now) or [], _mem_get(ck, now) or 0
@@ -331,7 +363,7 @@ def _take_queue(tenant: str, now: float) -> tuple[list[dict], int]:
 
 def queue_len(tenant: str, now: Optional[float] = None) -> int:
     now = time.time() if now is None else now
-    r, qk = ind._r(), _key(tenant, "notify_queue")
+    r, qk = ind._rh(), _key(tenant, "notify_queue")
     if r is None:
         with _lock:
             return len(_mem_get(qk, now) or [])
@@ -339,7 +371,7 @@ def queue_len(tenant: str, now: Optional[float] = None) -> int:
 
 
 def clear_queue(tenant: str) -> None:
-    r = ind._r()
+    r = ind._rh()
     keys = (_key(tenant, "notify_queue"), _key(tenant, "notify_count"))
     if r is None:
         with _lock:
@@ -389,7 +421,12 @@ def _proven(verdict: dict) -> bool:
     return proven(verdict)
 
 
-def session_item(sess: dict, trigger: str) -> dict:
+def _quiet_words(s: float) -> str:
+    h = s / 3600
+    return f"{round(h)} h" if h >= 1 else f"{max(1, round(s / 60))} min"
+
+
+def session_item(sess: dict, trigger: str, quiet_s: Optional[float] = None) -> dict:
     """What any channel may say about a session. Built from an allowlist of
     fields: never the address, network, client strings, cookies or decoy UA."""
     from core.agent_detection import scoring
@@ -404,10 +441,14 @@ def session_item(sess: dict, trigger: str) -> dict:
     pages = list(dict.fromkeys(p for p in pages if p))[:MAX_PAGES]
     score = v.get("score")
     shs = str(sess.get("shs") or "")
-    return {"kind": "session", "id": shs, "short": shs[:10], "trigger": trigger, "label": LABELS[trigger],
+    item = {"kind": "session", "id": shs, "short": shs[:10], "trigger": trigger, "label": LABELS[trigger],
             "score": round(float(score), 2) if isinstance(score, (int, float)) else None,
             "why": [w for w in why if w][:MAX_WHY], "pages": pages,
             "first": sess.get("first"), "last": sess.get("last"), "declared": bool(v.get("declared"))}
+    if quiet_s is not None:
+        item.update({"returned": True, "quiet_s": round(quiet_s),
+                     "label": f"Came back after {_quiet_words(quiet_s)}: {LABELS[trigger]}"})
+    return item
 
 
 def fleet_item(f: dict) -> dict:
@@ -440,21 +481,51 @@ def trigger_for(st: dict, sess: dict, before_band: Optional[str]) -> Optional[st
     return None
 
 
+def _standing(st: dict, sess: dict) -> Optional[str]:
+    """What a caught session is now, whatever it was before: proof or Likely
+    AI agent (Needs review never comes back as news)."""
+    from core.agent_detection import scoring
+    v = sess.get("verdict") or {}
+    if scoring.exempt(v) and not st["include_declared"]:
+        return None
+    if st["triggers"]["proven"] and _proven(v):
+        return "proven"
+    if st["triggers"]["clear_agent"] and v.get("band") == "clear_agent":
+        return "clear_agent"
+    return None
+
+
 def consider(tenant: str, st: dict, sess: dict, before_band: Optional[str],
-             now: Optional[float] = None) -> Optional[str]:
-    """Queue the session if it is news. Returns the trigger queued, or None."""
+             now: Optional[float] = None, before_last: float = 0.0,
+             first_new: float = 0.0) -> Optional[str]:
+    """Queue the session if it is news. Returns the trigger queued, or None.
+
+    News is a stronger verdict than already sent today, or (spec
+    agd-one-controller-return-alerts, B) a caught session active again after
+    `return_after_s` of quiet: `before_last` is its last activity before this
+    batch, `first_new` the earliest new activity."""
     if not st.get("enabled"):
         return None
     now = time.time() if now is None else now
-    trig = trigger_for(st, sess, before_band)
     shs = sess.get("shs")
-    if not trig or not isinstance(shs, str) or not shs:
+    if not isinstance(shs, str) or not shs:
         return None
     name = f"ntf:{shs}"
-    if _seen_rank(tenant, name, now) >= RANK[trig]:
+    mark = _seen(tenant, name, now)
+    trig = trigger_for(st, sess, before_band)
+    if trig and mark["r"] < RANK[trig]:
+        _set_seen(tenant, name, {"r": RANK[trig], "last": now, "n": mark["n"]}, now)
+        _enqueue(tenant, session_item(sess, trig), now)
+        return trig
+    gap = st.get("return_after_s", DEFAULT_RETURN_S)
+    quiet = float(first_new or 0) - float(before_last or 0)
+    if not (gap and returns_env() and before_last and first_new and quiet >= gap and mark["n"] < MAX_RETURNS):
         return None
-    _set_rank(tenant, name, RANK[trig], now)
-    _enqueue(tenant, session_item(sess, trig), now)
+    trig = _standing(st, sess)
+    if not trig:
+        return None
+    _set_seen(tenant, name, {"r": max(mark["r"], RANK[trig]), "last": now, "n": mark["n"] + 1}, now)
+    _enqueue(tenant, session_item(sess, trig, quiet_s=quiet), now)
     return trig
 
 
@@ -756,7 +827,7 @@ def flush(tenant: str, now: Optional[float] = None, st: Optional[dict] = None) -
 def test_allowed(tenant: str, now: Optional[float] = None) -> bool:
     """At most TESTS_PER_MINUTE test sends per tenant per minute."""
     now = time.time() if now is None else now
-    r, k = ind._r(), _key(tenant, f"notify_tests:{int(now // 60)}")
+    r, k = ind._rh(), _key(tenant, f"notify_tests:{int(now // 60)}")
     if r is None:
         with _lock:
             n = (_mem_get(k, now) or 0) + 1

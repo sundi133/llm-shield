@@ -13,6 +13,20 @@ description: The laptop agent screens files uploaded from AI apps beyond ChatGPT
 > and Claude can be turned on (`READY_FILE_SCREENING_APPS`). The other apps
 > show greyed out in the portal and are refused by validation ("not
 > available yet") until their agent task ships after task 0 measures them.
+> Task 4 (generic) built 2026-12-29 ahead of tasks 2 and 3, because it needs
+> no measurement: agent 0.21.0 also honours the per-app ticks,
+> `VOTAL_FILE_SCREENING_APPS` and the `file_unmatched_ai_upload` counter
+> (from task 2). `generic` joins `READY_FILE_SCREENING_APPS`. Grok and
+> DeepSeek and Gemini (task 3, web) and Perplexity (task 2, web only) built
+> the same day from the section 10 findings. Copilot and the desktop apps
+> remain. Added in build: a host routed only for an app's uploads (not in
+> `ai_hosts`) passes every request that is not a screened upload untouched,
+> never read as a prompt, because `push.clients6.google.com` serves all of
+> Google.
+> Changed in review: an unticked named app's multipart upload is still taken
+> by generic when generic is ticked, so shipping a named matcher never drops
+> an app a generic tenant already screened. "When the matched app is not
+> ticked, the request is handled exactly as today" holds with generic off.
 > Asked for: "write the spec for desktop app uploads", after testing
 > source code protection showed that uploads from desktop AI apps other than
 > ChatGPT and Claude reach the AI service without a check.
@@ -327,6 +341,25 @@ cover yet shows as `not_covered`.
 4. **Agent, generic matcher** (opt-in).
 5. **Runbook and live check** on Mac and Windows; update the POC page's
    desktop section.
+
+## 10. Task 0 findings (web, 2026-12-29)
+
+Measured in Chrome on macOS, signed in, uploading one made-up 97-byte text
+file to each app's composer (not sent in a chat). Request shapes only; no
+values were recorded. Desktop apps are not measured yet.
+
+| App | Upload request | File, name, type | Storage host | Generic catches it |
+|---|---|---|---|---|
+| Perplexity | 1. `POST www.perplexity.ai/rest/uploads/batch_create_upload_urls` (JSON `files`) returns a presigned S3 form. 2. `POST https://ppl-ai-file-upload.s3.amazonaws.com/`, `multipart/form-data`, S3 policy fields then `file` last | part `file`, its filename and Content-Type | `ppl-ai-file-upload.s3.amazonaws.com` (a bucket host, not `s3.amazonaws.com`) | yes, once the bucket host is routed (ticking Perplexity) |
+| Copilot | not measured: `copilot.com` sent the test browser to a Microsoft 365 sign-in | | | |
+| Gemini | 1. `POST push.clients6.google.com/upload/` with `x-goog-upload-protocol: resumable`, `x-goog-upload-command: start`, body `File name: <name>`; the answer's `x-goog-upload-url` is the same host and path with `upload_id`. 2. `POST` that URL with `x-goog-upload-command: upload, finalize`, `x-goog-upload-offset: 0`, the raw file as the body | the whole body; the name from step 1 (NameBook by `upload_id`); type from the extension | `push.clients6.google.com` (Google's shared upload host: match only `Origin: https://gemini.google.com`) | no (not multipart) |
+| Grok | `POST grok.com/http/upload-file-v2/direct`, `multipart/form-data` | part `file` | none | yes |
+| DeepSeek | `POST chat.deepseek.com/api/v0/file/upload_file`, `multipart/form-data` (plus a proof-of-work header) | part `file` | none | yes |
+
+None of the measured web uploads is chunked for a small file. Gemini's
+protocol allows chunks (`upload` without `finalize`): a request that does not
+finalize at offset 0 is not one whole file, so it is sent and noted, never
+screened in part.
 
 ## Invariant checklist
 

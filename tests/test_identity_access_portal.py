@@ -81,7 +81,7 @@ def test_the_reviewers_only_switch():
 
 def test_devices_warn_on_agents_older_than_0_20_0():
     from core.dlp.kits import DEFAULT_AGENT_VERSION
-    assert DEFAULT_AGENT_VERSION == "0.20.0"
+    assert tuple(int(x) for x in DEFAULT_AGENT_VERSION.split(".")) >= (0, 20, 0)
     assert "ddVerLt(r.agent_version, '0.20.0')" in HTML
     assert "fleet AI apps and exception settings only" in HTML
 

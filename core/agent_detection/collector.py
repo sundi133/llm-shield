@@ -454,7 +454,11 @@ def create_app() -> FastAPI:
         hit = decoy_cache.get(tenant)
         if hit and time.monotonic() - hit[0] < SITEKEY_CACHE_S:
             return hit[1]
-        st = decoys.load(tenant)
+        try:
+            st = decoys.load(tenant)
+        except Exception as exc:            # noqa: BLE001 - Redis away: last known settings, else no decoy
+            log.warning("decoy settings unavailable: %s", type(exc).__name__)
+            return hit[1] if hit else None
         if len(decoy_cache) > 10_000:
             decoy_cache.clear()
         decoy_cache[tenant] = (time.monotonic(), st)
@@ -463,6 +467,15 @@ def create_app() -> FastAPI:
     _NOT_FOUND = Response(status_code=404, headers={"Cache-Control": "no-store"})
     _DECOY_HEADERS = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow",
                       "X-Content-Type-Options": "nosniff"}
+
+    def _lookup(fn, *args):
+        """A trap-code lookup for the decoy answer. Redis away counts as "not
+        issued": the visitor gets the unfollowed decoy, never a 500."""
+        try:
+            return fn(*args)
+        except Exception as exc:            # noqa: BLE001 - fail open: the decoy still answers
+            log.warning("decoy code lookup failed: %s", type(exc).__name__)
+            return None
 
     async def decoy(request: Request, path: str):
         """Spec 2.6 and 14.3. One code per visitor per day across the decoys:
@@ -507,14 +520,14 @@ def create_app() -> FastAPI:
             if presented in own:
                 followed = True
             elif traps.CODE_RE.match(presented):
-                owner = traps.owner_of(tenant, presented)
+                owner = _lookup(traps.owner_of, tenant, presented)
                 if owner and owner != who:
                     followed, code_from = True, owner
         hit_kind = kind
         crumb = (request.query_params.get("c") or "").strip().lower()[:16]
         if not followed and crumb:          # tagless H7: a breadcrumb from an API error, followed
-            bhit = tagless_proof.breadcrumb_hit(tenant, site.get("forward_secret") or "", crumb, who,
-                                                request.method, pseudo)
+            bhit = _lookup(tagless_proof.breadcrumb_hit, tenant, site.get("forward_secret") or "", crumb, who,
+                           request.method, pseudo)
             if bhit:
                 followed, hit_kind = True, tagless_proof.T7
                 code_from = bhit.get("code_from") or code_from
@@ -526,7 +539,7 @@ def create_app() -> FastAPI:
             if key_seen in own_d3:
                 key_match = True
             else:
-                owner = traps.owner_of(tenant, key_seen)
+                owner = _lookup(traps.owner_of, tenant, key_seen)
                 if owner and owner != who:
                     key_match, code_from = True, owner
 

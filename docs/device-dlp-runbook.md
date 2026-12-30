@@ -12,8 +12,8 @@ For the admins who run the Votal device agent once it is rolled out. Setting
 it up is in the [admin guide](/device-dlp-agent/). Every procedure here says
 what to do, how long it takes to take effect, and what to check afterwards.
 
-In the portal, everything is under **Enterprise Controls, then Device DLP**
-unless stated.
+In the portal, everything is under **Endpoints > Endpoint DLP** unless stated.
+The page itself is headed **Device DLP**.
 
 ## How fast changes reach laptops
 
@@ -115,8 +115,8 @@ The policy editor validates every change before saving.
 
 ## Users ask for an exception (agent 0.8.0)
 
-When **Let users request exceptions** is on (Enterprise Controls, Exception
-Requests), a person whose message or upload Shield blocked can ask for an
+When **Let users request exceptions** is on (**Policies > Policy
+Exceptions**), a person whose message or upload Shield blocked can ask for an
 exception from the laptop:
 
 - The block message in the app ends with "Ask for an exception at
@@ -694,7 +694,7 @@ Viewer, under Windows Logs > Application.
 
 Prompts typed into Google Search AI Mode (`www.google.com/search?udm=50`) are
 screened like any other AI prompt when the policy has `google_ai_mode: true`
-(Device DLP > Policy > Google Search AI Mode). Laptops need agent 0.5.7 or
+(Endpoint DLP > Policy > Google Search AI Mode). Laptops need agent 0.5.7 or
 later; older agents ignore the switch.
 
 1. **Turn it on** in the portal and save the policy. Do not add
@@ -732,7 +732,7 @@ What to know:
 
 Files and images attached in ChatGPT (web and desktop app) or Claude (web and
 Claude Desktop) are sent to Shield's `/guardrails/file` when the policy has
-`file_screening: true` (Device DLP > Policy > Screen files and images
+`file_screening: true` (Endpoint DLP > Policy > Screen files and images
 uploaded to ChatGPT and Claude). Laptops need agent 0.6.0 or later; older
 agents ignore the switch.
 
@@ -769,10 +769,46 @@ What to know:
   an AI site not marked sanctioned in Discovery. With the guardrail off it is
   sent and noted as before. No exception request is offered for it.
 - **Which apps.** Under the checkbox, one box per app. ChatGPT and Claude
-  are ticked by default; Perplexity, Microsoft Copilot, Gemini, Grok, DeepSeek
-  and "any other upload" show as not available yet until the agent supports
-  them (docs/specs/device-agent-more-app-uploads.md). Agents 0.8.7 and earlier
-  screen ChatGPT and Claude whatever is ticked.
+  are ticked by default. Perplexity, Gemini, Grok and DeepSeek need agent
+  0.21.0 or later (measured on their websites; the Perplexity desktop app is
+  not checked yet). Microsoft Copilot shows as not available yet until the
+  agent supports it (docs/specs/device-agent-more-app-uploads.md).
+- **Perplexity needs a root reissue on Macs.** Its files go to
+  `ppl-ai-file-upload.s3.amazonaws.com`, which laptops route only while
+  Perplexity is ticked. The portal warns until the root for Macs covers it;
+  reissue it and push the new profile, or Perplexity uploads on Macs are not
+  inspected (Perplexity keeps working).
+- **Gemini, the same.** Its files go to `push.clients6.google.com`, Google's
+  shared upload host, routed only while Gemini is ticked. Only uploads whose
+  Origin is gemini.google.com are screened; other Google uploads through
+  that host pass untouched. A Gemini upload sent in parts (large files) is
+  sent and noted (`file_unscreened`), never screened in part.
+- **Text files attached in Claude (agent 0.21.0).** claude.ai and Claude
+  Desktop never upload a text file (.txt, .md, code): they read it and send
+  its text inside the chat message. The agent takes each attached file out of
+  that message and checks it as an uploaded file, so a file Shield blocks
+  blocks the message, as pasting the same text would. The heartbeat counter
+  `file_claude_attached` counts these. Agents before 0.21.0 let them through.
+- **Upload hosts are upload-only.** A request on a host routed only for an
+  app's uploads (`oaiusercontent.com`, the Perplexity bucket,
+  `push.clients6.google.com`) that is not a screened upload is passed
+  untouched, never read as a prompt.
+- **Any other upload (generic).** Agent 0.21.0 or later. Every
+  `multipart/form-data` POST or PUT with a file in it, on any AI host in the
+  policy, is held and each file is checked, so it covers apps nobody has
+  measured yet. The cost is a wait on every such request, which is why it is
+  off unless ticked. It misses apps that upload the raw file (not a form) or
+  in chunks. A listed app that is unticked is still covered by generic when
+  its upload is a form upload (Claude, Grok, DeepSeek), so ticking generic
+  never loses an app when the agent learns it by name.
+- **Unticking an app** stops its screening from agent 0.21.0. Agents before
+  0.21.0 screen ChatGPT and Claude whatever is ticked, and nothing else.
+- **One laptop, fewer apps:** `VOTAL_FILE_SCREENING_APPS=chatgpt,claude` in
+  the agent's environment limits that laptop to the apps listed. It can only
+  narrow the policy, never add an app.
+- **Is an app changing its uploads?** The heartbeat counter
+  `file_unmatched_ai_upload` counts multipart and binary bodies over 64 KB on
+  AI hosts that no matcher took.
 - **`fail_mode: block`** blocks every upload while Shield is unreachable.
 - **One laptop off:** `VOTAL_FILE_SCREENING=off` in the agent's environment,
   then restart the agent.
@@ -783,7 +819,7 @@ What to know:
 
 From agent 0.7.0 the agent shows a desktop notification with Shield's reason
 when it blocks an upload (default) or, with **Blocked uploads and prompts**,
-a prompt (Device DLP > Policy > Tell people when something is blocked). It
+a prompt (Endpoint DLP > Policy > Tell people when something is blocked). It
 exists because ChatGPT shows "Upload failed because of a network issue" for
 a blocked upload.
 
@@ -824,7 +860,7 @@ restart the agent.
 
 From agent 0.11.0 the agent can report who is signed in at each laptop, so
 Devices and Telemetry name a person, not only a hostname. It is off until you
-turn it on: Device DLP > DLP policy > **Record the signed-in user**, then
+turn it on: Endpoint DLP > Policy > **Record the signed-in user**, then
 Save. Laptops pick it up on their next policy sync.
 
 **What it records.**
@@ -939,7 +975,7 @@ customer guide is "Policies by person (laptops)" in `docs/team-policies.md`.
 | Requirement | Where |
 |---|---|
 | Agent 0.11.0 or later (0.12.0 to apply a user switch within 10 seconds) | `votal-device-agent version` |
-| **Record the signed-in user** on | Device DLP > DLP policy (see "See who is signed in" above) |
+| **Record the signed-in user** on | Endpoint DLP > Policy (see "See who is signed in" above) |
 | A connected directory, for user, group and department assignments | Endpoint DLP > Directory (see "Directory sync" above). Fleet assignments work without one. |
 | `SHIELD_IDENTITY_SCOPES=on` | Both planes: the guardrail server (it applies the policies) and the admin portal (it only decides whether the card warns that they are off). Off by default. Read live, no restart. |
 
@@ -1116,8 +1152,8 @@ install 0.10.0, or use that fleet's kit.
 ## Remove the agent from a fleet
 
 1. **Uninstall through the MDM:**
-   - Mac: run `packaging/macos/uninstall.sh` as a script, then remove the
-     profile.
+   - Mac: run the [uninstall script](/device-dlp-agent/#uninstall), then
+     remove the profile.
    - Windows: uninstall the app in Intune and remove the proxy and extension
      settings.
 2. **Revoke the fleet's kits and devices** in the portal.

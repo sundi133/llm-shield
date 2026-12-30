@@ -473,6 +473,52 @@ def _notify(fn):
         return None
 
 
+def owner_links(shs: str, entries: list[dict]) -> list[tuple[str, str]]:
+    """(owner shs, kind) for each code in these entries that was issued only to
+    another session (spec agd-one-controller-return-alerts, A): a decoy code or
+    key, a breadcrumb (T7) or a hidden-trap code. Cookie reuse is not a code."""
+    out = []
+    for e in entries:
+        if e.get("kind") == "decoy":
+            d = e.get("decoy") or {}
+            o = d.get("code_from")
+            if isinstance(o, str) and len(o) == 24 and o != shs:
+                out.append((o, "crumb" if d.get("decoy") == "T7" else "decoy"))
+        for h in (e.get("traps") or {}).get("hit") or []:
+            o = h.get("code_from") if isinstance(h, dict) else None
+            if isinstance(o, str) and len(o) == 24 and o != shs:
+                out.append((o, "trap"))
+    return out
+
+
+def _apply_owner_links(store, tenant: str, by_shs: dict, sessions: dict, changed: dict,
+                       befores: dict, newly: dict) -> None:
+    """Give the session a code was issued to the same verdict as the one that
+    used it. The owner is read from the store (it may be in an older batch);
+    a missing or expired owner is skipped."""
+    links = [(o, user, kind) for user, entries in by_shs.items() for o, kind in owner_links(user, entries)]
+    if not links:
+        return
+    missing = sorted({o for o, _, _ in links if o not in changed})
+    stored = store.get_sessions(tenant, missing) if missing else {}
+    for o, user, kind in links:
+        sess = changed.get(o) or stored.get(o)
+        if not sess:
+            continue
+        befores.setdefault(o, (sess.get("verdict") or {}).get("band"))
+        if not scoring.add_link(sess, user, kind):
+            continue                     # already linked: its stored verdict already counts it
+        had = (sess.get("verdict") or {}).get("band") if o in changed else befores[o]
+        sess["verdict"] = scoring.score(sess)
+        changed[o] = sessions[o] = sess
+        band, before = sess["verdict"]["band"], befores[o]
+        if had != band:                  # keep "entered a band this batch" counts right
+            if had != before and had in newly:
+                newly[had] -= 1
+            if band != before and band in newly:
+                newly[band] += 1
+
+
 def process_tenant(store, tenant: str, now: Optional[float] = None, owner: str = "") -> dict:
     """One cycle for one tenant. Returns counters (for logs and tests)."""
     now = time.time() if now is None else now
@@ -498,8 +544,11 @@ def process_tenant(store, tenant: str, now: Optional[float] = None, owner: str =
             changed: dict[str, dict] = {}
             newly = {"clear_agent": 0, "grey": 0}       # sessions that entered a band this batch
             befores: dict[str, Optional[str]] = {}
+            quiet: dict[str, tuple[float, float]] = {}     # shs -> (last before the batch, first new)
             for shs, entries in by_shs.items():
                 sess = sessions.get(shs) or scoring.new_session(shs)
+                stamps = [float((e.get("req") or {}).get("ts") or 0) for e in entries]
+                quiet[shs] = (float(sess.get("last") or 0), min((t for t in stamps if t), default=0.0))
                 for e in entries:
                     scoring.add(sess, e)
                 before = (sess.get("verdict") or {}).get("band")
@@ -509,12 +558,14 @@ def process_tenant(store, tenant: str, now: Optional[float] = None, owner: str =
                 band = sess["verdict"]["band"]
                 if band != before and band in newly:
                     newly[band] += 1
+            _apply_owner_links(store, tenant, by_shs, sessions, changed, befores, newly)
             stats = {"beacons": len(batch), "sessions_scored": len(changed), **newly}
             store.put_sessions(tenant, changed, now, stats)
             publish_sessions(tenant, changed, sigs, now)
             if nst:
                 for shs, sess in changed.items():
-                    if _notify(lambda: notify.consider(tenant, nst, sess, befores.get(shs), now)):
+                    bl, fn = quiet.get(shs, (0.0, 0.0))
+                    if _notify(lambda: notify.consider(tenant, nst, sess, befores.get(shs), now, bl, fn)):
                         done["notified"] += 1
             store.set_cursor(tenant, batch[-1][0])     # only after the sessions are saved
             done["entries"] += len(batch)
@@ -541,8 +592,8 @@ def store_for_env():
     """Redis when configured; otherwise ONE in-memory store per process, so a
     single-process setup (a laptop, tests) reads what its worker wrote."""
     global _MEMORY
-    from storage import tenant_store
-    r = tenant_store._get_redis()
+    from core.agent_detection import hot_store
+    r = hot_store.hot()                 # sessions, fleets, stats, streams: hot (spec 3.1)
     if r is not None:
         return RedisStore(r)
     if _MEMORY is None:

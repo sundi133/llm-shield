@@ -1,8 +1,6 @@
 ---
 title: "AI Agent Detection: add it to your web app"
 layout: default
-nav_exclude: true
-search_exclude: true
 permalink: /agent-detection-quickstart/
 description: "Add Shield's AI agent detection to any web app in about 15 minutes: create a site key, paste one script tag, check it reports, and test it with a real AI agent. Recipes for plain HTML, Next.js, React and other single-page apps, WordPress, tag managers, Nginx, Apache, Cloudflare and CloudFront."
 ---
@@ -16,9 +14,10 @@ shows you what it finds. It never sits in front of your site and never blocks
 anything by itself.
 
 This page gets you from nothing to "I can see an AI agent on my site" in
-about 15 minutes. When you are ready to act on what Shield finds, the
+about 15 minutes. Not sure this is the part you need? See
+[Detect AI agents: start here](/agent-detection/). When you are ready to act on what Shield finds, the
 [integration guide]({{ "/agent-detection-integration/" | relative_url }})
-covers watch mode, enforcement at your CDN or firewall, webhooks and decoys.
+covers enforcement at your CDN or firewall, and webhooks.
 
 1. TOC
 {:toc}
@@ -47,12 +46,18 @@ In the portal: **AI Agent Detection**, **Tag**, **New site key**.
 |---|---|
 | Origins | Your site, one per line: `https://app.example.com`. Scheme, host and port must match the address bar exactly. `http://localhost:<port>` works for testing |
 | Run only after consent | Tick it if your visitors must agree to the script first (see [Consent](#consent)) |
-| Our CDN forwards /_shs/ to the collector | Tick it only if you set up [forwarding](#option-b-forward-_shs-through-your-site) |
+| Our CDN forwards /_shs/ to the collector | Tick it only if you set up [forwarding](#option-b-forward-_shs-through-your-site). It cannot be changed later |
 | Hidden traps | Leave it on |
 | Decoy key on pages | Leave it off for now |
+| Decoys come through your app | Leave it off, unless your app (not a CDN or Nginx) will forward decoy paths |
+| Label | Optional: a name for this key, for example `shop` |
 
 **Create site key.** The card that appears shows two snippets, your key
 (`shs_pk_...`) and a status that says **no beacons yet**.
+
+The site key is public: it is in your page code. The **forward secret**, shown
+only once for keys that need one, is not. Keep it in your secret store. If you
+lose it, press **New forward secret** on the card and replace the old one.
 
 ## Step 2. Choose how the script reaches Shield
 
@@ -62,7 +67,7 @@ In the portal: **AI Agent Detection**, **Tag**, **New site key**.
 | Time | 2 minutes | 15 to 30 minutes |
 | Ad blockers | Some may block it on some visitors | Treated as your own code |
 | Content-Security-Policy | Allow Shield's address (two entries) | No change |
-| Decoys | Not available | Available |
+| [Decoys](/agent-detection-decoys/) | Through your app, or with a second site key | Available |
 
 **Start with option A.** It is enough to see detections. Move to option B
 before you enforce anything.
@@ -229,13 +234,36 @@ Everything is in **watch mode**: Shield shows what it would act on, and
 nothing reaches your edge or your SIEM. Results depend on your traffic, so let
 it watch real visitors for one to two weeks before deciding to enforce.
 
+## Step 6. Get told about it
+
+You do not have to watch the page. Under **Notifications**:
+
+1. Tick **On**, and leave the ticked kinds of result as they are.
+2. Add an email address, a Slack webhook URL, or use your own webhook.
+3. Click **Save**, then **Send test**.
+
+This works in watch mode too. Whoever gets the messages should read
+[Reading detections](/agent-detection-results/): it explains each result, what
+"Came back" means, and what to do when it was a person.
+
+## What this does not show
+
+The script sees visitors that load your pages. AI pentest and attack agents
+(PentAGI, Strix and similar) often never do: they send requests straight to
+your sign-in and API routes, so this page alone will not show them. To see
+those too, follow
+[Agents that never load your pages](/agent-detection-tagless/). It needs a
+developer to add a small recipe to your app or edge.
+
 ## Declared agents and the hidden instruction
 
 - **Declared agents.** Some AI agents say what they are, in their browser
   name or a `Signature-Agent` header. Detections shows them with a
   **Declared agent: name (unverified)** label and a **Declared AI agents**
-  filter. The label changes no score, and declared agents are never grouped
-  into fleets or sent to your edge: anyone can claim a name.
+  filter. Anyone can claim a name, so they are scored like any other visitor.
+  If the agent signed its requests and Shield could check the signature, the
+  label is **Verified agent** instead: those are never grouped into fleets or
+  sent to your edge. See [Know Your Agent](/know-your-agent/).
 - **Where the hidden instruction goes.** On the site key card, **Hidden
   instruction** has three settings. The default hides it from screen
   readers. **Read out to screen readers too** also reaches agents that read
@@ -268,6 +296,11 @@ signature an AI agent made for your site. Keep the `Origin`, `Referer`,
 `Signature-Agent` headers as they are. Never cache `/_shs/` and never put it
 behind a login or a challenge.
 
+**Send only Shield's own cookie.** Each recipe below drops your site's cookies,
+your visitors' login cookie included, and keeps only `_shs`. Shield reads no
+other cookie. **Did you copy a recipe before 30 December 2026?** The older ones
+passed on every cookie. Copy yours again.
+
 The secret only travels from your CDN to Shield, never to browsers. Keep it in
 your CDN's configuration or secret store, not in page code. Without the two
 headers Shield falls back to `X-Forwarded-For`, which works for a collector
@@ -284,6 +317,7 @@ location /_shs/ {
     proxy_set_header X-Shield-Visitor $remote_addr;
     proxy_set_header X-Shield-Edge "YOUR_FORWARD_SECRET";
     proxy_set_header X-Shield-Host $host;
+    proxy_set_header Cookie "_shs=$cookie__shs";
     proxy_ssl_server_name on;
 }
 ```
@@ -302,10 +336,13 @@ ProxyPassReverse "/_shs/" "https://<collector>/_shs/"
     RequestHeader set X-Shield-Visitor "expr=%{REMOTE_ADDR}"
     RequestHeader set X-Shield-Edge "YOUR_FORWARD_SECRET"
     RequestHeader set X-Shield-Host "expr=%{HTTP_HOST}"
+    SetEnvIf Cookie "(?:^|;\s*)(_shs=[0-9a-f]{24})(?:;|$)" SHIELD_COOKIE=$1
+    RequestHeader unset Cookie
+    RequestHeader set Cookie "%{SHIELD_COOKIE}e" env=SHIELD_COOKIE
 </Location>
 ```
 
-This needs `mod_headers`. Apache also adds the visitor's address to
+This needs `mod_headers` and `mod_setenvif`. Apache also adds the visitor's address to
 `X-Forwarded-For` by itself.
 
 ### Cloudflare
@@ -322,6 +359,9 @@ export default {
     headers.set("X-Shield-Visitor", request.headers.get("CF-Connecting-IP") || "");
     headers.set("X-Shield-Edge", env.SHIELD_FORWARD_SECRET);   // a Worker secret
     headers.set("X-Shield-Host", url.host);
+    const shs = /(?:^|;\s*)(_shs=[0-9a-f]{24})(?:;|$)/.exec(request.headers.get("Cookie") || "");
+    headers.delete("Cookie");
+    if (shs) headers.set("Cookie", shs[1]);
     return fetch("https://<collector>" + url.pathname + url.search, {
       method: request.method, headers, body: request.body, redirect: "manual",
     });
@@ -335,8 +375,9 @@ export default {
 2. Add a behavior for the path `/_shs/*` pointing at it, with:
    allowed methods `GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE`, cache
    policy `CachingDisabled`, and an origin request policy that forwards all
-   viewer headers except `Host` and adds the CloudFront header
-   `CloudFront-Viewer-Address`.
+   viewer headers except `Host`, adds the CloudFront header
+   `CloudFront-Viewer-Address`, and for cookies includes only `_shs`. Do not
+   choose all cookies.
 3. On the origin, add the custom header `X-Shield-Edge` with your forward
    secret.
 
@@ -360,6 +401,9 @@ app.use("/_shs", createProxyMiddleware({
       proxyReq.setHeader("X-Shield-Visitor", req.ip);   // set "trust proxy" if behind a load balancer
       proxyReq.setHeader("X-Shield-Edge", process.env.SHIELD_FORWARD_SECRET);
       proxyReq.setHeader("X-Shield-Host", req.headers.host);
+      const shs = /(?:^|;\s*)(_shs=[0-9a-f]{24})(?:;|$)/.exec(req.headers.cookie || "");
+      proxyReq.removeHeader("Cookie");
+      if (shs) proxyReq.setHeader("Cookie", shs[1]);
     },
   },
 }));
@@ -369,11 +413,14 @@ Put this before any login, body-parsing or rate-limiting middleware.
 
 ### Hosting platform rewrites (Vercel, Netlify, Next.js `rewrites`)
 
-These forward the requests, but each platform adds its own proxies in
-between, so Shield may read your platform's address instead of the
-visitor's. Detection still works; only the "same network" link between
-sessions is lost. If **Fleets** shows every session on one network, use
-option A on these platforms, or forward at a CDN in front of them.
+**Use option A here.** Rewrites cannot drop cookies, so your visitors' cookies
+for your site, login cookie included, would be sent to Shield too. Shield does
+not store them, but there is no need to send them.
+
+Each platform also adds its own proxies in between, so Shield may read your
+platform's address instead of the visitor's. Detection still works; only the
+"same network" link between sessions is lost. To use option B, forward at a CDN
+in front of the platform.
 
 ## Troubleshooting
 
@@ -388,7 +435,7 @@ option A on these platforms, or forward at a CDN in front of them.
 | `/_shs/...` answers `404` from your own server | The forwarding rule is missing or doesn't cover the whole `/_shs/` path |
 | **Reporting**, but never **traps shown** | The page has no `<form>`, or **Hidden traps** is off on the key |
 | Every session shows the same network | The **Our CDN forwards /_shs/** tick doesn't match your setup. Tick it only when `/_shs/` goes through your forwarding rule |
-| Nothing under **Detections** after a minute | The scoring service isn't running for your workspace. Contact your Shield administrator |
+| Nothing under **Detections** after a minute | The scoring service isn't running for your workspace. Contact Votal, or your own Shield administrator if your company hosts Shield |
 
 ## Turning it off
 

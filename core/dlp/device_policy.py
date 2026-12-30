@@ -149,16 +149,24 @@ FILE_UPLOAD_HOSTS = ("oaiusercontent.com",)
 FILE_SCREENING_APPS = ("chatgpt", "claude", "perplexity", "copilot", "gemini", "grok",
                        "deepseek", "generic")
 DEFAULT_FILE_SCREENING_APPS = ("chatgpt", "claude")
-#: Apps a tenant can turn on today: the agent has a measured matcher for
-#: them. The others join as their agent task ships (spec section 9).
-READY_FILE_SCREENING_APPS = ("chatgpt", "claude")
+#: Apps a tenant can turn on today: the agent has a matcher for them (a
+#: measured one, or generic, which needs none: agent 0.21.0). The others join
+#: as their agent task ships (spec section 9).
+READY_FILE_SCREENING_APPS = ("chatgpt", "claude", "perplexity", "gemini", "grok", "deepseek",
+                             "generic")
 #: Each app's own storage hosts, routed and covered by the laptop's CA only
 #: while that app is on. Exact app-owned hosts only, never a shared cloud
 #: parent (CLOUD_PARENT_HOSTS); filled in from measurements, never guessed.
 FILE_UPLOAD_HOSTS_BY_APP = {
     "chatgpt": FILE_UPLOAD_HOSTS,
     "claude": (),          # uploads to claude.ai, an AI host already
-    "perplexity": (), "copilot": (), "gemini": (), "grok": (), "deepseek": (),
+    # Perplexity's presigned S3 form (measured 2026-12-29): one bucket host,
+    # not s3.amazonaws.com.
+    "perplexity": ("ppl-ai-file-upload.s3.amazonaws.com",),
+    # Gemini's resumable uploads (measured 2026-12-29): Google's shared upload
+    # host, screened only for Origin https://gemini.google.com.
+    "gemini": ("push.clients6.google.com",),
+    "copilot": (), "grok": (), "deepseek": (),
     "generic": (),         # any AI host; adds none
 }
 #: Shared cloud storage parents: intercepting one would take in every

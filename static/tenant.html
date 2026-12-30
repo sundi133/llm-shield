@@ -3928,15 +3928,35 @@
           <button type="button" class="small" id="overview-refresh" onclick="renderOverview()">Refresh</button>
         </div>
       </div>
-      <!-- First run (docs/specs/self-serve-signup.md): a self-serve trial
-           with no keys yet is told the one thing to do next. -->
+      <!-- First run (docs/specs/self-serve-signup.md, self-onboarding-docs.md
+           section 6): a self-serve trial that has set nothing up yet picks what
+           to protect. A choice whose product cannot be read here stays hidden. -->
       <div class="card hidden" id="first-run-card" style="margin-bottom:1rem;border-color:var(--accent);">
         <div class="card-header">
           <div>
-            <div class="card-title">Make your first key</div>
-            <div class="card-subtitle" id="first-run-sub">Your workspace is ready. An app needs a key to send traffic through Votal Shield.</div>
+            <div class="card-title">What do you want to protect?</div>
+            <div class="card-subtitle" id="first-run-sub">Your workspace is ready. Pick one to start, you can add the others later.</div>
           </div>
-          <button class="primary small" onclick="firstRunKey()">Create a key</button>
+        </div>
+        <div id="first-run-choices" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:1rem;">
+          <div data-first-run="app">
+            <div style="font-weight:600;">An AI app</div>
+            <div class="muted" style="font-size:13px;margin:0.25rem 0 0.6rem;">Check the prompts and replies of an app you build. It needs a key.</div>
+            <button class="primary small" onclick="firstRunKey()">Create a key</button>
+            <a href="https://docs.shield.votal.ai/start/" target="_blank" rel="noopener" style="font-size:12px;margin-left:0.6rem;">Setup guide&nbsp;&#8599;</a>
+          </div>
+          <div data-first-run="laptops">
+            <div style="font-weight:600;">Laptops</div>
+            <div class="muted" style="font-size:13px;margin:0.25rem 0 0.6rem;">Check what people send to AI tools from a Mac or Windows PC. No key needed.</div>
+            <button class="small" onclick="firstRunLaptops()">Make a rollout kit</button>
+            <a href="https://docs.shield.votal.ai/endpoint/" target="_blank" rel="noopener" style="font-size:12px;margin-left:0.6rem;">Setup guide&nbsp;&#8599;</a>
+          </div>
+          <div data-first-run="website">
+            <div style="font-weight:600;">A website</div>
+            <div class="muted" style="font-size:13px;margin:0.25rem 0 0.6rem;">Find AI agents posing as your customers. No key needed.</div>
+            <button class="small" onclick="_gotoTab('agent-detection')">Add your site</button>
+            <a href="https://docs.shield.votal.ai/agent-detection/" target="_blank" rel="noopener" style="font-size:12px;margin-left:0.6rem;">Setup guide&nbsp;&#8599;</a>
+          </div>
         </div>
       </div>
       <div class="card ov-card" id="overview-findings-card">
@@ -6731,8 +6751,14 @@ if __name__ == "__main__":
     <!-- ── Enterprise: Device DLP (laptop agent) ── -->
     <div id="tab-device-dlp" class="tab-pane hidden">
       <div class="page-header">
-        <div class="page-title">Device DLP</div>
-        <div class="page-desc" id="dd-intro">An agent on each Mac and Windows laptop checks prompts to AI tools before they leave the device: your DLP rules first, then your Shield guardrails (custom policies included) for what rules cannot see. The typed message, already redacted by the rules, is sent to your Shield for that check; Shield stores its hash, not the text, unless excerpts are on. Devices start in monitor mode.</div>
+        <div>
+          <div class="page-title">Device DLP</div>
+          <div class="page-desc" id="dd-intro">An agent on each Mac and Windows laptop checks prompts to AI tools before they leave the device: your DLP rules first, then your Shield guardrails (custom policies included) for what rules cannot see. The typed message, already redacted by the rules, is sent to your Shield for that check; Shield stores its hash, not the text, unless excerpts are on. Devices start in monitor mode.</div>
+        </div>
+        <div class="section-toolbar">
+          <a href="https://docs.shield.votal.ai/endpoint/" target="_blank" rel="noopener"
+             style="font-size:12px;color:var(--text-dim);text-decoration:none;">Setup guide&nbsp;&#8599;</a>
+        </div>
       </div>
 
       <!-- Sub-tabs: each loads its data when first opened (docs/specs/device-fleet-scale.md §4) -->
@@ -7084,8 +7110,14 @@ if __name__ == "__main__":
          the page itself is static/agent-detection-ui.js. -->
     <div id="tab-agent-detection" class="tab-pane hidden">
       <div class="page-header">
-        <div class="page-title">AI Agent Detection</div>
-        <div class="page-desc">Find AI agents posing as your customers, and the fleets one controller runs, from a small tag on your pages. Your own firewall or CDN stops them.</div>
+        <div>
+          <div class="page-title">AI Agent Detection</div>
+          <div class="page-desc">Find AI agents posing as your customers, and the fleets one controller runs, from a small tag on your pages. Your own firewall or CDN stops them.</div>
+        </div>
+        <div class="section-toolbar">
+          <a href="https://docs.shield.votal.ai/agent-detection/" target="_blank" rel="noopener"
+             style="font-size:12px;color:var(--text-dim);text-decoration:none;">Setup guide&nbsp;&#8599;</a>
+        </div>
       </div>
       <div id="agent-detection-root"></div>
     </div>
@@ -9605,38 +9637,47 @@ async function submitSignup() {
 }
 
 async function firstRun() {
-  // Only a self-serve trial, and only until it has a key.
+  // Only a self-serve trial, and only until it has a key, a rollout kit or a site.
   if (!TENANT_INFO || !TENANT_INFO.trial) return;
-  if (TENANT_INFO.trial.expires_at && TENANT_INFO.trial.expires_at * 1000 < Date.now()) {
+  const card = document.getElementById('first-run-card');
+  const sub = document.getElementById('first-run-sub');
+  const end = TENANT_INFO.trial.expires_at;
+  if (end && end * 1000 < Date.now()) {
     // Its keys are refused (402 trial_ended); the portal still opens, to say so.
-    document.querySelector('#first-run-card .card-title').textContent = 'Your trial has ended';
-    document.getElementById('first-run-sub').textContent =
-      'Your keys no longer work. Your workspace and its settings are kept: contact Votal to continue.';
-    const btn = document.querySelector('#first-run-card button');
-    if (btn) btn.classList.add('hidden');
-    document.getElementById('first-run-card').classList.remove('hidden');
+    card.querySelector('.card-title').textContent = 'Your trial has ended';
+    sub.textContent = 'Your keys no longer work. Your workspace and its settings are kept: contact Votal to continue.';
+    document.getElementById('first-run-choices').classList.add('hidden');
+    card.classList.remove('hidden');
     return;
   }
-  try {
-    const d = await apiCall('/v1/tenant/me/api-keys');
-    const keys = d.api_keys || [];
-    if (keys.length) return;
-  } catch (e) { return; }
-  const end = TENANT_INFO.trial.expires_at;
+  const [keys, kits, sites] = await Promise.all(['/v1/tenant/me/api-keys',
+    '/v1/tenant/me/devices/rollout-kits', '/v1/agent-detection/sitekeys'].map(_ovGet));
+  // Keys unreadable is not "nothing set up": say nothing. A product this
+  // server does not have, or will not show this person, is not offered.
+  if (!keys.d) return;
+  const n = (r, list) => ((r.d && r.d[list]) || []).length;
+  if (n(keys, 'api_keys') || n(kits, 'kits') || n(sites, 'site_keys')) {
+    card.classList.add('hidden');
+    return;
+  }
+  document.querySelector('[data-first-run="laptops"]').classList.toggle('hidden', !kits.d);
+  document.querySelector('[data-first-run="website"]').classList.toggle('hidden', !sites.d);
   if (end) {
     const days = Math.max(0, Math.ceil((end * 1000 - Date.now()) / 86400000));
-    document.getElementById('first-run-sub').textContent =
-      `Your workspace is ready, on a trial for ${days} more day${days === 1 ? '' : 's'}. ` +
-      'An app needs a key to send traffic through Votal Shield.';
+    sub.textContent = `Your workspace is ready, on a trial for ${days} more day${days === 1 ? '' : 's'}. ` +
+      'Pick one to start, you can add the others later.';
   }
-  document.getElementById('first-run-card').classList.remove('hidden');
+  card.classList.remove('hidden');
 }
 
 function firstRunKey() {
-  const nav = document.querySelector('.nav-item[data-tab="apis"]');
-  if (nav) nav.click();
-  document.getElementById('first-run-card').classList.add('hidden');
+  _gotoTab('apis');
   setTimeout(createApiKey, 150);
+}
+
+function firstRunLaptops() {
+  _gotoTab('device-dlp');
+  switchDDSubtab('enrollment');
 }
 
 // ── SSO ────────────────────────────────────────────────────────────────
@@ -22133,6 +22174,7 @@ document.addEventListener('click', (e) => {
     }
     if (tab === 'siem') loadSIEMData();
     if (tab === 'inbound-webhooks') loadTenantInboxes();
+    if (tab === 'overview') firstRun();   // gone once they have set something up
     if (tab === 'agent-detection') loadAgentDetection();
     if (tab === 'people') loadPeople();
     if (tab === 'cross-app-flow') xfLoad();
@@ -27045,8 +27087,8 @@ const DD_FILE_HOSTS = ['oaiusercontent.com'];
 // written only when it differs from the default, so a policy keeps its hash.
 const DD_FILE_APPS = [['chatgpt', 'ChatGPT'], ['claude', 'Claude'], ['perplexity', 'Perplexity'], ['copilot', 'Microsoft Copilot'], ['gemini', 'Gemini'], ['grok', 'Grok'], ['deepseek', 'DeepSeek'], ['generic', 'Any other upload to an AI site (generic)']];
 const DD_FILE_APPS_DEFAULT = ['chatgpt', 'claude'];
-const DD_FILE_APPS_READY = ['chatgpt', 'claude'];
-const DD_FILE_APP_HOSTS = {"chatgpt": ["oaiusercontent.com"]};
+const DD_FILE_APPS_READY = ['chatgpt', 'claude', 'perplexity', 'gemini', 'grok', 'deepseek', 'generic'];
+const DD_FILE_APP_HOSTS = {"chatgpt": ["oaiusercontent.com"], "perplexity": ["ppl-ai-file-upload.s3.amazonaws.com"], "gemini": ["push.clients6.google.com"]};
 function ddFileApps(pol) {
   const apps = Array.isArray(pol && pol.file_screening_apps) ? pol.file_screening_apps : DD_FILE_APPS_DEFAULT;
   return DD_FILE_APPS.map(a => a[0]).filter(k => apps.includes(k));
@@ -27082,10 +27124,11 @@ function ddFileAppsHtml(apps) {
         const ready = DD_FILE_APPS_READY.includes(k);
         const tick = apps.includes(k) ? ' checked' : '';
         const off = ready ? '' : ' disabled';
-        const note = ready ? '' : ' <span class="muted">(not available yet)</span>';
+        const note = !ready ? ' <span class="muted">(not available yet)</span>'
+          : k === 'generic' ? ' <span class="muted">(agent 0.21.0 or later; every upload to an AI site waits for Shield)</span>' : '';
         return `<label style="display:block;"><input type="checkbox" data-config-write${tick}${off} onchange="ddSetFileApp('${k}', this.checked)"> ${xfEsc(label)}${note}</label>`;
       }).join('')
-    + '<div class="muted" style="font-size:12px;margin-top:0.2rem;">Agents 0.8.7 and earlier screen ChatGPT and Claude uploads whatever is ticked here.</div></div>';
+    + '<div class="muted" style="font-size:12px;margin-top:0.2rem;">Agents before 0.21.0 screen ChatGPT and Claude uploads whatever is ticked here, and nothing else.</div></div>';
 }
 function ddSetFileApp(app, on) {
   const pol = ddPolicyJson();

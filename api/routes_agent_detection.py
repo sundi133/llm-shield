@@ -61,14 +61,37 @@ import re
 import time
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from core import agent_detection as _agd
+from core.agent_detection import hot_store
 from core.agent_detection import indicators as ind
 from core.agent_detection import sitekeys
 
-router = APIRouter(tags=["agent-detection"])
+STORE_DOWN = "agent_detection_store_unavailable"
+
+
+class AgdRoute(APIRoute):
+    """docs/specs/agd-separate-redis.md 4.3: the AGD store being down (or
+    misconfigured, or breaker-open) answers 503 with a fixed detail, never an
+    unhandled 500. Config routes never touch that store, so they keep working.
+    The feed answers 503 too, never a 200 with an empty list: edges keep their
+    last good copy on any non-200, an empty 200 would wipe their block list."""
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def guarded(request: Request):
+            try:
+                return await handler(request)
+            except hot_store.AgdStoreUnavailable:
+                return JSONResponse({"detail": STORE_DOWN}, status_code=503, headers={"Cache-Control": "no-store"})
+        return guarded
+
+
+router = APIRouter(tags=["agent-detection"], route_class=AgdRoute)
 
 
 class SiteKeyIn(BaseModel):
@@ -389,7 +412,8 @@ def _summary(s: dict) -> dict:
             "renderer": str(dev.get("renderer", ""))[:80], "renderer_class": dev.get("renderer_class"),
             "device": scoring.device_of(s), "clients": len(s.get("clients") or []),
             "networks": len(s.get("nets") or []), "traps": s.get("traps", {}),
-            "links": (s.get("links") or [])[:20], "pack": v.get("pack"),
+            "links": (s.get("links") or [])[:20], "linked_by": (s.get("linked_by") or [])[:20],
+            "pack": v.get("pack"),
             "decoys": (s.get("decoys") or [])[:20], "pseudo": bool(s.get("pseudo")),
             "decoy_total": s.get("decoy_total", len(s.get("decoys") or [])),
             "findings": scoring.findings_of(v), "browser": scoring.browser_label(s),
@@ -623,9 +647,13 @@ def _notify_view(notify, tid: str) -> dict:
         hooks = len(get_webhooks_for_event(tid, notify.EVENT) or [])
     except Exception:       # noqa: BLE001 - a count for the page only
         hooks = 0
-    return {"settings": notify.public(notify.load(tid)), "status": notify.status(tid),
+    try:                    # delivery status and the queue are hot keys; the settings are config
+        status, queued, live = notify.status(tid), notify.queue_len(tid), True
+    except hot_store.AgdStoreUnavailable:
+        status, queued, live = {}, None, False
+    return {"settings": notify.public(notify.load(tid)), "status": status,
             "email_ready": notify.email_ready(), "webhooks_subscribed": hooks, "event": notify.EVENT,
-            "queued": notify.queue_len(tid)}
+            "queued": queued, "returns_on": notify.returns_env(), "live": live}
 
 
 @router.get("/v1/agent-detection/notifications")
@@ -683,3 +711,17 @@ def test_notification(body: NotifyTestIn, request: Request):
     res = notify.send_test(tid, body.channel)
     _audit(request, tid, "agent_detection.notifications.test", channel=body.channel, ok=res["ok"])
     return res
+
+
+# ── operator: the AGD store (docs/specs/agd-separate-redis.md 4.3, D5) ───
+
+
+@router.get("/v1/admin/storage/agd-redis")
+def agd_store_status(request: Request) -> dict:
+    """Super admin only. Shared or split, health, memory (redis-py only;
+    Upstash fields are null) and whether services disagree on the store.
+    Names no host and no token. Answers even with the AGD store down."""
+    from core.auth import require_admin_scope
+    require_admin_scope(request, "tenants:read", cross_tenant=True)
+    from core.agent_detection import summaries
+    return {**hot_store.status(), "summary_maxlen": summaries.maxlen()}

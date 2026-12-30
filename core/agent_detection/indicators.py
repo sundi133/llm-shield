@@ -78,9 +78,16 @@ _lock = threading.Lock()
 _mem: dict = {}          # memory stand-in: key -> python value
 
 
-def _r():
-    from storage import tenant_store
-    return tenant_store._get_redis()
+def _rh():
+    """Hot families: indicators, revoked, proof ips, human nets (spec 3.1)."""
+    from core.agent_detection import hot_store
+    return hot_store.hot()
+
+
+def _rc():
+    """Config families: enforcement settings, its log, feed tokens (spec 3.2)."""
+    from core.agent_detection import hot_store
+    return hot_store.config()
 
 
 def _d(v):
@@ -129,7 +136,7 @@ def ip_value(addr: str) -> Optional[str]:
 
 
 def settings(tenant: str) -> dict:
-    r, k = _r(), f"agd:{tenant}:enforcement"
+    r, k = _rc(), f"agd:{tenant}:enforcement"
     raw = _mem.get(k) if r is None else _d(r.get(k))
     out = default_settings()
     try:
@@ -194,7 +201,7 @@ def save_settings(tenant: str, new: dict, who: str = "") -> dict:
         cur["ip_lifetime_s"] = v
     if "paused" in new:
         cur["paused"] = bool(new["paused"])
-    r, k = _r(), f"agd:{tenant}:enforcement"
+    r, k = _rc(), f"agd:{tenant}:enforcement"
     if r is None:
         _mem[k] = json.dumps(cur)
     else:
@@ -217,7 +224,7 @@ def ip_off(tenant: str, who: str = "") -> int:
     Returns how many indicators were revoked. Reads the tenant's index of
     proven sessions, never a SCAN of the keyspace."""
     n = sum(revoke(tenant, i["id"], who=who) for i in active(tenant) if i["type"] == "ip")
-    r, idx = _r(), _proofips_index(tenant)
+    r, idx = _rh(), _proofips_index(tenant)
     if r is None:
         with _lock:
             for shs in list(_mem.pop(idx, {}) or {}):
@@ -250,7 +257,7 @@ def record_proof_ip(tenant: str, shs: str, addr: str, why: str, src: str,
     now = time.time() if now is None else now
     ttl = st["ip_lifetime_s"]
     k, idx = _proofip_key(tenant, shs), _proofips_index(tenant)
-    r = _r()
+    r = _rh()
     if r is None:
         with _lock:
             prev = _mem.get(k)
@@ -290,7 +297,7 @@ def record_proof_ip(tenant: str, shs: str, addr: str, why: str, src: str,
 def proof_ips(tenant: str, shs: str, now: Optional[float] = None) -> Optional[dict]:
     """The stored proof for a session ({ips, why, src, at}), or None."""
     now = time.time() if now is None else now
-    r, k = _r(), _proofip_key(tenant, shs)
+    r, k = _rh(), _proofip_key(tenant, shs)
     if r is None:
         if _mem.get(_proofips_index(tenant), {}).get(shs, 0) < now:
             return None
@@ -306,7 +313,7 @@ def proof_ips(tenant: str, shs: str, now: Optional[float] = None) -> Optional[di
 def proven_sessions(tenant: str, now: Optional[float] = None) -> set[str]:
     """Sessions with a stored proven address right now (one read per cycle)."""
     now = time.time() if now is None else now
-    r, idx = _r(), _proofips_index(tenant)
+    r, idx = _rh(), _proofips_index(tenant)
     if r is None:
         return {shs for shs, exp in (_mem.get(idx) or {}).items() if exp >= now}
     return {_d(x) for x in (r.zrangebyscore(idx, now, "+inf") or [])}
@@ -320,7 +327,7 @@ def mark_human_nets(tenant: str, nets, now: Optional[float] = None) -> None:
         return
     now = time.time() if now is None else now
     keep = IP_LIFETIME_RANGE[1]
-    r, k = _r(), f"agd:{tenant}:humannets"
+    r, k = _rh(), f"agd:{tenant}:humannets"
     if r is None:
         with _lock:
             z = _mem.setdefault(k, {})
@@ -339,7 +346,7 @@ def mark_human_nets(tenant: str, nets, now: Optional[float] = None) -> None:
 def human_on_net(tenant: str, net: str, since: float) -> bool:
     if not net:
         return False
-    r, k = _r(), f"agd:{tenant}:humannets"
+    r, k = _rh(), f"agd:{tenant}:humannets"
     if r is None:
         return (_mem.get(k) or {}).get(net, 0) >= since
     score = r.zscore(k, net)
@@ -353,7 +360,7 @@ def trim_ip(tenant: str, cap: int = MAX_IP_INDICATORS, now: Optional[float] = No
     drop = [i["id"] for i in ips[cap:]]
     if not drop:
         return 0
-    r = _r()
+    r = _rh()
     if r is None:
         with _lock:
             for iid in drop:
@@ -368,7 +375,7 @@ def trim_ip(tenant: str, cap: int = MAX_IP_INDICATORS, now: Optional[float] = No
 
 def log_event(tenant: str, event: str, **fields) -> None:
     rec = json.dumps({"ts": round(time.time(), 3), "event": event, **fields}, separators=(",", ":"))
-    r, k = _r(), f"agd:{tenant}:enforcement_log"
+    r, k = _rc(), f"agd:{tenant}:enforcement_log"
     if r is None:
         with _lock:
             lst = _mem.setdefault(k, [])
@@ -380,7 +387,7 @@ def log_event(tenant: str, event: str, **fields) -> None:
 
 
 def read_log(tenant: str, limit: int = 100) -> list[dict]:
-    r, k = _r(), f"agd:{tenant}:enforcement_log"
+    r, k = _rc(), f"agd:{tenant}:enforcement_log"
     raw = _mem.get(k, [])[:limit] if r is None else (r.lrange(k, 0, limit - 1) or [])
     return [json.loads(_d(x)) for x in raw]
 
@@ -400,7 +407,7 @@ def publish(tenant: str, items: list[dict], now: Optional[float] = None) -> int:
     if st["paused"]:
         return 0
     expires = round(now + st["lifetime_s"], 3)
-    r = _r()
+    r = _rh()
     by_id = {}
     for it in items:
         if it.get("type") not in TYPES or not it.get("value"):
@@ -464,7 +471,7 @@ def publish(tenant: str, items: list[dict], now: Optional[float] = None) -> int:
 def active(tenant: str, now: Optional[float] = None) -> list[dict]:
     """Unexpired indicators, newest first; expired ones are pruned."""
     now = time.time() if now is None else now
-    r = _r()
+    r = _rh()
     if r is None:
         with _lock:
             ind = _mem.setdefault(f"agd:{tenant}:ind", {})
@@ -497,7 +504,7 @@ def active(tenant: str, now: Optional[float] = None) -> list[dict]:
 
 def revoke(tenant: str, iid: str, who: str = "", now: Optional[float] = None) -> bool:
     now = time.time() if now is None else now
-    r = _r()
+    r = _rh()
     if r is None:
         with _lock:
             ind = _mem.setdefault(f"agd:{tenant}:ind", {})
@@ -520,16 +527,19 @@ def revoke(tenant: str, iid: str, who: str = "", now: Optional[float] = None) ->
 
 
 def clear(tenant: str, who: str = "") -> int:
-    """The kill switch: remove every indicator and pause publishing."""
+    """The kill switch: pause publishing, then remove every indicator. The
+    pause is a config write, so it lands first: with the AGD store down the
+    feed is still emptied (feed() answers nothing while paused) before the
+    removal raises."""
+    save_settings(tenant, {"paused": True})
     n = len(active(tenant))
-    r = _r()
+    r = _rh()
     if r is None:
         with _lock:
             _mem.pop(f"agd:{tenant}:ind", None)
             _mem.pop(f"agd:{tenant}:indicators", None)
     else:
         r.delete(f"agd:{tenant}:ind", f"agd:{tenant}:indicators")
-    save_settings(tenant, {"paused": True})
     log_event(tenant, "clear", removed=n, by=who)
     return n
 
@@ -603,8 +613,13 @@ def as_nginx(items: list[dict], now: Optional[float] = None) -> str:
 # ── fleet bookkeeping for the worker ─────────────────────────────────
 
 
+def _json_r(name: str):
+    from core.agent_detection import hot_store
+    return _rh() if hot_store.json_class(name) == "hot" else _rc()
+
+
 def get_json(tenant: str, name: str, default):
-    r, k = _r(), f"agd:{tenant}:{name}"
+    r, k = _json_r(name), f"agd:{tenant}:{name}"
     raw = _mem.get(k) if r is None else _d(r.get(k))
     try:
         return json.loads(raw) if raw else default
@@ -613,7 +628,7 @@ def get_json(tenant: str, name: str, default):
 
 
 def set_json(tenant: str, name: str, value) -> None:
-    r, k = _r(), f"agd:{tenant}:{name}"
+    r, k = _json_r(name), f"agd:{tenant}:{name}"
     if r is None:
         _mem[k] = json.dumps(value)
     else:
@@ -636,7 +651,7 @@ def mint_token(tenant: str, label: str = "") -> tuple[dict, str]:
     tid = "ft_" + secrets.token_hex(6)
     rec = {"id": tid, "label": (label or "")[:80], "created": int(time.time()), "hint": token[-4:]}
     data = json.dumps({**rec, "sha": _sha(token)})
-    r = _r()
+    r = _rc()
     if r is None:
         _mem[f"agd:feedtoken:{_sha(token)}"] = json.dumps({"tenant": tenant, "id": tid})
         _mem.setdefault(f"agd:{tenant}:feedtokens", {})[tid] = data
@@ -647,7 +662,7 @@ def mint_token(tenant: str, label: str = "") -> tuple[dict, str]:
 
 
 def list_tokens(tenant: str) -> list[dict]:
-    r, k = _r(), f"agd:{tenant}:feedtokens"
+    r, k = _rc(), f"agd:{tenant}:feedtokens"
     raw = _mem.get(k, {}) if r is None else (r.hgetall(k) or {})
     out = []
     for v in raw.values():
@@ -658,7 +673,7 @@ def list_tokens(tenant: str) -> list[dict]:
 
 
 def delete_token(tenant: str, tid: str) -> bool:
-    r, k = _r(), f"agd:{tenant}:feedtokens"
+    r, k = _rc(), f"agd:{tenant}:feedtokens"
     raw = _mem.get(k, {}).get(tid) if r is None else r.hget(k, tid)
     if not raw:
         return False
@@ -676,7 +691,7 @@ def resolve_token(token: str) -> Optional[str]:
     """The tenant a feed token belongs to, or None."""
     if not isinstance(token, str) or not token.startswith(FEED_TOKEN_PREFIX) or len(token) > 100:
         return None
-    r, k = _r(), f"agd:feedtoken:{_sha(token)}"
+    r, k = _rc(), f"agd:feedtoken:{_sha(token)}"
     raw = _mem.get(k) if r is None else _d(r.get(k))
     try:
         return json.loads(raw)["tenant"] if raw else None

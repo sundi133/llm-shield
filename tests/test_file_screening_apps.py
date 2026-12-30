@@ -153,8 +153,10 @@ def test_the_app_boxes_show_only_while_screening_is_on():
     assert on.count("ddSetFileApp(") == len(FILE_SCREENING_APPS)
     for k in ("chatgpt", "claude"):                              # ticked, can be changed
         assert re.search(rf"checked onchange=\"ddSetFileApp\('{k}'", on), k
-    for k in ("perplexity", "generic"):                          # greyed until supported
+    for k in ("copilot",):                                       # greyed until supported
         assert re.search(rf"disabled onchange=\"ddSetFileApp\('{k}'", on), k
+    assert re.search(r"data-config-write onchange=\"ddSetFileApp\('generic'", on)   # unticked, open
+    assert "every upload to an AI site waits for Shield" in on
     assert on.count("not available yet") == len(FILE_SCREENING_APPS) - len(READY_FILE_SCREENING_APPS)
 
 
@@ -202,5 +204,5 @@ def test_the_policy_route_accepts_and_refuses(shield):
     got = shield.get(POLICY_URL).json()
     assert got.get("policy", got)["file_screening_apps"] == ["claude"]
     bad = shield.put(POLICY_URL, json={"ai_hosts": CUSTOM, "file_screening": True,
-                                       "file_screening_apps": ["perplexity"]})
+                                       "file_screening_apps": ["copilot"]})
     assert bad.status_code in (400, 422) and "not available yet" in bad.text
