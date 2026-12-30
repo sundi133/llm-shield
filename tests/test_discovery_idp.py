@@ -537,15 +537,41 @@ def test_poll_is_tenant_scoped(vault):
     assert idp.poll_source(OTHER, "entra-main")["error"] == "gone"
 
 
+def _inside_one_window(t: int, span: int, every: int = src.INTERVAL_DEFAULT_S) -> int:
+    """`t`, moved back just enough that t..t+span stays inside one lock window
+    (claim() keys the lock on now // every). With NOW from the wall clock, a
+    run in the last `span` seconds before 00:00/06:00/12:00/18:00 UTC would
+    otherwise cross into the next window and poll again."""
+    room = every - (t % every)
+    return t if room > span else t - (span - room + 1)
+
+
 def test_poller_polls_due_sources_once_per_window(vault):
     entra_source()
     entra_source(tenant=OTHER, sid="other-src")
     fake = FakeGraph()
-    assert idp_poller.tick(NOW, transport=httpx.MockTransport(fake)) == 2
-    assert idp_poller.tick(NOW + 60, transport=httpx.MockTransport(fake)) == 0       # not due
+    t0 = _inside_one_window(NOW, 120)
+    assert idp_poller.tick(t0, transport=httpx.MockTransport(fake)) == 2
+    assert idp_poller.tick(t0 + 60, transport=httpx.MockTransport(fake)) == 0        # not due
     src.update_status(T, "entra-main", last_poll_at=0)
-    assert idp_poller.tick(NOW + 120, transport=httpx.MockTransport(fake)) == 0      # same window
+    assert idp_poller.tick(t0 + 120, transport=httpx.MockTransport(fake)) == 0       # same window
     assert inv.get(OTHER, "catalog:chatgpt") is not None
+
+
+@pytest.mark.parametrize("offset", [0, 1, 60, 21_480, 21_481, 21_540, 21_599])
+def test_poller_window_holds_at_any_time_of_day(vault, offset):
+    """The flake above, pinned: NOW anywhere in a window, including the last
+    two minutes before it rolls over."""
+    every = src.INTERVAL_DEFAULT_S
+    start = (NOW // every) * every
+    t0 = _inside_one_window(start + offset, 120)
+    assert t0 // every == (t0 + 120) // every
+    assert abs(t0 - (start + offset)) <= 121                                       # stays near the clock
+    entra_source()
+    fake = FakeGraph()
+    assert idp_poller.tick(t0, transport=httpx.MockTransport(fake)) == 1
+    src.update_status(T, "entra-main", last_poll_at=0)
+    assert idp_poller.tick(t0 + 120, transport=httpx.MockTransport(fake)) == 0
 
 
 def test_poller_skips_disabled_sources_and_the_kill_switch(vault, monkeypatch):
