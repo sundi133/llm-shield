@@ -15,11 +15,11 @@ for each coding agent the tenant covers:
     prompt (UserPromptSubmit). The script asks this agent on 127.0.0.1 (local
     secret), which asks Shield with the device key (agent.coding_agent_hook).
       - Claude Code: its managed-settings.json.
-      - Codex: its managed requirements.toml, pointing (hooks.managed_dir, or
-        hooks.windows_managed_dir) at hooks/codex/hooks.json, which this agent
-        owns. Both keys and allow_managed_hooks_only were read from the Codex
-        0.155.1 binary; the Windows location of requirements.toml is not
-        verified yet (spec task 0).
+      - Codex: its managed requirements.toml, with the hooks listed in the
+        file itself. hooks.managed_dir (hooks.windows_managed_dir) only names
+        the folder the script is in: Codex loads no hooks.json from it. The
+        Windows location of requirements.toml is not verified yet (spec
+        task 0).
       - GitHub Copilot (VS Code agent mode, Copilot CLI): its managed settings
         have no hooks key, so they force-enable a plugin from a folder this
         agent owns (hooks/copilot-marketplace), locked with
@@ -150,6 +150,12 @@ def _write(path: Path, text: str, mode: int) -> None:
         raise
 
 
+def _toml_str(value: str) -> str:
+    """A TOML basic string. JSON's escapes are the same for everything a path
+    or command can hold; DEL is the one character JSON leaves bare."""
+    return json.dumps(value).replace("\x7f", "\\u007f")
+
+
 class AgentHooks:
     def __init__(self, paths: HookPaths, state_dir: str | Path, *, local_port: int,
                  os_name: str):
@@ -221,28 +227,40 @@ class AgentHooks:
     def codex_dir(self) -> Path:
         return self.paths.hooks_dir / "codex"
 
-    def codex_hooks_text(self) -> str:
-        """hooks/codex/hooks.json: the same shape as ~/.codex/hooks.json."""
-        cmd = self.hook_command("codex")
-
-        def hook(msg: str) -> dict:
-            return {"type": "command", "command": cmd, "timeout": HOOK_TIMEOUT_S,
-                    "statusMessage": msg}
-        return json.dumps({"hooks": {
-            "PreToolUse": [{"matcher": CODEX_MATCHER,
-                            "hooks": [hook("Votal Shield: checking this call")]}],
-            "UserPromptSubmit": [{"hooks": [hook("Votal Shield: checking this message")]}]}},
-            indent=2) + "\n"
-
     def codex_requirements_text(self) -> str:
-        """Codex's managed requirements: only managed hooks, from our folder."""
+        """Codex's managed requirements: only managed hooks, before each tool
+        call and on each prompt. The hooks are listed in this file. Codex only
+        reads managed_dir as the folder the scripts live in; it never loads a
+        hooks.json from it (measured on 0.155.1 and 0.180,
+        docs/specs/hook-attached-files.md section 11)."""
         key = "windows_managed_dir" if self.os_name == "windows" else "managed_dir"
-        # A JSON string is a valid TOML basic string (the same escapes).
+        q = _toml_str
+        command = self.hook_command("codex")
+
+        def hook(event: str, msg: str, matcher: str = "") -> str:
+            return (f"\n[[hooks.{event}]]\n"
+                    + (f"matcher = {q(matcher)}\n" if matcher else "")
+                    + f"[[hooks.{event}.hooks]]\n"
+                    'type = "command"\n'
+                    f"command = {q(command)}\n"
+                    f"timeout = {HOOK_TIMEOUT_S}\n"
+                    f"statusMessage = {q(msg)}\n")
         return ("# Written by the Votal device agent (docs/specs/rmm-kit-codex-hooks.md).\n"
-                "# Codex runs only the managed hooks in the folder below.\n"
+                "# Codex runs only the managed hooks below.\n"
                 "allow_managed_hooks_only = true\n\n"
                 "[hooks]\n"
-                f"{key} = {json.dumps(str(self.codex_dir))}\n")
+                f"{key} = {q(str(self.paths.hooks_dir))}\n"
+                + hook("PreToolUse", "Votal Shield: checking this call", CODEX_MATCHER)
+                + hook("UserPromptSubmit", "Votal Shield: checking this message"))
+
+    def _drop_old_codex_hooks(self) -> None:
+        """hooks/codex/hooks.json, which agents before this one wrote and Codex
+        never read. Only that file, and its folder when empty."""
+        try:
+            (self.codex_dir / "hooks.json").unlink(missing_ok=True)
+            self.codex_dir.rmdir()
+        except OSError:
+            pass
 
     CODEX_OFF = "# Written by the Votal device agent: Codex hooks are off.\n"
 
@@ -458,10 +476,7 @@ class AgentHooks:
                             self.copilot_settings_text(), mine, self.paths.copilot_managed,
                             "merge the Copilot settings shown in the portal")
                     else:
-                        self.codex_dir.mkdir(parents=True, exist_ok=True)
-                        self._write_if_changed(self.codex_dir / "hooks.json",
-                                               self.codex_hooks_text(), 0o644)
-                        self._grant_users_read()
+                        self._drop_old_codex_hooks()
                         state, reason = self._managed(
                             self.codex_requirements_text(), mine, self.paths.codex_requirements,
                             "merge the requirements shown in the portal")
@@ -484,11 +499,7 @@ class AgentHooks:
                     else:
                         state, reason = self._managed(self.CODEX_OFF, mine,
                                                       self.paths.codex_requirements)
-                        try:
-                            self._write_if_changed(self.codex_dir / "hooks.json",
-                                                   '{"hooks": {}}\n', 0o644)
-                        except OSError:
-                            pass
+                        self._drop_old_codex_hooks()
                     state = state or "off"
                 else:
                     state = "off"

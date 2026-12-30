@@ -174,7 +174,7 @@ The same card has a **Turn on for Codex** button (agent `codex`). The fleet's
 mode applies to every coding agent that is on. With the Votal device agent
 0.4.0 or later, the agent writes Codex's managed requirements file
 (`/etc/codex/requirements.toml` on macOS and Linux) with
-`allow_managed_hooks_only = true` and a managed hooks folder the agent owns.
+`allow_managed_hooks_only = true` and the Votal hooks listed in it.
 Codex then runs only those hooks, before each tool call and on each prompt,
 with nothing for the developer to approve. Developers' own Codex hooks are
 off on those laptops, as for Claude Code.

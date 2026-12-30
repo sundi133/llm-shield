@@ -158,5 +158,11 @@ Two findings change the work:
   let through typed text that is blocked in Claude chat. `before_prompt` is off unless the agent's
   profile sets it. The attached file check must not depend on it.
 
+Update, same day: 0.155.1 does not load the folder's hooks either, so this never worked. Both
+versions load the same hooks, without warnings, when written as `[[hooks.PreToolUse]]` and
+`[[hooks.UserPromptSubmit]]` tables in a user `config.toml`. Task 0b writes those tables into
+`requirements.toml`. Still to confirm on a real Mac: that they load from `/etc/codex` as managed
+hooks, with no trust prompt.
+
 Revised tasks: **0b** (new, first): make the agent's managed Codex hooks load in the current
 desktop app, checked on a real Mac. Then 1 to 3 as in section 9.
