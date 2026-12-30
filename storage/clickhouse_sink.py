@@ -36,7 +36,8 @@ logger = logging.getLogger("votal.clickhouse_sink")
 
 # Every column is (name, kind, ClickHouse type). Kinds: uuid (filled if missing),
 # ts (DateTime64(3) UTC), str, json (dict/list stored as JSON text), int, float,
-# arr (Array(String)), enum (lower-cased, unknown values stored as '').
+# arr (Array(String)), enum (lower-cased, unknown values stored as ''),
+# ddl (filled by ClickHouse from the column's DEFAULT; the writer never sends it).
 # deploy/clickhouse/schema.sql is generated from this (schema_sql(), tested).
 SCHEMA_VERSION = "1.0"
 LC = "LowCardinality(String)"
@@ -115,10 +116,36 @@ TABLES: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("failed_rows_total", "int", "UInt64"), ("queue_depth", "int", "UInt32"),
         ("spool_bytes", "int", "UInt64"), ("spool_batches", "int", "UInt32"),
     ),
+    # Agent detection request summaries (docs/specs/agd-separate-redis.md 10.3).
+    # Not an event table, so no ENVELOPE. No IP column, ever; decoy keys and
+    # breadcrumb codes are stored as flags, never their values. `inserted` is
+    # ClickHouse's own insert time: it drives partition, sort, TTL and the worker's
+    # cursor, so a batch replayed late from the spool is still seen.
+    "agd_requests": (
+        ("event_id", "uuid", "UUID"), ("tenant_id", "str", LC), ("site_key", "str", LC),
+        ("recv", "ts", "DateTime64(3, 'UTC')"),
+        ("inserted", "ddl", "DateTime64(3, 'UTC') DEFAULT now64(3)"),
+        ("ts", "ts", "DateTime64(3, 'UTC')"), ("shs", "str", "String"),
+        ("cid", "str", "String"), ("net", "str", "String"), ("m", "str", LC),
+        ("p", "str", "String"), ("ph", "str", "String"), ("st", "int", "UInt16"),
+        ("rb", "int", "UInt8"), ("rt", "str", LC), ("ua", "str", "String"),
+        ("ch_ua", "str", "String"), ("ch_pf", "str", LC), ("ch_mo", "str", LC),
+        ("al", "int", "UInt8"), ("sf", "int", "UInt8"), ("bs", "int", "UInt8"),
+        ("ja4", "str", "String"), ("lab", "arr", f"Array({LC})"),
+        ("dk_present", "int", "UInt8"), ("bc_present", "int", "UInt8"),
+        ("proof", "str", LC), ("auth", "str", LC),
+    ),
 }
 # Sort keys: one tenant's time range for events; one trace for spans.
-ORDER_BY = {"spans": "(tenant_id, trace_id, ts)", "sink_heartbeat": "(shield_node, ts)"}
+ORDER_BY = {"spans": "(tenant_id, trace_id, ts)", "sink_heartbeat": "(shield_node, ts)",
+            "agd_requests": "(tenant_id, toStartOfFiveMinutes(inserted), cid, shs, ts)"}
+# Per-table DDL overrides; a table not listed gets the default. None means no clause.
+PARTITION_BY = {"sink_heartbeat": None, "agd_requests": "toDate(inserted)"}
 RETENTION_DAYS = {"sink_heartbeat": 7}
+RETENTION_S = {"agd_requests": 86_400}     # TTL in seconds instead of days
+TTL_COLUMN = {"agd_requests": "inserted"}
+SETTINGS = {"sink_heartbeat": None,
+            "agd_requests": "ttl_only_drop_parts = 1, non_replicated_deduplication_window = 1000"}
 _SHIELD_VERSION = (os.environ.get("SHIELD_VERSION") or "").strip()[:64]
 
 _JSON_COLS_TRUNCATE = ("metadata", "attributes", "detail")
@@ -289,6 +316,8 @@ def _row_json(table: str, row, stats: "_Stats") -> Optional[str]:
         return None
     out = {}
     for name, kind, _ in TABLES[table]:
+        if kind == "ddl":        # ClickHouse fills it; never sent
+            continue
         v = row.get(name)
         if not v:
             if name == "shield_node":
@@ -735,12 +764,18 @@ def schema_sql(database: str = "shield") -> str:
         body = ",\n".join(f"    {c.ljust(width)}  {t}" for c, _, t in cols)
         lines = [f"CREATE TABLE IF NOT EXISTS {database}.{table}", "(", body, ")",
                  "ENGINE = MergeTree"]
-        if table != "sink_heartbeat":
-            lines.append("PARTITION BY toYYYYMM(ts)")
+        partition = PARTITION_BY.get(table, "toYYYYMM(ts)")
+        if partition:
+            lines.append(f"PARTITION BY {partition}")
         lines.append(f"ORDER BY {ORDER_BY.get(table, '(tenant_id, ts)')}")
-        lines.append(f"TTL toDateTime(ts) + INTERVAL {RETENTION_DAYS.get(table, 90)} DAY")
-        if table != "sink_heartbeat":
-            lines.append("SETTINGS non_replicated_deduplication_window = 1000")
+        ttl_col = TTL_COLUMN.get(table, "ts")
+        if table in RETENTION_S:
+            lines.append(f"TTL toDateTime({ttl_col}) + INTERVAL {RETENTION_S[table]} SECOND")
+        else:
+            lines.append(f"TTL toDateTime({ttl_col}) + INTERVAL {RETENTION_DAYS.get(table, 90)} DAY")
+        settings = SETTINGS.get(table, "non_replicated_deduplication_window = 1000")
+        if settings:
+            lines.append(f"SETTINGS {settings}")
         parts.append("\n".join(lines) + ";\n")
     return "\n".join(parts)
 
@@ -761,6 +796,9 @@ _SCHEMA_HEADER = """-- Votal Shield telemetry tables for ClickHouse (optional).
 -- Another database name: python -m storage.clickhouse_sink --schema --database <name>
 -- and set SHIELD_CLICKHOUSE_DATABASE. Retention is 90 days; change it with
 -- ALTER TABLE shield.<table> MODIFY TTL toDateTime(ts) + INTERVAL <n> DAY.
+-- agd_requests (agent detection request summaries) keeps 24 hours. If you raise
+-- SHIELD_AGD_SUMMARY_RETAIN_S past that, also run
+-- ALTER TABLE shield.agd_requests MODIFY TTL toDateTime(inserted) + INTERVAL <n> SECOND.
 """
 
 

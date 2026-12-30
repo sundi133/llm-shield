@@ -14,6 +14,9 @@
 -- Another database name: python -m storage.clickhouse_sink --schema --database <name>
 -- and set SHIELD_CLICKHOUSE_DATABASE. Retention is 90 days; change it with
 -- ALTER TABLE shield.<table> MODIFY TTL toDateTime(ts) + INTERVAL <n> DAY.
+-- agd_requests (agent detection request summaries) keeps 24 hours. If you raise
+-- SHIELD_AGD_SUMMARY_RETAIN_S past that, also run
+-- ALTER TABLE shield.agd_requests MODIFY TTL toDateTime(inserted) + INTERVAL <n> SECOND.
 
 CREATE DATABASE IF NOT EXISTS shield;
 
@@ -230,3 +233,40 @@ CREATE TABLE IF NOT EXISTS shield.sink_heartbeat
 ENGINE = MergeTree
 ORDER BY (shield_node, ts)
 TTL toDateTime(ts) + INTERVAL 7 DAY;
+
+CREATE TABLE IF NOT EXISTS shield.agd_requests
+(
+    event_id    UUID,
+    tenant_id   LowCardinality(String),
+    site_key    LowCardinality(String),
+    recv        DateTime64(3, 'UTC'),
+    inserted    DateTime64(3, 'UTC') DEFAULT now64(3),
+    ts          DateTime64(3, 'UTC'),
+    shs         String,
+    cid         String,
+    net         String,
+    m           LowCardinality(String),
+    p           String,
+    ph          String,
+    st          UInt16,
+    rb          UInt8,
+    rt          LowCardinality(String),
+    ua          String,
+    ch_ua       String,
+    ch_pf       LowCardinality(String),
+    ch_mo       LowCardinality(String),
+    al          UInt8,
+    sf          UInt8,
+    bs          UInt8,
+    ja4         String,
+    lab         Array(LowCardinality(String)),
+    dk_present  UInt8,
+    bc_present  UInt8,
+    proof       LowCardinality(String),
+    auth        LowCardinality(String)
+)
+ENGINE = MergeTree
+PARTITION BY toDate(inserted)
+ORDER BY (tenant_id, toStartOfFiveMinutes(inserted), cid, shs, ts)
+TTL toDateTime(inserted) + INTERVAL 86400 SECOND
+SETTINGS ttl_only_drop_parts = 1, non_replicated_deduplication_window = 1000;
