@@ -24,6 +24,11 @@ can see of the visitor (network, user agent, client hints), never from
 Shield's salt. Shared test vectors: examples/agd-tagless/vectors.json.
 
 SHIELD_AGD_TAGLESS=off: the collector drops every batch (still 204).
+
+SHIELD_AGD_SUMMARIES_STORE=clickhouse (docs/specs/agd-separate-redis.md 10.4,
+phase 2): when ClickHouse is configured, each record becomes one row in the
+`agd_requests` table instead of an XADD, and the batch's counts go to
+agd:{tenant}:stats:{yyyymmdd} (req_in, req_dropped, req_skipped). Default redis.
 """
 
 from __future__ import annotations
@@ -215,11 +220,85 @@ def _r():
     return hot_store.hot()          # hot family (agd-separate-redis spec 3.1)
 
 
+STORE_ENV = "SHIELD_AGD_SUMMARIES_STORE"
+STATS_TTL_S = 35 * 86_400           # same as the worker's daily stats hash
+TABLE = "agd_requests"
+_store_warned = False
+
+
+def store() -> str:
+    """'clickhouse' when SHIELD_AGD_SUMMARIES_STORE=clickhouse and ClickHouse
+    is configured; otherwise 'redis'. Set without ClickHouse: one error log,
+    and the Redis stream is used (on-prem without ClickHouse stays on Redis)."""
+    global _store_warned
+    if (os.environ.get(STORE_ENV) or "").strip().lower() != "clickhouse":
+        return "redis"
+    from storage import clickhouse_sink
+    if clickhouse_sink.write_enabled():
+        return "clickhouse"
+    if not _store_warned:
+        _store_warned = True
+        log.error("%s=clickhouse but ClickHouse is not configured (SHIELD_CLICKHOUSE_URL); "
+                  "request summaries stay in Redis", STORE_ENV)
+    return "redis"
+
+
+def row(tenant: str, site_key: str, rec: dict, recv: float, proof: str = "") -> dict:
+    """One agd_requests row (spec 10.3). No IP, ever; a decoy key and a
+    breadcrumb code only as flags, never their values. `inserted` is left to
+    ClickHouse."""
+    ch = rec.get("ch") or {}
+    return {
+        "tenant_id": tenant, "site_key": site_key, "recv": recv, "ts": rec["ts"] / 1000.0,
+        "shs": rec.get("shs", ""), "cid": rec.get("cid", ""), "net": rec.get("net", ""),
+        "m": rec["m"], "p": rec["p"], "ph": rec.get("ph", ""), "st": rec["st"], "rb": rec.get("rb", 0),
+        "rt": rec["rt"], "ua": rec.get("ua", ""), "ch_ua": ch.get("ua", ""), "ch_pf": ch.get("pf", ""),
+        "ch_mo": ch.get("mo", ""), "al": rec.get("al", 0), "sf": rec.get("sf", 0), "bs": rec.get("bs", 0),
+        "ja4": rec.get("ja4", ""), "lab": list(rec.get("lab") or ()),
+        "dk_present": 1 if rec.get("dk") else 0, "bc_present": 1 if rec.get("bc") else 0,
+        "proof": proof if proof in ("t6", "t7") else "", "auth": rec.get("auth", "none"),
+    }
+
+
+def _append_clickhouse(tenant: str, site_key: str, recs: list, dropped: int, skipped: int,
+                       recv: float, proofs: Optional[dict], r) -> None:
+    """One enqueue per record (no I/O on this thread, never raises), then the
+    batch's counts as one pipelined HINCRBY, best effort."""
+    from storage import clickhouse_sink
+    proofs = proofs or {}
+    for i, rec in enumerate(recs):
+        clickhouse_sink.enqueue(TABLE, row(tenant, site_key, rec, recv, proofs.get(i, "")))
+    try:
+        r = _r() if r is None else r
+        if r is None:
+            return
+        from storage.tenant_store import run_pipeline
+        day = f"agd:{tenant}:stats:{time.strftime('%Y%m%d', time.gmtime(recv))}"
+        pipe = r.pipeline()
+        for name, n in (("req_in", len(recs)), ("req_dropped", dropped), ("req_skipped", skipped)):
+            if n:
+                pipe.hincrby(day, name, n)
+        pipe.expire(day, STATS_TTL_S)
+        run_pipeline(pipe)
+    except Exception as exc:    # noqa: BLE001 - counters never fail intake
+        log.warning("tagless summary counters not written: %s", type(exc).__name__)
+        return
+    # Entries left in the Redis stream from before the switch still age out:
+    # trimming only ever ran on XADD, which clickhouse mode no longer does.
+    trim(tenant, r, recv)
+
+
 def append(tenant: str, site_key: str, recs: list, dropped: int, now: Optional[float] = None, r=None,
-           skipped: int = 0) -> Optional[str]:
-    """XADD one batch. Returns the stream id, or None in memory mode. The
-    worker counts `req_in` and `req_dropped` from these entries (task 3)."""
+           skipped: int = 0, proofs: Optional[dict] = None) -> Optional[str]:
+    """Store one batch. redis (default): XADD; returns the stream id, or None in
+    memory mode. clickhouse: one agd_requests row per record plus the daily
+    counters; returns None. `proofs` maps a record's index to what intake proved
+    for it ('t6' or 't7'); only clickhouse rows carry it."""
     from core.agent_detection.stream import _is_upstash
+    if store() == "clickhouse":
+        recv = round(time.time() if now is None else now, 3)
+        _append_clickhouse(tenant, site_key, recs, dropped, skipped, recv, proofs, r)
+        return None
     recs = [{k: v for k, v in r.items() if k != "_ip"} for r in recs]
     entry = {"site_key": site_key, "recv": round(time.time() if now is None else now, 3), "recs": recs,
              "dropped": dropped, "skipped": skipped}
@@ -279,6 +358,8 @@ def memory_entries(tenant: str) -> list[dict]:
 
 
 def _reset_memory_for_tests() -> None:
+    global _store_warned
     with _lock:
         _mem.clear()
         _last_trim.clear()
+    _store_warned = False
