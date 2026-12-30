@@ -58,8 +58,23 @@ You can have up to 10 keys, and revoke any of them on the same page.
 | You want to protect | Start here | Needs an API key first? |
 |---|---|---|
 | An AI app or agent you build | [Use it](#use-it), below | Yes |
-| Laptops: what people put into ChatGPT, Claude, Copilot and other AI tools | [Protect laptops](/endpoint/) | No. The rollout kit has what each laptop needs |
+| Laptops: what people put into ChatGPT, Claude, Copilot and other AI tools | [Protect laptops](/endpoint/) | Yes, to open the laptop pages: [sign in with a key](#sign-in-with-a-key). The laptops themselves need none, the rollout kit has what they need |
 | A website or API, from AI agents | [Detect AI agents](/agent-detection/) | No. It uses a site key |
+
+## Sign in with a key
+
+Some portal pages, **Endpoints > Endpoint DLP** among them, open only when you
+sign in with an API key. With an emailed link, a password or SSO they show
+**Invalid tenant context. Please check your API key.**
+
+1. Go to **APIs & SDKs**, **API Keys**, **+ New Key**. For **What is this key
+   for?** choose **Managing this workspace's settings**, then **Create Key**.
+   Copy the key.
+2. Open **Account**, at the bottom left, and choose **Sign out**.
+3. On the sign-in page choose **Use an API key instead** and paste the key.
+
+This key has full access to your workspace. Keep it in a password manager,
+never in an app or a script, and revoke it when you no longer need it.
 
 ## Use it
 

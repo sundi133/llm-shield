@@ -545,3 +545,37 @@ def test_the_cloud_start_page_leads_to_both_products():
 def test_secops_quickstart_points_at_both_products():
     nxt = _text("/secops-quickstart/").split("## Where to next", 1)[1]
     assert "/endpoint/" in nxt and "/agent-detection/" in nxt
+
+
+# ── laptop pages need a key in the portal ────────────────────────────
+
+
+def test_the_laptop_guides_say_to_sign_in_with_a_key_and_the_steps_work(monkeypatch):
+    """The laptop pages refuse a sign-in that has no API key. While that is so,
+    the guides must say it, in the portal's own words, and the way in must work.
+    If the first assert on the session fails, the pages now accept a sign-in:
+    take the key step out of the guides (docs/signup-and-api-keys.md too)."""
+    from starlette.testclient import TestClient
+
+    from storage import tenant_store
+    monkeypatch.setattr(tenant_store, "_get_redis", lambda: None)
+    import admin_app
+    from storage.portal_sessions import create_session
+    tid, kits = "dk-" + uuid.uuid4().hex[:8], "/v1/tenant/me/devices/rollout-kits"
+    tenant_store.create_tenant(tid, {"name": "Acme", "plan": "trial",
+                                     "trial": {"expires_at": int(time.time()) + 86400}})
+    signed_in = TestClient(admin_app.app, base_url="https://testserver")
+    signed_in.cookies.set("shield_portal_session", create_session(tid, {"sub": "u"}, is_admin=True))
+    refused = signed_in.get(kits)
+    assert refused.status_code == 401
+    page = _text("/self-serve-signup/")
+    assert refused.json()["detail"] in page
+    key = signed_in.post("/v1/tenant/me/api-keys", json={"label": "portal"}).json()["api_key"]   # full access, as the guide says
+    assert TestClient(admin_app.app, base_url="https://testserver").get(kits, headers={"X-API-Key": key}).status_code == 200
+
+    portal = (ROOT / "static" / "tenant.html").read_text(encoding="utf-8")
+    part = page.split("## Sign in with a key", 1)[1].split("\n## ", 1)[0]
+    for label in ("Managing this workspace's settings", "Create Key", "Sign out", "Use an API key instead"):
+        assert f"**{label}**" in part and label in portal, label
+    for url in ("/endpoint-quickstart/", "/endpoint-secops-runbook/"):
+        assert "(/self-serve-signup/#sign-in-with-a-key)" in _text(url), url

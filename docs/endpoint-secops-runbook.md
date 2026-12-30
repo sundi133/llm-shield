@@ -40,7 +40,9 @@ agent's local proxy.
 
 ## Before you start
 
-- **Portal access** as an administrator. For the browser extension's own
+- **Portal access**, signed in
+  [with an API key](/self-serve-signup/#sign-in-with-a-key) made for **Managing
+  this workspace's settings**. For the browser extension's own
   installer, also a **tenant key** made for the extension, not an admin key.
 - **A network that allows** `api.guardrails.votal.ai:443` (Shield),
   `github.com:443` (the installer) and `storage.googleapis.com:443` (the

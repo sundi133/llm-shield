@@ -14,8 +14,11 @@ Jamf or another management tool.
 
 **You need:**
 
-- A Votal workspace, signed in as an administrator.
-  [Create one](/self-serve-signup/) if you have none.
+- A Votal workspace. [Create one](/self-serve-signup/) if you have none.
+- To be signed in to the portal
+  [with an API key](/self-serve-signup/#sign-in-with-a-key) made for **Managing
+  this workspace's settings**. The laptop pages do not open with an emailed
+  link, a password or SSO.
 - A test laptop where you are an administrator: Windows 10 or 11 (x64), or
   macOS 14 or later. Do not start with a laptop someone depends on.
 - A network that allows `api.guardrails.votal.ai` and `github.com` on port 443.
