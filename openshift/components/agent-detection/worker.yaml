@@ -1,6 +1,6 @@
 # The worker: python -m core.agent_detection.worker (admin image). Reads the
 # beacon streams, scores sessions. Internal only: no Service, no Route. Needs
-# only REDIS_URL.
+# only REDIS_URL (and SHIELD_AGD_REDIS_URL when agent detection has its own Redis).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -20,6 +20,8 @@ spec:
           env:
             - name: REDIS_URL
               valueFrom: { secretKeyRef: { name: shield-admin-secrets, key: REDIS_URL } }
+            - name: SHIELD_AGD_REDIS_URL       # optional: agent detection's own Redis (docs/agent-detection-deploy.md)
+              valueFrom: { secretKeyRef: { name: shield-admin-secrets, key: SHIELD_AGD_REDIS_URL, optional: true } }
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits: { cpu: "1", memory: 1Gi }
