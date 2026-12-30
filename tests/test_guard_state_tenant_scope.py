@@ -5,6 +5,7 @@ session id or agent name; each one sees and uses only its own state.
 """
 
 import asyncio
+import time
 import uuid
 from unittest.mock import AsyncMock, patch
 
@@ -180,9 +181,29 @@ def test_an_admin_names_the_tenant(client, a_and_b, kind, monkeypatch):
 
 
 @pytest.mark.parametrize("kind", READS)
-def test_a_sandbox_key_reads_the_sandbox_tenant(client, a_and_b, kind):
-    r = READS[kind](client, {"X-API-Key": "sk-test-demo"})
-    assert r.status_code == 200 and EMPTY[kind](r.json()), r.text
+def test_a_sandbox_key_reads_back_what_it_saved(client, a_and_b, kind, monkeypatch):
+    from guardrails.agentic.tool import tool_output_sanitization as tos
+    monkeypatch.setattr(tos, "async_llm_call", AsyncMock(return_value={"choices": [
+        {"message": {"content": "true,warn,0.95,ssn found"}, "finish_reason": "stop"}]}))
+    monkeypatch.setattr(tos.ToolOutputSanitizationGuardrail, "_load_policies_text",
+                        staticmethod(lambda t, tool_name="", user_role="": "No SSNs."))
+    sandbox = {"X-API-Key": "sk-test-demo"}
+    assert EMPTY[kind](READS[kind](client, sandbox).json())
+    client.post(GOAL, headers=sandbox, json={"session_id": SESSION, "agent_key": BOT, "goal": "goal of A"})
+    assert _spend(client, sandbox, 100)
+    r = client.post("/v1/shield/tool/output", headers=sandbox, json={
+        "session_id": SESSION, "agent_key": BOT, "tool_name": "tool_of_a", "tool_call_id": "tc1",
+        "tool_output": "the record"})
+    assert r.status_code == 200, r.text
+    for _ in range(50):                             # the label is written in the background
+        body = READS[kind](client, sandbox).json()
+        if not EMPTY[kind](body):
+            break
+        time.sleep(0.02)
+    if kind == "taint":
+        assert body["active_taints"]["tc1"]["tool_name"] == "tool_of_a"
+    else:
+        assert OF_A[kind](body)
 
 
 @pytest.mark.parametrize("kind", READS)

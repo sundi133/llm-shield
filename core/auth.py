@@ -640,6 +640,23 @@ def authorized_tenant_scope(request: Request, claimed_tenant_id: str = "") -> tu
     return tenant, scope
 
 
+def guard_check_tenant(request: Request):
+    """The tenant a guard check runs for, or None.
+
+    The one resolved from the key, else the one named in ``X-Tenant-ID``, else
+    the shared sandbox tenant for a sandbox key. No store read. A sandbox key
+    must land where stored_state_tenant reads it back.
+    """
+    tenant = getattr(getattr(request, "state", None), "tenant_id", None) \
+        or request.headers.get("X-Tenant-ID") or request.headers.get("x-tenant-id")
+    if tenant:
+        return tenant
+    from storage.tenant_store import SANDBOX_KEY_PREFIX
+    if (_extract_api_key(request) or "").startswith(SANDBOX_KEY_PREFIX):
+        return _SANDBOX_TENANT_ID
+    return None
+
+
 GUARD_STATE_TRUST_HEADER_ENV = "SHIELD_GUARD_STATE_TRUST_HEADER"
 
 

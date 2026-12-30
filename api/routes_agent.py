@@ -19,7 +19,7 @@ from guardrails.agentic.intent.intent_store import register_goal as _register_go
 from guardrails.base import _request_configs
 from storage.audit_log import audit_logger
 from storage.decision_audit import log_decision
-from core.auth import stored_state_tenant
+from core.auth import guard_check_tenant, stored_state_tenant
 from core.feature_flags import DECISION_AUDIT_ENABLED
 from storage.agentic_control_plane import get_control_plane_config
 
@@ -94,11 +94,7 @@ def _should_run(name: str, body: AgentCheckRequest) -> bool:
 @router.post("/check")
 async def check_agent(body: AgentCheckRequest, request: Request):
     context = body.model_dump(exclude_none=True)
-    tenant_id = (
-        getattr(request.state, "tenant_id", None)
-        if hasattr(request, "state")
-        else None
-    ) or request.headers.get("X-Tenant-ID") or request.headers.get("x-tenant-id")
+    tenant_id = guard_check_tenant(request)
     context["tenant_id"] = tenant_id
     if hasattr(request, "state"):
         context.setdefault("trust_level", getattr(request.state, "trust_level", None))

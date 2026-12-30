@@ -889,11 +889,8 @@ async def check_tool_output(body: ToolOutputRequest, request: Request):
     guard = ToolOutputSanitizationGuardrail()
 
     # Extract tenant and user context from headers for policy enforcement
-    tenant_id = (
-        getattr(request.state, "tenant_id", None)
-        if hasattr(request, "state")
-        else None
-    ) or request.headers.get("X-Tenant-ID") or request.headers.get("x-tenant-id")
+    from core.auth import guard_check_tenant
+    tenant_id = guard_check_tenant(request)
     # Same seam as /tool/check. Defaults to "user" when absent, as before.
     _rid = resolve_identity(request, body_agent_key=body.agent_key)
     user_role = _rid.user_role or "user"
