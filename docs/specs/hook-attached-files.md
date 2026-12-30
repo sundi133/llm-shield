@@ -161,8 +161,12 @@ Two findings change the work:
 Update, same day: 0.155.1 does not load the folder's hooks either, so this never worked. Both
 versions load the same hooks, without warnings, when written as `[[hooks.PreToolUse]]` and
 `[[hooks.UserPromptSubmit]]` tables in a user `config.toml`. Task 0b writes those tables into
-`requirements.toml`. Still to confirm on a real Mac: that they load from `/etc/codex` as managed
-hooks, with no trust prompt.
+`requirements.toml`.
+
+Checked on a real Mac the same day, with the generated file installed in `/etc/codex`: both versions
+list the two hooks as managed, need no trust step, ignore a user's own hook, and run the prompt hook
+and the tool hook in a turn (fake model). Not checked: a block by a tenant policy in the desktop app,
+and Windows.
 
 Revised tasks: **0b** (new, first): make the agent's managed Codex hooks load in the current
 desktop app, checked on a real Mac. Then 1 to 3 as in section 9.
