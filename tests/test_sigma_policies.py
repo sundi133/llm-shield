@@ -197,10 +197,22 @@ def test_timeout_bounds_catastrophic_regex():
     # must stop it almost immediately.
     import time
     rule = _rule({"s": {"message|re": "(a+)+$"}, "condition": "s"})
-    start = time.monotonic()
+    start = time.process_time()     # work done, not time passed: a paused machine is not a slow regex
     with pytest.raises(SigmaEvalTimeout):
         match_rule(rule, ev("a" * 5000 + "!"), timeout_s=0.05)
-    assert time.monotonic() - start < 1.0
+    assert time.process_time() - start < 1.0
+
+
+def test_the_shipped_limits_are_the_documented_ones_and_apply(monkeypatch):
+    """The other tests run with wide limits (tests/conftest.py); this one does not."""
+    monkeypatch.delenv("SHIELD_SIGMA_EVAL_TIMEOUT_MS")
+    monkeypatch.delenv("SHIELD_SIGMA_STAGE_BUDGET_MS")
+    assert (sigma._eval_timeout_s(), sigma._stage_budget_s()) == (0.25, 0.5)
+    rule = _rule({"s": {"message|re": "(a+)+$"}, "condition": "s"})
+    with pytest.raises(SigmaEvalTimeout):
+        match_rule(rule, ev("a" * 5000 + "!"))
+    [cut] = sigma.evaluate_rules([rule], ev("a" * 5000 + "!"), use_prefilter=False)
+    assert cut.error and not cut.matched
 
 
 # ── storage ─────────────────────────────────────────────────────────────────

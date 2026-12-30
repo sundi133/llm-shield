@@ -24,6 +24,17 @@ from config.schema import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _sigma_time_limits_wide_enough_for_a_slow_machine(monkeypatch):
+    """Sigma rules run under wall-clock limits, 250 ms a rule and 500 ms a stage
+    by default. When the test machine pauses for longer, a correct rule reads as
+    "did not match" and an unrelated test fails. Tests check verdicts, so they
+    get limits a pause cannot reach. A test about the limits passes or sets its
+    own, or removes these two to run with the shipped ones."""
+    monkeypatch.setenv("SHIELD_SIGMA_EVAL_TIMEOUT_MS", "30000")
+    monkeypatch.setenv("SHIELD_SIGMA_STAGE_BUDGET_MS", "120000")
+
+
 @pytest.fixture
 def mock_config():
     """Provide a mock ShieldConfig with test values and patch it into config.schema.config."""
