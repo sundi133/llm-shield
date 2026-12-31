@@ -3,12 +3,12 @@ title: "Spec: Built-in DLP rules"
 layout: default
 nav_exclude: true
 permalink: /specs/builtin-dlp-rules/
-description: "About 340 tested data protection rules that ship with Shield, stored once, run on CPU without a model, and switched on by category, country and industry."
+description: "399 tested data protection rules that ship with Shield, stored once, run on CPU without a model, and switched on by category, country and industry."
 ---
 
 # Spec: Built-in DLP rules
 
-**Status: approved 2026-12-31, with the three recommendations in section 10. Tasks 1 to 6 are built.**
+**Status: approved 2026-12-31, with the three recommendations in section 10. All seven tasks are built.**
 
 ## 1. Problem & outcome
 
@@ -35,6 +35,8 @@ industries, sees which rules are on, and sets each category or rule to **off**, 
 
 **Changed 2026-12-31:** every rule in the first eight categories suggests **block**, also where
 the table says warn. The admin's setting still decides, and nothing is on by default.
+
+**Shipped: 399 rules.** 91, 46, 68, 40, 32, 22, 20, 20, 30 and 30, in the order of the table.
 
 **The number is a target, not a promise.** A rule ships only if it passes section 8. If a
 category yields fewer good rules, it ships with fewer.
@@ -131,7 +133,9 @@ industries, set each category, open a category to change single rules, and test 
 
 - **Existing customers:** nothing changes until an admin turns rules on.
 - **New customers:** API keys and credentials start as **warn**. A warn is recorded and the
-  message goes through. `SHIELD_DLP_RULES_DEFAULT=off` stops this for a whole install.
+  message goes through. This covers sign-up and workspaces an operator creates, for prompts
+  and replies. Settings sent by whoever creates the workspace are kept.
+  `SHIELD_DLP_RULES_DEFAULT=off` stops this for a whole install.
 - `SHIELD_DLP_RULES=off` turns the check off everywhere.
 - Writes need the same permission as other guardrail settings (`require_config_write`).
 - **Teams** can only make a customer's settings stricter, never weaker. `core/policy_scopes.py`
@@ -199,7 +203,7 @@ real customer traffic, so we quote no accuracy figure. Warn mode gives that answ
 5. **Health, source code and confidential documents**: 61 rules (22, 20 and 19 more).
 6. **Exfiltration and AI leakage**: 60 rules. They suggest warn only, because they judge
    wording, not data. 20 of the AI rules look at prompts only and 8 at replies only.
-7. **Defaults for new customers, and customer docs.**
+7. **Defaults for new customers, and customer docs** (`docs/builtin-dlp-rules.md`).
 
 Task 1 is one pull request. Tasks 2 to 7 are one commit each in a second one, as asked.
 

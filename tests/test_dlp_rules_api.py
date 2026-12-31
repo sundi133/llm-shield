@@ -203,3 +203,60 @@ def test_the_page_uses_ids_that_exist():
     called = set(re.findall(r'(bdr[A-Z]\w+)\(', html))
     assert all(f"function {f}(" in js for f in called), called
     assert "if (tab === 'dlp-rules') bdrLoad();" in html
+
+
+# ── new customers (task 7) ──────────────────────────────────────────────
+
+WARN = {"api_keys": "warn", "credentials": "warn"}
+
+
+def _starts_with(config, stage="input"):
+    return (config[f"{stage}_guardrails"].get("builtin_dlp") or {}).get("settings", {}).get("categories")
+
+
+def test_a_new_customer_starts_with_keys_and_credentials_as_warn():
+    new = dlp_rules.with_starter({"input_guardrails": {"toxicity": {"enabled": True}}, "output_guardrails": {}})
+    assert _starts_with(new) == _starts_with(new, "output") == WARN
+    assert new["input_guardrails"]["toxicity"] == {"enabled": True}
+    settings = new["input_guardrails"]["builtin_dlp"]["settings"]
+    assert dlp_rules.validate(settings) == (settings, [])
+    assert {a for _r, a in dlp_rules.active(settings, "input")} == {"warn"}
+
+
+def test_the_starter_never_overwrites_or_reaches_the_shared_template(monkeypatch):
+    from core.policy_templates import TEMPLATES
+    own = {"input_guardrails": {"builtin_dlp": {"enabled": False}}}
+    assert dlp_rules.with_starter(own) == own           # their setting, and no output list to add to
+    template = TEMPLATES["general"]
+    dlp_rules.with_starter({k: template[k] for k in ("input_guardrails", "output_guardrails")})
+    assert "builtin_dlp" not in template["input_guardrails"] and "builtin_dlp" not in template["output_guardrails"]
+    monkeypatch.setenv("SHIELD_DLP_RULES_DEFAULT", "off")
+    assert "builtin_dlp" not in dlp_rules.with_starter({"input_guardrails": {}})["input_guardrails"]
+
+
+def test_a_customer_an_operator_creates_gets_the_starter(make, monkeypatch):
+    from api import routes_tenant
+    make()
+    monkeypatch.setattr(routes_tenant, "_scope", lambda *a, **k: None)
+    monkeypatch.setattr(routes_tenant, "log_admin_action", lambda **k: None)
+    app = FastAPI()
+    app.include_router(routes_tenant.router)
+    path = next(r.path for r in routes_tenant.router.routes if r.name == "create_new_tenant")
+    tid = "new" + uuid.uuid4().hex[:8]
+    r = TestClient(app).post(path, json={"tenant_id": tid, "name": "New"})
+    assert r.status_code == 200, r.text
+    assert _starts_with(tenant_store.get_tenant(tid)) == WARN
+
+
+def test_the_customer_page_matches_the_rules():
+    from collections import Counter
+    doc = (ROOT / "docs" / "builtin-dlp-rules.md").read_text()
+    rows = dict(re.findall(r"^\|[^|\n]+\| `(\w+)` \| (\d+) \|", doc, re.M))
+    assert {k: int(v) for k, v in rows.items()} == Counter(r.category for r in dlp_rules.catalog().rules)
+    assert f"{len(dlp_rules.catalog().rules)} ready-made rules" in doc
+    assert f"for {len(dlp_rules.choices()[0])} countries" in doc
+    assert "\u2014" not in doc
+    body = json.loads(re.search(r"```json\n(.*?)```", doc, re.S).group(1))
+    assert dlp_rules.validate(body["settings"])[1] == []
+    for name in ("SHIELD_DLP_RULES_DEFAULT", "SHIELD_DLP_RULES_BUDGET_MS"):
+        assert name in doc and name in (ROOT / "core" / "dlp_rules" / "__init__.py").read_text()

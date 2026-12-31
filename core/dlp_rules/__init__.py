@@ -35,6 +35,30 @@ def enabled() -> bool:
     return os.environ.get("SHIELD_DLP_RULES", "").strip().lower() not in ("off", "0", "false", "no")
 
 
+def starter() -> Optional[dict]:
+    """What a new tenant gets: API keys and credentials as warn, so matches are
+    recorded and nothing is blocked. None with SHIELD_DLP_RULES_DEFAULT=off."""
+    if os.environ.get("SHIELD_DLP_RULES_DEFAULT", "").strip().lower() in ("off", "0", "false", "no"):
+        return None
+    return {"enabled": True, "action": "warn",
+            "settings": {"countries": [], "industries": [],
+                         "categories": {"api_keys": "warn", "credentials": "warn"}, "rules": {}}}
+
+
+def with_starter(config: dict) -> dict:
+    """A new tenant's config with the starter rules, for prompts and replies. A
+    setting that whoever creates the tenant sent is kept. A stage without a
+    guardrail list is left alone: it uses the server's defaults, and a list
+    holding only these rules would replace them."""
+    out = dict(config)
+    for stage in STAGES:
+        section = config.get(f"{stage}_guardrails")
+        entry = starter()
+        if entry and isinstance(section, dict) and "builtin_dlp" not in section:
+            out[f"{stage}_guardrails"] = {**section, "builtin_dlp": entry}
+    return out
+
+
 def budget_s() -> float:
     try:
         ms = float(os.environ.get("SHIELD_DLP_RULES_BUDGET_MS", "25"))

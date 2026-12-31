@@ -68,13 +68,14 @@ async def create_new_tenant(request: Request, body: TenantCreateRequest):
     config_dict = body.model_dump(exclude={"api_keys"})
     api_keys = body.api_keys
 
+    from core.dlp_rules import with_starter
     from storage.tenant_store import KeyInUseError, reserved_key_problem
     for key in api_keys or []:
         problem = reserved_key_problem(tenant_id, key)
         if problem:
             raise HTTPException(status_code=400, detail=problem)
     try:
-        config = create_tenant(tenant_id, config_dict, api_keys)
+        config = create_tenant(tenant_id, with_starter(config_dict), api_keys)
     except KeyInUseError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
