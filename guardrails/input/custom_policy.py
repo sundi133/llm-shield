@@ -11,6 +11,8 @@ from guardrails.output.custom_policy import (
     _parse_policy_csv,
     custom_policy_fail_open,
     custom_policy_threshold,
+    error_text,
+    evaluate_policy_groups,
     evaluate_sigma_policies,
     is_sigma_policy,
 )
@@ -18,6 +20,7 @@ from core.models import GuardrailResult
 from core.text_utils import (
     build_custom_policy_prompt,
     build_policy_messages,
+    custom_policy_group_size,
     custom_policy_history_turns,
 )
 
@@ -66,10 +69,23 @@ class CustomPolicyInputGuardrail(BaseGuardrail):
             sigma_batch = (asyncio.ensure_future(evaluate_sigma_policies(
                 text, sigma_policies, context, "input")) if sigma_policies else None)
 
+            # Several natural-language policies per model call when
+            # SHIELD_CUSTOM_POLICY_GROUP_SIZE is above 1. Default: one each.
+            group_size = custom_policy_group_size()
+            groups = (asyncio.ensure_future(evaluate_policy_groups(
+                text, [p for p in enabled_policies if not is_sigma_policy(p)], context,
+                "input", group_size, async_llm_call, self._evaluate_policy_with_llm))
+                if group_size > 1 else None)
+
             async def _eval(policy):
                 try:
                     if is_sigma_policy(policy):
                         return (await sigma_batch)[sigma_index[id(policy)]]
+                    if groups is not None:
+                        result = (await groups)[0][id(policy)]
+                        if isinstance(result, Exception):
+                            raise result
+                        return result
                     return await self._evaluate_policy_with_llm(text, policy, context)
                 except Exception as e:
                     logger.error(f"Error evaluating input policy {policy['policy_id']}: {e}")
@@ -78,12 +94,12 @@ class CustomPolicyInputGuardrail(BaseGuardrail):
                     # into the "all policies passed" summary.
                     return {
                         "passed": True, "action": "pass", "confidence": 0.0,
-                        "suppressed": False, "error": str(e),
+                        "suppressed": False, "error": error_text(e),
                         "message": f"Input policy evaluation error: {e}",
                         "details": {
                             "policy_id": policy.get("policy_id"),
                             "policy_name": policy.get("name", ""),
-                            "error": str(e),
+                            "error": error_text(e),
                         },
                     }
 
@@ -109,6 +125,8 @@ class CustomPolicyInputGuardrail(BaseGuardrail):
                     "policies could not be evaluated and "
                     "SHIELD_CUSTOM_POLICY_FAIL_OPEN=0")
             final_result["action"] = self._apply_guardrail_action(final_result["action"])
+            if groups is not None:
+                final_result["details"]["model_calls"] = (await groups)[1]
             final_result["latency_ms"] = round(latency_ms, 2)
 
             return GuardrailResult(
@@ -127,8 +145,8 @@ class CustomPolicyInputGuardrail(BaseGuardrail):
                 passed=fail_open,
                 action="pass" if fail_open else "block",
                 guardrail_name=self.name,
-                message=f"Custom input policy evaluation error: {str(e)}",
-                details={"error": str(e), "fail_open": fail_open},
+                message=f"Custom input policy evaluation error: {error_text(e)}",
+                details={"error": error_text(e), "fail_open": fail_open},
                 latency_ms=0.0
             )
 
@@ -198,12 +216,12 @@ class CustomPolicyInputGuardrail(BaseGuardrail):
                 "action": "pass",
                 "confidence": 0.0,
                 "suppressed": False,
-                "error": str(e),
-                "message": f"Input policy evaluation error: {str(e)}",
+                "error": error_text(e),
+                "message": f"Input policy evaluation error: {error_text(e)}",
                 "details": {
                     "policy_id": policy["policy_id"],
                     "policy_name": policy.get("name", ""),
-                    "error": str(e)
+                    "error": error_text(e)
                 }
             }
 

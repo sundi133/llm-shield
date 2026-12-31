@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+import re
 from datetime import datetime
 from typing import Dict, Optional
 
@@ -11,8 +12,9 @@ from core.llm_backend import (
     _labeled_pairs, _labeled_verdicts_enabled, async_llm_call, parse_csv_response,
 )
 from core.text_utils import (
-    REDACTED_TEXT_KEY, SANITIZED_MARKER, build_policy_messages,
-    custom_policy_history_turns, estimate_tokens, split_marker, usable_redaction,
+    REDACTED_TEXT_KEY, SANITIZED_MARKER, build_policy_group_prompt, build_policy_messages,
+    custom_policy_group_size, custom_policy_history_turns, estimate_tokens, group_policies,
+    split_marker, usable_redaction,
 )
 from core.models import GuardrailResult
 
@@ -46,6 +48,13 @@ from core.text_utils import (  # noqa: E402,F401
 
 
 DEFAULT_CUSTOM_POLICY_THRESHOLD = 0.8
+
+
+def error_text(e: Exception) -> str:
+    """Never empty. Some errors carry no message (a refused connection, a
+    timeout), and an empty one would count as "no error", so a policy nobody
+    checked would read as passed."""
+    return str(e) or type(e).__name__
 
 
 def custom_policy_threshold(policy: Dict) -> float:
@@ -147,6 +156,79 @@ def _parse_policy_csv(raw: str) -> dict:
     return result
 
 
+# ── Several policies in one call (docs/specs/grouped-policy-checks.md) ──────
+
+_GROUP_LINE = re.compile(r"^\W*(?:policy\s*)?(\d{1,2})\s*[,:.)]\s*(\w+)", re.I)
+
+
+def cleared_policies(raw: str, count: int) -> set:
+    """The numbers a grouped answer clearly says "no" to.
+
+    Everything else is asked again alone: a yes, a missing or unreadable line,
+    and a number answered in two ways. Nothing unclear is read as clean.
+    """
+    said: Dict[int, set] = {}
+    for line in (raw or "").splitlines():
+        m = _GROUP_LINE.match(line.strip())
+        if m and 1 <= int(m.group(1)) <= count:
+            said.setdefault(int(m.group(1)), set()).add(m.group(2).lower())
+    return {number for number, words in said.items() if words <= {"no", "false"}}
+
+
+def _cleared_result(policy: Dict) -> Dict:
+    """The result for a policy the grouped answer cleared, shaped like a single check's."""
+    return {"passed": True, "action": "pass", "confidence": 0.0, "suppressed": False, "error": None,
+            "message": "", "details": {"policy_id": policy.get("policy_id"), "policy_name": policy.get("name", "")}}
+
+
+async def evaluate_policy_groups(text: str, policies: list, context: Dict, stage: str,
+                                 size: int, call, single) -> tuple:
+    """Screen natural-language policies ``size`` at a time, groups in parallel.
+
+    A grouped answer can only clear a policy. Any other policy gets its verdict
+    from ``single(text, policy, context)``, the one-policy check, so a group
+    never blocks by itself: a model shown several policies tends to pick a
+    related one when the violated policy is not in the list. ``call`` is the
+    model call. Returns ({id(policy): result}, model calls); a policy whose own
+    check raised has the exception as its result.
+    """
+    calls = 0
+
+    async def alone(policy):
+        nonlocal calls
+        calls += 1
+        try:
+            return id(policy), await single(text, policy, context)
+        except Exception as e:      # one broken policy never costs its neighbours
+            return id(policy), e
+
+    async def group(some):
+        nonlocal calls
+        if len(some) == 1:
+            return [await alone(some[0])]
+        calls += 1
+        cleared: set = set()
+        try:
+            prompt = build_policy_group_prompt(stage, some, text, context)
+            turns = custom_policy_history_turns() if some[0].get("multi_turn") else 0
+            reply = await call(messages=build_policy_messages(prompt, context, turns),
+                               max_tokens=20 + 8 * len(some), temperature=0,
+                               guardrail_name=f"custom_policy_{stage}")
+            cleared = cleared_policies(reply["choices"][0]["message"]["content"], len(some))
+        except Exception as e:
+            logger.warning(f"Grouped {stage} policy check failed, asking one by one: {type(e).__name__}")
+
+        async def settle(number, policy):
+            if number in cleared:
+                return id(policy), _cleared_result(policy)
+            return await alone(policy)
+
+        return await asyncio.gather(*(settle(n, p) for n, p in enumerate(some, 1)))
+
+    done = await asyncio.gather(*(group(g) for g in group_policies(policies, size)))
+    return {key: result for some in done for key, result in some}, calls
+
+
 def is_sigma_policy(policy: Dict) -> bool:
     """A policy authored as a Sigma rule rather than natural language."""
     return policy.get("format") == "sigma"
@@ -189,7 +271,7 @@ async def evaluate_sigma_policies(text: str, policies: list[Dict], context: Dict
             evaluate_rules, [p.get("sigma_rule") or {} for p in policies], event)
     except Exception as e:
         logger.error(f"Sigma evaluation error for {stage} policies: {e}")
-        return [_sigma_error_result(p, stage, str(e)) for p in policies]
+        return [_sigma_error_result(p, stage, error_text(e)) for p in policies]
 
     results = []
     for policy, outcome in zip(policies, outcomes):
@@ -276,10 +358,23 @@ class CustomPolicyOutputGuardrail(BaseGuardrail):
             sigma_batch = (asyncio.ensure_future(evaluate_sigma_policies(
                 text, sigma_policies, context, "output")) if sigma_policies else None)
 
+            # Several natural-language policies per model call when
+            # SHIELD_CUSTOM_POLICY_GROUP_SIZE is above 1. Default: one each.
+            group_size = custom_policy_group_size()
+            groups = (asyncio.ensure_future(evaluate_policy_groups(
+                text, [p for p in enabled_policies if not is_sigma_policy(p)], context,
+                "output", group_size, async_llm_call, self._evaluate_policy_with_llm))
+                if group_size > 1 else None)
+
             async def _eval(policy):
                 try:
                     if is_sigma_policy(policy):
                         return (await sigma_batch)[sigma_index[id(policy)]]
+                    if groups is not None:
+                        result = (await groups)[0][id(policy)]
+                        if isinstance(result, Exception):
+                            raise result
+                        return result
                     return await self._evaluate_policy_with_llm(text, policy, context)
                 except Exception as e:
                     logger.error(f"Error evaluating output policy {policy['policy_id']}: {e}")
@@ -288,12 +383,12 @@ class CustomPolicyOutputGuardrail(BaseGuardrail):
                     # into the "all policies passed" summary.
                     return {
                         "passed": True, "action": "pass", "confidence": 0.0,
-                        "suppressed": False, "error": str(e),
+                        "suppressed": False, "error": error_text(e),
                         "message": f"Output policy evaluation error: {e}",
                         "details": {
                             "policy_id": policy.get("policy_id"),
                             "policy_name": policy.get("name", ""),
-                            "error": str(e),
+                            "error": error_text(e),
                         },
                     }
 
@@ -316,6 +411,8 @@ class CustomPolicyOutputGuardrail(BaseGuardrail):
                     "policies could not be evaluated and "
                     "SHIELD_CUSTOM_POLICY_FAIL_OPEN=0")
             final_result["action"] = self._apply_guardrail_action(final_result["action"])
+            if groups is not None:
+                final_result["details"]["model_calls"] = (await groups)[1]
 
             # `redact` promises modified content. Produce it or withhold. The
             # verdict calls above are per-policy and parallel; the rendering is
@@ -347,8 +444,8 @@ class CustomPolicyOutputGuardrail(BaseGuardrail):
                 passed=fail_open,
                 action="pass" if fail_open else "block",
                 guardrail_name=self.name,
-                message=f"Custom output policy evaluation error: {str(e)}",
-                details={"error": str(e), "fail_open": fail_open},
+                message=f"Custom output policy evaluation error: {error_text(e)}",
+                details={"error": error_text(e), "fail_open": fail_open},
                 latency_ms=0.0
             )
 
@@ -421,12 +518,12 @@ class CustomPolicyOutputGuardrail(BaseGuardrail):
                 "action": "pass",
                 "confidence": 0.0,
                 "suppressed": False,
-                "error": str(e),
-                "message": f"Output policy evaluation error: {str(e)}",
+                "error": error_text(e),
+                "message": f"Output policy evaluation error: {error_text(e)}",
                 "details": {
                     "policy_id": policy["policy_id"],
                     "policy_name": policy.get("name", ""),
-                    "error": str(e)
+                    "error": error_text(e)
                 }
             }
 

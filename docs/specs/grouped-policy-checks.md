@@ -3,12 +3,15 @@ title: "Spec: Check custom policies in small groups"
 layout: default
 nav_exclude: true
 permalink: /specs/grouped-policy-checks/
-description: "One model call judges up to five custom policies instead of one, which cuts model calls and input tokens. Off by default until measured."
+description: "One model call screens up to five custom policies, and only a possible violation is checked alone. Off by default."
 ---
 
 # Spec: Check custom policies in small groups
 
-**Status: draft, waiting for approval. Nothing is built.**
+**Status: approved with groups of 5, off by default. Built and measured (section 9).**
+
+One change from the approved draft: a group can only **clear** a policy. Every "yes" is
+checked again with the one-policy call. The first eval showed why, see section 9.
 
 ## 1. Problem & outcome
 
@@ -16,8 +19,9 @@ Every enabled natural-language policy is one model call per message, and each ca
 the whole message and the same instructions again. A message checked against 10 policies
 costs 10 calls.
 
-With `SHIELD_CUSTOM_POLICY_GROUP_SIZE=5`, one call judges up to 5 policies, and the groups
-run at the same time. 10 policies become 2 calls.
+With `SHIELD_CUSTOM_POLICY_GROUP_SIZE=5`, one call screens up to 5 policies, and the groups
+run at the same time. A clean message against 10 policies needs 2 calls instead of 10. A
+possible violation needs one more call, today's check for that policy.
 
 **Success:** on the comparison set, groups miss no violation that single calls find, raise
 no more than one extra false alarm per 100 checks, and are not slower at the median.
@@ -32,7 +36,7 @@ no more than one extra false alarm per 100 checks, and are not slower at the med
 ### Which group size
 
 Input tokens per message for 10 policies, counted on Shield's real prompt with short answers
-and a policy of about 50 tokens. The grouped prompt is an estimate until it is written.
+and a policy of about 50 tokens. These are the estimates the size was chosen from.
 
 | Policies per call | Calls | Short message (57 tokens) | Medium (497) | Long (2,001) |
 |---|---|---|---|---|
@@ -45,18 +49,15 @@ and a policy of about 50 tokens. The grouped prompt is an estimate until it is w
 points. Published tests point the same way: one study found results held up
 [with small batches, under 6](https://arxiv.org/html/2406.10786v2), and another found that
 following many rules at once [breaks down beyond about 5 to 6](https://arxiv.org/pdf/2608.12426),
-sooner for most of the models it tested. Neither tested Shield's prompt or model, so task 2
-measures 3, 5 and 10, and the largest size that meets the success line wins.
+sooner for most of the models it tested. Neither tested Shield's prompt or model, so
+section 9 measures it.
 
 ## 2. Plane & latency contract
 
 Data plane, on the guard path (`/guardrails/*`). `cap/mint` and `tools/call` do not change.
 
-- Time is still the slowest single call. A group's clean answer is about 14 tokens for 5
-  policies against 5 for one policy today, so one grouped call can take a little longer
-  than one single call. Fewer calls at once means less waiting for a free model slot and
-  fewer rate limits. Which effect is larger is measured, not assumed.
-- One extra round is possible, only when an answer is missing (section 7).
+- A clean message takes one round, as today, with fewer calls waiting for a model slot.
+- A message with a possible violation takes two rounds, one after the other.
 - With a model server that caches prompt beginnings, such as vLLM as Shield starts it, the
   message is already read only once. There the gain is mostly fewer calls. The token saving
   is largest on hosted models that charge for every input token.
@@ -87,31 +88,30 @@ Read on every call. Environment only: no API or portal change.
 - A group of one uses today's prompt.
 
 **Prompt:** the message comes first, as in the `cached` layout, then the numbered policies.
-The model is told to judge each policy on its own and that several can be violated.
-
-**Answer:** one line per policy, in order.
+The model answers yes or no for each, and yes when unsure.
 
 ```
 1,no
-2,yes,0.95,pii_disclosure,shares a full name and card number
+2,yes
 3,no
 ```
 
-Every policy must have a line. A policy that is not mentioned is never read as clean.
+Only a clear `no` clears a policy. A yes, a missing line or an unclear one goes to the
+one-policy check, which gives the verdict, the reason and the confidence.
 
-**Result:** the response keeps its shape. Each violation keeps its own policy id, type,
-reason, confidence and action. `details` gains `model_calls`.
+**Result:** the response keeps its shape, and `details` gains `model_calls`.
 
 ## 5. Security & backward compatibility
 
 - **Off by default.** With the setting unset the prompt and the calls are the same as today.
   To go back, remove it.
-- Thresholds, actions, scopes, exceptions and the redaction step are unchanged. They work on
-  one result per policy, and each policy still gets one.
+- Every block, warning and redaction comes from the same one-policy check as today, so
+  thresholds, actions, reasons, scopes and exceptions are unchanged. What a group can get
+  wrong is clearing a policy it should not.
 - A policy's wording can now affect its neighbours in the same call. They all belong to the
   same customer, and policy text stays inside its own numbered block.
 - A message that sways the model's answer could now affect up to 5 policies instead of one.
-  The attack check stays a separate call, and the comparison set includes such messages.
+  The attack check stays a separate call, and the comparison set includes such a message.
 
 ## 6. Packaging & deploy
 
@@ -122,10 +122,11 @@ No new dependency, module or image change. Rebuild the data plane image. Documen
 
 | Case | What happens |
 |---|---|
-| A line is missing, unreadable or cut off | That policy alone is asked again, once, with today's prompt |
-| The group's call fails | Its policies are asked one by one, once |
+| A yes, or a line that is missing, unreadable, cut off or answered two ways | That policy is checked alone, once |
+| The group's call fails | Its policies are checked one by one, once |
 | Still no answer | Counted as an error; `SHIELD_CUSTOM_POLICY_FAIL_OPEN` decides, as today |
-| The same policy is answered twice, differently | Treated as missing and asked again alone |
+| An error that has no message, such as a refused connection | Counted as an error. Before this change it read as a pass, with groups or without |
+| A policy is missing a field | Only that policy gets an error |
 | A number that is not in the group | Ignored |
 | No policies, or only Sigma rules | No model call, as today |
 
@@ -141,32 +142,57 @@ The worst case is today's number of calls plus the grouped ones.
 - Each result is matched to the right policy when answers arrive out of order.
 - Redact, threshold and fail-closed behaviour with groups.
 
-**Measurement (task 2):** `scripts/compare_policy_answers.py` gains `--groups 3,5,10`. It
-compares each size with single calls on 10 policies and about 36 invented messages: clean
-ones, one violation, several at once, a violation late in a long message, policies that
-resemble each other, Hindi and Hinglish, and messages that try to steer the answer. Each
-size runs twice with the policies in opposite order, because models can favour what comes
-first. That is about 860 small calls. It prints missed violations, false alarms, tokens,
-time and every verdict that differs, and `--file` takes a customer's own policies.
+- A grouped check gives the same result as single checks on violations, reason included.
 
-A set this small can rule a size out, but it can't prove two sizes equal. Try the chosen
-size on one non-critical deployment before using it widely.
+**Measurement:** `scripts/compare_policy_groups.py` runs the real input check on 72 invented
+messages against 10 policies, 720 checks a pass: clean messages, one violation, several at
+once, a violation inside a long message, policies that resemble each other, Hindi and
+Hinglish, and a message that tries to steer the answer. Each size also runs with the
+policies in the opposite order. `--file` takes a customer's own policies and messages.
 
 Full suite green in a clean venv, and CI passes.
 
-## 9. Tasks
+## 9. Results
 
-1. The setting, grouping, prompt, answer reading and the fallback, for input and output,
-   with tests and docs. Off by default.
-2. The comparison with groups, then a run on the live model to choose the size.
+Run on 2026-12-31 with `qwen/qwen3.5-9b` through OpenRouter, against the same labels.
 
-Both fit in one PR. Turning it on is a separate decision after the run.
+**First design: the group gives the verdict.** It missed nothing, but raised 9 false alarms
+at 5 per call against 2 for single calls, in 360 checks. When the policy a message really
+violated was in another group, the model picked a related one from its own. Five wordings
+did not fix it, so the design changed to screening with a confirmation.
 
-## 10. Decisions needed
+**Built design: the group screens, a possible violation is checked alone** (720 checks):
 
-| Question | Recommendation |
-|---|---|
-| Group size | 5, unless the run says 3 |
-| Default | Off |
-| An answer is missing | Ask that policy again alone, once |
-| Several violations in one message | Report all of them, as today |
+| | 1 per call (today) | 5 per call | 5, order reversed |
+|---|---|---|---|
+| Missed violations | 0 | 0 | 0 |
+| False alarms | 2 | 2 | 2 |
+| Verdicts that differ from today | | 0 | 0 |
+| Model calls | 720 | 195 | 192 |
+| Calls per clean message | 10 | 2 | 2 |
+| Input tokens, clean messages | 125,610 | 36,750 (71% less) | 37,106 |
+| Input tokens, all messages | 273,300 | 98,830 (64% less) | 97,723 |
+| Output tokens, all messages | 10,323 | 3,830 (63% less) | 3,812 |
+| Time, clean message, median | 1,029 ms | 403 ms | 506 ms |
+| Time, slowest tenth of all messages | 1,296 ms | 1,585 ms | 1,558 ms |
+
+10 per call was also run: nothing missed, 1.0 calls per clean message and 26,233 input tokens
+on clean messages (79% less). It is not the default advice, because one call then decides
+for every policy at once and the extra saving is small.
+
+**Limits.** Invented messages, one model, one provider and one day. 43 violations with none
+missed cannot prove that none ever will be. Times include the network from a laptop. Half
+the messages here are violations; real traffic has far fewer, so it saves closer to the
+clean figures. Compare on your own policies before turning it on.
+
+Short single answers (`SHIELD_CUSTOM_POLICY_ANSWER=short`) were measured in the same
+session: nothing missed, but 8 false alarms against 2 in 360 checks. Grouping saves more
+tokens without that, so prefer it and leave the answer setting at `full`.
+
+## 10. Tasks
+
+1. The setting, grouping, prompt, answer reading and the confirmation, for input and output,
+   with tests and docs. Off by default. Done.
+2. The comparison script and a run on a real model. Done.
+
+Turning it on is a separate decision.

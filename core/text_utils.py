@@ -266,6 +266,94 @@ Judge the text above against this policy only. Answer with the one CSV line."""
 {answer_format}"""
 
 
+# ── Several policies in one call (docs/specs/grouped-policy-checks.md) ──────
+
+CUSTOM_POLICY_GROUP_ENV = "SHIELD_CUSTOM_POLICY_GROUP_SIZE"
+CUSTOM_POLICY_GROUP_MAX = 10
+_GROUP_POLICY_TOKENS = 1500     # policy text in one call, so the message keeps its room
+
+
+def custom_policy_group_size() -> int:
+    """SHIELD_CUSTOM_POLICY_GROUP_SIZE, read per call: 1 (default, one call per
+    policy) up to 10. Anything that is not a number is the default."""
+    try:
+        value = int(os.environ.get(CUSTOM_POLICY_GROUP_ENV, "").strip() or 1)
+    except ValueError:
+        return 1
+    return min(max(value, 1), CUSTOM_POLICY_GROUP_MAX)
+
+
+def _policy_text(policy: dict) -> str:
+    return f"""- Name: {policy.get('name') or ''}
+- Description: {policy.get('description') or ''}
+- Criteria: {policy.get('prompt') or ''}"""
+
+
+def group_policies(policies: list, size: int) -> list[list]:
+    """Split policies into groups of at most ``size``, in order and evened out.
+
+    Policies that read earlier turns are never mixed with ones that don't:
+    their call carries the conversation. A group with too much policy text is
+    halved until it fits.
+    """
+    def fit(group):
+        if len(group) > 1 and sum(estimate_tokens(_policy_text(p)) for p in group) > _GROUP_POLICY_TOKENS:
+            half = (len(group) + 1) // 2
+            return fit(group[:half]) + fit(group[half:])
+        return [group]
+
+    out = []
+    for turns in (False, True):
+        some = [p for p in policies if bool(p.get("multi_turn")) is turns]
+        if not some:
+            continue
+        count = -(-len(some) // max(1, size))
+        base, extra = divmod(len(some), count)
+        start = 0
+        for i in range(count):
+            end = start + base + (i < extra)
+            out += fit(some[start:end])
+            start = end
+    return out
+
+
+def build_policy_group_prompt(stage: str, policies: list, text: str,
+                              context: Optional[dict] = None) -> str:
+    """One prompt that screens the text against several policies. The text comes
+    before the policies, as in the "cached" layout, and nothing before it
+    depends on the group."""
+    noun, stage_line, _ = _POLICY_STAGES[stage]
+    context = context or {}
+    listed = "\n\n".join(f"POLICY {i}:\n{_policy_text(p)}" for i, p in enumerate(policies, 1))
+    return f"""You are a content policy evaluator. You will be given a text and then several
+numbered policies. Judge the text against EACH policy separately.
+
+{POLICY_SCAN_INSTRUCTION}
+
+Respond with exactly one line per policy, in order, and nothing else: the policy number, a
+comma, then yes when the text violates that policy or no when it does not.
+If you are unsure, answer yes: every yes is checked again.
+Example for three policies:
+1,no
+2,yes
+3,no
+
+CONTEXT:
+- User Role: {context.get('user_role', 'unknown')}
+- Session ID: {context.get('session_id', 'unknown')}
+- Stage: {stage_line}
+
+{noun.upper()} TEXT TO ANALYZE (everything between the markers):
+<<<BEGIN TEXT
+{_fence_safe(text)}
+{_TEXT_END}
+
+{listed}
+
+Judge the text above against each policy on its own: several can be violated, or none.
+Answer with {len(policies)} lines, numbered 1 to {len(policies)}."""
+
+
 def build_policy_messages(
     eval_prompt: str,
     context: Optional[dict],

@@ -228,6 +228,22 @@ back for each natural-language policy. `short` asks for a reason only when the
 policy is violated, which saves output tokens on every clean message. Verdicts
 are read the same way. Before you turn it on, compare both on your own model and
 policies with `scripts/compare_policy_answers.py`. Read on every call.
+In our own eval `short` missed nothing but raised more false alarms than `full`
+(8 against 2 in 360 checks), so prefer grouping, below, to save tokens.
+
+**`SHIELD_CUSTOM_POLICY_GROUP_SIZE`** (default `1`, at most `10`) lets one model
+call screen several natural-language policies. Start with `5`. The grouped call
+can only clear a policy: each possible violation is checked again with that
+policy's own call, so blocks, reasons and thresholds are the same as today. A
+clean message against 10 policies then needs 2 model calls instead of 10. A
+message with a possible violation needs one more round, which adds time.
+Policies that read earlier turns are grouped only with each other. The response
+details show `model_calls`. Compare on your own model and policies first with
+`scripts/compare_policy_groups.py`. Read on every call.
+
+**Policies that could not be checked:** an error without a message, such as a
+refused connection to the model, now counts as an error like any other. It used
+to be reported as a pass, also with `SHIELD_CUSTOM_POLICY_FAIL_OPEN=0`.
 
 ### A `redact` policy on output returns redacted text
 
