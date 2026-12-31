@@ -8,7 +8,9 @@ description: "Run the guardrail data plane on Google Gemini, directly with an AP
 
 # Spec: Gemini as the guardrail model, and Shield on Google Kubernetes in India
 
-Status: **draft, awaiting approval**. No code written.
+Status: **approved**, with no fallback outside the chosen provider or region.
+Task 1 (both providers and the guide `docs/data-plane-gemini.md`) built, tested with
+mocked replies only. Tasks 2 and 3 are open.
 
 Adds two providers to `docs/specs/data-plane-cloud-model-backends.md` (Azure and
 Bedrock are built). It is deployment configuration, not a customer setting.
@@ -64,6 +66,7 @@ None. No Redis keys.
 | `GOOGLE_CLOUD_PROJECT` | not used | required |
 | `GOOGLE_CLOUD_LOCATION` | refused if set, because this API is treated as having no region choice | **required**, for example `asia-south1`. `global` must be written out |
 | `LLM_BACKEND_URL` | optional | optional, for a private endpoint |
+| `LLM_BACKEND_URL_TRUSTED` | `on` marks a private endpoint with a host name that is not Google's | same |
 | `LLM_GEMINI_THINKING` | default `minimal` | default `minimal` |
 
 Switching from OpenRouter to Google Cloud in Mumbai:
@@ -135,7 +138,7 @@ and region, never a credential.
 
 ### 6.1 India
 
-Google's documentation was read through search results on 2026-12-31, because
+Google's documentation was read through search results on 2026-12-30, because
 its site is not reachable from the build machine. **The operator must confirm
 these with Google before relying on them.**
 

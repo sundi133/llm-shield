@@ -11,6 +11,9 @@ aiosqlite
 cryptography>=50.0.2
 PyJWT[crypto]>=2.15
 python-multipart
+# Portal helpers that ask the model (discovery, policy drafting) when
+# LLM_BACKEND_TYPE=vertex_ai: core/model_providers/google.py. Imported only then.
+google-auth>=2.63,<3
 # Deterministic DLP floor (core/dlp/floor.py), reached by admin_app and routes_data_policies
 regex
 # Purview import (core/dlp/purview_*.py) parses uploaded XML safely

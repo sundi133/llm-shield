@@ -334,7 +334,7 @@ def create_app() -> FastAPI:
         asyncio.create_task(flush_loop())
         # LLM backend (vLLM or LiteLLM) is started by the container entrypoint
         # as a separate process; the Shield app only talks to it over HTTP.
-        # Cloud model backends (Azure, Bedrock) are checked here: a missing endpoint,
+        # Cloud model backends (Azure, Bedrock, Google) are checked here: a missing endpoint,
         # model or key fails the container now, not every guardrail call later.
         from core.llm_backend import backend_config_errors, describe_backend
         _model_errors = backend_config_errors()
