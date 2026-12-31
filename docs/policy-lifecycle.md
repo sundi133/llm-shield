@@ -223,6 +223,12 @@ restart.
 change after upgrading, set `SHIELD_CUSTOM_POLICY_PROMPT_LAYOUT=legacy` to get
 the original prompt back exactly, and tell us which policy and text.
 
+**`SHIELD_CUSTOM_POLICY_ANSWER`** (default `full`) sets how much the model writes
+back for each natural-language policy. `short` asks for a reason only when the
+policy is violated, which saves output tokens on every clean message. Verdicts
+are read the same way. Before you turn it on, compare both on your own model and
+policies with `scripts/compare_policy_answers.py`. Read on every call.
+
 ### A `redact` policy on output returns redacted text
 
 When an output policy's action is `redact`, the guardrail makes one extra model

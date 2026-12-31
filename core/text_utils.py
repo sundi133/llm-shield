@@ -168,6 +168,10 @@ POLICY_SCAN_INSTRUCTION = (
 CUSTOM_POLICY_LAYOUT_ENV = "SHIELD_CUSTOM_POLICY_PROMPT_LAYOUT"
 CUSTOM_POLICY_LAYOUTS = ("legacy", "cached")
 
+# SHIELD_CUSTOM_POLICY_ANSWER=short asks for a reason only when the policy is
+# violated (docs/specs/short-policy-answers.md). The verdict comes first in both.
+CUSTOM_POLICY_ANSWER_ENV = "SHIELD_CUSTOM_POLICY_ANSWER"
+
 _TEXT_END = "END TEXT>>>"
 _TEXT_END_SAFE = "END TEXT>>&gt;"
 
@@ -185,6 +189,12 @@ def custom_policy_prompt_layout() -> str:
     return "legacy" if value == "legacy" else "cached"
 
 
+def custom_policy_answer() -> str:
+    """SHIELD_CUSTOM_POLICY_ANSWER, read per call: full (default) or short."""
+    value = os.environ.get(CUSTOM_POLICY_ANSWER_ENV, "").strip().lower()
+    return "short" if value == "short" else "full"
+
+
 def _fence_safe(text: str) -> str:
     """Stop the text from closing the fence early: with the policy after the
     text, a literal end marker followed by fake criteria would otherwise read
@@ -194,7 +204,8 @@ def _fence_safe(text: str) -> str:
 
 def build_custom_policy_prompt(stage: str, policy: dict, text: str,
                                context: Optional[dict] = None,
-                               layout: Optional[str] = None) -> str:
+                               layout: Optional[str] = None,
+                               answer: Optional[str] = None) -> str:
     """The evaluation prompt for one natural-language custom policy."""
     noun, stage_line, example = _POLICY_STAGES[stage]
     context = context or {}
@@ -205,6 +216,13 @@ Use "none" for violation_type when there is no violation. Do not quote fields;
 reasoning is last so a comma inside it is harmless.
 Example: true,0.95,pii_disclosure,{example}
 Example: false,0.90,none,no policy violation found"""
+    if (answer or custom_policy_answer()) == "short":
+        answer_format = f"""Respond with ONLY one CSV line. Do not quote fields.
+When the text violates the policy: true,confidence,violation_type,reasoning
+Keep the reasoning under 12 words. It is last so a comma inside it is harmless.
+Example: true,0.95,pii_disclosure,{example}
+When there is no violation, answer false and the confidence, and nothing else.
+Example: false,0.90"""
     context_block = f"""CONTEXT:
 - User Role: {context.get('user_role', 'unknown')}
 - Session ID: {context.get('session_id', 'unknown')}
