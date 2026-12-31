@@ -34,6 +34,7 @@ COPY config/schema.py config/
 COPY core/__init__.py core/
 COPY core/auth.py core/
 COPY core/ai_reply.py core/
+COPY core/telemetry_policies.py core/
 COPY core/conversation_memory.py core/
 COPY core/copy_controls.py core/
 COPY core/ai_download.py core/

@@ -682,7 +682,8 @@ Example: {SANITIZED_MARKER}Your order ships to [REDACTED] and the card ending [R
                 "policy_id": violation["details"]["policy_id"],
                 "policy_name": violation["details"]["policy_name"],
                 "violation_type": violation["details"].get("violation_type"),
-                "confidence": violation["confidence"]
+                "confidence": violation["confidence"],
+                "action": self._apply_guardrail_action(violation["action"]),
             })
 
         return {

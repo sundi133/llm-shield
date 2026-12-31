@@ -10,6 +10,7 @@ from guardrails.agentic.memory.memory_pii_scrubbing import MemoryPIIScrrubbingGu
 from guardrails.agentic.memory.memory_injection_detection import MemoryInjectionDetectionGuardrail
 from guardrails.agentic.memory.memory_retention_policies import MemoryRetentionPoliciesGuardrail
 from core.auth import guard_check_tenant, stored_state_tenant
+from core.telemetry_policies import entries as guardrail_entries
 from storage.audit_log import audit_logger
 
 router = APIRouter(prefix="/v1/shield/memory", tags=["memory"])
@@ -105,7 +106,7 @@ async def check_memory(body: MemoryCheckRequest, request: Request):
             "session_id": body.session_id or "",
             "tool_calls": [],
             "tool_call_count": 0,
-            "input_guardrails": [{"guardrail": r["guardrail"], "passed": r["passed"], "action": r["action"], "message": r.get("message", "")} for r in results],
+            "input_guardrails": guardrail_entries(results),
             "output_guardrails": [],
             "usage": {},
         },

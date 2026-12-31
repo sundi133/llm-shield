@@ -34,6 +34,7 @@ from core.webhook_dispatcher import dispatch_event
 from core.run_context import resolve_run_id
 from core.telemetry import record_event, build_guardrail_event, build_response_event
 from core.policy_mode import resolve_mode, apply as apply_policy_mode
+from core.telemetry_policies import entries as guardrail_entries
 from storage.audit_log import audit_logger
 from storage.agentic_control_plane import (
     get_control_plane_config,
@@ -959,7 +960,7 @@ async def check_tool_output(body: ToolOutputRequest, request: Request):
             }],
             "tool_call_count": 1,
             "input_guardrails": [],
-            "output_guardrails": [{"guardrail": r.guardrail_name, "passed": r.passed, "action": r.action, "message": r.message}],
+            "output_guardrails": guardrail_entries([r]),
             "usage": {},
         },
     })

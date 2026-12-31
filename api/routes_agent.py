@@ -21,6 +21,7 @@ from storage.audit_log import audit_logger
 from storage.decision_audit import log_decision
 from core.auth import guard_check_tenant, stored_state_tenant
 from core.feature_flags import DECISION_AUDIT_ENABLED
+from core.telemetry_policies import entries as guardrail_entries
 from storage.agentic_control_plane import get_control_plane_config
 
 router = APIRouter(prefix="/v1/shield/agent", tags=["agent"])
@@ -183,7 +184,7 @@ async def check_agent(body: AgentCheckRequest, request: Request):
             "session_id": body.session_id or "",
             "tool_calls": [{"tool_name": body.tool_name or "", "rbac": {"allowed": allowed, "message": action}}] if body.tool_name else [],
             "tool_call_count": 1 if body.tool_name else 0,
-            "input_guardrails": [{"guardrail": r["guardrail"], "passed": r["passed"], "action": r["action"], "message": r.get("message", "")} for r in results],
+            "input_guardrails": guardrail_entries(results),
             "output_guardrails": [],
             "usage": {},
         },

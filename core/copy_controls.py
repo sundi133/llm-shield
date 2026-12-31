@@ -195,7 +195,8 @@ def telemetry_row(source: str, body: dict, ctx: dict, *, tenant_id: str, agent_i
         "tool_call_count": 0,
         "input_guardrails": [],
         "output_guardrails": [{"guardrail": g["guardrail"], "passed": g["passed"],
-                               "action": g["action"], "message": ""}
+                               "action": g["action"], "message": "",
+                               **(ctx.get("policies") or {}).get(g["guardrail"], {})}
                               for g in body.get("guardrail_results", [])],
         "usage": {},
     }

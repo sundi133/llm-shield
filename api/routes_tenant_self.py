@@ -23,6 +23,7 @@ from storage.rate_limiter import get_usage
 from storage.admin_audit import guardrail_audit, log_admin_action
 from storage.audit_log import audit_logger, run_read
 from core.policy_mode import ENFORCE, MONITOR, resolve_mode
+from core.telemetry_policies import names as policy_names
 from storage.custom_policies import (
     save_custom_policy,
     get_custom_policy,
@@ -1160,6 +1161,7 @@ async def get_my_telemetry(
             for tc in tool_calls:
                 haystacks.append(tc.get("tool_name") or "")
                 haystacks.append(((tc.get("rbac") or {}).get("message")) or "")
+            haystacks += policy_names(metadata)
             blob = " ".join(haystacks).lower()
             if q.lower() not in blob:
                 continue

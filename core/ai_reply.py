@@ -37,6 +37,8 @@ import re
 import time
 from typing import Any, Optional
 
+from core.telemetry_policies import policy_fields
+
 logger = logging.getLogger("votal.ai_reply")
 
 SOURCE = "ai_reply"
@@ -276,11 +278,15 @@ async def inspect(text: str, tenant_config: dict, settings: dict, ctx: dict) -> 
     hit_names: list[str] = []
     unlocated: list[str] = []
     summary = []
+    # For the Telemetry row only: the browser's answer never names the policies.
+    ctx["policies"] = {}
     for name, r in results:
         cfg = _check_config(tenant_config, name)["settings"] if name != CUSTOM_POLICY else {}
         hit, spans = _spans(name, r, text, cfg)
         if hit:
             hit_names.append(name)
+            ctx["policies"][name] = policy_fields(
+                r.details, GUARDRAIL_ACTION[settings["action"]], at_most=True)
             if not spans:
                 unlocated.append(name)
         matches += [{**s, "guardrail": name} for s in spans]
@@ -346,7 +352,8 @@ def telemetry_row(body: dict, ctx: dict, *, tenant_id: str, agent_id: str,
             "tool_call_count": 0,
             "input_guardrails": [],
             "output_guardrails": [{"guardrail": g["guardrail"], "passed": g["passed"],
-                                   "action": g["action"], "message": ""}
+                                   "action": g["action"], "message": "",
+                                   **(ctx.get("policies") or {}).get(g["guardrail"], {})}
                                   for g in body.get("guardrail_results", [])],
             "usage": {},
         },

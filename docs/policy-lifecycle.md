@@ -172,6 +172,22 @@ logic only ever *relaxes* a decision, and only for a tenant that explicitly opte
   `tenants:write` for the tenants it manages (`POST /v1/admin/credentials`) and
   revoke the old one; a credential's scope cannot be edited in place.
 
+## Seeing which policies a message broke
+
+When a message breaks several policies, its row on the portal's Telemetry tab
+names all of them, most serious first. The row shows two, and **Details** shows
+every one with its action. Searching for a policy's name finds each row where it
+was broken, not only those where it was the most serious.
+
+This covers your own policies, Sigma policies and the built-in data rules. Each
+row keeps up to 20 policies: the name, the id and the action, never the reason or
+the matched text. Laptop rows that don't store the prompt name the policies too.
+Rows written before this was added show the most serious policy only, and a
+renamed policy keeps its old name on old rows.
+
+**`SHIELD_TELEMETRY_POLICY_NAMES`** (default `on`) on the guardrail server: set it
+to `off` to stop storing the list.
+
 ## Tuning a custom policy that missed
 
 A custom policy that returns `"violations": 0` is not always a clean scan. The

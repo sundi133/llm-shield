@@ -196,7 +196,14 @@ _HAYSTACK = (
     "JSONExtractString(metadata, 'user_role'), ' ', JSONExtractString(metadata, 'device_id'), ' ', "
     "JSONExtractString(metadata, 'device_user', 'name'), ' ', "
     "arrayStringConcat(arrayMap(t -> concat(JSONExtractString(t, 'tool_name'), ' ', "
-    f"JSONExtractString(t, 'rbac', 'message')), {_TOOL_CALLS}), ' '))")
+    f"JSONExtractString(t, 'rbac', 'message')), {_TOOL_CALLS}), ' '), ' ', "
+    # Policy names (core/telemetry_policies.py). Most rows have none, so the
+    # guardrail lists are parsed only when the row mentions one.
+    "if(position(metadata, '\"policies\"') = 0, '', "
+    "arrayStringConcat(arrayMap(p -> JSONExtractString(p, 'name'), arrayFlatten(arrayMap("
+    "g -> JSONExtractArrayRaw(g, 'policies'), arrayConcat("
+    "JSONExtractArrayRaw(metadata, 'input_guardrails'), "
+    "JSONExtractArrayRaw(metadata, 'output_guardrails'))))), ' ')))")
 
 
 def _keys_param(keys) -> str:
