@@ -3240,7 +3240,22 @@
   .bdr-hit { display: flex; gap: 0.625rem; align-items: center; padding: 0.5rem 0.875rem; border-top: 1px solid var(--c-border); font-size: var(--t-sm); }
   .bdr-hit .badge { min-width: 46px; justify-content: center; }
   .bdr-hit .muted { margin-left: auto; font-size: var(--t-xs); }
+  .bdr-own { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0.5rem 1rem; align-items: center; padding: 0.625rem 0.875rem; }
+  .bdr-own + .bdr-own { border-top: 1px solid var(--c-border); }
+  .bdr-own > div:first-child { overflow-wrap: anywhere; }
+  .bdr-ownbtns { display: flex; gap: 0.375rem; justify-content: flex-end; }
+  .bdr-ownbox { border: 1px solid var(--c-border); border-radius: var(--r-md); padding: 1rem; margin-bottom: 1rem; }
+  .bdr-ownbox input[type=text] { width: 100%; }
+  .bdr-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 0.5rem; }
+  .bdr-kinds .bdr-kind { display: flex; gap: 0.625rem; align-items: flex-start; margin: 0; padding: 0.625rem 0.75rem; border: 1px solid var(--c-border); border-radius: var(--r-md); cursor: pointer; }
+  .bdr-kinds .bdr-kind:has(:checked) { border-color: var(--c-fg); }
+  .bdr-ownbox .bdr-tick { display: inline-flex; gap: 0.5rem; align-items: center; margin: 0; font-weight: 400; cursor: pointer; }
+  #bdr-ownwords { width: 100%; min-height: 96px; height: 96px; font-family: inherit; font-size: var(--t-sm); }
+  .bdr-need.bdr-flush { margin: 0 0 0.75rem; overflow-wrap: anywhere; }
   @media (max-width: 700px) {
+    .bdr-own { grid-template-columns: minmax(0, 1fr) auto; }
+    .bdr-own > div:first-child { grid-column: 1 / -1; }
+    .bdr-own .bdr-badges { grid-row: auto; padding-left: 0; }
     .bdr-row { grid-template-columns: minmax(0, 1fr) 128px; }
     .bdr-head > :nth-child(2) { display: none; }
     .bdr-badges { grid-row: 2; grid-column: 1; justify-content: flex-start; padding-left: 1.5rem; }
@@ -7082,6 +7097,15 @@ if __name__ == "__main__":
           <select id="bdr-show" aria-label="Show rules by setting" onchange="bdrRules()"><option value="">All settings</option><option value="block">Block</option><option value="warn">Warn</option><option value="off">Off</option></select>
         </div>
         <div id="bdr-cats"><div class="empty-state">Loading...</div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><div><div class="card-title">Your own rules</div>
+          <div class="card-subtitle">Find words or numbers that only your company uses. Each rule is saved on its own.</div></div>
+          <button type="button" id="bdr-ownadd" data-config-write class="small" style="flex:none;" onclick="bdrOwnOpen('')">Add your own rule</button></div>
+        <div id="bdr-ownmsg" role="status"></div>
+        <div id="bdr-ownform"></div>
+        <div id="bdr-ownlist"><div class="empty-state">Loading...</div></div>
       </div>
 
       <div class="card">
@@ -26381,6 +26405,7 @@ async function bdrLoad() {
     if (!BDR.data) document.getElementById('bdr-cats').innerHTML = '<div class="empty-state">The rules could not be loaded.</div>';
     bdrMsg('Could not load: ' + e.message, 'error');
   }
+  await bdrOwnLoad();
 }
 function bdrShow(data) {
   BDR.data = data;
@@ -26526,13 +26551,163 @@ async function bdrTest() {
     const r = await ddApi('/dlp-rules/test', { method: 'POST', body: JSON.stringify({
       text: document.getElementById('bdr-text').value, stage: document.getElementById('bdr-stage').value, settings: BDR.s }) });
     const label = Object.fromEntries(BDR.data.categories.map(c => [c.name, c.label]));
-    const head = { pass: r.matches.length ? 'Allowed. These rules match but are off.' : 'Allowed. No rule matches.',
-                   warn: 'Allowed with a warning.', block: 'Blocked.' }[r.verdict];
+    const all = r.own_matches.map(m => ({ ...m, from: 'Your own rule' }))
+      .concat(r.matches.map(m => ({ ...m, from: label[m.category] || m.category })));
+    const does = ['block', 'warn'].find(a => all.some(m => m.action === a)) || 'pass';
+    const head = { pass: all.length ? 'Allowed. These rules match but are off.' : 'Allowed. No rule matches.',
+                   warn: 'Allowed with a warning.', block: 'Blocked.' }[does];
     out.innerHTML = `<div class="bdr-table" style="margin-top:0.75rem;"><div class="bdr-hit" style="border:0;"><b>${arEsc(head)}</b>${r.not_finished ? '<span class="muted">Some rules did not finish in time.</span>' : ''}</div>`
-      + r.matches.map(m => `<div class="bdr-hit">${bdrBadge(m.action)}<span>${arEsc(m.title)}</span><span class="muted">${arEsc(label[m.category] || m.category)}</span></div>`).join('') + '</div>';
+      + all.map(m => `<div class="bdr-hit">${bdrBadge(BDR_ACTIONS[m.action] ? m.action : 'off')}<span>${arEsc(m.title)}</span><span class="muted">${arEsc(m.from)}</span></div>`).join('') + '</div>';
   } catch (e) {
     out.textContent = 'Could not test: ' + e.message;
   }
+}
+// ── The customer's own rules (docs/specs/own-dlp-rules.md). Saved at once, apart
+// from the Save Changes bar. BDR_OWN.d is the rule in the form, as typed.
+const BDR_OWN = { data: null, d: null, seq: 0, timer: 0 };
+function bdrOwnMsg(text, kind) {
+  document.getElementById('bdr-ownmsg').innerHTML = text
+    ? `<div class="toast ${kind === 'error' ? 'error' : 'success'}" style="margin:0 0 0.75rem;">${arEsc(text)}</div>` : '';
+}
+async function bdrOwnLoad() {
+  try {
+    BDR_OWN.data = await ddApi('/dlp-rules/own');
+    bdrOwnList();
+  } catch (e) {
+    document.getElementById('bdr-ownlist').innerHTML = `<div class="empty-state">Your rules could not be loaded: ${arEsc(e.message)}</div>`;
+  }
+}
+function bdrOwnList() {
+  const data = BDR_OWN.data, where = { input: 'Prompts', output: 'AI replies' };
+  const link = `<a href="#" onclick="_gotoTab('policies');return false;">Input &amp; Output Guardrails</a>`;
+  document.getElementById('bdr-ownadd').disabled = !canWriteConfig();
+  const off = data.rules.length ? data.check_off : [];
+  document.getElementById('bdr-ownlist').innerHTML = (off.length
+    ? `<div class="bdr-need bdr-flush"><div class="bdr-name">The custom policy check is switched off for ${off.map(s => where[s]).join(' and ')}, so your rules do not run there. Turn it on under ${link}.</div></div>` : '')
+    + (BDR.data && BDR.data.server_off && data.rules.length ? '<div class="bdr-need bdr-flush"><div class="bdr-sub">Your own rules keep running while the built-in rules are switched off on this server.</div></div>' : '')
+    + '<div class="bdr-table">' + (data.rules.map(r => `<div class="bdr-own">
+        <div><div class="bdr-name">${arEsc(r.name)}</div>
+          <div class="bdr-sub">${r.edited ? `Edited as a Sigma rule. Change it under ${link}.` : arEsc(r.summary)}${r.stages_differ && !r.edited ? '. Prompts and AI replies differ now. Saving here gives both the same rule.' : ''}</div></div>
+        <div class="bdr-badges">${Object.keys(where).filter(s => r.stages[s]).map(s => `<span class="badge badge-basic" style="text-transform:none;">${where[s]}</span>`).join('')}${bdrBadge(r.enabled && BDR_ACTIONS[r.action] ? r.action : 'off')}</div>
+        <div class="bdr-ownbtns">${r.edited ? '' : `<button type="button" class="small" ${bdrLocked()} aria-label="Edit ${arEsc(r.name)}" onclick="bdrOwnOpen('${arEsc(r.id)}')">Edit</button>`}<button type="button" class="small danger" ${bdrLocked()} aria-label="Delete ${arEsc(r.name)}" onclick="bdrOwnDelete('${arEsc(r.id)}')">Delete</button></div>
+      </div>`).join('') || '<div class="empty-state">No rules of your own yet. Add one for a project name or a customer number.</div>')
+    + `<div class="bdr-note"><div class="bdr-sub">Need a rule about meaning, or a full pattern? Write a custom policy under ${link}.</div></div></div>`;
+}
+function bdrOwnOpen(id) {
+  const r = id && BDR_OWN.data.rules.find(x => x.id === id);
+  BDR_OWN.d = r
+    ? { id, name: r.name, kind: r.kind, words: (r.words || []).join('\n'), example: r.example || '', any: r.letters === 'any',
+        also: (r.also || []).join(', '), input: r.stages.input, output: r.stages.output, setting: r.enabled ? r.action : 'off', action: r.action }
+    : { id: '', name: '', kind: 'words', words: '', example: '', any: false, also: '', input: true, output: false, setting: 'warn', action: 'warn' };
+  bdrOwnMsg('', '');
+  bdrOwnForm();
+  document.getElementById('bdr-ownname').focus();
+}
+function bdrOwnClose() {
+  BDR_OWN.d = null; BDR_OWN.seq++; clearTimeout(BDR_OWN.timer);
+  document.getElementById('bdr-ownform').innerHTML = '';
+}
+function bdrOwnForm() {
+  const d = BDR_OWN.d, words = d.kind === 'words';
+  const kind = (v, name, sub) => `<label class="bdr-kind"><input type="radio" name="bdr-kind" ${d.kind === v ? 'checked' : ''} onchange="bdrOwnKind('${v}')"><span><span class="bdr-name">${name}</span><span class="bdr-sub" style="display:block;">${sub}</span></span></label>`;
+  const tick = (k, name) => `<label class="bdr-tick"><input type="checkbox" ${d[k] ? 'checked' : ''} onchange="bdrOwnSet('${k}', this.checked)"> ${name}</label>`;
+  document.getElementById('bdr-ownform').innerHTML = `<div class="bdr-ownbox">
+    <div class="card-title" style="margin-bottom:0.875rem;">${d.id ? 'Edit your rule' : 'Add your own rule'}</div>
+    <div class="field"><label for="bdr-ownname">Name</label>
+      <input type="text" id="bdr-ownname" maxlength="100" placeholder="${words ? 'Secret projects' : 'Customer number'}" value="${arEsc(d.name)}" oninput="bdrOwnSet('name', this.value)">
+      <div class="bdr-sub">People see this name when a prompt is blocked. Do not put the secret in it.</div></div>
+    <div class="field bdr-kinds" role="radiogroup" aria-label="What to find">
+      ${kind('words', 'Words', 'Project names, client names, phrases')}${kind('code', 'Number or code', 'Customer numbers, employee IDs')}</div>
+    ${words ? `<div class="field"><label for="bdr-ownwords">Words or phrases, one per line</label>
+      <textarea id="bdr-ownwords" placeholder="Project Falcon" oninput="bdrOwnSet('words', this.value)">${arEsc(d.words)}</textarea>
+      <div class="bdr-sub">Whole words only. Capital and small letters are the same.</div></div>`
+    : `<div class="field"><label for="bdr-ownexample">One made-up example</label>
+      <input type="text" id="bdr-ownexample" maxlength="64" placeholder="ACME-20417733" value="${arEsc(d.example)}" oninput="bdrOwnSet('example', this.value)">
+      <div class="bdr-sub">Shield finds other values with the same shape. Each digit can be any digit.</div>
+      <div style="margin-top:0.5rem;">${tick('any', 'The letters change too')}</div></div>
+      <div class="field"><label for="bdr-ownalso">Only when the text also mentions (optional)</label>
+      <input type="text" id="bdr-ownalso" placeholder="membership, member id" value="${arEsc(d.also)}" oninput="bdrOwnSet('also', this.value)">
+      <div class="bdr-sub">Any one of these words is enough. Separate them with commas.</div></div>`}
+    <div class="bdr-need bdr-flush"><div class="bdr-sub" id="bdr-ownsays" role="status" style="margin:0;"></div></div>
+    <div class="bdr-setup" style="margin:1rem 0;">
+      <div class="field"><label>Check</label><div style="display:flex;gap:1.25rem;">${tick('input', 'Prompts')}${tick('output', 'AI replies')}</div></div>
+      <div class="field"><label for="bdr-ownaction">Setting</label><select id="bdr-ownaction" onchange="bdrOwnSet('setting', this.value)">${Object.entries(BDR_ACTIONS).map(([v, t]) => `<option value="${v}"${v === d.setting ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+    </div>
+    <div class="field"><label for="bdr-owntext">Try it (optional)</label>
+      <div class="filter-bar" style="margin:0;"><input type="text" id="bdr-owntext" maxlength="20000" placeholder="Type a made-up sample" style="flex:1;" onkeydown="if (event.key === 'Enter') bdrOwnTry()"><button type="button" onclick="bdrOwnTry()">Test</button></div>
+      <div class="bdr-sub" id="bdr-ownresult" role="status"></div></div>
+    <div id="bdr-ownerr" role="alert"></div>
+    <div style="display:flex;gap:0.5rem;"><button type="button" id="bdr-ownsave" class="primary" ${bdrLocked()} onclick="bdrOwnSave()">Save rule</button><button type="button" onclick="bdrOwnClose()">Cancel</button></div>
+  </div>`;
+  bdrOwnSay();
+}
+function bdrOwnKind(v) { BDR_OWN.d.kind = v; bdrOwnForm(); }
+function bdrOwnSet(k, v) {
+  BDR_OWN.d[k] = v;
+  document.getElementById('bdr-ownerr').innerHTML = '';
+  if (!['words', 'example', 'any', 'also'].includes(k)) return;
+  document.getElementById('bdr-ownresult').textContent = '';
+  clearTimeout(BDR_OWN.timer);
+  BDR_OWN.timer = setTimeout(bdrOwnSay, 350);
+}
+// The form as the API takes it. Off keeps the action the rule had.
+function bdrOwnFind(d) {
+  const split = (t, by) => t.split(by).map(w => w.trim()).filter(Boolean);
+  return d.kind === 'words' ? { kind: 'words', words: split(d.words, '\n') }
+    : { kind: 'code', example: d.example, letters: d.any ? 'any' : 'fixed', also: split(d.also, ',') };
+}
+function bdrOwnBody(d) {
+  return { name: d.name, ...bdrOwnFind(d), stages: { input: d.input, output: d.output },
+           action: d.setting === 'off' ? d.action : d.setting, enabled: d.setting !== 'off' };
+}
+function bdrOwnWhy(e) { return e.errors && e.errors.length ? e.errors.join('. ') : e.message; }
+// Says what the rule finds while the admin types. The server writes the words, so
+// they always agree with the rule. A slow answer to older text is dropped.
+async function bdrOwnSay() {
+  const d = BDR_OWN.d, seq = ++BDR_OWN.seq, box = document.getElementById('bdr-ownsays');
+  if (!(d.kind === 'words' ? d.words : d.example).trim()) {
+    box.textContent = 'What this rule finds is shown here as you type.';
+    return;
+  }
+  let html;
+  try {
+    const r = await ddApi('/dlp-rules/own/test', { method: 'POST', body: JSON.stringify(bdrOwnFind(d)) });
+    html = `<span class="bdr-name">Finds: ${arEsc(r.summary)}</span>` + r.notes.map(n => `<div>${arEsc(n)}.</div>`).join('');
+  } catch (e) { html = arEsc(bdrOwnWhy(e)) + '.'; }
+  if (seq === BDR_OWN.seq) box.innerHTML = html;
+}
+async function bdrOwnTry() {
+  const out = document.getElementById('bdr-ownresult'), text = document.getElementById('bdr-owntext').value;
+  if (!text.trim()) { out.textContent = 'Type a sample first.'; return; }
+  out.textContent = 'Testing...';
+  try {
+    const r = await ddApi('/dlp-rules/own/test', { method: 'POST', body: JSON.stringify({ ...bdrOwnFind(BDR_OWN.d), text }) });
+    out.innerHTML = r.matched ? '<b>The rule matches this sample.</b>' : 'The rule does not match this sample.';
+  } catch (e) { out.textContent = bdrOwnWhy(e) + '.'; }
+}
+async function bdrOwnSave() {
+  const d = BDR_OWN.d, btn = document.getElementById('bdr-ownsave');
+  btn.disabled = true;
+  try {
+    await ddApi('/dlp-rules/own' + (d.id ? '/' + d.id : ''), { method: d.id ? 'PUT' : 'POST', body: JSON.stringify(bdrOwnBody(d)) });
+  } catch (e) {
+    btn.disabled = false;
+    document.getElementById('bdr-ownerr').innerHTML = `<div class="toast error" style="margin:0 0 0.75rem;">${arEsc(bdrOwnWhy(e))}.</div>`;
+    return;
+  }
+  bdrOwnClose();
+  await bdrOwnLoad();
+  bdrOwnMsg('Rule saved. New requests use it within two minutes.', 'ok');
+}
+async function bdrOwnDelete(id) {
+  const r = BDR_OWN.data.rules.find(x => x.id === id);
+  if (!r || !confirm(`Delete the rule "${r.name}"? It stops checking prompts and AI replies.`)) return;
+  try {
+    await ddApi('/dlp-rules/own/' + id, { method: 'DELETE' });
+    if (BDR_OWN.d && BDR_OWN.d.id === id) bdrOwnClose();
+    await bdrOwnLoad();
+    bdrOwnMsg('Rule deleted.', 'ok');
+  } catch (e) { bdrOwnMsg(bdrOwnWhy(e), 'error'); }
 }
 // ── Copy and paste (docs/specs/clipboard-copy-controls.md, task 2) ──
 function cpcMsg(text, kind) {

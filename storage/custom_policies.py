@@ -140,6 +140,58 @@ def _ensure_custom_policy_guardrail(tenant_config: Dict, stage: str) -> Dict:
     return tenant_config
 
 
+def _form_id(policy: Dict) -> Optional[str]:
+    """The ID of the "your own rules" form this policy came from, if any."""
+    rule = policy.get("sigma_rule") if _is_sigma(policy) else None
+    votal = rule.get("votal") if isinstance(rule, dict) else None
+    form = votal.get("form") if isinstance(votal, dict) else None
+    return form.get("id") if isinstance(form, dict) else None
+
+
+def replace_form_policies(tenant_id: str, form_id: str, rules: Dict[str, Dict], *,
+                          name: str, description: str, action: str, enabled: bool,
+                          actor: str) -> Optional[Dict]:
+    """Store a form's rule as one Sigma policy per stage in ``rules``, and remove
+    it from the other stages (docs/specs/own-dlp-rules.md). Both stages are
+    written in one save. No rules deletes it. Raises ValueError when a stage has
+    no free slot, before anything is written. Returns the new tenant config."""
+    config = copy.deepcopy(get_tenant(tenant_id))
+    if not config:
+        return None
+    now = datetime.utcnow().isoformat()
+    sections = {}
+    for stage in ("input", "output"):
+        guardrail = (config.get(f"{stage}_guardrails") or {}).get(f"custom_policy_{stage}") or {}
+        held = (guardrail.get("settings") or {}).get("policies") or []
+        old = [p for p in held if _form_id(p) == form_id]
+        if stage not in rules and not old:
+            continue
+        kept = [p for p in held if _form_id(p) != form_id]
+        if stage in rules:
+            if enabled:
+                _check_cap(kept, True, stage)
+            rule, source = _load_sigma_rule(rules[stage])
+            first = old[0] if old else {}
+            kept.append({
+                "policy_id": str(uuid.uuid4()), "priority": 100, "confidence_threshold": 0.8,
+                "multi_turn": False, "created_at": now, "created_by": actor, **first,
+                "name": name, "description": description, "prompt": "", "format": FORMAT_SIGMA,
+                "action": action, "stage": stage, "enabled": enabled, "updated_at": now,
+                "updated_by": actor, "version": first.get("version", 0) + 1,
+                "sigma_rule": rule, "sigma_source": source,
+            })
+            kept.sort(key=lambda p: p.get("priority", 100))
+        if not config.get(f"{stage}_guardrails"):
+            config[f"{stage}_guardrails"] = {}
+        _ensure_custom_policy_guardrail(config, stage)
+        guardrail = config[f"{stage}_guardrails"][f"custom_policy_{stage}"]
+        guardrail["settings"] = {**(guardrail.get("settings") or {}), "policies": kept}
+        sections[f"{stage}_guardrails"] = config[f"{stage}_guardrails"]
+    if not sections:
+        return config
+    return set_tenant_policies(tenant_id, **sections, actor=actor)
+
+
 def save_custom_policy(
     tenant_id: str,
     policy_data: Dict,

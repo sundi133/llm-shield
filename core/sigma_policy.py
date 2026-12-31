@@ -120,6 +120,8 @@ def rule_to_policy_data(rule: dict, stage: Optional[str] = None,
         data["multi_turn"] = bool(votal.get("multi_turn", False))
     else:
         stored = {k: v for k, v in rule.items() if k != "votal"}
+        if isinstance(votal.get("form"), dict):     # "your own rules": the page can open it again
+            stored["votal"] = {"form": votal["form"]}
         data["format"] = "sigma"
         data["sigma_rule"] = stored
     return data, resolved_stage
@@ -150,7 +152,10 @@ def sigma_policy_to_rule(policy: dict) -> dict:
     rule = dict(policy.get("sigma_rule") or {})
     rule.setdefault("id", _rule_id(policy))
     rule.setdefault("logsource", logsource(policy.get("stage", "input")))
+    kept = rule.get("votal")
     rule["votal"] = _votal_block(policy, "sigma")
+    if isinstance(kept, dict) and isinstance(kept.get("form"), dict):
+        rule["votal"]["form"] = kept["form"]
     validate_rule(rule)
     return rule
 
