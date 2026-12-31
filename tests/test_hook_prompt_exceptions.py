@@ -146,3 +146,70 @@ def test_passes_and_monitor_mode_do_no_lookup(app, model, events, monkeypatch):
     _on(m)
     assert _send(m, BLOCKED) == {}
     assert calls == []
+
+
+# ── an approval waives only what it names, after every check has run ─────
+
+def _keyword_tenant(app, monkeypatch):
+    """ENCRYPT plus a keyword list, both run on prompts."""
+    from storage import tenant_store
+    create = tenant_store.create_tenant
+
+    def with_keywords(tid, cfg, **kw):
+        cfg["input_guardrails"]["keyword_blocklist"] = {
+            "enabled": True, "action": "block", "settings": {"keywords": ["hardword"]}}
+        return create(tid, cfg, **kw)
+
+    monkeypatch.setattr(tenant_store, "create_tenant", with_keywords)
+    t = _tenant(app, ENCRYPT, tool_policies={"before_prompt": True, "prompt_guards": ["*"]})
+    _on(t)
+    return t
+
+
+def test_a_standing_exception_waives_only_what_it_names(app, model, events, monkeypatch):
+    t = _keyword_tenant(app, monkeypatch)
+    both = "hardword and " + BLOCKED
+    assert _send(t, "a hardword here")["decision"] == "block" and model == []
+    _approve(t, _ask(t, "a hardword here"), "policy")
+    assert _send(t, "another hardword") == {} and model == ["pol-encrypt"]
+    model.clear()
+    assert _send(t, both)["decision"] == "block" and model == ["pol-encrypt"]
+    # The new request names both, so approving it releases the prompt.
+    rid = _ask(t, both)
+    named = t.c.get(f"{REVIEW}/{rid}").json()["blocked_by"]
+    assert sorted(b["guardrail"] for b in named) == ["custom_policy_input", "keyword_blocklist"]
+    _approve(t, rid)
+    grant = t.c.get(f"{ASK}/{rid}", headers=WHO).json()["grant"]
+    assert _send(t, both, **{"X-Shield-Exception-Grant": grant}) == {}
+
+
+def test_checks_that_cannot_finish_keep_the_block(app, model, events, monkeypatch):
+    import asyncio
+    t = _keyword_tenant(app, monkeypatch)
+    _send(t, "a hardword here")
+    _approve(t, _ask(t, "a hardword here"), "policy")
+
+    async def timed_out(*_a, **_k):
+        raise asyncio.TimeoutError
+    monkeypatch.setattr("core.tenant_pipeline.run_pipeline", _stop_after_the_block(timed_out))
+    assert _send(t, "a hardword here")["decision"] == "block"
+
+
+def _stop_after_the_block(then):
+    from core.pipeline import run_pipeline
+    calls = []
+
+    async def run(*a, **k):
+        calls.append(1)
+        return await (run_pipeline if len(calls) == 1 else then)(*a, **k)
+    return run
+
+
+def test_a_redact_policy_still_stops_a_prompt_excused_from_another(app, model, events):
+    """A prompt cannot be rewritten on the hook, so redact blocks there."""
+    t = _tenant(app, ENCRYPT, _policy("pol-secret", "Secret material", action="redact"))
+    _on(t)
+    _send(t, BLOCKED)
+    _approve(t, _ask(t), "policy")
+    assert _send(t, BLOCKED) == {}
+    assert _send(t, BLOCKED + " with secret material")["decision"] == "block"

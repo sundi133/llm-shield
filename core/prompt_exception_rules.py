@@ -288,7 +288,7 @@ def match(tenant_id: str, user_id: str, destination: str, message: str, result: 
     settings = _cached(_settings_cache, tenant_id, lambda: pe.get_settings(tenant_id), now)
     if not settings.get("enabled"):
         return None
-    blocking = pe.blocking_results(result)
+    blocking = pe.blocking_results(result, cap=None)
     if not blocking:
         return None
     if {b["guardrail"] for b in blocking} & set(settings.get("non_appealable") or ()):

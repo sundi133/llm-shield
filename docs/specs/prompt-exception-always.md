@@ -228,6 +228,10 @@ Device agent (`127.0.0.1:47823`, the loopback API that already serves
   guardrail that did not block the original request (scope "prompt"), or a
   policy other than the original one (scope "policy"), or a non-appealable
   guardrail.
+- An exception, standing or one-time, is applied only to a verdict that holds
+  every check. The checks stop at the first block, so when an exception would
+  release it the remaining checks run first. This costs model calls only for
+  messages an exception covers.
 - Identity: for the browser extension the person is the `X-Agent-Key` value
   sent with the tenant key, as for one-time requests today. Anyone holding the
   tenant key could send another person's id; that is the same trust as today's
