@@ -437,7 +437,7 @@ def test_every_event_table_carries_the_envelope():
     names = [c for c, _, _ in sink.ENVELOPE]
     for table in sink.EVENT_TYPES:
         assert [c for c, _, _ in sink.TABLES[table][:len(names)]] == names, table
-    assert set(sink.EVENT_TYPES) == set(sink.TABLES) - {"sink_heartbeat", "agd_requests"}
+    assert set(sink.EVENT_TYPES) == set(sink.TABLES) - {"sink_heartbeat", "agd_requests", "agd_detections"}
     for table, cols in sink.TABLES.items():
         assert len({c for c, _, _ in cols}) == len(cols), f"duplicate column in {table}"
 
@@ -506,7 +506,7 @@ def test_schema_sql_rejects_bad_database():
 def test_schema_ttl_dedup_and_sort_keys():
     sql = sink.schema_sql()
     for table in sink.TABLES:
-        if table == "agd_requests":      # its own partition, TTL and settings: test below
+        if table in ("agd_requests", "agd_detections"):   # their own partition, TTL and settings: tests below
             continue
         block = sql.split(f"shield.{table}\n", 1)[1].split(";", 1)[0]
         assert "TTL toDateTime(ts) + INTERVAL" in block, table
@@ -522,6 +522,24 @@ def test_schema_ttl_dedup_and_sort_keys():
 def _block(table, sql=None):
     sql = sql or sink.schema_sql()
     return sql.split(f"CREATE TABLE IF NOT EXISTS shield.{table}\n", 1)[1].split(";", 1)[0]
+
+
+def test_agd_detections_ddl(monkeypatch):
+    """docs/specs/agd-attribution-export.md 3.2: no ENVELOPE, no IP column,
+    partition by month, newest-per-detection sort, TTL from the days flag."""
+    b = _block("agd_detections")
+    assert "ENGINE = MergeTree" in b
+    assert "PARTITION BY toYYYYMM(inserted)\n" in b
+    assert "ORDER BY (tenant_id, toDate(inserted), kind, id, inserted)\n" in b
+    assert "TTL toDateTime(inserted) + INTERVAL 90 DAY" in b
+    assert "non_replicated_deduplication_window" in b
+    cols = [c for c, _, _ in sink.TABLES["agd_detections"]]
+    assert not any("ip" == c or c.endswith("_ip") for c in cols)
+    assert "net_hashes" in cols and "attr_confidence" in cols
+    monkeypatch.setenv("SHIELD_AGD_" + "HISTORY_DAYS", "365")
+    assert "TTL toDateTime(inserted) + INTERVAL 365 DAY" in _block("agd_detections")
+    monkeypatch.setenv("SHIELD_AGD_" + "HISTORY_DAYS", "junk")
+    assert "INTERVAL 90 DAY" in _block("agd_detections")
 
 
 def test_agd_requests_ddl():

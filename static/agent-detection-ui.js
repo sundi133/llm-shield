@@ -139,7 +139,7 @@
     const root = opts.root, api = opts.api, apiBase = opts.apiBase || '';
     const toast = opts.toast || ((m) => alert(m));
     const st = { section: 'tag', band: 'flagged', detView: 'visitors', detail: null, clVerdict: 'flagged', clQ: '', clOffset: 0,
-                 detSeq: 0, clSeq: 0 };
+                 detSeq: 0, clSeq: 0, range: '24h', logRows: [] };
 
     root.innerHTML = `
       <div class="card" style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;" data-ad="stats">Loading...</div>
@@ -297,11 +297,30 @@
         icon.style.animation = '';
       }
     }
+    // Past 24 hours the list reads the detection log in ClickHouse (agd-attribution-export 3.2).
+    const RANGES = { '24h': ['Last 24 hours', 1], '7d': ['Last 7 days', 7], '30d': ['Last 30 days', 30], '90d': ['Last 90 days', 90] };
+    function rangeSelect() {
+      return `<select data-ad="range" aria-label="Time range">${Object.keys(RANGES).map(k =>
+        `<option value="${k}" ${k === st.range ? 'selected' : ''}>${esc(RANGES[k][0])}</option>`).join('')}</select>`;
+    }
     async function loadDetections(quiet) {
       if (st.detView === 'hits') return loadDecoyHits(quiet);
       if (st.detView === 'clients') return loadClients();
       const seq = ++st.detSeq;                       // only the latest load draws
       if (!quiet) body().innerHTML = 'Loading...';
+      let note = '';
+      if (st.range !== '24h' && Object.prototype.hasOwnProperty.call(RANGES, st.range)) {
+        const from = Math.floor(Date.now() / 1000) - RANGES[st.range][1] * 86400;
+        let h = null;
+        try {
+          h = await call(`/v1/agent-detection/history?band=${encodeURIComponent(st.band)}&from=${from}&limit=500`);
+        } catch (e) {
+          note = 'Detection history is unavailable right now, so this shows the last 24 hours.';
+        }
+        if (seq !== st.detSeq) return;
+        if (h && h.enabled) return drawLog(h.detections || []);
+        if (h && !h.enabled) note = 'History is off: this shows the last 24 hours. Your administrator can keep detections for up to 90 days (detection history in ClickHouse).';
+      }
       const d = await call(`/v1/agent-detection/detections?band=${encodeURIComponent(st.band)}&limit=200`);
       if (seq !== st.detSeq) return;
       const rows = d.detections || [];
@@ -314,8 +333,10 @@
                 { flagged: 'Likely AI agents and needs review', clear_agent: 'Likely AI agents', grey: 'Needs review',
                   declared: 'Declared AI agents', all: 'All sessions' }[b]}</option>`).join('')}
             </select>
+            ${rangeSelect()}
             <span style="font-size:12px;color:var(--text-muted);">${rows.length} shown, last 24 h</span>
           </div>
+          ${note ? `<div style="font-size:12px;color:var(--warning, #b45309);margin-bottom:0.5rem;">${esc(note)}</div>` : ''}
           <div style="font-size:12px;color:var(--text-muted);margin-bottom:0.5rem;">Each visit is scored from what the
             browser did on your pages. <b>Strong</b>: enough on its own to need review. <b>Supporting</b>: counts only
             together with other evidence. Click a row for the details. ${esc(BAND_HELP)}</div>
@@ -333,6 +354,66 @@
             </tbody></table></div>` : '<div style="font-size:13px;color:var(--text-muted);">Nothing flagged in the last 24 hours.</div>'}
         </div>
         <div class="card" data-ad="session" style="display:none;"></div>`;
+    }
+    function bandSelect() {
+      return `<select data-ad="band">
+        ${['flagged', 'clear_agent', 'grey', 'declared', 'all'].map(b => `<option value="${b}" ${b === st.band ? 'selected' : ''}>${
+          { flagged: 'Likely AI agents and needs review', clear_agent: 'Likely AI agents', grey: 'Needs review',
+            declared: 'Declared AI agents', all: 'All sessions' }[b]}</option>`).join('')}
+      </select>`;
+    }
+    function logVerdict(r) { return r.kind === 'raw_client' ? clBand(r.band) : verdict(r.band, r.score, null); }
+    function logWhy(r) { return r.kind === 'raw_client' ? clSignals(r.signals) : findings(r.findings); }
+    function drawLog(rows) {
+      st.logRows = rows;
+      body().innerHTML = `
+        <div class="card">
+          ${detViews()}
+          <div style="display:flex;gap:0.5rem;align-items:center;margin-bottom:0.5rem;">
+            ${bandSelect()}${rangeSelect()}
+            <span style="font-size:12px;color:var(--text-muted);">${esc(rows.length)} shown${rows.length >= 500 ? ' (the newest 500; export for the rest)' : ''}</span>
+          </div>
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:0.5rem;">From the detection history: the latest state of
+            each tag visit and raw client that was flagged or changed verdict in this range. Click a row for the evidence kept.</div>
+          ${rows.length ? `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
+            <th>Last seen</th><th>Visit or client</th><th>Verdict</th><th>Tool</th><th>Why</th><th>Fleet</th></tr></thead><tbody>
+            ${rows.map((r, i) => `<tr data-ad-act="open-log" data-i="${i}" style="cursor:pointer;">
+              <td>${esc(when(r.last))}</td>
+              <td style="font-size:12px;">${r.kind === 'raw_client'
+                ? `${esc(clientOf(r.ua) || 'No user agent')}<br><span style="color:var(--text-muted);">Raw client · ${esc((r.pages || []).slice(0, 3).join(', '))}</span>`
+                : `${esc((r.pages || []).join(', ') || '(no page)')}<br><span style="color:var(--text-muted);">${esc(r.browser || 'Unknown browser')}</span>`}</td>
+              <td style="white-space:nowrap;">${logVerdict(r)}${declaredChip(r.declared)}</td>
+              <td style="font-size:12px;">${toolChip(r.attribution)}</td>
+              <td style="font-size:12px;">${logWhy(r) || '<span style="color:var(--text-muted);">Nothing unusual</span>'}</td>
+              <td>${r.fleet_id ? short(r.fleet_id) : ''}</td></tr>`).join('')}
+            </tbody></table></div>` : '<div style="font-size:13px;color:var(--text-muted);">Nothing flagged in this range.</div>'}
+        </div>
+        <div class="card" data-ad="session" style="display:none;"></div>`;
+    }
+    function openLog(i) {
+      const r = st.logRows[Number(i)];
+      if (!r) return;
+      const box = $('session');
+      box.dataset.id = '';
+      box.style.display = '';
+      const row = (k, v) => `<div style="font-size:13px;margin-top:0.4rem;"><b>${esc(k)}</b> ${v}</div>`;
+      const none = '<span style="color:var(--text-muted);">none</span>';
+      const client = r.kind === 'raw_client';
+      box.innerHTML = `<div style="font-weight:600;">${logVerdict(r)}${declaredChip(r.declared)}
+          · ${esc(client ? (clientOf(r.ua) || 'No user agent') : (r.browser || 'Unknown browser'))}
+          <span style="font-weight:400;font-size:12px;color:var(--text-muted);">${esc(client ? 'raw client' : 'session')} ${short(r.id)}</span></div>
+        <div style="font-size:12px;color:var(--text-muted);margin:0.25rem 0 0.5rem;">${esc(when(r.first))} to ${esc(when(r.last))}
+          · ${esc(r.requests)} ${client ? 'requests' : 'reports'}${r.band_before ? ' · was ' + esc(r.band_before) : ''} · detector pack ${esc(r.pack || '')}</div>
+        ${row('Why', logWhy(r) || (r.reasons || []).map(x => esc(x)).join('<br>') || 'Nothing unusual')}
+        ${row('Tool', toolDetail(r.attribution))}
+        ${row('User agent', r.ua ? `<code>${esc(r.ua)}</code>` : none)}
+        ${row('TLS fingerprint', (r.ja4s || []).length ? r.ja4s.map(j => `<code>${esc(j)}</code>`).join(' ') : none)}
+        ${row('Networks (salted hashes)', (r.networks || []).length ? r.networks.map(n => `<code>${esc(String(n).slice(0, 12))}</code>`).join(' ') : none)}
+        ${row(client ? 'Most requested' : 'Pages', esc((r.pages || []).join(', ')) || none)}
+        ${row('Decoy and trap hits', `${esc(r.decoy_total)} decoy, ${esc(r.trap_hits)} trap`)}
+        ${row('Linked', (r.links || []).length ? r.links.map(short).join(' ') : none)}
+        <div style="font-size:12px;color:var(--text-muted);margin-top:0.5rem;">Kept in the detection history; the live session may have expired after 24 hours.</div>`;
+      box.scrollIntoView({ block: 'nearest' });
     }
     async function openSession(shs, stay) {
       const s = await call(`/v1/agent-detection/sessions/${encodeURIComponent(shs)}`);
@@ -1026,6 +1107,7 @@
     root.addEventListener('input', e => { if (e.target.matches('[data-ad^="dh-"]')) renderDecoyHits(); });
     root.addEventListener('change', async e => {
       if (e.target.matches('[data-ad="band"]')) { st.band = e.target.value; loadDetections(); }
+      if (e.target.matches('[data-ad="range"]')) { st.range = e.target.value; loadDetections(); }
       if (e.target.matches('[data-ad="cl-verdict"]')) { st.clVerdict = e.target.value; loadClients(); }
       if (e.target.matches('[data-ad="cl-q"]')) { st.clQ = e.target.value; loadClients(); }
       if (e.target.matches('[data-ad-act-change="placement"]')) {
@@ -1071,6 +1153,7 @@
         }
         if (act === 'det-refresh') await refreshDetections(el);
         if (act === 'open-session') await openSession(el.dataset.shs);
+        if (act === 'open-log') openLog(el.dataset.i);
         if (act === 'open-client') await openClient(el.dataset.cid);
         if (act === 'cl-more') { st.clOffset = st.clNext || 0; await loadClients(true); }
         if (act === 'save-mode') await saveMode();

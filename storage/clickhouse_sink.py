@@ -135,15 +135,46 @@ TABLES: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("dk_present", "int", "UInt8"), ("bc_present", "int", "UInt8"),
         ("proof", "str", LC), ("auth", "str", LC),
     ),
+    # Agent detection log (docs/specs/agd-attribution-export.md 3.2): one row
+    # when a tag session or raw client changes band, gains flagged evidence or
+    # first names a declared agent. Append-only; the newest row per (kind, id) is
+    # its current state. No IP column, ever: networks are salted per-tenant hashes.
+    "agd_detections": (
+        ("event_id", "uuid", "UUID"), ("tenant_id", "str", LC),
+        ("inserted", "ddl", "DateTime64(3, 'UTC') DEFAULT now64(3)"),
+        ("kind", "str", LC), ("id", "str", "String"), ("site_key", "str", LC),
+        ("first_seen", "ts", "DateTime64(3, 'UTC')"), ("last_seen", "ts", "DateTime64(3, 'UTC')"),
+        ("band", "str", LC), ("band_before", "str", LC), ("score", "float", "Float32"),
+        ("reasons", "arr", "Array(String)"), ("findings", "str", "String"),
+        ("declared_name", "str", "String"), ("declared_by", "str", LC), ("declared_verified", "int", "UInt8"),
+        ("attr_name", "str", "String"), ("attr_category", "str", LC), ("attr_confidence", "str", LC),
+        ("attr_evidence", "str", "String"),
+        ("ua", "str", "String"), ("ch_ua", "str", "String"), ("ch_pf", "str", LC), ("ch_mo", "str", LC),
+        ("browser", "str", "String"), ("ja4s", "arr", "Array(String)"), ("net_hashes", "arr", "Array(String)"),
+        ("device_hash", "str", "String"), ("renderer_class", "str", LC), ("paths", "arr", "Array(String)"),
+        ("requests", "int", "UInt32"), ("decoy_hits", "int", "UInt16"), ("trap_hits", "int", "UInt16"),
+        ("links", "arr", "Array(String)"), ("fleet_id", "str", "String"), ("pack", "str", LC),
+    ),
 }
 # Sort keys: one tenant's time range for events; one trace for spans.
 ORDER_BY = {"spans": "(tenant_id, trace_id, ts)", "sink_heartbeat": "(shield_node, ts)",
-            "agd_requests": "(tenant_id, toStartOfFiveMinutes(inserted), cid, shs, ts)"}
+            "agd_requests": "(tenant_id, toStartOfFiveMinutes(inserted), cid, shs, ts)",
+            "agd_detections": "(tenant_id, toDate(inserted), kind, id, inserted)"}
 # Per-table DDL overrides; a table not listed gets the default. None means no clause.
-PARTITION_BY = {"sink_heartbeat": None, "agd_requests": "toDate(inserted)"}
-RETENTION_DAYS = {"sink_heartbeat": 7}
+PARTITION_BY = {"sink_heartbeat": None, "agd_requests": "toDate(inserted)", "agd_detections": "toYYYYMM(inserted)"}
+RETENTION_DAYS = {"sink_heartbeat": 7, "agd_detections": 90}    # agd_detections: see _agd_detections_days
+
+
+def _agd_detections_days() -> int:
+    """SHIELD_AGD_HISTORY_DAYS (default 90): the agd_detections TTL in schema_sql().
+    Changing it later on a live table: ALTER TABLE ... MODIFY TTL (see the schema header)."""
+    try:
+        n = int((os.environ.get("SHIELD_AGD_HISTORY_DAYS") or "").strip() or 90)
+    except ValueError:
+        return 90
+    return max(1, min(n, 3650))
 RETENTION_S = {"agd_requests": 86_400}     # TTL in seconds instead of days
-TTL_COLUMN = {"agd_requests": "inserted"}
+TTL_COLUMN = {"agd_requests": "inserted", "agd_detections": "inserted"}
 SETTINGS = {"sink_heartbeat": None,
             "agd_requests": "ttl_only_drop_parts = 1, non_replicated_deduplication_window = 1000"}
 _SHIELD_VERSION = (os.environ.get("SHIELD_VERSION") or "").strip()[:64]
@@ -772,7 +803,8 @@ def schema_sql(database: str = "shield") -> str:
         if table in RETENTION_S:
             lines.append(f"TTL toDateTime({ttl_col}) + INTERVAL {RETENTION_S[table]} SECOND")
         else:
-            lines.append(f"TTL toDateTime({ttl_col}) + INTERVAL {RETENTION_DAYS.get(table, 90)} DAY")
+            keep = _agd_detections_days() if table == "agd_detections" else RETENTION_DAYS.get(table, 90)
+            lines.append(f"TTL toDateTime({ttl_col}) + INTERVAL {keep} DAY")
         settings = SETTINGS.get(table, "non_replicated_deduplication_window = 1000")
         if settings:
             lines.append(f"SETTINGS {settings}")
@@ -799,6 +831,9 @@ _SCHEMA_HEADER = """-- Votal Shield telemetry tables for ClickHouse (optional).
 -- agd_requests (agent detection request summaries) keeps 24 hours. If you raise
 -- SHIELD_AGD_SUMMARY_RETAIN_S past that, also run
 -- ALTER TABLE shield.agd_requests MODIFY TTL toDateTime(inserted) + INTERVAL <n> SECOND.
+-- agd_detections (agent detection history) keeps SHIELD_AGD_HISTORY_DAYS, 90 by
+-- default. To change it on an existing table, run
+-- ALTER TABLE shield.agd_detections MODIFY TTL toDateTime(inserted) + INTERVAL <n> DAY.
 """
 
 

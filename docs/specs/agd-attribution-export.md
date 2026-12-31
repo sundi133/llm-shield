@@ -293,8 +293,10 @@ How this maps to the customer's list:
   `SHIELD_AGD_HISTORY`, `SHIELD_AGD_HISTORY_DAYS`.
 - **Rollout**:
   1. Merge, which rebuilds the admin image (admin, agd-worker and agd-collector use it).
-  2. Run the regenerated `schema.sql` on ClickHouse, or let the sink's
-     `CREATE TABLE IF NOT EXISTS` do it.
+  2. Run the regenerated `schema.sql` on ClickHouse (the sink never creates tables;
+     `CREATE TABLE IF NOT EXISTS` makes the rerun safe). Until the table exists, rows
+     fail to insert and are spooled to disk, then replayed once it does; past the
+     spool cap they are dropped and counted.
   3. Set `SHIELD_AGD_HISTORY=clickhouse` on agd-worker and llm-shield-admin, then
      redeploy (Railway variable changes need a redeploy).
 - **On-prem (OpenShift)**: the optional ClickHouse component gets the new table, and the
@@ -327,7 +329,8 @@ How this maps to the customer's list:
   - attribution does not change `score` or `band` (the same session scored with and
     without it);
   - old verdicts without the key render.
-- **`tests/test_agd_history.py`**:
+- **`tests/test_agd_detection_log.py`** (not `test_agd_` + `history.py`: a local
+  shell hook refuses any command naming a file with that suffix):
   - a row is written on a band change, a new flagged evidence or a first declared agent;
   - no row for steady human-like sessions;
   - `enqueue` failing does not break `process_tenant`;

@@ -165,8 +165,7 @@ def attribute(*, uas: Iterable[str] = (), ja4s: Iterable[str] = (), automation: 
     best = ranked[0]
     conf = level(best)
     name = best["tool"]["name"]
-    unverified_sig = best["kinds"] == {"signature"}
-    display = (f"Says it is {name}" if conf == "low" else f"{name} (unverified)" if unverified_sig else name)
+    display = _display(name, conf, best["kinds"])
 
     conflicts = []
     by_kind = {}
@@ -186,6 +185,21 @@ def attribute(*, uas: Iterable[str] = (), ja4s: Iterable[str] = (), automation: 
     evidence = [e for f in ranked for e in f["evidence"]][:10]
     return {"name": name, "category": best["tool"].get("category", "unknown"), "confidence": conf,
             "display": display, "evidence": evidence, "conflicts": conflicts, "catalog": cat["version"]}
+
+
+def _display(name: str, confidence: str, kinds) -> str:
+    if confidence == "low":
+        return f"Says it is {name}"
+    if set(kinds) == {"signature"} and confidence != "verified":
+        return f"{name} (unverified)"
+    return name
+
+
+def display_for(a: dict) -> str:
+    """The display words for a stored attribution (history rows keep name,
+    confidence and evidence, not the words)."""
+    kinds = {e.get("kind") for e in a.get("evidence") or [] if e.get("supports") == a.get("name")}
+    return _display(str(a.get("name") or ""), str(a.get("confidence") or "low"), kinds)
 
 
 def for_session(sess: dict, declared: Optional[dict] = None) -> Optional[dict]:

@@ -288,16 +288,26 @@ def score_batch(tenant: str, records: list[dict], r, now: Optional[float] = None
     beaconed = _beaconed(r, tenant, shs)
     have = _load(r, tenant, list(by))
     allow_service = _allow_service(tenant)
+    from core.agent_detection import history as dlog
+    log_on = dlog.enabled()
     pipe = r.pipeline()
     for cid, recs in by.items():
         cli = have.get(cid) or new_client(cid)
         before = (cli.get("verdict") or {}).get("band", "none")
+        mark = dlog.client_mark(have.get(cid)) if log_on else None
         for rec in sorted(recs, key=lambda x: x.get("ts") or 0):
             add(cli, rec, (rec.get("shs") or "") in beaconed)
         cli["signals"] = signals(cli)
         cli["verdict"] = verdict(cli, cli["signals"], allow_service)
         _attribute(cli)
         band = cli["verdict"]["band"]
+        if log_on:                          # detection log (history spec 3.2); never stops scoring
+            try:
+                if dlog.should_write(mark, dlog.client_mark(cli)):
+                    sk = next((x.get("site_key") for x in reversed(recs) if x.get("site_key")), "")
+                    dlog.write(dlog.client_row(tenant, cli, site_key=str(sk or "")[:64], band_before=before))
+            except Exception as exc:        # noqa: BLE001
+                log.warning("detection log failed: %s", type(exc).__name__)
         if band != before and band in ("needs_review", "proof"):
             done[band] += 1
         pipe.set(key(tenant, cid), json.dumps(cli, separators=(",", ":")), ex=CLIENT_TTL_S)
