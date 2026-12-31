@@ -59,8 +59,12 @@ category yields fewer good rules, it ships with fewer.
 - **Data plane:** one new CPU check. **Admin plane:** the catalog, the settings and the page.
 - **Touches the guard path** (`/guardrails/*` and the chat proxies that use the same
   checks). `cap/mint` and `tools/call` do not change.
-- **Limit with every rule on: 5 ms at p95 for 2 KB and 20 ms at p95 for 64 KB.** A test
-  enforces it. With the check off, the cost is zero.
+- **Limit with every rule on: 5 ms at p95 for 2 KB and 20 ms at p95 for 64 KB**, on
+  a laptop. A CI machine needed 24 to 32 ms for 64 KB, so a test holds it to 50 ms there.
+  With the check off, the cost is zero.
+- **Cut-off:** 25 ms up to 16K characters, then rising to 100 ms at 64K, so that a slow
+  server still judges a long message in full (changed 2026-12-31, approved). Blocking rules
+  are judged first.
 
 First timing, with 470 made-up rules in the current engine on a busy laptop:
 
@@ -156,7 +160,7 @@ industries, set each category, open a category to change single rules, and test 
   `storage/telemetry_rows.py` and `storage/guardrail_metrics.py`.
 - Rebuild both images. New rules arrive with a new image, on-prem included.
 - Settings: `SHIELD_DLP_RULES`, `SHIELD_DLP_RULES_DEFAULT`, `SHIELD_DLP_RULES_BUDGET_MS`
-  (default 25).
+  (default 25, four times that for 64K characters).
 
 ## 7. Failure modes & edge cases
 

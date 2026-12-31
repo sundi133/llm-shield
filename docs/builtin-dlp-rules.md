@@ -132,7 +132,7 @@ A body for `PUT`:
 |---|---|---|
 | `SHIELD_DLP_RULES` | on | `off` stops the check for every workspace |
 | `SHIELD_DLP_RULES_DEFAULT` | on | `off` stops new workspaces from starting with the two categories on |
-| `SHIELD_DLP_RULES_BUDGET_MS` | `25` | The most time the check may take for one message |
+| `SHIELD_DLP_RULES_BUDGET_MS` | `25` | The most time, in milliseconds, the check may take for one message of up to 16,384 characters. The limit then rises steadily to four times this at 65,536 characters (100 ms by default), and is never over one second |
 
 If the time runs out, the message passes this check and the result says
 `timeout: true`. To block instead when a blocking rule did not finish, set

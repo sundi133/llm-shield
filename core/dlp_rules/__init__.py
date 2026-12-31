@@ -59,12 +59,16 @@ def with_starter(config: dict) -> dict:
     return out
 
 
-def budget_s() -> float:
+def budget_s(length: int = 0) -> float:
+    """The most time one message may take. SHIELD_DLP_RULES_BUDGET_MS (25) up to
+    16K characters, then rising to four times that at 64K, so that a slow server
+    still judges a long message in full. Never over one second."""
     try:
         ms = float(os.environ.get("SHIELD_DLP_RULES_BUDGET_MS", "25"))
     except ValueError:
         ms = 25.0
-    return max(1.0, min(ms, 1000.0)) / 1000.0
+    longer = min(max(length - 16384, 0) / (65536 - 16384), 1.0)
+    return max(1.0, min(ms * (1 + 3 * longer), 1000.0)) / 1000.0
 
 
 # ── settings ─────────────────────────────────────────────────────────
@@ -235,7 +239,7 @@ def scan(text: str, on: list[tuple[Rule, str]], stage: str = "input",
     out = Scan()
     if not on or not text:
         return out
-    end = time.monotonic() + (budget_s() if limit_s is None else limit_s)
+    end = time.monotonic() + (budget_s(len(text)) if limit_s is None else limit_s)
     event = policy_event(text, None, stage)
     found, lower = _positions(event["message"])
     present = None if found is None else set(found)

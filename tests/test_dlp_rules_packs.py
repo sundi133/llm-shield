@@ -204,11 +204,11 @@ def test_a_broken_pack_turns_off_that_category_only(monkeypatch, tmp_path, caplo
 
 # ── speed: all rules on ─────────────────────────────────────────────────
 
-@pytest.mark.parametrize("size,limit_ms", [(2048, 5.0), (65536, 20.0)])
+@pytest.mark.parametrize("size,limit_ms", [(2048, 5.0), (65536, 50.0)])
 def test_all_rules_stay_within_the_time_limit(size, limit_ms):
-    """The spec's limit is p95, measured by hand on a quiet machine. A busy
-    machine slows most runs, so the fastest one is held to the limit here: it
-    shows what the rules cost, not what else was running."""
+    """64K characters may take 100 ms (budget_s); half of it is the most the rules
+    may cost on a CI machine, which is two to three times slower than a laptop.
+    A busy machine slows most runs, so the fastest one is held to the limit."""
     everything = [(r, "block") for r in dlp_rules.catalog().rules]
     text = (" ".join(ORDINARY) * (size // 1000 + 1))[:size]
     dlp_rules.scan(text, everything, limit_s=LONG)
