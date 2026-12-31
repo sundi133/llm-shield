@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Optional
@@ -66,14 +67,12 @@ def active(settings: Any, stage: str) -> list[tuple[Rule, str]]:
     names any). Anything not set is off."""
     settings = settings if isinstance(settings, dict) else {}
     own, by_category = _map(settings, "rules"), _map(settings, "categories")
-    countries, industries = _names(settings, "countries"), _names(settings, "industries")
     out = {}
     for r in catalog().rules:
         if stage not in r.stages:
             continue
         action = _known(own.get(r.id))
-        if action is None and (not r.countries or r.countries & countries) \
-                and (not r.industries or r.industries & industries):
+        if action is None and _picked(settings, r):
             action = _known(by_category.get(r.category))
         if action in ("warn", "block"):
             out[r.id] = (r, action)
@@ -83,6 +82,62 @@ def active(settings: Any, stage: str) -> list[tuple[Rule, str]]:
             if r.id not in out or ACTIONS[action] > ACTIONS[out[r.id][1]]:
                 out[r.id] = (r, action)
     return list(out.values())
+
+
+def _picked(settings: dict, r: Rule) -> bool:
+    return (not r.countries or bool(r.countries & _names(settings, "countries"))) \
+        and (not r.industries or bool(r.industries & _names(settings, "industries")))
+
+
+def choices() -> tuple[dict, dict]:
+    """How many rules name each country and each industry."""
+    countries, industries = Counter(), Counter()
+    for r in catalog().rules:
+        countries.update(r.countries)
+        industries.update(r.industries)
+    return dict(sorted(countries.items())), dict(sorted(industries.items()))
+
+
+def validate(settings: Any) -> tuple[dict, list[str]]:
+    """(clean settings, problems). For settings a person saves; live traffic
+    goes through active(), which ignores what it does not know."""
+    if not isinstance(settings, dict):
+        return {}, ["settings must be an object"]
+    countries, industries = choices()
+    known = {"categories": CATEGORIES, "rules": {r.id for r in catalog().rules}}
+    errors = [f"unknown setting: {k}" for k in settings if k not in ("countries", "industries", *known)]
+    out: dict = {}
+    for key, allowed in (("countries", countries), ("industries", industries)):
+        v = settings.get(key) or []
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            errors.append(f"{key} must be a list of names")
+            continue
+        errors += [f"{key}: no rules for {x!r}" for x in v if x not in allowed]
+        out[key] = sorted(set(v))
+    for key, allowed in known.items():
+        v = settings.get(key) or {}
+        if not isinstance(v, dict):
+            errors.append(f"{key} must be an object")
+            continue
+        for name, action in v.items():
+            if name not in allowed:
+                errors.append(f"{key}: unknown name {name!r}")
+            if _known(action) is None:
+                errors.append(f"{key}.{name}: must be off, warn or block")
+        out[key] = dict(v)
+    return out, errors
+
+
+def known_part(settings: Any) -> dict:
+    """Saved settings without what this version has no rule for, such as the id
+    of a rule that was removed, so that they can be shown and saved again."""
+    settings = settings if isinstance(settings, dict) else {}
+    countries, industries = choices()
+    ids = {r.id for r in catalog().rules}
+    return {"countries": sorted(_names(settings, "countries") & set(countries)),
+            "industries": sorted(_names(settings, "industries") & set(industries)),
+            "categories": {k: v for k, v in _map(settings, "categories").items() if k in CATEGORIES and _known(v)},
+            "rules": {k: v for k, v in _map(settings, "rules").items() if k in ids and _known(v)}}
 
 
 # ── scanning ─────────────────────────────────────────────────────────

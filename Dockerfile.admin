@@ -208,6 +208,7 @@ COPY api/routes_device_dlp.py api/
 COPY api/routes_ai_reply_settings.py api/
 COPY api/routes_conversation_memory_settings.py api/
 COPY api/routes_copy_controls.py api/
+COPY api/routes_dlp_rules.py api/
 COPY api/routes_policy_history.py api/
 COPY api/routes_exception_review.py api/
 COPY api/routes_hooks_portal.py api/

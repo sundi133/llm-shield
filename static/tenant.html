@@ -3706,6 +3706,10 @@
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
         <span class="nav-text">Input &amp; Output Guardrails</span>
         </div>
+      <div class="nav-item" data-tab="dlp-rules">
+        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h10M4 18h7m5-2l2 2 4-4"/></svg>
+        <span class="nav-text">Built-in DLP Rules</span>
+      </div>
       <div class="nav-item" data-tab="exception-requests">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"/></svg>
         <span class="nav-text">Policy Exceptions</span>
@@ -6973,6 +6977,51 @@ if __name__ == "__main__":
     </div>
 
     <!-- ── Enterprise: prompt exception requests ── -->
+    <!-- docs/specs/builtin-dlp-rules.md, task 4 -->
+    <div id="tab-dlp-rules" class="tab-pane hidden">
+      <div class="page-header">
+        <div class="page-title">Built-in DLP Rules</div>
+        <div class="page-desc">Ready-made rules that find sensitive data in prompts and AI replies. They run without calling an AI model. Pick what applies to you, start with <b>Warn</b> to see what they match, then move to <b>Block</b>.</div>
+      </div>
+      <div id="bdr-notes"></div>
+
+      <div class="card">
+        <div class="card-header"><div><div class="card-title">Where the rules apply</div>
+          <div class="card-desc">Rules for one country or industry run only when you pick it here. All other rules follow their category below.</div></div></div>
+        <div style="display:flex;gap:1.5rem;flex-wrap:wrap;margin-bottom:0.9rem;">
+          <label><input type="checkbox" id="bdr-input" onchange="bdrEdit()"> Check prompts and uploaded text</label>
+          <label><input type="checkbox" id="bdr-output" onchange="bdrEdit()"> Check AI replies</label>
+        </div>
+        <div style="display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap;">
+          <select id="bdr-country" aria-label="Add a country" onchange="bdrPick('countries', this)" style="width:auto;min-width:220px;"></select>
+          <select id="bdr-industry" aria-label="Add an industry" onchange="bdrPick('industries', this)" style="width:auto;min-width:180px;"></select>
+        </div>
+        <div id="bdr-picked" style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-top:0.7rem;font-size:13px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><div><div class="card-title">Rules</div>
+          <div class="card-desc">Set a whole category, or open it to change single rules. A rule's own setting wins over its category.</div></div>
+          <input id="bdr-q" type="text" placeholder="Search rules" aria-label="Search rules" style="width:220px;" oninput="bdrRules()"></div>
+        <div id="bdr-cats" style="font-size:13px;">Loading...</div>
+        <div style="display:flex;gap:0.8rem;align-items:center;margin-top:0.9rem;flex-wrap:wrap;">
+          <button id="bdr-save" onclick="bdrSave()" disabled>Save</button>
+          <button id="bdr-undo" class="secondary" onclick="bdrLoad()" disabled>Undo changes</button>
+          <span id="bdr-msg" role="status" style="font-size:13px;"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><div><div class="card-title">Test a sample</div>
+          <div class="card-desc">See which rules match a text, with the settings shown above, saved or not. The sample is not stored. Use made-up values.</div></div></div>
+        <textarea id="bdr-text" rows="4" maxlength="20000" placeholder="Paste a made-up sample" aria-label="Sample text" style="width:100%;"></textarea>
+        <div style="display:flex;gap:0.8rem;align-items:center;margin-top:0.6rem;flex-wrap:wrap;">
+          <select id="bdr-stage" aria-label="Test as" style="width:auto;"><option value="input">As a prompt</option><option value="output">As an AI reply</option></select>
+          <button class="small" onclick="bdrTest()">Test</button>
+        </div>
+        <div id="bdr-result" role="status" style="margin-top:0.8rem;font-size:13px;"></div>
+      </div>
+    </div>
     <div id="tab-exception-requests" class="tab-pane hidden">
       <div class="page-header">
         <div class="page-title">Exception Requests</div>
@@ -22244,6 +22293,7 @@ document.addEventListener('click', (e) => {
     if (tab === 'runtime-profiles') { rpLoad(); ccLoad(); }
     if (tab === 'embodied-guard') emLoad();
     if (tab === 'device-dlp') ddLoad();
+    if (tab === 'dlp-rules') bdrLoad();
     if (tab === 'exception-requests') exLoad();
     if (tab === 'guardrail-metrics') { loadGuardrailDashboard(); loadGuardrailMetrics(); }
     if (tab === 'board-report') { loadBoardReport(); loadShadowReport(); }
@@ -26199,6 +26249,166 @@ async function arSave() {
     arMsg(body.enabled ? 'Saved. Extensions pick this up within 10 minutes.' : 'Saved. AI replies are not checked.', 'ok');
   } catch (e) {
     arMsg((e.errors && e.errors.length ? e.errors.join('; ') : e.message), 'error');
+  }
+}
+// ── Built-in DLP rules (docs/specs/builtin-dlp-rules.md, task 4) ──
+// BDR.s is the settings being edited; BDR.data is what the server last sent.
+const BDR = { data: null, s: null, open: new Set() };
+const BDR_ACTIONS = { off: 'Off', warn: 'Warn', block: 'Block' };
+function bdrMsg(text, kind) {
+  const el = document.getElementById('bdr-msg');
+  el.style.color = kind === 'error' ? 'var(--danger)' : kind === 'ok' ? 'var(--success)' : 'var(--text-muted)';
+  el.textContent = text;
+}
+function bdrName(kind, x) {
+  if (kind === 'countries') {
+    try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(x) || x; } catch (e) { return x; }
+  }
+  return x.charAt(0).toUpperCase() + x.slice(1).replace(/_/g, ' ');
+}
+// What a rule does with the settings on screen. The same order as active() in core/dlp_rules.
+function bdrAction(r) {
+  if (BDR.s.rules[r.id]) return BDR.s.rules[r.id];
+  return bdrMissing(r) ? 'off' : (BDR.s.categories[r.category] || 'off');
+}
+// The countries or industries a rule needs and that are not picked, as text.
+function bdrMissing(r) {
+  for (const k of ['countries', 'industries'])
+    if (r[k].length && !r[k].some(x => BDR.s[k].includes(x))) return r[k].map(x => bdrName(k, x)).join(' or ');
+  return '';
+}
+async function bdrLoad() {
+  try {
+    bdrShow(await ddApi('/dlp-rules'));
+    bdrMsg('', '');
+  } catch (e) {
+    document.getElementById('bdr-cats').textContent = '';
+    bdrMsg('Could not load: ' + e.message, 'error');
+  }
+}
+function bdrShow(data) {
+  BDR.data = data;
+  BDR.s = JSON.parse(JSON.stringify(data.settings));
+  document.getElementById('bdr-input').checked = data.stages.input;
+  document.getElementById('bdr-output').checked = data.stages.output;
+  const notes = [];
+  if (data.server_off) notes.push('This server has the built-in rules switched off (SHIELD_DLP_RULES=off). Settings are saved but nothing is checked.');
+  if (data.monitor_mode) notes.push('Your account is in monitor mode: matches are recorded and prompts are not blocked.');
+  if (data.stages_differ) notes.push('Prompts and AI replies have different settings now. Saving here gives both the settings shown.');
+  if (data.not_loaded.length) notes.push('Some rules could not be loaded and are not checked: ' + data.not_loaded.map(c => c.label).join(', ') + '. Contact support.');
+  document.getElementById('bdr-notes').innerHTML = notes.map(n =>
+    `<div class="card" style="border-color:var(--c-amber-border);font-size:13px;">${arEsc(n)}</div>`).join('');
+  bdrRender();
+  bdrChanged(false);
+}
+function bdrChanged(yes) {
+  document.getElementById('bdr-save').disabled = !yes;
+  document.getElementById('bdr-undo').disabled = !yes;
+}
+function bdrEdit() { bdrChanged(true); bdrMsg('Not saved yet.', ''); bdrRender(); }
+function bdrPick(kind, el) {
+  if (el.value && !BDR.s[kind].includes(el.value)) { BDR.s[kind].push(el.value); bdrEdit(); }
+}
+function bdrDrop(kind, x) { BDR.s[kind] = BDR.s[kind].filter(v => v !== x); bdrEdit(); }
+// Turning a rule on while nothing is checked would do nothing, so tick prompts.
+function bdrNeedStage(v) {
+  const input = document.getElementById('bdr-input');
+  if (v && v !== 'off' && !input.checked && !document.getElementById('bdr-output').checked) input.checked = true;
+}
+function bdrSetCat(name, v) {
+  if (v === 'off') delete BDR.s.categories[name]; else BDR.s.categories[name] = v;
+  bdrNeedStage(v);
+  bdrEdit();
+}
+function bdrSetRule(id, v) {
+  if (v) BDR.s.rules[id] = v; else delete BDR.s.rules[id];
+  bdrNeedStage(v);
+  bdrEdit();
+}
+function bdrToggle(name) {
+  if (BDR.open.has(name)) BDR.open.delete(name); else BDR.open.add(name);
+  bdrRules();
+}
+function bdrRender() {
+  for (const [kind, id, label] of [['countries', 'bdr-country', 'Add a country'], ['industries', 'bdr-industry', 'Add an industry']]) {
+    const left = Object.keys(BDR.data[kind]).filter(x => !BDR.s[kind].includes(x))
+      .sort((a, b) => bdrName(kind, a).localeCompare(bdrName(kind, b)));
+    const el = document.getElementById(id);
+    el.innerHTML = `<option value="">${label}</option>` + left.map(x =>
+      `<option value="${arEsc(x)}">${arEsc(bdrName(kind, x))} (${BDR.data[kind][x]})</option>`).join('');
+    el.disabled = !left.length;
+  }
+  document.getElementById('bdr-picked').innerHTML = ['countries', 'industries'].flatMap(kind => BDR.s[kind].map(x =>
+    `<span class="badge">${arEsc(bdrName(kind, x))} <button type="button" class="bdr-x" aria-label="Remove ${arEsc(bdrName(kind, x))}" onclick="bdrDrop('${kind}', '${arEsc(x)}')" style="background:none;border:0;padding:0 0 0 4px;cursor:pointer;color:inherit;">&times;</button></span>`)).join('')
+    || '<span class="muted">No country or industry picked.</span>';
+  bdrRules();
+}
+function bdrSelect(value, onchange, label, inherit) {
+  const opts = (inherit ? [['', inherit]] : []).concat(Object.entries(BDR_ACTIONS));
+  return `<select aria-label="${arEsc(label)}" onchange="${onchange}" style="width:auto;min-width:130px;">` + opts.map(([v, t]) =>
+    `<option value="${v}"${v === value ? ' selected' : ''}>${arEsc(t)}</option>`).join('') + '</select>';
+}
+function bdrRules() {
+  if (!BDR.data) return;
+  const words = document.getElementById('bdr-q').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const hit = r => words.every(w => `${r.id} ${r.title} ${r.description} ${r.countries.map(c => bdrName('countries', c)).join(' ')}`.toLowerCase().includes(w));
+  const checked = document.getElementById('bdr-input').checked || document.getElementById('bdr-output').checked;
+  const html = BDR.data.categories.filter(c => c.rules).map(c => {
+    const all = BDR.data.rules.filter(r => r.category === c.name), shown = words.length ? all.filter(hit) : all;
+    if (words.length && !shown.length) return '';
+    const open = words.length > 0 || BDR.open.has(c.name);
+    const n = a => all.filter(r => bdrAction(r) === a).length;
+    const on = [n('block') ? n('block') + ' block' : '', n('warn') ? n('warn') + ' warn' : ''].filter(Boolean).join(', ');
+    const waiting = BDR.s.categories[c.name] ? all.filter(r => !BDR.s.rules[r.id] && bdrMissing(r)).length : 0;
+    return `<div class="bdr-cat" style="border-top:1px solid var(--border);padding:0.55rem 0;">
+      <div style="display:flex;gap:0.8rem;align-items:center;flex-wrap:wrap;">
+        <button type="button" class="small secondary" aria-expanded="${open}" onclick="bdrToggle('${c.name}')">${open ? 'Hide' : 'Show'} ${all.length}</button>
+        <div style="flex:1;min-width:200px;"><b>${arEsc(c.label)}</b>
+          <div class="muted">${on ? `${on} of ${all.length}${checked ? '' : ' (nothing is checked until you tick prompts or replies)'}` : 'All off'}${waiting ? `. ${waiting} need a country or industry you have not picked` : ''}</div></div>
+        ${bdrSelect(BDR.s.categories[c.name] || 'off', `bdrSetCat('${c.name}', this.value)`, c.label)}
+      </div>
+      ${open ? `<div class="bdr-list" data-cat="${c.name}" style="margin:0.5rem 0 0 0.5rem;max-height:420px;overflow-y:auto;">` + shown.map(r => `
+        <div class="bdr-rule" style="display:flex;gap:0.8rem;align-items:center;padding:0.35rem 0;border-top:1px solid var(--border);">
+          <div style="flex:1;min-width:0;">${arEsc(r.title)}<div class="muted">${arEsc(r.description)}${!BDR.s.rules[r.id] && bdrMissing(r) ? ` Pick ${arEsc(bdrMissing(r))} to use it.` : ''}</div></div>
+          ${bdrSelect(BDR.s.rules[r.id] || '', `bdrSetRule('${r.id}', this.value)`, r.title,
+            `Category (${BDR_ACTIONS[bdrMissing(r) ? 'off' : (BDR.s.categories[c.name] || 'off')]})`)}
+        </div>`).join('') + '</div>' : ''}
+    </div>`;
+  }).join('');
+  const box = document.getElementById('bdr-cats');
+  const at = Object.fromEntries([...box.querySelectorAll('.bdr-list')].map(el => [el.dataset.cat, el.scrollTop]));
+  box.innerHTML = (html || '<div class="muted">No rule matches that search.</div>') +
+    `<div style="border-top:1px solid var(--border);padding:0.55rem 0;"><b>Card numbers, IBAN, US routing numbers, SWIFT codes and US SSN</b>
+      <div class="muted">Checked by <b>Financial Identifiers &amp; SSNs</b> under <a href="#" onclick="_gotoTab('policies');return false;">Input &amp; Output Guardrails</a>, which also finds disguised numbers and can mask them.</div></div>`;
+  box.querySelectorAll('.bdr-list').forEach(el => { el.scrollTop = at[el.dataset.cat] || 0; });
+}
+async function bdrSave() {
+  const btn = document.getElementById('bdr-save');
+  btn.disabled = true;
+  const body = { stages: { input: document.getElementById('bdr-input').checked,
+                           output: document.getElementById('bdr-output').checked }, settings: BDR.s };
+  try {
+    bdrShow(await ddApi('/dlp-rules', { method: 'PUT', body: JSON.stringify(body) }));
+    bdrMsg(body.stages.input || body.stages.output ? 'Saved. New requests use this within two minutes.' : 'Saved. Nothing is checked.', 'ok');
+  } catch (e) {
+    btn.disabled = false;
+    bdrMsg((e.errors && e.errors.length ? e.errors.join('; ') : e.message), 'error');
+  }
+}
+async function bdrTest() {
+  const out = document.getElementById('bdr-result');
+  if (!BDR.data) return;
+  out.textContent = 'Testing...';
+  try {
+    const r = await ddApi('/dlp-rules/test', { method: 'POST', body: JSON.stringify({
+      text: document.getElementById('bdr-text').value, stage: document.getElementById('bdr-stage').value, settings: BDR.s }) });
+    const label = Object.fromEntries(BDR.data.categories.map(c => [c.name, c.label]));
+    const head = { pass: r.matches.length ? 'Allowed. These rules match but are off.' : 'Allowed. No rule matches.',
+                   warn: 'Allowed with a warning.', block: 'Blocked.' }[r.verdict];
+    out.innerHTML = `<b>${arEsc(head)}</b>${r.not_finished ? ' Some rules did not finish in time.' : ''}` + r.matches.map(m =>
+      `<div style="padding:0.25rem 0;"><span class="badge ${m.action === 'block' ? 'badge-danger' : m.action === 'warn' ? 'badge-warn' : ''}">${BDR_ACTIONS[m.action]}</span> ${arEsc(m.title)} <span class="muted">${arEsc(label[m.category] || m.category)}</span></div>`).join('');
+  } catch (e) {
+    out.textContent = 'Could not test: ' + e.message;
   }
 }
 // ── Copy and paste (docs/specs/clipboard-copy-controls.md, task 2) ──

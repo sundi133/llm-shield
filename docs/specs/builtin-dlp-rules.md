@@ -8,7 +8,7 @@ description: "About 340 tested data protection rules that ship with Shield, stor
 
 # Spec: Built-in DLP rules
 
-**Status: approved 2026-12-31, with the three recommendations in section 10. Tasks 1 to 3 are built.**
+**Status: approved 2026-12-31, with the three recommendations in section 10. Tasks 1 to 4 are built.**
 
 ## 1. Problem & outcome
 
@@ -116,8 +116,8 @@ session.
 | Method and path | Does |
 |---|---|
 | `GET /v1/tenant/me/dlp-rules` | The catalog and this customer's setting for each rule. Filters: `category`, `country`, `industry`, `q`, `limit`, `offset` |
-| `PUT /v1/tenant/me/dlp-rules` | Saves the settings block above. 422 for an unknown category, country, action or rule id |
-| `POST /v1/tenant/me/dlp-rules/test` | Runs sample text and returns the rules that match. Stores nothing |
+| `PUT /v1/tenant/me/dlp-rules` | Saves `{"stages": {"input", "output"}, "settings"}`: where the rules run, and one settings block for both. 422 for an unknown category, country, action or rule id |
+| `POST /v1/tenant/me/dlp-rules/test` | Runs sample text, up to 20,000 characters, and returns the rules that match, also those that are off. Takes unsaved settings. Stores nothing |
 
 **Verdict.** One result named `builtin_dlp` with the strictest action among the matches. Its
 details list rule ids, titles and categories: every rule that blocks, because an approved
