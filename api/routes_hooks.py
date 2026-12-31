@@ -30,6 +30,7 @@ from starlette.concurrency import run_in_threadpool
 
 from api.routes_tool import _shield_hosts
 from core.auth import get_tenant_from_request
+from core.pipeline import screening
 from core.policy_learning import hook_observe
 from core.runtime_policy import agent_formats
 from core.runtime_policy import check as runtime_check
@@ -589,10 +590,15 @@ async def _user_prompt_submit(request: Request, background: BackgroundTasks, *, 
         except Exception as e:      # noqa: BLE001 - store down: the fail setting decides
             logger.warning("prompt check: tenant config unavailable (%s)", type(e).__name__)
             tenant_config, config_error = None, True
-    d = await hook_policies.check_prompt(tenant_id, payload.get("prompt"), tenant_config,
-                                         settings, config_error=config_error)
-    if not monitor and d.action == hook_policies.BLOCK:
-        d = await _prompt_exception(request, background, tenant_id, target, payload, d)
+    async def _check():
+        return await hook_policies.check_prompt(tenant_id, payload.get("prompt"), tenant_config,
+                                                settings, config_error=config_error)
+
+    with screening() as run:
+        d = await _check()
+        if not monitor and d.action == hook_policies.BLOCK:
+            d = await _prompt_exception(request, background, tenant_id, target, payload, d,
+                                        run, _check)
     background.add_task(_record_prompt_event, request, tenant_id, agent, cp, payload, d,
                         user=user, device_id=device_id, fleet=fleet, monitor=monitor)
     if monitor or d.action == hook_policies.ALLOW:
@@ -613,6 +619,12 @@ async def _user_prompt_submit(request: Request, background: BackgroundTasks, *, 
                              f"policy ({names}). Follow that policy."}}
 
 
+def _standing_exception(tenant_id: str, user_id: str, destination: str, prompt: str,
+                        result: dict) -> Optional[dict]:
+    from core import prompt_exception_rules as pxr
+    return pxr.match(tenant_id, user_id, destination, prompt, result)
+
+
 def _prompt_exception_sync(tenant_id: str, user_id: str, destination: str, prompt: str,
                             result: dict, grant: str) -> Optional[dict]:
     """The approval that releases this blocked prompt: a one-time grant the
@@ -625,7 +637,7 @@ def _prompt_exception_sync(tenant_id: str, user_id: str, destination: str, promp
                               destination=destination, message=prompt, result=result)
         if rec is not None:
             return {"request_id": rec["request_id"], "scope": "once"}
-    rule = pxr.match(tenant_id, user_id, destination, prompt, result)
+    rule = _standing_exception(tenant_id, user_id, destination, prompt, result)
     if rule is None:
         return None
     try:
@@ -637,12 +649,15 @@ def _prompt_exception_sync(tenant_id: str, user_id: str, destination: str, promp
 
 
 async def _prompt_exception(request: Request, background: BackgroundTasks, tenant_id: str,
-                            target: str, payload: dict, d):
+                            target: str, payload: dict, d, run, recheck):
     """A prompt the hook check blocked (docs/specs/hook-prompt-exceptions.md):
     released by an approved exception for this laptop and coding agent, or
     remembered so the person can ask for one. The destination is the coding
     agent (claude-code, codex, copilot), never something the caller sent.
-    Fails closed: a store error keeps the block."""
+    An exception covers only the guardrails it names, so when the block stopped
+    the checks early (`run`, a core.pipeline.Screening), `recheck` first runs
+    the ones that are left. Fails closed: a store error, or checks that could
+    not finish, keep the block."""
     from core import prompt_exceptions as pe
     prompt = payload.get("prompt")
     result = d.blocked_result()
@@ -653,6 +668,13 @@ async def _prompt_exception(request: Request, background: BackgroundTasks, tenan
         return d
     grant = (request.headers.get(pe.GRANT_HEADER) or "").strip()
     try:
+        if run.stopped_early and (grant or await run_in_threadpool(
+                _standing_exception, tenant_id, user_id, target, prompt, result)):
+            run.all_tiers = True
+            full = await recheck()
+            if not full.results:
+                raise RuntimeError("the remaining checks did not finish")
+            d, result = full, full.blocked_result()
         released = await run_in_threadpool(_prompt_exception_sync, tenant_id, user_id, target,
                                            prompt, result, grant)
     except Exception as e:      # noqa: BLE001 - store down: the block stands

@@ -1,5 +1,7 @@
 """Classify endpoint — runs all specified guardrails in a single call."""
 
+import functools
+import hashlib
 import io
 import os
 import re
@@ -9,7 +11,7 @@ from typing import Optional
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
 from core.models import GuardrailResult, PipelineResult
-from core.pipeline import run_pipeline
+from core.pipeline import run_pipeline, screening
 from core.run_context import resolve_run_id
 from core.policy_mode import resolve_mode, apply_to_response as apply_policy_mode
 from core.policy_scopes import request_scope
@@ -283,7 +285,6 @@ def _device_telemetry(request, message: str) -> Optional[dict]:
         return None
     mode = device_capture_mode(request)
     keep = {"full": DEVICE_FULL_CHARS, "excerpt": DEVICE_EXCERPT_CHARS}.get(mode, 0)
-    import hashlib
     return {
         "input_text": message[:keep],
         "keep_messages": mode != "hash",
@@ -349,7 +350,6 @@ async def _device_file_allowed(device_key: str, tenant_id: str) -> tuple[bool, O
     Redis (or the limiter's in-memory fallback) off the event loop, since the
     cloud client is a blocking HTTP call. A limiter that errors never refuses."""
     import asyncio
-    import hashlib
     from storage.rate_limiter import check_and_increment
     tag = hashlib.sha256(device_key.encode()).hexdigest()[:16]
     try:
@@ -375,7 +375,8 @@ def _remember_block_bg(request, message: str, result: dict, sha: Optional[str] =
         pass
 
 
-def _apply_allow_rule(request, message: str, result: dict, sha: Optional[str] = None) -> dict:
+def _apply_allow_rule(request, message: str, result: dict, sha: Optional[str] = None,
+                      record: bool = True) -> dict:
     """Release a blocked prompt that a standing exception covers for this
     person and AI app. No rule: the result unchanged. The store failing: the
     block stands and says why (fail closed). Never raises."""
@@ -392,13 +393,38 @@ def _apply_allow_rule(request, message: str, result: dict, sha: Optional[str] = 
             return result
         try:
             import asyncio
-            asyncio.get_running_loop().run_in_executor(
-                None, pxr.record_use, tenant_id, rule["rule_id"])
+            if record:
+                asyncio.get_running_loop().run_in_executor(
+                    None, pxr.record_use, tenant_id, rule["rule_id"])
         except Exception:
             pass
         return pxr.release(result, rule)
     except Exception:
         return {**result, "exception_error": "rule_check_failed"}
+
+
+def _is_block(result: dict) -> bool:
+    return result.get("safe") is False or result.get("action") == "block"
+
+
+async def _apply_exceptions(request, message: str, result: dict, run, rescreen,
+                            sha: Optional[str] = None) -> dict:
+    """The result after a one-time grant, then the standing exceptions. Both
+    cover only the guardrails they name, so they are honoured only on a result
+    with every check in it: when the block stopped the pipeline early (`run`,
+    a core.pipeline.Screening), `rescreen` first runs the checks that are left."""
+    if not _is_block(result):
+        return result
+    grant = request.headers.get("x-shield-exception-grant") if hasattr(request, "headers") else None
+    if run.stopped_early and (grant or not _is_block(
+            _apply_allow_rule(request, message, result, sha, record=False))):
+        run.all_tiers = True
+        result = await rescreen()
+    if grant and _is_block(result):
+        result = _apply_exception_grant(request, message, result, grant, sha=sha)
+    if _is_block(result):
+        result = _apply_allow_rule(request, message, result, sha=sha)
+    return result
 
 
 def _apply_exception_grant(request, message: str, result: dict, token: str,
@@ -468,41 +494,41 @@ async def classify(request: Request, body: dict):
     # unless the tenant turned it on AND the request names a chat and a device.
     _mem = await _conversation_memory_read(request, body, context, tenant_config)
 
-    if tenant_config and "input_guardrails" in tenant_config:
-        result = await _classify_tenant(message, tenant_config["input_guardrails"], context, start)
-    elif not input_overrides:
-        result = await _classify_with_defaults(message, context, start)
-    else:
-        result = await _classify_with_overrides(message, input_overrides, context, start)
+    async def _screen() -> dict:
+        if tenant_config and "input_guardrails" in tenant_config:
+            return await _classify_tenant(message, tenant_config["input_guardrails"], context, start)
+        if not input_overrides:
+            return await _classify_with_defaults(message, context, start)
+        return await _classify_with_overrides(message, input_overrides, context, start)
 
-    # Findings that need this prompt AND the chat's earlier turns. Before the
-    # enforcement mode, so monitor mode applies to them too. Skipped when the
-    # prompt is already blocked or carries an exception grant.
-    if _mem is not None and _mem["earlier"] and result.get("action") != "block" \
-            and not request.headers.get("x-shield-exception-grant"):
-        from core import conversation_memory as _cm
-        result = _cm.merge(result, await _cm.joined_results(
-            message, _mem["earlier"], tenant_config, _mem["settings"]))
+    async def _rescreen() -> dict:
+        return apply_policy_mode(await _screen(), resolve_mode(tenant_config))
 
-    # Apply the tenant's enforcement mode (monitor = dry-run, enforce = block).
-    # No-op for requests without a tenant policy.
-    result = apply_policy_mode(result, resolve_mode(tenant_config))
+    with screening() as _run:
+        result = await _screen()
 
-    # An approved exception request (docs/specs/prompt-exception-requests.md).
-    # Without the header this is one lookup. With it, the grant is checked only
-    # after the pipeline has run in full and only if the verdict is a block.
-    _grant = request.headers.get("x-shield-exception-grant") if hasattr(request, "headers") else None
-    if _grant and (result.get("safe") is False or result.get("action") == "block"):
-        result = _apply_exception_grant(request, message, result, _grant)
-    # A standing exception ("Approve always", docs/specs/prompt-exception-always.md).
-    # Blocks only: a pass does no new work. Settings and rules are cached per
-    # process for 15 s, so this is at most one store read per tenant per worker.
-    if result.get("safe") is False or result.get("action") == "block":
-        result = _apply_allow_rule(request, message, result)
+        # Findings that need this prompt AND the chat's earlier turns. Before the
+        # enforcement mode, so monitor mode applies to them too. Skipped when the
+        # prompt is already blocked or carries an exception grant.
+        if _mem is not None and _mem["earlier"] and result.get("action") != "block" \
+                and not request.headers.get("x-shield-exception-grant"):
+            from core import conversation_memory as _cm
+            result = _cm.merge(result, await _cm.joined_results(
+                message, _mem["earlier"], tenant_config, _mem["settings"]))
+
+        # Apply the tenant's enforcement mode (monitor = dry-run, enforce = block).
+        # No-op for requests without a tenant policy.
+        result = apply_policy_mode(result, resolve_mode(tenant_config))
+
+        # An approved exception request (docs/specs/prompt-exception-requests.md)
+        # or a standing one ("Approve always", docs/specs/prompt-exception-always.md).
+        # Blocks only: a pass does no new work. Settings and rules are cached per
+        # process for 15 s, so this is at most one store read per tenant per worker.
+        result = await _apply_exceptions(request, message, result, _run, _rescreen)
     # Remember what blocked it, so an exception request can name the block even
     # if a model-judged policy would answer differently a moment later. Written
     # in the background: the response does not wait for the store.
-    if result.get("safe") is False or result.get("action") == "block":
+    if _is_block(result):
         _remember_block_bg(request, message, result)
 
     # Record guardrail effectiveness metrics. Resolve the tenant from the API
@@ -996,6 +1022,14 @@ async def screen_file(
     if data and oversize_archive is None:
         purview_label = _purview_label_check(request, data, filename, file.content_type or "")
     label_blocks = purview_label is not None and purview_label.action == "block"
+    _file_sha = functools.cache(lambda: hashlib.sha256(data).hexdigest())  # blocks only
+    if label_blocks and (request.headers.get("x-shield-exception-grant") or not _is_block(
+            _apply_allow_rule(request, "", _build_response(
+                PipelineResult(allowed=False, results=[purview_label]), start),
+                sha=_file_sha(), record=False))):
+        # An exception may release the label but nothing else, so the file is
+        # read and checked like any other; the label's block is merged below.
+        label_blocks = False
 
     # Extraction is CPU-bound (pypdf/docx/openpyxl); run it off the event loop
     # so a pathological document can't stall concurrent guard-path requests.
@@ -1037,37 +1071,35 @@ async def screen_file(
         note = "no extractable text"
     screened = f"filename: {filename}\n\n{text}" if text else f"filename: {filename}"
 
-    if label_blocks:
-        result = _build_response(PipelineResult(allowed=False, results=[purview_label]), start)
-    elif tenant_config and "input_guardrails" in tenant_config:
-        result = await _classify_tenant(screened, tenant_config["input_guardrails"], {}, start)
-    else:
-        result = await _classify_with_defaults(screened, {}, start)
-    if purview_label is not None and not label_blocks:
-        _merge_result(result, purview_label)
-    # Files block only on real policy violations; LLM-judgment guardrails are
-    # demoted to warn BEFORE policy mode is applied (see _file_warn_only_guardrails).
-    result = _demote_file_verdicts(result)
-    if image_outcome is not None:
-        # Before policy mode, so monitor mode covers image holds too.
-        merge_image_outcome(result, image_outcome)
-        merge_ocr_outcome(result, ocr_outcome)
-    result = apply_policy_mode(result, resolve_mode(tenant_config))
+    async def _screen() -> dict:
+        if label_blocks:
+            result = _build_response(PipelineResult(allowed=False, results=[purview_label]), start)
+        elif tenant_config and "input_guardrails" in tenant_config:
+            result = await _classify_tenant(screened, tenant_config["input_guardrails"], {}, start)
+        else:
+            result = await _classify_with_defaults(screened, {}, start)
+        if purview_label is not None and not label_blocks:
+            _merge_result(result, purview_label)
+        # Files block only on real policy violations; LLM-judgment guardrails are
+        # demoted to warn BEFORE policy mode is applied (see _file_warn_only_guardrails).
+        result = _demote_file_verdicts(result)
+        if image_outcome is not None:
+            # Before policy mode, so monitor mode covers image holds too.
+            merge_image_outcome(result, image_outcome)
+            merge_ocr_outcome(result, ocr_outcome)
+        return apply_policy_mode(result, resolve_mode(tenant_config))
 
     # Exceptions for uploads (docs/specs/prompt-exception-always.md §1a), the
     # same three steps as /guardrails/input, on blocks only and keyed by the
     # hash of the file's bytes: a one-time grant, a standing exception, and
     # remembering what blocked it so the person can ask.
-    if result.get("safe") is False or result.get("action") == "block":
-        import hashlib as _hl
-        _file_sha = _hl.sha256(data).hexdigest()
-        _grant = request.headers.get("x-shield-exception-grant")
-        if _grant:
-            result = _apply_exception_grant(request, screened, result, _grant, sha=_file_sha)
-        if result.get("safe") is False or result.get("action") == "block":
-            result = _apply_allow_rule(request, screened, result, sha=_file_sha)
-        if result.get("safe") is False or result.get("action") == "block":
-            _remember_block_bg(request, screened, result, sha=_file_sha)
+    with screening() as _run:
+        result = await _screen()
+        if _is_block(result):
+            result = await _apply_exceptions(request, screened, result, _run, _screen,
+                                             sha=_file_sha())
+    if _is_block(result):
+        _remember_block_bg(request, screened, result, sha=_file_sha())
 
     from storage.tenant_store import resolve_request_tenant_id
     tenant_id = resolve_request_tenant_id(request)
@@ -1098,8 +1130,7 @@ async def screen_file(
     _device_file_meta = None
     _device_file_user = device_user(request) if _device_mode is not None else None
     if _device_mode is not None:
-        import hashlib
-        _device_file_meta = {"input_sha256": hashlib.sha256(data).hexdigest(), "input_len": len(data),
+        _device_file_meta = {"input_sha256": _file_sha(), "input_len": len(data),
                              "capture": _device_mode,
                              "source": (request.headers.get("x-shield-source") or "device-agent")[:40]}
 

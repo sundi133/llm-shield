@@ -137,9 +137,10 @@ def _user_hash(user_id: str) -> str:
     return hashlib.sha256(user_id.encode()).hexdigest()[:24]
 
 
-def blocking_results(result: dict, cap: int = 20) -> list[dict]:
+def blocking_results(result: dict, cap: Optional[int] = 20) -> list[dict]:
     """What blocked the prompt, from a /guardrails/input result: the failed
-    guardrails whose action stops the request. Warnings are not listed."""
+    guardrails whose action stops the request, one entry for each custom policy
+    that does. Warnings are not listed."""
     out = []
     for gr in result.get("guardrail_results") or ():
         if not isinstance(gr, dict) or gr.get("passed", True) \
@@ -154,6 +155,13 @@ def blocking_results(result: dict, cap: int = 20) -> list[dict]:
             "policy_id": str(primary.get("policy_id") or details.get("policy_id") or "")[:100],
             "message": str(gr.get("message") or "")[:MESSAGE_MAX],
         })
+        # The result names its worst policy; any other that blocks counts too.
+        for v in details.get("violation_details") or ():
+            if isinstance(v, dict) and v.get("action") in BLOCKING_ACTIONS \
+                    and v.get("policy_id") != primary.get("policy_id"):
+                out.append({"guardrail": str(gr.get("guardrail") or "")[:64],
+                            "policy": str(v.get("policy_name") or "")[:200],
+                            "policy_id": str(v.get("policy_id") or "")[:100], "message": ""})
     return out[:cap]
 
 
@@ -986,10 +994,14 @@ def redeem(token: str, *, tenant_id: str, user_id: str, destination: str, messag
         return None, "grant_expired"
 
     # A grant waives what blocked the prompt when it was requested, and nothing
-    # else: a guardrail that blocks now but did not then still blocks.
-    now_blocking = {b["guardrail"] for b in blocking_results(result)}
+    # else: a guardrail or custom policy that blocks now but did not then still
+    # blocks.
+    blocking = blocking_results(result, cap=None)
+    now_blocking = {b["guardrail"] for b in blocking}
     allowed = {b["guardrail"] for b in rec["blocked_by"]}
-    if claims.params_hash != _waived_hash(rec["blocked_by"]) or not now_blocking <= allowed:
+    policies = {b.get("policy_id") or "" for b in rec["blocked_by"]} | {""}
+    if claims.params_hash != _waived_hash(rec["blocked_by"]) or not now_blocking <= allowed \
+            or not {b["policy_id"] for b in blocking} <= policies:
         return None, "new_violation"
     if now_blocking & set(settings["non_appealable"]):
         return None, "not_appealable"

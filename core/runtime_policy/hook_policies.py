@@ -420,10 +420,14 @@ class PromptDecision:
             action = getattr(r, "action", "")
             if not getattr(r, "passed", True) and action == "redact":
                 action = "block"
+            details = dict(getattr(r, "details", None) or {})
+            if details.get("violation_details"):
+                details["violation_details"] = [
+                    {**v, "action": "block"} if isinstance(v, dict) and v.get("action") == "redact" else v
+                    for v in details["violation_details"]]
             out.append({"guardrail": getattr(r, "guardrail_name", ""),
                         "passed": bool(getattr(r, "passed", True)), "action": action,
-                        "message": getattr(r, "message", None) or "",
-                        "details": getattr(r, "details", None) or {}})
+                        "message": getattr(r, "message", None) or "", "details": details})
         return {"safe": False, "action": "block", "guardrail_results": out}
 
     def event_fields(self) -> dict:
