@@ -162,6 +162,35 @@ def test_the_result_is_the_same_without_the_word_scanner(monkeypatch):
     assert any(want)
 
 
+def test_blocking_rules_are_judged_before_warnings():
+    rules = [r for r in dlp_rules.catalog().rules][:20]
+    on = [(r, "warn" if i % 2 else "block") for i, r in enumerate(rules)]
+    text = "\n".join(_expand(r.source["votal"]["tests"]["match"][0]) for r in rules)
+    res = dlp_rules.scan(text, on, limit_s=0)
+    order = [action for _r, action in res.unjudged]
+    assert order and order == sorted(order) and set(order) == {"block", "warn"}
+
+
+@pytest.mark.parametrize("rule", RULES)
+def test_lower_case_matching_changes_no_result(rule, monkeypatch):
+    """The same for ordinary letters. With look-alikes that fold to a plain letter
+    (a dotless i, a Kelvin sign) it keeps every match and adds no false alarm."""
+    def cases(name):
+        texts = [_expand(t) for t in rule.source["votal"]["tests"][name]]
+        return texts + [f(t) for t in texts for f in (str.upper, str.lower, str.title)]
+
+    def odd(texts):
+        return [t.replace("i", "\u0131").replace("I", "\u0130").replace("K", "\u212a").replace("s", "\u017f") for t in texts]
+
+    sets = [cases("match") + cases("no_match"), odd(cases("match")), odd(cases("no_match"))]
+    fast = [[_matches(rule, t) for t in texts] for texts in sets]
+    monkeypatch.setattr(cat, "LOWER", "not used")
+    slow = [[_matches(rule, t) for t in texts] for texts in sets]
+    assert fast[0] == slow[0]
+    assert all(f or not s for f, s in zip(fast[1], slow[1]))
+    assert all(s or not f for f, s in zip(fast[2], slow[2]))
+
+
 def test_a_broken_pack_turns_off_that_category_only(monkeypatch, tmp_path, caplog):
     for p in cat.PACKS.glob("*.yml"):
         (tmp_path / p.name).write_text(p.read_text(encoding="utf-8"), encoding="utf-8")

@@ -28,6 +28,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+import regex
+
 from core.dlp import validators
 from core.sigma import (CompiledRule, SigmaEvalTimeout, SigmaRuleError, load_rule,
                         referenced_fields)
@@ -57,6 +59,8 @@ WINDOW, MAX_WINDOW = 400, 10_000
 SPANS = "spans"
 #: In the per-scan cache: the fixed words the message holds. Absent: not known.
 PRESENT = "present"
+#: In the per-scan cache: the message in lower case, letter for letter.
+LOWER = "lower"
 
 
 @dataclass(frozen=True)
@@ -83,6 +87,21 @@ class Catalog:
     broken: tuple
 
 
+#: What may stand before a letter in a pattern that _lower accepts.
+_KNOWN = re.compile(r"\\[bBdDsSwWnrt]|\\[^A-Za-z0-9]|\(\?P<")
+
+
+def _lower(pattern):
+    """The same pattern without ignore-case, for a message in lower case, which
+    is faster. None unless it is plainly the same: `(?i)` for all of it, and no
+    capital letter, other flag or other escape in it."""
+    text = pattern.pattern
+    rest = _KNOWN.sub("", text[4:])
+    if not text.startswith("(?i)") or "\\" in rest or "(?i" in rest or "(?-" in rest or rest != rest.lower():
+        return None
+    return regex.compile(text[4:], pattern.flags & ~regex.IGNORECASE)
+
+
 class _Near:
     """A rule's regex value. It reads only the parts of the message near the
     rule's fixed words, and with a checksum it counts only a match that passes."""
@@ -92,15 +111,19 @@ class _Near:
     def __init__(self, pattern):
         self.pattern, self.spec = pattern, None
         self.group = "v" if "v" in pattern.groupindex else 0
+        self.lower = _lower(pattern)
 
     def match(self, actual: Any, dl, cache: dict) -> bool:
         spans = cache.get(SPANS) or [(0, len(actual))]
+        pattern, text = self.pattern, actual
+        if self.lower is not None and cache.get(LOWER) is not None:
+            pattern, text = self.lower, cache[LOWER]
         try:
             if self.spec is None:
-                return any(self.pattern.search(actual, a, b, timeout=dl.remaining()) for a, b in spans)
-            return any(validators.validate(self.spec, m.group(self.group) or "")
+                return any(pattern.search(text, a, b, timeout=dl.remaining()) for a, b in spans)
+            return any(validators.validate(self.spec, actual[slice(*m.span(self.group))])
                        for a, b in spans
-                       for m in self.pattern.finditer(actual, a, b, timeout=dl.remaining()))
+                       for m in pattern.finditer(text, a, b, timeout=dl.remaining()))
         except TimeoutError as e:
             raise SigmaEvalTimeout(str(e)) from e
 

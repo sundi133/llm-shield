@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Optional
 
-from core.dlp_rules.loader import CATEGORIES, PRESENT, SPANS, STAGES, Rule, catalog  # noqa: F401
+from core.dlp_rules.loader import CATEGORIES, LOWER, PRESENT, SPANS, STAGES, Rule, catalog  # noqa: F401
 from core.sigma import _Deadline, _prefilter_fold, policy_event
 
 log = logging.getLogger("votal.dlp_rules")
@@ -192,20 +192,22 @@ def _automaton(literals: frozenset):
     return a
 
 
-def _positions(message: str) -> tuple[Optional[dict], bool]:
-    """{fixed word: where it ends}, or None when unknown, and whether those
-    places are the same in the message as in its folded form."""
-    folded = _prefilter_fold(message)
+def _positions(message: str) -> tuple[Optional[dict], Optional[str]]:
+    """{fixed word: where it ends}, or None when unknown, and the message in
+    lower case when every place in it is the same as in the message."""
+    # The same as _prefilter_fold for ASCII, which has no letters it treats apart.
+    folded = message.lower() if message.isascii() else _prefilter_fold(message)
+    # Folding can only lengthen a character or drop a U+0307 dot.
+    lower = folded if len(folded) == len(message) and "\u0307" not in message else None
     if not catalog().literals:
-        return {}, True
+        return {}, lower
     automaton = _automaton(catalog().literals)
     if automaton is None:
-        return None, False
+        return None, None
     found: dict[str, list[int]] = {}
     for end, word in automaton.iter(folded):
         found.setdefault(word, []).append(end)
-    # Folding can only lengthen a character or drop a U+0307 dot.
-    return found, len(folded) == len(message) and "\u0307" not in message
+    return found, lower
 
 
 def _spans(rule: Rule, found: dict, message: str) -> Optional[list[tuple[int, int]]]:
@@ -228,19 +230,20 @@ def _spans(rule: Rule, found: dict, message: str) -> Optional[list[tuple[int, in
 
 def scan(text: str, on: list[tuple[Rule, str]], stage: str = "input",
          limit_s: Optional[float] = None) -> Scan:
-    """Which of these rules the text matches. CPU only, within one time budget."""
+    """Which of these rules the text matches. CPU only, within one time budget.
+    Blocking rules go first, so that running out of time costs warnings first."""
     out = Scan()
     if not on or not text:
         return out
     end = time.monotonic() + (budget_s() if limit_s is None else limit_s)
     event = policy_event(text, None, stage)
-    found, aligned = _positions(event["message"])
+    found, lower = _positions(event["message"])
     present = None if found is None else set(found)
-    cache: dict = {PRESENT: present}
-    for r, action in on:
+    cache: dict = {PRESENT: present, LOWER: lower}
+    for r, action in sorted(on, key=lambda x: -ACTIONS[x[1]]):
         if not r.compiled.could_match(present):
             continue
-        cache[SPANS] = _spans(r, found, event["message"]) if aligned else None
+        cache[SPANS] = _spans(r, found, event["message"]) if lower is not None else None
         try:
             if r.compiled.evaluate(event, _Deadline(end - time.monotonic()), cache).matched:
                 out.matches.append((r, action))
