@@ -1,0 +1,41 @@
+# One internal load balancer (reachable from your VPC only) with two host names.
+# The VPC needs a proxy-only subnet in the cluster's region, and a firewall rule
+# from it to the pods on port 8080: docs/data-plane-gemini.md.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shield
+  labels: { app.kubernetes.io/part-of: shield }
+  annotations:
+    kubernetes.io/ingress.class: gce-internal
+    kubernetes.io/ingress.allow-http: "false"      # API keys never travel in clear
+spec:
+  tls:
+    - secretName: shield-tls                       # you create it, for both names
+  rules:
+    - host: shield-api.example.invalid             # SET THIS: your apps call this name
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: shield-guardrail, port: { name: http } } }
+    - host: shield-portal.example.invalid          # SET THIS: admins open this name
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: shield-admin, port: { name: http } } }
+---
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: shield
+  labels: { app.kubernetes.io/part-of: shield }
+spec:
+  timeoutSec: 120                                  # some checks run past the 30 s default
+  healthCheck:
+    type: HTTP
+    port: 8080
+    requestPath: /health/ready                     # 503 while Redis is unreachable
+    checkIntervalSec: 10
+    timeoutSec: 5

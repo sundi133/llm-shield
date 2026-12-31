@@ -169,8 +169,9 @@ jobs:
     # The openshift/ Kustomize tree customers install with `oc apply -k`
     # (docs/specs/onprem-release-bundle.md). Build every overlay with the
     # Kustomize built into kubectl and validate it against the Kubernetes
-    # schemas. Route (OpenShift-only) has no schema here; its fields are checked
-    # by tests/test_openshift_manifests.py in the pytest job.
+    # schemas. Route (OpenShift-only) and BackendConfig (GKE-only) have no schema
+    # here; their fields are checked by tests/test_openshift_manifests.py and
+    # tests/test_gke_manifests.py in the pytest job.
     name: openshift manifests
     runs-on: ubuntu-latest
     env:
@@ -187,7 +188,7 @@ jobs:
         run: |
           for overlay in openshift/overlays/*/; do
             echo "== ${overlay}"
-            kubectl kustomize "${overlay}" | /tmp/kubeconform -strict -summary -skip Route -kubernetes-version 1.28.0
+            kubectl kustomize "${overlay}" | /tmp/kubeconform -strict -summary -skip Route,BackendConfig -kubernetes-version 1.28.0
           done
 
   hook-windows:

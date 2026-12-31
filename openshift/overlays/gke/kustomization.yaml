@@ -1,0 +1,62 @@
+# Google Kubernetes Engine, with Google Gemini as the guardrail model.
+# No GPU. Text is checked in the Google Cloud location set below and nowhere else.
+#
+#   apps -> internal load balancer -> shield-guardrail (CPU) -> Gemini (Vertex AI)
+#                                            |
+#   admins -> internal load balancer -> shield-admin (portal) -> redis
+#
+# Fill in every SET THIS below, then follow docs/data-plane-gemini.md:
+#   kubectl apply -k openshift/overlays/gke
+# The guardrail pods refuse to start until the project is set.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# namespace: shield
+
+resources:
+  - ../../base
+  - service-account.yaml
+  - ingress.yaml
+
+components:
+  - ../../components/redis-auth
+  # - ../../components/vault
+  # - ../../components/external-redis   # for example Memorystore in the same region
+
+# SET THIS: the model, your project and the location. The location is where
+# text is processed; asia-south1 is Mumbai. No other location is ever tried.
+configMapGenerator:
+  - name: shield-model-endpoint
+    literals:
+      - LLM_MODEL_NAME=gemini-3.5-flash-lite
+      - GOOGLE_CLOUD_PROJECT=SET_YOUR_PROJECT
+      - GOOGLE_CLOUD_LOCATION=asia-south1
+
+patches:
+  - path: gemini-guardrail.yaml
+  - path: gemini-admin.yaml
+  - target: { version: v1, kind: Service, name: shield-guardrail|shield-admin }
+    path: load-balancer-services.yaml
+  # Routes exist only on OpenShift; ingress.yaml takes their place.
+  - target: { group: route.openshift.io, version: v1, kind: Route }
+    patch: |-
+      $patch: delete
+      apiVersion: route.openshift.io/v1
+      kind: Route
+      metadata: { name: any }
+
+# Images: the ONE place to point Shield at your registry (an Artifact Registry
+# mirror in your region) or a release. This build is the first with Gemini.
+images:
+  - name: shield-admin
+    newName: docker.io/sundi133/llm-shield-admin
+    newTag: 6df945087b141b66ef999cd8aeb0dbbf7c8a6d22
+  - name: shield-cloud
+    newName: docker.io/sundi133/llm-shield-cloud
+    newTag: 6df945087b141b66ef999cd8aeb0dbbf7c8a6d22
+  - name: shield-vllm
+    newName: docker.io/sundi133/llm-shield
+    newTag: 6df945087b141b66ef999cd8aeb0dbbf7c8a6d22
+  - name: redis
+    newName: docker.io/library/redis
+    newTag: 7.4-alpine

@@ -9,8 +9,9 @@ description: "Run the guardrail data plane on Google Gemini, directly with an AP
 # Spec: Gemini as the guardrail model, and Shield on Google Kubernetes in India
 
 Status: **approved**, with no fallback outside the chosen provider or region.
-Task 1 (both providers and the guide `docs/data-plane-gemini.md`) built, tested with
-mocked replies only. Tasks 2 and 3 are open.
+Task 1 (both providers and the guide `docs/data-plane-gemini.md`) built in #781, tested
+with mocked replies only. Task 2 (GKE overlay, India section) built, rendered but not
+run on a cluster. Task 3 is open.
 
 Adds two providers to `docs/specs/data-plane-cloud-model-backends.md` (Azure and
 Bedrock are built). It is deployment configuration, not a customer setting.
@@ -127,8 +128,7 @@ and region, never a credential.
 - New overlay `openshift/overlays/gke`:
   - reuses the base (portal, data plane, Redis) and removes the OpenShift-only
     `Route` objects, the one kind plain Kubernetes does not have;
-  - adds an internal-by-default Gateway or Ingress for the data plane, and the
-    portal on its own host;
+  - adds one internal Ingress with two hosts, for the data plane and the portal;
   - adds a Kubernetes service account for Workload Identity;
   - sets `LLM_BACKEND_TYPE=vertex_ai` on both planes, with placeholders that fail
     at startup until filled in.

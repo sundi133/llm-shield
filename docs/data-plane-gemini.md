@@ -108,6 +108,135 @@ and 3.5 Flash-Lite with Provisioned Throughput only when this guide was written.
 Confirm the model, the location, the price and the residency terms with Google
 before you rely on them.
 
+## Install on Google Kubernetes Engine
+
+`openshift/overlays/gke` installs the data plane, the portal and Redis on GKE, with
+Gemini as the model. No GPU is needed. The example uses Mumbai (`asia-south1`).
+The files are checked by rendering them, not yet on a live GKE cluster.
+
+### Before you start
+
+- A VPC-native GKE cluster in your region, with the HTTP load balancing add-on and
+  Workload Identity Federation for GKE. Autopilot clusters have Workload Identity on
+  by default.
+- Network policy enforcement (GKE Dataplane V2), so that only Shield's own pods can
+  reach Redis. Autopilot has it by default. On a Standard cluster, turn it on.
+- A **proxy-only subnet** in the cluster's region, and a firewall rule that lets it
+  reach the pods on port 8080. Google's internal load balancer needs both:
+
+```bash
+gcloud compute networks subnets create shield-proxy-only --purpose=REGIONAL_MANAGED_PROXY --role=ACTIVE --region=asia-south1 --network=<network> --range=<free /23 range>
+```
+
+```bash
+gcloud compute firewall-rules create shield-allow-proxy --network=<network> --allow=tcp:8080 --source-ranges=<the same /23 range>
+```
+
+- Two internal host names, one for the API and one for the portal, and a TLS
+  certificate that covers both.
+
+### 1. Let the pods call Gemini
+
+Both planes run as the Kubernetes service account `shield-gemini`. Give it the
+role. No key file is needed:
+
+```bash
+kubectl create namespace shield
+```
+
+```bash
+kubectl config set-context --current --namespace=shield
+```
+
+```bash
+gcloud projects add-iam-policy-binding <project id> --role=roles/aiplatform.user --member="principal://iam.googleapis.com/projects/<project number>/locations/global/workloadIdentityPools/<project id>.svc.id.goog/subject/ns/shield/sa/shield-gemini"
+```
+
+### 2. Create the Secrets
+
+Keep one terminal open, because the same values go into several Secrets.
+
+```bash
+export REDIS_PASSWORD=$(openssl rand -hex 16) ADMIN_KEY=$(openssl rand -hex 32)
+```
+
+```bash
+kubectl create secret generic shield-redis --from-literal=password=$REDIS_PASSWORD
+```
+
+```bash
+kubectl create secret generic shield-guardrail --from-literal=REDIS_URL=redis://:$REDIS_PASSWORD@redis:6379/0 --from-literal=SHIELD_ADMIN_KEY=$ADMIN_KEY --from-literal=SHIELD_AGENT_TOKEN_PRIVATE_KEY=$(openssl rand -hex 32) --from-literal=SHIELD_CAP_TOKEN_PRIVATE_KEY=$(openssl rand -hex 32)
+```
+
+```bash
+kubectl create secret generic shield-admin-secrets --from-literal=REDIS_URL=redis://:$REDIS_PASSWORD@redis:6379/0 --from-literal=SHIELD_ADMIN_KEY=$ADMIN_KEY
+```
+
+```bash
+kubectl create secret tls shield-tls --cert=<certificate file> --key=<key file>
+```
+
+### 3. Fill in the overlay
+
+| File in `openshift/overlays/gke` | Set |
+|---|---|
+| `kustomization.yaml` | `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and `LLM_MODEL_NAME` |
+| `ingress.yaml` | Your two host names |
+
+The guardrail pods refuse to start until the project is set.
+
+### 4. Install
+
+```bash
+kubectl apply -k openshift/overlays/gke
+```
+
+```bash
+kubectl get pods,ingress
+```
+
+The load balancer takes a few minutes to get its address. Point both host names at
+that address in your private DNS, then go to "Check that it works" below.
+
+The load balancer is **internal**: only your VPC, and networks connected to it, can
+reach the API and the portal. Laptops and browser extensions outside that network
+need a VPN, or a public load balancer that you add.
+
+Optional add-ons work as described in `openshift/README.md`. Add them to the
+`components` list in the overlay itself. OpenShift Routes are removed on GKE, so the
+agent detection collector needs an Ingress of its own.
+
+## Keep data in India
+
+The overlay sends the text it checks to `asia-south1` and to no other Google
+location, but the rest of the installation is yours to place. Check each of these:
+
+- **Gemini:** Google confirms in writing that your model processes text in
+  `asia-south1`, and you have the Provisioned Throughput it needs there. Google lists
+  the Single Zone kind for single regions, ordered through your Google account
+  representative. Traffic above your reservation is billed as pay as you go; ask
+  Google to confirm that it stays in the region too.
+- **Location setting:** `GOOGLE_CLOUD_LOCATION=asia-south1`, not `global`.
+- **Cluster:** the GKE cluster, its disks and its snapshots or backups are in
+  `asia-south1`.
+- **Redis:** the bundled one runs in the cluster. If you use a managed Redis, keep
+  it and its backups in the same region.
+- **Logs:** Google Cloud Logging stores container logs in the `global` location by
+  default, and an existing log bucket can't be moved. Route the logs to a new bucket
+  in `asia-south1`, or set the default location on the organization or folder before
+  you create the project. Keep `LLM_DEBUG` off, because it writes the checked text
+  to the log.
+- **Telemetry:** exports to Elasticsearch, Splunk, ClickHouse or a webhook go where
+  you point them. Use endpoints in India, or leave them off.
+- **Images:** if your rules require it, mirror the images to Artifact Registry in
+  `asia-south1` and set `newName` in the overlay.
+
+This list covers where data is processed and stored. It is not legal advice.
+
+**Without Gemini:** Votal's own model can run on a GPU node in Mumbai instead
+(`overlays/split`). That overlay still has OpenShift Routes, so ask Votal before you
+use it on GKE.
+
 ## Check that it works
 
 1. **Startup log.** One line names the backend, with no credentials:
@@ -160,6 +289,7 @@ to Votal's model or to OpenRouter. Allow outbound HTTPS to:
 | Startup stops with `GOOGLE_CLOUD_LOCATION` on `gemini` | The Gemini API has no location setting. Use `vertex_ai`, or remove the variable |
 | `Google sign-in failed` in the log | No identity reached the pod. Check the Workload Identity binding, or the path in `GOOGLE_APPLICATION_CREDENTIALS` |
 | `INVALID_ARGUMENT` naming the thinking level or budget | The model doesn't take that setting. Try `LLM_GEMINI_THINKING=low`, or `default` |
+| GKE: the load balancer has an address but answers 504 | The firewall rule from the proxy-only subnet to port 8080 is missing |
 | `PERMISSION_DENIED` | The identity lacks `roles/aiplatform.user`, or the Vertex AI API is off in the project |
 | `NOT_FOUND` | The model isn't offered in that location, or the name is wrong. The server log names both |
 | `RESOURCE_EXHAUSTED` (HTTP 429) | Your quota or reserved capacity is used up. Raise it with Google. Shield does not try another region |
