@@ -102,6 +102,7 @@ prefixes. Two exemptions are load-bearing:
 | `/guardrails/input`, `/output`, `/file` | **yes** | the finding |
 | `/classify`, `/classify_output` | **yes** | same handlers, older aliases |
 | `/v1/shield/tool/check`, `/tool/output` | **yes** | the finding |
+| `/v1/shield/agent/check`, `/memory/check`, `/tool/confirm` | **yes** | added 2026-12-30: the other checks that keep state for a tenant |
 | `/v1/chat/completions` | **yes** | OpenAI-compatible shim |
 | `/v1/shield/cap/verify` | **no** | **unauthenticated by design** - tool servers verify caps on behalf of agents and the cap *is* the bearer credential. Requiring a tenant key breaks every tool-side verification. |
 | `/v1/shield/ssf/events` | **no** | has its own auth (`SHIELD_SSF_RECEIVER_TOKEN`, closed by default, constant-time compare) |

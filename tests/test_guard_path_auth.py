@@ -122,6 +122,21 @@ def test_the_tool_guards_are_covered():
     assert "/v1/shield/tool/output" in s
 
 
+def test_the_other_checks_that_keep_state_are_covered():
+    s = mw.ShieldMiddleware._REQUIRE_TENANT_KEY
+    for p in ("/v1/shield/agent/check", "/v1/shield/memory/check", "/v1/shield/tool/confirm"):
+        assert p in s, p
+
+
+def test_routes_that_always_refuse_no_credential_are_not_double_covered():
+    """They accept an admin identity and a trusted proxy, which this check
+    would turn away."""
+    s = mw.ShieldMiddleware._REQUIRE_TENANT_KEY
+    for p in ("/v1/shield/agent/goal", "/v1/shield/agent/budget",
+              "/v1/shield/memory/cleanup", "/v1/shield/tool/taint"):
+        assert p not in s, p
+
+
 def test_cap_verify_is_never_enforced():
     """THE regression guard. /cap/verify is unauthenticated by design: tool
     servers call it on behalf of agents and the cap token is the credential.
