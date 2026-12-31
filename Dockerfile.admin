@@ -72,6 +72,7 @@ COPY core/dlp_settings.py core/
 COPY core/policy_library.py core/
 # Deterministic DLP floor, imported at module load by admin_app.py.
 COPY core/dlp/ core/dlp/
+COPY core/dlp_rules/ core/dlp_rules/
 COPY core/directory/ core/directory/
 # Onboarding scan (admin plane only; the scanner import is optional).
 COPY core/mcp_scan.py core/

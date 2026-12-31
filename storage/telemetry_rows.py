@@ -22,6 +22,7 @@ _GUARDRAILS: dict[str, tuple[str, str, bool]] = {
     "pii_detection": ("pii", "high", False),
     "pii_leakage": ("pii", "high", False),
     "sensitive_identifiers": ("pii", "high", True),
+    "builtin_dlp": ("confidential_data", "high", True),
     "regex_pattern": ("pii", "high", True),
     "keyword_blocklist": ("confidential_data", "high", True),
     "source_code_protection": ("confidential_data", "high", True),

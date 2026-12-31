@@ -1,0 +1,48 @@
+# Built-in DLP rules: government and national IDs. Fields: core/dlp_rules/loader.py.
+# Every number here is invented.
+---
+title: Indian PAN
+id: in-pan
+description: An Indian PAN with a valid holder type, in text that mentions PAN or income tax.
+level: high
+detection:
+  pan:
+    message|contains: [pan, permanent account, income tax, पैन]
+    message|re: '(?i)(?<![a-z0-9])[a-z]{3}[abcfghjlpt][a-z][0-9]{4}[a-z](?![a-z0-9])'
+  condition: pan
+votal:
+  countries: [IN]
+  suggested: block
+  tests:
+    match:
+    - PAN is ABCPE1234F for the applicant
+    - 'pan: abcpe1234f, please check the form'
+    - Company PAN (AAACZ9876Q) is on the invoice
+    no_match:
+    - PAN order ABCDE1234F has shipped
+    - PAN ticket XABCPE1234F9 is closed
+    - What is the format of a PAN?
+---
+title: Aadhaar number
+id: in-aadhaar
+description: A 12-digit Aadhaar number with a correct check digit, in text that mentions Aadhaar or an ID.
+level: high
+detection:
+  number:
+    message|contains: [aadhaar, aadhar, adhaar, uidai, आधार, uid, id no, id number, identity, kyc]
+    message|re: '(?<![0-9][ -])(?<![0-9])(?P<v>[2-9][0-9]{3}([ -]?)[0-9]{4}\2[0-9]{4})(?![ -]?[0-9])'
+  condition: number
+votal:
+  countries: [IN]
+  suggested: block
+  checksum: {selection: number, validator: verhoeff}
+  tests:
+    match:
+    - My aadhaar is 2345 6789 0124
+    - UID 2345-6789-0124 on the card
+    - आधार 234567890124
+    no_match:
+    - My aadhaar is 2345 6789 0123
+    - Aadhaar ending XXXX XXXX 0124
+    - aadhaar tracking 9876 5432 1098 7654
+    - How do I update my Aadhaar address?

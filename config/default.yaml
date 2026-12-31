@@ -71,6 +71,19 @@ guardrails:
       decode: true
       ignore_test_values: false
 
+  # The DLP rules that ship with Shield (core/dlp_rules/packs), for prompts and
+  # replies. No model call. A tenant's settings say which rules run and whether
+  # each warns or blocks. SHIELD_DLP_RULES=off turns it off everywhere.
+  # docs/specs/builtin-dlp-rules.md
+  builtin_dlp:
+    enabled: false
+    action: warn
+    settings:
+      countries: []
+      industries: []
+      categories: {}
+      rules: {}
+
   # The tenant's imported Microsoft Purview DLP rules (Data Policies >
   # Microsoft Purview). A no-op for a tenant that never imported; runs for one
   # that did even when its guardrail list does not name it. Regex and

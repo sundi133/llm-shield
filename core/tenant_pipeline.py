@@ -117,6 +117,7 @@ def resolve_tenant_guardrails(
             "enabled": True,
             "action": gcfg.get("action", spec["default_action"]),
             "settings": gcfg.get("settings", {}),
+            "stage": stage,         # for a guardrail that serves both (builtin_dlp)
         }
         g = get_guardrail(name)
         # Guardrails of another stage (image_document_detection, stage

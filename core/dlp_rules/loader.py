@@ -1,0 +1,164 @@
+"""Loads the built-in DLP rules in `packs/`, one file per category.
+
+A rule is a Shield Sigma rule (core/sigma.py) that reads only `message`, with
+these fields under `votal`:
+
+    countries   ISO codes; the rule runs for tenants that picked one of them.
+                Empty or absent: everywhere
+    industries  the same, for industries
+    stages      input, output or both (default both)
+    suggested   warn or block, what the portal proposes (default warn)
+    checksum    {selection: name or list, validator: core/dlp/validators.py spec}.
+                Those selections count only when a matched value passes. A group
+                named `v` in the regex is the value; without one, the whole match
+    tests       {match: [...], no_match: [...]}, run in CI
+
+Every rule must need a fixed word or prefix, so a message without it costs only
+the one scan all rules share. The loader refuses a rule that does not.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from core.dlp import validators
+from core.sigma import (CompiledRule, SigmaEvalTimeout, SigmaRuleError, load_rule,
+                        referenced_fields)
+
+log = logging.getLogger("votal.dlp_rules")
+
+PACKS = Path(__file__).with_name("packs")
+#: Category id -> title. A pack is `packs/<id>.yml`.
+CATEGORIES = {
+    "api_keys": "API keys and access tokens",
+    "credentials": "Credentials, passwords and secrets",
+    "government_ids": "Government and national IDs",
+    "personal": "Personal information",
+    "banking": "Banking and financial",
+    "health": "Health",
+    "source_code": "Source code and IP",
+    "confidential": "Confidential documents",
+    "exfiltration": "Exfiltration and transfers",
+    "ai_leakage": "AI and prompt data leakage",
+}
+STAGES = ("input", "output")
+
+_ID = re.compile(r"^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$")
+_COUNTRY = re.compile(r"^[A-Z]{2}$")
+
+
+@dataclass(frozen=True)
+class Rule:
+    id: str
+    title: str
+    description: str
+    category: str
+    countries: frozenset
+    industries: frozenset
+    stages: tuple
+    suggested: str
+    compiled: CompiledRule = field(repr=False, compare=False)
+    source: dict = field(repr=False, compare=False)
+
+
+@dataclass(frozen=True)
+class Catalog:
+    rules: tuple
+    #: Every rule's fixed words, for the one shared scan of a message.
+    literals: frozenset
+    #: Categories whose file could not be loaded. Their rules do not run.
+    broken: tuple
+
+
+class _Checked:
+    """A rule's regex value that counts only when a match passes a checksum."""
+
+    def __init__(self, pattern, spec: Any):
+        self.pattern, self.spec = pattern, spec
+        self.group = "v" if "v" in pattern.groupindex else 0
+
+    def match(self, actual: Any, dl, cache: dict) -> bool:
+        try:
+            return any(validators.validate(self.spec, m.group(self.group) or "")
+                       for m in self.pattern.finditer(actual, timeout=dl.remaining()))
+        except TimeoutError as e:
+            raise SigmaEvalTimeout(str(e)) from e
+
+
+def _add_checksum(compiled: CompiledRule, checksum: dict) -> None:
+    problem = validators.check_spec(checksum.get("validator"))
+    if problem:
+        raise SigmaRuleError(problem)
+    names = checksum.get("selection")
+    for name in names if isinstance(names, list) else [names]:
+        search = compiled.searches.get(name)
+        found = False
+        for fields in (search.maps or ()) if search else ():
+            for f in fields:
+                for i, v in enumerate(f.values):
+                    if v is not None and v.kind == "re":
+                        f.values[i] = _Checked(v.pattern, checksum["validator"])
+                        found = True
+        if not found:
+            raise SigmaRuleError(f"checksum selection {name!r} has no regex")
+
+
+def build(source: dict, category: str) -> Rule:
+    """One shipped rule, compiled. Raises SigmaRuleError when it is not usable."""
+    votal = source.get("votal") or {}
+    rid = str(source.get("id") or "")
+    if not _ID.match(rid):
+        raise SigmaRuleError(f"id {rid!r}: up to 64 lower case letters, digits and hyphens")
+    if referenced_fields(source) - {"message"}:
+        raise SigmaRuleError(f"{rid}: a built-in rule reads only `message`")
+    countries, industries = votal.get("countries") or [], votal.get("industries") or []
+    if not all(isinstance(c, str) and _COUNTRY.match(c) for c in countries):
+        raise SigmaRuleError(f"{rid}: countries {countries!r} must be two-letter codes")
+    stages = tuple(votal.get("stages") or STAGES)
+    if not set(stages) <= set(STAGES):
+        raise SigmaRuleError(f"{rid}: unknown stage in {stages!r}")
+    suggested = votal.get("suggested", "warn")
+    if suggested not in ("warn", "block"):
+        raise SigmaRuleError(f"{rid}: suggested must be warn or block")
+    compiled = CompiledRule(source)
+    if compiled.could_match(set()):
+        raise SigmaRuleError(f"{rid}: must need a fixed word or prefix (message|contains)")
+    if votal.get("checksum"):
+        _add_checksum(compiled, votal["checksum"])
+    return Rule(id=rid, title=source["title"], description=str(source.get("description") or ""),
+                category=category, countries=frozenset(countries), industries=frozenset(industries),
+                stages=stages, suggested=suggested, compiled=compiled, source=source)
+
+
+def load_pack(text: str, category: str) -> list[Rule]:
+    """Every rule of one pack file; raises on the first bad one."""
+    docs = [d for d in re.split(r"(?m)^---[ \t]*$", text)
+            if any(ln.strip() and not ln.lstrip().startswith("#") for ln in d.splitlines())]
+    return [build(load_rule(d), category) for d in docs]
+
+
+@lru_cache(maxsize=1)
+def catalog() -> Catalog:
+    """All shipped rules, compiled once per process."""
+    rules: dict[str, Rule] = {}
+    broken = []
+    for category in CATEGORIES:
+        path = PACKS / f"{category}.yml"
+        if not path.exists():
+            continue
+        try:
+            pack = load_pack(path.read_text(encoding="utf-8"), category)
+            ids = [r.id for r in pack]
+            if len(set(ids)) != len(ids) or rules.keys() & set(ids):
+                raise SigmaRuleError("a rule id is used twice")
+        except Exception as e:      # noqa: BLE001 - one bad file must not stop the server
+            log.error("built-in DLP rules: %s not loaded: %s", path.name, e)
+            broken.append(category)
+            continue
+        rules.update((r.id, r) for r in pack)
+    literals = frozenset().union(*(r.compiled.literals for r in rules.values()))
+    return Catalog(tuple(rules.values()), literals, tuple(broken))
