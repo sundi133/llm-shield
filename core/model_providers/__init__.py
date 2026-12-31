@@ -14,7 +14,8 @@ import os
 #: LLM_BACKEND_TYPE values this package serves.
 AZURE_TYPES = ("azure_openai", "azure_ai")
 BEDROCK_TYPES = ("bedrock",)
-CLOUD_TYPES = AZURE_TYPES + BEDROCK_TYPES
+GOOGLE_TYPES = ("gemini", "vertex_ai")
+CLOUD_TYPES = AZURE_TYPES + BEDROCK_TYPES + GOOGLE_TYPES
 
 
 def backend_type() -> str:
@@ -25,11 +26,14 @@ def auth_mode() -> str:
     """``identity`` (Entra ID / cloud credential chain) or ``key``. Explicit
     LLM_BACKEND_AUTH wins. Otherwise ``key``, except Bedrock with no
     LLM_BACKEND_API_KEY, which signs in with the AWS credential chain (the
-    spec's default: ``key`` only when a key is set)."""
+    spec's default: ``key`` only when a key is set), and Google Cloud
+    (``vertex_ai``), which always signs in with a Google identity."""
     v = os.getenv("LLM_BACKEND_AUTH", "").strip().lower()
     if v in ("identity", "key"):
         return v
     if backend_type() in BEDROCK_TYPES and not (os.getenv("LLM_BACKEND_API_KEY") or "").strip():
+        return "identity"
+    if backend_type() == "vertex_ai":
         return "identity"
     return "key"
 

@@ -353,6 +353,14 @@ def _is_bedrock_mode() -> bool:
     return os.getenv("ENABLE_LITELLM") != "true" and _get_backend_type() in BEDROCK_TYPES
 
 
+def _is_google_mode() -> bool:
+    """True for Google Gemini: ``gemini`` (the Gemini API with a key) or
+    ``vertex_ai`` (Google Cloud, in a chosen location).
+    docs/specs/gemini-data-plane-backend.md, task 1."""
+    from core.model_providers import GOOGLE_TYPES
+    return os.getenv("ENABLE_LITELLM") != "true" and _get_backend_type() in GOOGLE_TYPES
+
+
 def _is_vllm_mode() -> bool:
     """True when the backend is a vLLM (or other OpenAI-compatible) server."""
     return os.getenv("ENABLE_LITELLM") != "true" and _get_backend_type() == "vllm"
@@ -382,6 +390,9 @@ def _auth_headers() -> dict:
     if _is_bedrock_mode():
         from core.model_providers import bedrock
         return bedrock.auth_headers()
+    if _is_google_mode():
+        from core.model_providers import google
+        return google.auth_headers()
     if _get_backend_type() in ("ollama", "openrouter"):
         key = _get_backend_api_key()
         if key:
@@ -748,6 +759,13 @@ def _build_payload(
             return bedrock.build_payload(messages, max_tokens, temperature, response_format)
         except bedrock.BedrockRequestError as e:
             raise LLMResponseError(str(e)) from None
+    if _is_google_mode():
+        from core.model_providers import google
+        try:
+            return google.build_payload(messages, max_tokens, temperature, response_format,
+                                        _strictify_schema)
+        except google.GoogleRequestError as e:
+            raise LLMResponseError(str(e)) from None
 
     if _nothink_suffix_enabled():
         messages = _ensure_no_think(messages)
@@ -879,6 +897,9 @@ def _mask_images(payload: dict) -> dict:
     Uploaded images (identity documents, by design) must never reach a log,
     even with LLM_DEBUG on. Text is left as is (LLM_DEBUG already logs it).
     """
+    if isinstance(payload, dict) and "contents" in payload:      # Gemini
+        from core.model_providers import google
+        return google.loggable(payload)
     msgs = payload.get("messages") if isinstance(payload, dict) else None
     if not isinstance(msgs, list):
         return payload
@@ -965,6 +986,9 @@ def backend_config_errors() -> list[str]:
     if _is_bedrock_mode():
         from core.model_providers import bedrock
         return bedrock.config_errors()
+    if _is_google_mode():
+        from core.model_providers import google
+        return google.config_errors()
     return []
 
 
@@ -976,6 +1000,9 @@ def describe_backend() -> str:
     if _is_bedrock_mode():
         from core.model_providers import bedrock
         return bedrock.describe()
+    if _is_google_mode():
+        from core.model_providers import google
+        return google.describe()
     return f"LLM backend type: {_get_backend_type()} (started externally)"
 
 
@@ -1022,17 +1049,23 @@ def _endpoint_url(server_url: str) -> str:
     if _is_bedrock_mode():
         from core.model_providers import bedrock
         return bedrock.converse_url()
+    if _is_google_mode():
+        from core.model_providers import google
+        return google.generate_url()
     return _chat_completions_url(server_url)
 
 
 def _adapt_provider_reply(result, res):
-    """Native replies in the OpenAI shape (Ollama, Bedrock Converse)."""
+    """Native replies in the OpenAI shape (Ollama, Bedrock Converse, Gemini)."""
     if _is_ollama_mode():
         return _adapt_ollama_response(result)
     if _is_bedrock_mode():
         from core.model_providers import bedrock
         headers = getattr(res, "headers", None) or {}
         return bedrock.adapt(result, res.status_code, headers.get("x-amzn-ErrorType"))
+    if _is_google_mode():
+        from core.model_providers import google
+        return google.adapt(result, res.status_code)
     return result
 
 
@@ -1100,6 +1133,10 @@ async def async_llm_call(
         body = bedrock.encode(payload)
         request_kwargs = {"content": body,
                           "headers": await bedrock.signed_async(endpoint_url, body)}
+    elif _is_google_mode():
+        # A Google sign-in token is never fetched on the event loop.
+        from core.model_providers import google
+        request_kwargs = {"json": payload, "headers": await google.auth_headers_async()}
     else:
         request_kwargs = {"json": payload, "headers": _auth_headers() or None}
     if timeout is not None:

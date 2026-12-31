@@ -36,3 +36,6 @@ mcp>=1.30,<2   # 2.0 moved mcp.server.fastmcp and streamablehttp_client — migr
 # AWS credential chain (IRSA / pod identity / instance role). Imported only when
 # LLM_BACKEND_TYPE=bedrock. Not in requirements-admin.txt: the admin plane never signs.
 botocore==1.45.9
+# Google Cloud model backend (core/model_providers/google.py): Workload Identity and
+# service account sign-in. Imported only when LLM_BACKEND_TYPE=vertex_ai.
+google-auth>=2.63,<3
