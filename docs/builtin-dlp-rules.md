@@ -48,11 +48,12 @@ numbers have their own check. See
 ## Turn the rules on
 
 1. In the portal, open **Policies > Built-in DLP Rules**.
-2. Tick **Check prompts and uploaded text**, **Check AI replies**, or both.
+2. Turn on **Prompts** (typed prompts and text from uploaded files), **AI
+   replies**, or both.
 3. Add your countries and industries. A rule for one country runs only when you
    add that country.
 4. Set each category to **Off**, **Warn** or **Block**.
-5. Press **Save**. New requests use the settings within two minutes.
+5. Press **Save Changes** in the bar at the top. New requests use the settings within two minutes.
 
 Start with **Warn**. A warning lets the message through and records the match,
 so you can see in **Activity > Telemetry** what a rule finds in your own
@@ -64,7 +65,8 @@ so an ordinary question can match.
 
 ### Change one rule
 
-Press **Show** beside a category and pick a setting for the rule. A rule's own
+Open a category and pick a setting for the rule. Use the search box and the
+settings filter to find it. A rule's own
 setting wins over its category, and it runs even if you have not added its
 country.
 

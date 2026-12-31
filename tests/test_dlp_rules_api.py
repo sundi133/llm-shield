@@ -205,6 +205,16 @@ def test_the_page_uses_ids_that_exist():
     assert "if (tab === 'dlp-rules') bdrLoad();" in html
 
 
+def test_a_viewer_cannot_change_the_page():
+    """Every control that edits settings carries the portal's read-only marker."""
+    html = (ROOT / "static" / "tenant.html").read_text()
+    page = html[html.index('<div id="tab-dlp-rules"'):html.index('<div id="tab-exception-requests"')]
+    for name in ("bdr-input", "bdr-output", "bdr-country", "bdr-industry", "bdr-save"):
+        assert "data-config-write" in re.search(rf'<[^>]*id="{name}"[^>]*>', page).group(0), name
+    js = html[html.index("function bdrSelect("):html.index("function bdrBadge(")]
+    assert "bdrLocked()" in js
+
+
 # ── new customers (task 7) ──────────────────────────────────────────────
 
 WARN = {"api_keys": "warn", "credentials": "warn"}
