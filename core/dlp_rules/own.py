@@ -128,10 +128,31 @@ def _literal(text: str) -> str:
     return regex.escape(text, special_only=True)
 
 
+def _any_of(tree: dict) -> str:
+    """The pattern for a tree of characters. "" as a key is the end of a phrase."""
+    out = []
+    for ch, rest in tree.items():
+        text = r"\s{1,10}+" if ch == " " else _literal(ch)
+        while len(rest) == 1 and "" not in rest:
+            (ch, rest), = rest.items()
+            text += r"\s{1,10}+" if ch == " " else _literal(ch)
+        out.append(text if set(rest) == {""} else
+                   text + _any_of({c: r for c, r in rest.items() if c}) + ("?" if "" in rest else ""))
+    return "(?:" + "|".join(out) + ")"
+
+
 def _words_pattern(words: list[str]) -> str:
-    """Any of them as a whole word. A mark after a letter is part of the word."""
-    each = (r"\s{1,10}".join(_literal(p) for p in w.split()) for w in words)
-    return r"(?<![\w\p{M}])(?:" + "|".join(each) + r")(?![\w\p{M}])"
+    """Any of them as a whole word. A mark after a letter is part of the word.
+    Phrases that begin alike share that part, so text full of near matches is
+    read once and not once per phrase."""
+    tree: dict = {}
+    for w in words:
+        at = tree
+        for ch in w:
+            low = ch.lower()
+            at = at.setdefault(low if len(low) == 1 else ch, {})
+        at[""] = {}
+    return r"(?<![\w\p{M}])" + _any_of(tree) + r"(?![\w\p{M}])"
 
 
 def _code_pattern(example: str, letters: str) -> str:

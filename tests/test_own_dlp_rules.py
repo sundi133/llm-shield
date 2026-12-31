@@ -85,6 +85,22 @@ def test_other_scripts():
     assert _finds(_code("क्ष-1234"), "क्ष-9876")
 
 
+def test_phrases_that_begin_alike_are_all_found():
+    words = ["Red", "Red Fox", "red fox two", "Redwood", "Reed", "a b", "a c"]
+    for w in words:
+        assert _finds(_words(*words), f"x {w.upper()}, y") and _finds(_words(*reversed(words)), w), w
+    for text in ("Re", "Redw", "Redwoods", "Reeds", "a", "a d", "foxy"):
+        assert not _finds(_words(*words), text), text
+
+
+def test_the_largest_rules_finish_on_near_matches():
+    alike = [("a " * 38 + f"b{i:02d}") for i in range(50)]
+    for form, text in ((_words(*alike), "a " * 32768), (_words(*alike), ("a" + " " * 10) * 5957),
+                       (_words(*(("(*" * 38 + f"a{i:02d}") for i in range(50))), "(*" * 32768),
+                       (_code("a1" * 32, letters="any", also=["zz"]), "a1" * 32767 + " zz")):
+        assert not _finds(form, text)           # _finds fails when the rule ran out of time
+
+
 def test_a_wildcard_in_a_word_is_plain_text():
     assert _finds(_words("a*b"), "a*b") and not _finds(_words("a*b"), "a123b")
 
