@@ -8,6 +8,7 @@ import json
 import statistics
 import time
 from pathlib import Path
+from re import _constants as _c, _parser
 
 import pytest
 
@@ -18,6 +19,7 @@ from tests.test_sigma_rule_pack import _expand
 RULES = [pytest.param(r, id=r.id) for r in dlp_rules.catalog().rules]
 ORDINARY = [json.loads(ln) for ln in (Path(__file__).parent / "fixtures" / "dlp_ordinary_messages.jsonl")
             .read_text(encoding="utf-8").splitlines()]
+OPEN = 40           # what an unbounded repeat counts as in _reach
 LONG = 10.0         # seconds: these tests are about matching, not speed
 
 
@@ -27,10 +29,38 @@ def _matches(rule, text) -> bool:
     return bool(res.matches)
 
 
+def _width(tree) -> int:
+    """The longest text a parsed regex can match, with `*` and `+` counted as OPEN."""
+    n = 0
+    for op, av in tree:
+        if op in (_c.MAX_REPEAT, _c.MIN_REPEAT, _c.POSSESSIVE_REPEAT):
+            n += (max(OPEN, av[0]) if av[1] == _c.MAXREPEAT else av[1]) * _width(av[2])
+        elif op is _c.BRANCH:
+            n += max(_width(b) for b in av[1])
+        elif op is _c.SUBPATTERN:
+            n += _width(av[3])
+        elif op is _c.ATOMIC_GROUP:
+            n += _width(av)
+        elif op not in (_c.ASSERT, _c.ASSERT_NOT, _c.AT):
+            n += 1
+    return n
+
+
+def _reach(source: dict) -> int:
+    patterns = [p for sel in source["detection"].values() if isinstance(sel, dict)
+                for k, v in sel.items() if k.endswith("|re") for p in (v if isinstance(v, list) else [v])]
+    return max((_width(_parser.parse(p)) for p in patterns), default=0)
+
+
+@pytest.mark.parametrize("rule", RULES)
+def test_the_window_covers_what_the_rule_can_match(rule):
+    assert _reach(rule.source) <= rule.window or rule.window == cat.MAX_WINDOW
+
+
 def test_every_pack_loads():
     assert dlp_rules.catalog().broken == ()
     assert {p.stem for p in cat.PACKS.glob("*")} <= set(dlp_rules.CATEGORIES)
-    assert len(RULES) >= 278
+    assert len(RULES) >= 339
 
 
 @pytest.mark.parametrize("rule", RULES)

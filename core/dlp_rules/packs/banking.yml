@@ -522,6 +522,7 @@ detection:
     message|re: '(?i)(?:beneficiary|wire (?:transfer |instructions?))[^\n]{0,80}(?:\n[^\n]{0,100}){0,6}?\b(?:iban|swift|bic|account|routing|aba)\b[^\n:=]{0,15}[:=][ \t]*(?=[A-Z0-9 ]*\d)[A-Z0-9 ]{6,}'
   condition: key
 votal:
+  window: 1000
   suggested: block
   tests:
     match:
@@ -690,6 +691,7 @@ detection:
     message|re: '(?i)suspicious (?:activity|transaction) report[\s\S]{0,300}?\b(?:subject|customer|account|party|reference|sar no\.?)(?: name| number| no\.?)?[ \t]*[:=][ \t]*(?!(?:required|<))[^\s][^\n]{2,}'
   condition: key
 votal:
+  window: 500
   industries: [banking, insurance]
   suggested: block
   tests:

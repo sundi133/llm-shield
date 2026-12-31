@@ -14,7 +14,7 @@ these fields under `votal`:
     tests       {match: [...], no_match: [...]}, run in CI
 
     window      how far from a fixed word its regexes look, in characters
-                (default 1000)
+                (default 400)
 
 Every rule must need a fixed word or prefix, so a message without it costs only
 the one scan all rules share. The loader refuses a rule that does not.
@@ -52,7 +52,7 @@ STAGES = ("input", "output")
 
 _ID = re.compile(r"^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$")
 _COUNTRY = re.compile(r"^[A-Z]{2}$")
-WINDOW, MAX_WINDOW = 1000, 10_000
+WINDOW, MAX_WINDOW = 400, 10_000
 #: In the per-scan cache: the (start, end) parts of the message this rule reads.
 SPANS = "spans"
 

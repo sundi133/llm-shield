@@ -1,0 +1,477 @@
+# Built-in DLP rules: health information. Fields: core/dlp_rules/loader.py.
+# Every name, number and value here is invented.
+---
+title: Medical record number
+id: medical-record-number
+description: 'A medical record or hospital number label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['mrn', 'medical record', 'hospital no', 'hospital number', 'uhid', 'patient id', 'patient no']
+    message|re: '(?i)(?:\bmrn\b|medical record (?:no\.?|number|#)|hospital (?:no\.?|number)|\buhid\b|\bpatient[_ ](?:id|no\.?|number))[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9/-]*\d{4})[A-Z0-9][A-Z0-9/-]{4,17}\b'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'MRN: 00123456'
+    - 'Patient ID: PT-2026-0042'
+    - 'hospital number is H1234567'
+    no_match:
+    - 'MRN: required'
+    - 'What is a medical record number?'
+    - 'patient_id: integer'
+---
+title: UK NHS number
+id: uk-nhs-number
+description: 'An NHS number with a correct check digit, next to its name.'
+level: high
+detection:
+  key:
+    message|contains: 'nhs'
+    message|re: '(?i)\bnhs(?![a-z])[^\n0-9]{0,25}?(?P<v>\d{3}[ -]?\d{3}[ -]?\d{4})(?!\d)'
+  condition: key
+votal:
+  countries: [GB]
+  suggested: block
+  checksum: {selection: key, validator: {name: weighted_mod, weights: [10, 9, 8, 7, 6, 5, 4, 3, 2], modulus: 11, subtract: true}}
+  tests:
+    match:
+    - 'NHS number: 943 476 5919'
+    - 'My NHS no is 9434765919'
+    - 'nhs_number=943-476-5919'
+    no_match:
+    - 'NHS number: 943 476 5910'
+    - 'Call the NHS on 111'
+    - 'Order 943 476 5919'
+---
+title: US Medicare beneficiary number
+id: us-medicare-id
+description: 'A Medicare beneficiary identifier next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['medicare', 'mbi', 'beneficiary identifier']
+    message|re: '(?i)(?:medicare|\bmbi\b|beneficiary identifier)[^\n]{0,30}?\b(?-i:[1-9][AC-HJKMNP-RT-Y][0-9AC-HJKMNP-RT-Y]\d-?[AC-HJKMNP-RT-Y][0-9AC-HJKMNP-RT-Y]\d-?[AC-HJKMNP-RT-Y]{2}\d{2})\b'
+  condition: key
+votal:
+  countries: [US]
+  suggested: block
+  tests:
+    match:
+    - 'Medicare ID: 1EG4-TE5-MK73'
+    - 'MBI 1EG4TE5MK73'
+    - 'beneficiary identifier: 2AA0-AA0-AA00'
+    no_match:
+    - 'Medicare ID: required'
+    - 'How does Medicare work?'
+    - 'Part 1EG4-TE5-MK73'
+---
+title: Australian Medicare number
+id: au-medicare-number
+description: 'A Medicare card number with a correct check digit, next to its name.'
+level: high
+detection:
+  key:
+    message|contains: 'medicare'
+    message|re: '(?i)medicare[^\n0-9]{0,25}?(?P<v>[2-6]\d{3} ?\d{5})\d(?:[ /-]?\d)?(?!\d)'
+  condition: key
+votal:
+  countries: [AU]
+  suggested: block
+  checksum: {selection: key, validator: {name: weighted_mod, weights: [1, 3, 7, 9, 1, 3, 7, 9], modulus: 10}}
+  tests:
+    match:
+    - 'Medicare: 2123 456701'
+    - 'medicare card number 21234567011'
+    - 'My Medicare no is 2123 456701/2'
+    no_match:
+    - 'Medicare: 2123456711'
+    - 'Medicare office hours'
+    - 'Order 2123456701'
+---
+title: Canadian health card number
+id: ca-health-card
+description: 'A provincial health card number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['health card', 'ohip', 'carte santé', 'ramq']
+    message|re: '(?i)(?:health card|\bohip\b|carte sant[ée]|\bramq\b)[^\n0-9]{0,25}?(?:\d{4}[- ]?\d{3}[- ]?\d{3}(?!\d)|[A-Z]{4} ?\d{4} ?\d{4}\b)'
+  condition: key
+votal:
+  countries: [CA]
+  suggested: block
+  tests:
+    match:
+    - 'Health card: 1234-567-890'
+    - 'OHIP number 1234567890 AB'
+    - 'RAMQ: ABCD 1234 5678'
+    no_match:
+    - 'Health card: required'
+    - 'Renew my OHIP online'
+    - 'Order 1234-567-890'
+---
+title: Indian health account number (ABHA)
+id: in-abha-number
+description: 'A 14-digit ABHA number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['abha', 'health id', 'ayushman']
+    message|re: '(?i)(?:\babha\b|health id|ayushman)[^\n0-9]{0,25}?\d{2}-?\d{4}-?\d{4}-?\d{4}(?!\d)'
+  condition: key
+votal:
+  countries: [IN]
+  suggested: block
+  tests:
+    match:
+    - 'ABHA number: 91-0000-1111-2222'
+    - 'Health ID: 91000011112222'
+    - 'my ABHA is 91-0000-1111-2222'
+    no_match:
+    - 'ABHA: required'
+    - 'How do I get an ABHA card?'
+    - 'Order 91-0000-1111-2222'
+---
+title: German health insurance number
+id: de-health-insurance-number
+description: 'A Krankenversichertennummer next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['krankenversicher', 'kvnr', 'versichertennummer']
+    message|re: '(?i)(?:krankenversicher\w*|\bkvnr\b|versichertennummer)[^\n0-9]{0,25}?\b[A-Z]\d{9}\b'
+  condition: key
+votal:
+  countries: [DE]
+  suggested: block
+  tests:
+    match:
+    - 'Versichertennummer: A123456780'
+    - 'KVNR A123456780'
+    - 'Krankenversichertennummer: B987654321'
+    no_match:
+    - 'Versichertennummer: fehlt'
+    - 'Welche Krankenversicherung ist gut?'
+    - 'Order A123456780'
+---
+title: Health insurance member number
+id: health-insurance-member
+description: 'A health plan member, group or subscriber number.'
+level: high
+detection:
+  key:
+    message|contains: ['member id', 'subscriber', 'health plan', 'health insurance', 'group number']
+    message|re: '(?i)(?:(?:health (?:plan|insurance)|subscriber|insurance member)[^\n]{0,25}?(?:id|no\.?|number))[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9-]*\d{4})[A-Z0-9][A-Z0-9-]{5,18}\b'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Health plan ID: XYZ123456789'
+    - 'Subscriber number: W00123456'
+    - 'Health insurance member no: HM-0012345'
+    no_match:
+    - 'Subscriber ID: required'
+    - 'Which health plan is best?'
+    - 'Subscriber count: 10000'
+---
+title: Diagnosis code of a patient
+id: diagnosis-code
+description: 'An ICD-10 code beside the word diagnosis or ICD.'
+level: high
+detection:
+  key:
+    message|contains: ['diagnos', 'icd']
+    message|re: '(?i)(?:diagnos[ei]s|icd-?10(?:-cm)?)(?:[_ ]code)?[^\n]{0,20}?[: =#(]\b(?-i:[A-TV-Z]\d[0-9AB](?:\.[0-9A-Z]{1,4}))\b'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Diagnosis: E11.9'
+    - 'ICD-10: F32.1'
+    - 'primary diagnosis code = C50.911'
+    no_match:
+    - 'Diagnosis: required'
+    - 'What is ICD-10?'
+    - 'Section E11.9 of the manual'
+---
+title: Diagnosis of a patient
+id: patient-diagnosis
+description: 'A patient named with a diagnosis.'
+level: high
+detection:
+  key:
+    message|contains: 'diagnos'
+    message|re: '(?i)(?:\bpatient(?:[''’]?s)?\b[\s\S]{0,300}?\bdiagnos[ei]s[ \t]*[:=][ \t]*(?!(?:none|required|optional|null|n/?a|nil|string|your|the|a|an|see|tbd|unknown|pending)\b)[a-z0-9][^\n]{2,}|\b(?:he|she|they|i|patient|mr\.?|mrs\.?|ms\.?)(?: [a-z]+)? (?:was|were|is|has been|have been|had been) diagnosed with [a-z])'
+  condition: key
+votal:
+  window: 500
+  suggested: block
+  tests:
+    match:
+    - "Patient: Test Person\nDiagnosis: type 2 diabetes"
+    - 'She was diagnosed with asthma'
+    - 'Patient has been diagnosed with hypertension'
+    no_match:
+    - 'How is a diagnosis made?'
+    - "Patient: required\nDiagnosis: required"
+    - 'The bug was diagnosed quickly'
+---
+title: Prescription
+id: prescription
+description: 'A medicine with a dose and how often to take it.'
+level: high
+detection:
+  key:
+    message|contains: ['prescri', 'rx', 'medication', 'tablet', 'dosage']
+    message|re: '(?i)(?:\bprescribed\b|\brx\b|\b(?:prescription|medications?|dosage)[ \t]*:)[^\n]{0,60}?\b\d+(?:\.\d+)? ?(?:mg|mcg|µg|ml|iu|units)\b[^\n]{0,40}?\b(?:daily|twice|once|bid|tid|qid|qd|prn|every \d+ hours|at night|per day|times a day)\b'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Rx: Samplezol 20 mg once daily'
+    - 'Prescribed testamine 500 mg twice a day'
+    - 'Medications: examplin 5 mg at night'
+    no_match:
+    - 'What is a prescription?'
+    - 'Medication dosage of 20 mg'
+    - 'Take the tablet for a walk daily'
+---
+title: Lab test result
+id: lab-result
+description: 'A named blood or lab test with its result.'
+level: high
+detection:
+  key:
+    message|contains: ['hba1c', 'hemoglobin', 'haemoglobin', 'cholesterol', 'creatinine', 'glucose', 'tsh', 'viral load', 'platelet', 'lab result', 'test result']
+    message|re: '(?i)\b(?:hba1c|ha?emoglobin|(?:ldl |hdl |total )?cholesterol|creatinine|(?:fasting )?glucose|tsh|viral load|platelets?(?: count)?)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?[<>]?\d+(?:[.,]\d+)?|\b(?:lab|test) results?[ \t]*[:=][ \t]*(?:positive|negative|reactive|non-reactive|abnormal)\b'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'HbA1c: 7.8%'
+    - 'Fasting glucose is 130 mg/dL'
+    - 'Test result: positive'
+    no_match:
+    - 'What is a normal HbA1c?'
+    - 'Test result: 5 passed'
+    - 'glucose = read_sensor()'
+---
+title: Allergy or blood group
+id: allergy-or-blood-type
+description: 'An allergy or blood group label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['allerg', 'blood group', 'blood type']
+    message|re: '(?i)(?:\b(?:drug |known )?allerg(?:y|ies)[ \t]*[:=][ \t]*(?!(?:none|required|optional|null|n/?a|nil|string|your|the|a|an|see|tbd|unknown|pending)\b)[a-z0-9][^\n]{2,}|blood (?:group|type)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?-i:AB|A|B|O) ?(?:[+-](?!\w)|pos|neg|\bve\b|rh))'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Allergies: penicillin'
+    - 'Blood group: O+'
+    - 'her blood type is AB negative'
+    no_match:
+    - 'Allergies: none'
+    - 'How common is each blood type?'
+    - 'blood type A compared with type B'
+---
+title: Clinical note
+id: clinical-note
+description: 'A doctor''s note with its usual headings.'
+level: high
+detection:
+  key:
+    message|contains: ['chief complaint', 'history of present illness', 'presenting complaint', 'subjective:']
+    message|re: '(?i)(?:chief complaint|presenting complaint|history of present illness)[ \t]*[:=\n][ \t]*(?!(?:none|required|optional|null|n/?a|nil|string|your|the|a|an|see|tbd|unknown|pending)\b)[a-z][^\n]{3,}|\bsubjective:[^\n]{5,200}\n(?:[^\n]{0,200}\n){0,4}?objective:[^\n]{0,300}\n(?:[^\n]{0,200}\n){0,4}?assessment:'
+  condition: key
+votal:
+  window: 2500
+  suggested: block
+  tests:
+    match:
+    - 'Chief complaint: chest pain for 2 days'
+    - 'Presenting complaint: headache'
+    - "Subjective: tired for a week\nObjective: BP 120/80\nAssessment: viral illness"
+    no_match:
+    - 'What goes in a chief complaint?'
+    - 'Chief complaint: required'
+    - 'Subjective: opinions differ'
+---
+title: Discharge summary
+id: discharge-summary
+description: 'A discharge summary or admission record of a patient.'
+level: high
+detection:
+  key:
+    message|contains: ['discharge', 'admitted']
+    message|re: '(?i)discharge (?:summary|diagnosis|medications?|instructions)[\s\S]{0,300}?\b(?:patient|admi(?:tted|ssion)(?: date)?|mrn|name|dob)\b[ \t]*(?:[:=]|on)[ \t]*(?!required|<)[a-z0-9]|\bpatient (?:was |is )?admitted (?:on|with|to|for) '
+  condition: key
+votal:
+  window: 500
+  suggested: block
+  tests:
+    match:
+    - "Discharge summary\nPatient: Test Person"
+    - 'Patient was admitted with chest pain'
+    - "Discharge diagnosis\nAdmission date: 01/02/2026"
+    no_match:
+    - 'Write a discharge summary template'
+    - 'How long until discharge?'
+    - 'The battery discharge rate'
+---
+title: Medical imaging report
+id: medical-imaging-report
+description: 'A scan or X-ray report with findings.'
+level: high
+detection:
+  key:
+    message|contains: ['mri', 'ct scan', 'x-ray', 'ultrasound', 'radiology', 'biopsy', 'mammogram', 'ecg']
+    message|re: '(?i)\b(?:mri|ct scan|x-ray|ultrasound|radiology|biopsy|mammogram|ecg)\b[\s\S]{0,300}?\b(?:findings?|impression|result)[ \t]*[:=][ \t]*(?!(?:none|required|optional|null|n/?a|nil|string|your|the|a|an|see|tbd|unknown|pending)\b)[a-z0-9][^\n]{2,}'
+  condition: key
+votal:
+  window: 500
+  suggested: block
+  tests:
+    match:
+    - "MRI brain\nFindings: small lesion"
+    - 'Chest X-ray. Impression: no acute disease'
+    - 'Biopsy result: benign'
+    no_match:
+    - 'How does an MRI work?'
+    - "Radiology report\nFindings: required"
+    - 'Book an ultrasound'
+---
+title: Vaccination record
+id: vaccination-record
+description: 'A vaccine dose with its date or batch.'
+level: high
+detection:
+  key:
+    message|contains: ['vaccin', 'immuni']
+    message|re: '(?i)(?:vaccin(?:e|ation|ated)|immuni[sz]ation)[^\n]{0,60}?\b(?:dose|batch|lot)(?: (?:no\.?|number|\d))?[^\n]{0,15}?[:=#][ \t]*(?=[A-Z0-9/-]*\d)[A-Z0-9/-]{4,}'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Vaccine: Testvax, dose 2: 01/02/2026'
+    - 'Vaccination batch no: AB1234'
+    - 'Immunization lot #EX00123'
+    no_match:
+    - 'Is the vaccine safe?'
+    - 'Vaccination batch: required'
+    - 'Vaccine doses arrive weekly'
+---
+title: Mental health record
+id: mental-health-record
+description: 'A statement about a person''s therapy, counselling or psychiatric care.'
+level: high
+detection:
+  key:
+    message|contains: ['therapy', 'therapist', 'psychiatr', 'counsell', 'counsel', 'suicid', 'self-harm']
+    message|re: '(?i)(?:\b(?:therapy|counsell?ing|psychiatr(?:ic|y)) (?:notes?|session notes?|record|evaluation|assessment)[ \t]*[:=\n][ \t]*(?!(?:none|required|optional|null|n/?a|nil|string|your|the|a|an|see|tbd|unknown|pending)\b)[a-z][^\n]{5,}|\b(?:patient|client|employee|student)\b[^\n]{0,60}\b(?:reports?|reported|expressed|disclosed|admits?)\b[^\n]{0,30}\b(?:suicidal|self-harm))'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Therapy notes: client is anxious about work'
+    - 'Patient reports suicidal thoughts'
+    - 'Psychiatric evaluation: depressed mood'
+    no_match:
+    - 'How does therapy help?'
+    - 'Psychiatric evaluation: required'
+    - 'Write a policy on self-harm content'
+---
+title: HIV, pregnancy or addiction status
+id: sensitive-health-status
+description: 'A label for HIV, pregnancy, addiction or disability status with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['hiv', 'pregnan', 'addiction', 'substance', 'disability', 'sti ']
+    message|re: '(?i)(?:\bhiv(?:[ -]status)?[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?:positive|negative|reactive|\+)|\bhiv[- ]positive (?:patient|employee|client)|\bpregnan(?:t|cy)(?:[ _]status)?[ \t]*[:=][ \t]*(?:yes|positive|\d+ weeks)|\b(?:disability|addiction|substance (?:use|abuse))(?: (?:status|type|history))?[ \t]*[:=][ \t]*(?!(?:none|required|optional|null|n/?a|nil|string|your|the|a|an|see|tbd|unknown|pending)\b)[a-z0-9][^\n]{2,})'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'HIV status: positive'
+    - 'Pregnancy: 12 weeks'
+    - 'Disability type: hearing'
+    no_match:
+    - 'How is HIV treated?'
+    - 'Disability: none'
+    - 'Pregnancy leave policy'
+---
+title: Genetic test result
+id: genetic-test-result
+description: 'A gene or variant beside a result.'
+level: high
+detection:
+  key:
+    message|contains: ['brca', 'genetic', 'genotype', 'karyotype', 'variant']
+    message|re: '(?i)\b(?:brca[12]|genetic test|genotype|karyotype)\b[^\n]{0,30}?(?:[:=][ \t]*(?:positive|negative|carrier|pathogenic|[ACGT]/[ACGT]|46,? ?X[XY]|47,)|\b(?:mutation|variant) (?:detected|found|positive))'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'BRCA1: positive'
+    - 'Genotype: A/G'
+    - 'BRCA2 mutation detected'
+    no_match:
+    - 'What does BRCA1 do?'
+    - 'Genotype: required'
+    - 'This variant of the button is found on page 2'
+---
+title: Medical claim or bill
+id: medical-claim
+description: 'A medical claim with a procedure code or claim number.'
+level: high
+detection:
+  key:
+    message|contains: ['cpt', 'claim', 'procedure code', 'hcpcs', 'npi']
+    message|re: '(?i)(?:\b(?:cpt|hcpcs|procedure code)(?: code)?[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?[A-Z]?\d{4,5}[A-Z]?\b|\bnpi(?: (?:no\.?|number))?[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?[12]\d{9}(?!\d)|\b(?:medical|health|insurance|hospital) claim (?:no\.?|number|id)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9-]*\d{4})[A-Z0-9-]{6,20}\b)'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'CPT code: 99213'
+    - 'NPI: 1234567893'
+    - 'Medical claim number: CLM-0012345'
+    no_match:
+    - 'What is a CPT code?'
+    - 'NPI: required'
+    - 'Claim number one is false'
+---
+title: HL7 or FHIR patient record
+id: hl7-or-fhir-record
+description: 'A patient record in a hospital data format.'
+level: high
+detection:
+  key:
+    message|contains: ['msh|', 'pid|', 'resourcetype']
+    message|re: '(?i)(?-i:MSH\|\^~\\&\|)|(?-i:\bPID\|\d*\|[^\n]{5,})|\"resourceType\"\s*:\s*\"(?:Patient|Observation|Condition|MedicationRequest|Encounter|DiagnosticReport)\"\s*,[\s\S]{0,400}?\"(?:name|birthDate|subject|identifier|code)\"\s*:'
+  condition: key
+votal:
+  window: 1000
+  suggested: block
+  tests:
+    match:
+    - 'MSH|^~\&|TEST|LAB|||20260115||ADT^A01'
+    - 'PID|1||00123^^^TEST||PERSON^TEST'
+    - '{"resourceType": "Patient", "name": [{"family": "Test"}]}'
+    no_match:
+    - 'What is an HL7 MSH segment?'
+    - '{"resourceType": "Bundle"}'
+    - 'resourceType is a string'

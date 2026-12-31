@@ -496,6 +496,7 @@ detection:
     message|re: '(?i)(?:full[_ ]?name|(?:customer|applicant|patient|employee)[_ ]name)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n]{2,80}(?:\n[^\n]{0,120}){0,6}?(?:\baddress|\bphone|\bmobile|\bdob\b|date of birth|\bemail|\be-mail|\bssn\b|\bpassport)[^\n:=]{0,15}[:=][ \t\"'']*(?!required|optional|string|null)[^\s\"'']{3,}'
   condition: key
 votal:
+  window: 1500
   suggested: block
   tests:
     match:
@@ -517,8 +518,8 @@ detection:
     message|re: '(?i)\A(?=[\s\S]{0,4000}(?:[\w.+-]+@[\w-]+\.\w|\+?\d[\d ().-]{8,16}\d))(?=[\s\S]{0,8000}\beducation\b[ \t]*(?:\n|:))[\s\S]{0,8000}?(?:work experience|professional experience|employment history|curriculum vitae)[ \t]*(?:\n|:)'
   condition: key
 votal:
+  window: 8500
   suggested: block
-  window: 9000
   tests:
     match:
     - "Test Person\ntest@example.com\nWork Experience\nSample Ltd\nEducation\nTest University"
@@ -539,6 +540,7 @@ detection:
     message|re: '(?i)\bcandidate(?:[_ ]name)?[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}[\s\S]{0,400}?\b(?:interview|feedback|recommendation|rating|hire|expected salary|current ctc)\b[^\n:=]{0,20}[:=]'
   condition: key
 votal:
+  window: 1000
   suggested: block
   tests:
     match:
@@ -771,6 +773,7 @@ detection:
     message|re: '(?i)(?:fingerprint|face|iris|voice|biometric)[_ ]?(?:print|template|embedding|minutiae|code|data)[\"'']?[ \t]*[:=][ \t]*[\"'']?\[?[\"'']?(?:[A-Za-z0-9+/]{40,}|-?\d\.\d+(?:, ?-?\d\.\d+){7,})'
   condition: key
 votal:
+  window: 2000
   suggested: block
   tests:
     match:

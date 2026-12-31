@@ -8,7 +8,7 @@ description: "About 340 tested data protection rules that ship with Shield, stor
 
 # Spec: Built-in DLP rules
 
-**Status: approved 2026-12-31, with the three recommendations in section 10. Tasks 1 to 4 are built.**
+**Status: approved 2026-12-31, with the three recommendations in section 10. Tasks 1 to 5 are built.**
 
 ## 1. Problem & outcome
 
@@ -33,7 +33,7 @@ industries, sees which rules are on, and sets each category or rule to **off**, 
 | AI and prompt data leakage | 30 to 50 | 30 | Requests for hidden instructions, stored data, or other people's data | Warn only |
 | **Total** | **300 to 470** | **340** | | |
 
-**Changed 2026-12-31:** every rule shipped in tasks 1 to 3 suggests **block**, also where
+**Changed 2026-12-31:** every rule in the first eight categories suggests **block**, also where
 the table says warn. The admin's setting still decides, and nothing is on by default.
 
 **The number is a target, not a promise.** A rule ships only if it passes section 8. If a
@@ -84,7 +84,7 @@ format as today. Extra fields sit under `votal`:
 | `industries` | `[banking]` | Empty means all |
 | `stages` | `[input, output]` | Prompts, replies or both |
 | `checksum` | `{selection: number, validator: verhoeff}` | The number must also pass this check |
-| `window` | `1000` (the default) | How far from a fixed word the rule reads, in characters |
+| `window` | `400` (the default) | How far from a fixed word the rule reads, in characters |
 | `tests` | `match`, `no_match` | Samples run in CI |
 
 `checksum` reuses `core/dlp/validators.py`. Plain Sigma has no checksum, so it works only
@@ -196,7 +196,7 @@ real customer traffic, so we quote no accuracy figure. Warn mode gives that answ
 3. **Government IDs, personal and banking**: 140 rules with the 5 from task 1 (68, 40 and
    32), for 54 countries. IDs with a public check digit rule are verified.
 4. **Portal page and API.**
-5. **Health, source code and confidential documents**: about 60 rules.
+5. **Health, source code and confidential documents**: 61 rules (22, 20 and 19 more).
 6. **Exfiltration and AI leakage**: about 60 rules, warn only.
 7. **Defaults for new customers, and customer docs.**
 
