@@ -1,6 +1,6 @@
 # Spec: Agent detection tool attribution, detection history and exports
 
-Status: draft, awaiting approval (2026-12-31).
+Status: APPROVED 2026-12-31 with the recommended options: D1 A (print-ready HTML report, saved as PDF by the browser; no new dependency), D2 salted network hash and JA4 only (no IP, no ASN), D3 90 days.
 Source: customer feedback on AI agent detection.
 
 ## 1. Problem & outcome
