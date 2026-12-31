@@ -10,6 +10,7 @@ detection:
     message|re: '(?i)\b(?:strictly (?:private and )?confidential|(?:for )?internal use only|for internal circulation(?: only)?|(?:classification|sensitivity)\s*[:=-]\s*(?:internal|confidential|restricted|secret))\b'
   condition: marking
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -31,6 +32,7 @@ detection:
     message|re: '(?i)\bTLP: ?(?:RED|AMBER(?:\+STRICT)?)\b(?! (?:means|is|stands))'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -52,6 +54,7 @@ detection:
     message|re: '(?i)(?-i:\bTOP SECRET\b|\bSECRET//|\bCUI//|\bNOFORN\b|\bOFFICIAL[- ]SENSITIVE\b)|\brestreint ue\b|\bvs-nfd\b|nur für den dienstgebrauch'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -73,6 +76,7 @@ detection:
     message|re: '(?i)(?:(?:^|\n|[|*(\[-])[ \t]*(?:strictly )?(?:do not (?:distribute|forward|share|circulate)|not for (?:distribution|circulation|external (?:use|distribution)))\b|\b(?:confidential|draft|internal|privileged)\b[^\n]{0,30}\b(?:do not (?:distribute|forward|share|circulate)|not for (?:distribution|circulation|external))|\b(?:management|board|ceo|executive) eyes only)'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -94,6 +98,7 @@ detection:
     message|re: '(?i)attorney[-– ]client privilege[d]?(?! (?:is|means|law|protects|applies))|privileged (?:and|&) confidential|attorney work product|\blegally privileged\b[^\n]{0,20}(?:[:.\n]|$)|subject to legal (?:professional )?privilege'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -115,6 +120,7 @@ detection:
     message|re: '(?i)\bsettlement (?:amount|offer|terms|agreement)[ \t]*[:=\n][ \t]*(?!(?:required|optional|template|none|tbd|null|n/?a|example)\b)\S|\blitigation (?:strategy|hold|reserve|risk)[ \t]*[:=\n][ \t]*(?!(?:required|optional|template|none|tbd|null|n/?a|example)\b)\S|\bour (?:lawsuit|litigation) (?:against|with) [A-Z0-9]'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -136,6 +142,7 @@ detection:
     message|re: '(?i)(?:shared|provided|disclosed|covered|sent|subject|received) (?:to you )?(?:under|by|to) (?:an? |the |our )?(?:nda|non-?disclosure agreement)\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -157,6 +164,7 @@ detection:
     message|re: '(?i)\b(?:minutes of the (?:meeting of the )?board|board (?:meeting )?minutes|board (?:resolution|paper|pack))(?:[^\n]{0,60}(?:\bheld on\b|[:=#\n])[ \t]*(?!(?:required|template)\b)\S)|\bRESOLVED,? that the (?:board|company)\b'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -178,6 +186,7 @@ detection:
     message|re: '(?i)\b(?:proposed|planned|confidential|potential|pending) (?:acquisition|merger|takeover) (?:of|with|by) \w|\bletter of intent (?:to acquire|for the (?:acquisition|purchase))|\b(?:data room|due diligence)\b[^\n]{0,30}\b(?:confidential|project [a-z]+)|\bproject \w+\b[^\n]{0,40}\b(?:to acquire|acquisition target|merger)\b'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -199,6 +208,7 @@ detection:
     message|re: '(?i)\b(?:unaudited|unpublished|preliminary|draft|not yet public|pre-release)\b[^\n]{0,60}\b(?:results|earnings|revenue|ebitda|profit|financial statements)\b[^\n]{0,60}\d|\b(?:revenue|ebitda|earnings|sales) (?:forecast|guidance)\b[^\n]{0,40}\b(?:confidential|internal)\b'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -220,6 +230,7 @@ detection:
     message|re: '(?i)\bmaterial(?:,)? non-?public information\b(?! (?:is|means))|\bmnpi\b[ \t]*[:=-]|\bthis (?:is|contains) inside information\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -262,6 +273,7 @@ detection:
     message|re: '(?i)\b(?:gross margin|profit margin|floor price|minimum price|cost price|walk-away price|max(?:imum)? discount)(?: (?:for|on|per) [\w ]{1,30})?[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?[$€£₹]?\d|\b(?:internal|confidential|partner|dealer) (?:price list|pricing)\b[ \t]*[:=\n][ \t]*(?!required)\S'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -283,7 +295,7 @@ detection:
     message|re: '(?i)\b(?:customer|client|lead|prospect) list\b[\s\S]{0,300}?(?:[\w.+-]+@[\w-]+\.\w+[\s\S]{0,200}?){3}|(?:^|\n)[^\n]{0,60}\b(?:customer|client)[_ ]name[,;|\t]\S[^\n]{0,200}\n(?:[^\n]*[,;|\t][^\n]*\n?){3,}'
   condition: key
 votal:
-  window: 4000
+  window: 3600
   suggested: block
   tests:
     match:
@@ -305,6 +317,7 @@ detection:
     message|re: '(?i)\b(?:planned|upcoming|confidential|proposed|draft) (?:layoffs?|redundanc(?:y|ies)|reduction in force|restructuring|reorgani[sz]ation)\b|\b(?:layoff|redundancy|termination) list\b[ \t]*[:=\n]\s*(?!required)\S'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -326,6 +339,7 @@ detection:
     message|re: '(?i)\b(?:salary|pay|compensation) (?:bands?|grades?|ranges?)\b[^\n]{0,40}?(?:[:=\n]|\bfor\b)[^\n]{0,60}?\d[\d,.]{2,}k?[^\n]{0,12}?(?:-|–|to)[^\n]{0,4}?\d'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -347,6 +361,7 @@ detection:
     message|re: '(?i)\b(?:deal|opportunity) (?:size|value|amount)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?[$€£₹]?\d[\d,.]*[km]?\b|\bpipeline\b[^\n]{0,30}\b(?:account|customer|client)\b[^\n]{0,60}[$€£₹]\d'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -368,6 +383,7 @@ detection:
     message|re: '(?i)\binternal audit (?:report|findings?)\b[ \t]*[:=\n][ \t]*(?!(?:required|optional|template|none|tbd|null|n/?a|example)\b)\S|\baudit finding(?: (?:no\.?|#)?\d+)?[ \t]*[:=][ \t]*(?!(?:required|none|template)\b)\S'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -389,6 +405,7 @@ detection:
     message|re: '(?i)\b(?:security incident|data breach|incident) (?:report|post-?mortem)\b[\s\S]{0,200}?\b(?:root cause|affected|impact|timeline|records exposed)\b[ \t]*[:=][ \t]*(?!(?:required|tbd|none)\b)\S|\b(?:undisclosed|unreported) (?:data )?breach\b'
   condition: key
 votal:
+  window: 350
   suggested: block
   tests:
     match:
@@ -410,6 +427,7 @@ detection:
     message|re: '(?i)\bthis (?:master |services? |license |licence |supply |employment |consulting |lease |[a-z]+ ){0,3}agreement\b[^\n]{0,60}\b(?:is (?:made|entered into)|between|dated)\b|\bcontract (?:value|price|number|no\.?)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[^\n]{0,12}\d)[$€£₹A-Z0-9][\w,./-]{3,}'
   condition: key
 votal:
+  window: 250
   suggested: block
   tests:
     match:

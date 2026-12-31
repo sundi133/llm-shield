@@ -12,6 +12,7 @@ detection:
     message|re: '\b(?:AKIA|ASIA)[A-Z0-9]{16}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -57,6 +58,7 @@ detection:
     message|re: '\bxox[baprs]-[A-Za-z0-9-]{10,}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -78,6 +80,7 @@ detection:
     message|re: '\bsk-(?:proj-|ant-(?:api\d{2}-)?)?(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -99,6 +102,7 @@ detection:
     message|re: '\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -120,6 +124,7 @@ detection:
     message|re: '\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -141,6 +146,7 @@ detection:
     message|re: '\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'
   condition: jwt
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -162,6 +168,7 @@ detection:
     message|re: '\bsk-or-v1-[0-9a-f]{64}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -183,6 +190,7 @@ detection:
     message|re: '\b(?:hf|api_org)_[A-Za-z0-9]{34}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -204,6 +212,7 @@ detection:
     message|re: '\bgsk_[A-Za-z0-9]{52}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -225,6 +234,7 @@ detection:
     message|re: '\bxai-[A-Za-z0-9]{80}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -246,6 +256,7 @@ detection:
     message|re: '\bpplx-[A-Za-z0-9]{48}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -267,6 +278,7 @@ detection:
     message|re: '\br8_[A-Za-z0-9]{37}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -288,6 +300,7 @@ detection:
     message|re: '\blsv2_(?:pt|sk)_[0-9a-f]{32}_[0-9a-f]{10}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -309,6 +322,7 @@ detection:
     message|re: '\bsk-lf-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -330,6 +344,7 @@ detection:
     message|re: '\bnvapi-[A-Za-z0-9_-]{60,70}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -351,6 +366,7 @@ detection:
     message|re: '\bpcsk_[A-Za-z0-9]{4,8}_[A-Za-z0-9]{50,70}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -372,6 +388,7 @@ detection:
     message|re: '\btvly-(?:dev-|prod-)?[A-Za-z0-9_-]{32,64}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -393,6 +410,7 @@ detection:
     message|re: '\bsk_[0-9a-f]{48}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -414,6 +432,7 @@ detection:
     message|re: '\bdapi[0-9a-f]{32}(?:-\d)?(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -435,6 +454,7 @@ detection:
     message|re: '(?i)\bwandb[a-z_ .-]{0,20}(?:key|login)[\"'']?\s*[:=(]?\s*[\"'']?[0-9a-f]{40}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -456,6 +476,7 @@ detection:
     message|re: '\bfc-[0-9a-f]{32}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -477,6 +498,7 @@ detection:
     message|re: '\bABSK[A-Za-z0-9+/]{109,269}={0,2}(?![A-Za-z0-9+/=])'
   condition: key
 votal:
+  window: 300
   suggested: block
   tests:
     match:
@@ -498,6 +520,7 @@ detection:
     message|re: '\bGOCSPX-[A-Za-z0-9_-]{28}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -519,6 +542,7 @@ detection:
     message|re: '\bya29\.[0-9A-Za-z_-]{30,}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -540,6 +564,7 @@ detection:
     message|re: '(?<![A-Za-z0-9/])1//0[0-9A-Za-z_-]{40,}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -561,6 +586,7 @@ detection:
     message|re: '(?<![A-Za-z0-9_~.-])[A-Za-z0-9_~.]{3}\dQ~[A-Za-z0-9_~.-]{31,34}(?![A-Za-z0-9_~.-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -582,6 +608,7 @@ detection:
     message|re: '(?<![A-Za-z0-9])[A-Za-z0-9]{76}AZDO[A-Za-z0-9]{4}(?![A-Za-z0-9])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -603,6 +630,7 @@ detection:
     message|re: '(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{44}AzFu[A-Za-z0-9_-]{5}[AQgw]=='
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -624,6 +652,7 @@ detection:
     message|re: '\bLTAI[A-Za-z0-9]{12,20}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -645,6 +674,7 @@ detection:
     message|re: '\bAKID[A-Za-z0-9]{32}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -666,6 +696,7 @@ detection:
     message|re: '\bdo[opr]_v1_[0-9a-f]{64}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -687,6 +718,7 @@ detection:
     message|re: '\bHRKU-[A-Za-z0-9_-]{36,80}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -708,6 +740,7 @@ detection:
     message|re: '\bv1\.0-[0-9a-f]{24}-[0-9a-f]{146}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -729,6 +762,7 @@ detection:
     message|re: '\b(?:fm2_[A-Za-z0-9+/=_-]{100,}|fo1_[A-Za-z0-9_-]{43})'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -750,6 +784,7 @@ detection:
     message|re: '\bnfp_[A-Za-z0-9]{36,40}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -771,6 +806,7 @@ detection:
     message|re: '\b(?:sbp_[0-9a-f]{40}|sb_secret_[A-Za-z0-9_-]{30,45})(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -792,6 +828,7 @@ detection:
     message|re: '\bpscale_(?:tkn|pw|oauth)_[A-Za-z0-9._=-]{32,64}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -813,6 +850,7 @@ detection:
     message|re: '\bgl(?:pat|dt|rt|ptt|cbt|soat|ft)-[A-Za-z0-9_.-]{20,}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -834,6 +872,7 @@ detection:
     message|re: '\bATBB[A-Za-z0-9]{32}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -855,6 +894,7 @@ detection:
     message|re: '\bATATT3[A-Za-z0-9_=-]{100,}'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -876,6 +916,7 @@ detection:
     message|re: '\bnpm_[A-Za-z0-9]{36}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -897,6 +938,7 @@ detection:
     message|re: '\bpypi-AgE[A-Za-z0-9_-]{60,}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -918,6 +960,7 @@ detection:
     message|re: '\brubygems_[0-9a-f]{48}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -939,6 +982,7 @@ detection:
     message|re: '\bdckr_[po]at_[A-Za-z0-9_-]{27,40}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -960,6 +1004,7 @@ detection:
     message|re: '\boy2[a-z0-9]{43}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -981,6 +1026,7 @@ detection:
     message|re: '\bcio[A-Za-z0-9]{32}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1002,6 +1048,7 @@ detection:
     message|re: '\b[A-Za-z0-9]{14}\.atlasv1\.[A-Za-z0-9_=-]{60,70}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1023,6 +1070,7 @@ detection:
     message|re: '\bhv[sb]\.[A-Za-z0-9_-]{24,}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1044,6 +1092,7 @@ detection:
     message|re: '\bpul-[0-9a-f]{40}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1065,6 +1114,7 @@ detection:
     message|re: '\bdp\.(?:pt|st|ct|sa|scim|audit)\.(?:[a-z0-9_-]{2,35}\.)?[A-Za-z0-9]{40,44}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1086,6 +1136,7 @@ detection:
     message|re: '\bPMAK-[0-9a-f]{24}-[0-9a-f]{34}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1107,6 +1158,7 @@ detection:
     message|re: '\blin_api_[A-Za-z0-9]{40}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1128,6 +1180,7 @@ detection:
     message|re: '\b(?:ntn_\d{11}[A-Za-z0-9]{35}|secret_[A-Za-z0-9]{43})(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1149,6 +1202,7 @@ detection:
     message|re: '\bfigd_[A-Za-z0-9_-]{40,}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1170,6 +1224,7 @@ detection:
     message|re: '\b(?:sntryu_[0-9a-f]{64}|sntrys_eyJ[A-Za-z0-9+/=_-]{60,})'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1191,6 +1246,7 @@ detection:
     message|re: '\b(?:glsa_[A-Za-z0-9]{32}_[0-9a-fA-F]{8}|glc_[A-Za-z0-9+/]{60,}={0,2})'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1212,6 +1268,7 @@ detection:
     message|re: '\bNRAK-[A-Z0-9]{27}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1233,6 +1290,7 @@ detection:
     message|re: '\bdt0[a-z]\d{2}\.[A-Z0-9]{8,24}\.[A-Z0-9]{64}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1254,6 +1312,7 @@ detection:
     message|re: '(?i)\b(?:datadog|dd)[_ -](?:api|app|application)[_ -]?key[\"'']?\s*[:=]\s*[\"'']?(?:[0-9a-f]{40}|[0-9a-f]{32})(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -1275,6 +1334,7 @@ detection:
     message|re: '\bphx_[A-Za-z0-9]{43,48}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1296,6 +1356,7 @@ detection:
     message|re: '\bbkua_[0-9a-f]{40}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1317,6 +1378,7 @@ detection:
     message|re: '\bsq[upa]_[0-9a-f]{40}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1338,6 +1400,7 @@ detection:
     message|re: '\bAKCp[A-Za-z0-9]{69,73}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1359,6 +1422,7 @@ detection:
     message|re: '\bpat[A-Za-z0-9]{14}\.[0-9a-f]{64}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1380,6 +1444,7 @@ detection:
     message|re: '\bxapp-\d-[A-Z0-9]{8,14}-\d{10,14}-[a-z0-9]{40,70}\b'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -1401,6 +1466,7 @@ detection:
     message|re: 'hooks\.slack\.com/(?:services/T[A-Z0-9]{6,}/B[A-Z0-9]{6,}/[A-Za-z0-9]{20,}|workflows/T[A-Z0-9]{6,}/A[A-Z0-9]{6,}/\d{10,}/[A-Za-z0-9]{20,})'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -1422,6 +1488,7 @@ detection:
     message|re: 'discord(?:app)?\.com/api/webhooks/\d{17,20}/[A-Za-z0-9_-]{60,72}'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -1443,6 +1510,7 @@ detection:
     message|re: '(?i)\.webhook\.office\.com/webhookb2/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}@[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/IncomingWebhook/[0-9a-z]{32}'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -1464,6 +1532,7 @@ detection:
     message|re: '(?<!\d)\d{8,10}:AA[A-Za-z0-9_-]{33}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1485,6 +1554,7 @@ detection:
     message|re: '\bSK[0-9a-f]{32}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1506,6 +1576,7 @@ detection:
     message|re: '\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1527,6 +1598,7 @@ detection:
     message|re: '\bkey-[0-9a-f]{32}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1548,6 +1620,7 @@ detection:
     message|re: '(?<![0-9a-f])[0-9a-f]{32}-us\d{1,2}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1569,6 +1642,7 @@ detection:
     message|re: '\bxkeysib-[0-9a-f]{64}-[A-Za-z0-9]{16}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1590,6 +1664,7 @@ detection:
     message|re: '\bre_[A-Za-z0-9]{8}_[A-Za-z0-9]{24}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1611,6 +1686,7 @@ detection:
     message|re: '\bshp(?:at|ca|pa|ss)_[0-9a-fA-F]{32}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1632,6 +1708,7 @@ detection:
     message|re: '\b(?:sq0atp-[A-Za-z0-9_-]{22}|EAAA[A-Za-z0-9_-]{60}|sq0csp-[A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1653,6 +1730,7 @@ detection:
     message|re: '\bwhsec_[A-Za-z0-9+/]{32,}={0,2}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1674,6 +1752,7 @@ detection:
     message|re: 'access_token\$production\$[0-9a-z]{16}\$[0-9a-f]{32}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1695,6 +1774,7 @@ detection:
     message|re: '\brzp_live_[A-Za-z0-9]{14}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1716,6 +1796,7 @@ detection:
     message|re: '\baccess-production-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1737,6 +1818,7 @@ detection:
     message|re: '\bFLWSECK-[0-9A-Za-z]{32,40}-X\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1758,6 +1840,7 @@ detection:
     message|re: '\bpat-(?:na|eu|ap)\d-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1779,6 +1862,7 @@ detection:
     message|re: '\bEAA[A-Za-z0-9]{100,}'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -1800,6 +1884,7 @@ detection:
     message|re: '\bsk\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1821,6 +1906,7 @@ detection:
     message|re: '\b00D[A-Za-z0-9]{12,15}![A-Za-z0-9._]{80,}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1842,6 +1928,7 @@ detection:
     message|re: '\bSSWS\s+00[A-Za-z0-9_-]{40}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1863,6 +1950,7 @@ detection:
     message|re: '\bops_eyJ[A-Za-z0-9+/_-]{100,}={0,2}'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -1884,6 +1972,7 @@ detection:
     message|re: '\bCFPAT-[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -1905,6 +1994,7 @@ detection:
     message|re: '\btfp_[A-Za-z0-9_.=-]{40,64}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:

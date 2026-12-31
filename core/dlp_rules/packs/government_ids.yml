@@ -57,6 +57,7 @@ detection:
     message|re: '(?i)(?:voter(?:''?s)? ?(?:id|identity|card)|epic (?:no|number)|मतदाता)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z]{3}[0-9]{7})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [IN]
   suggested: block
   tests:
@@ -79,6 +80,7 @@ detection:
     message|re: '(?i)(?:passport)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-PR-WY][1-9][0-9]{5}[1-9])(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [IN]
   suggested: block
   tests:
@@ -101,6 +103,7 @@ detection:
     message|re: '(?i)(?:(?:driving|driver''?s?) licen[cs]e|\bdl (?:no|number))[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z]{2}[ -]?[0-9]{2}[ -]?(?:19|20)[0-9]{2}[ -]?[0-9]{7})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [IN]
   suggested: block
   tests:
@@ -123,6 +126,7 @@ detection:
     message|re: '(?i)(?:\buan\b|universal account n(?:o|umber))[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>1[0-9]{11})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [IN]
   suggested: block
   tests:
@@ -145,6 +149,7 @@ detection:
     message|re: '(?i)(?:(?:u\.?s\.?a?|american|united states)[^\n0-9]{0,12}passport|passport[^\n0-9]{0,12}(?:u\.?s\.?a?\b|american|united states))[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z]?[0-9]{8,9})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [US]
   suggested: block
   tests:
@@ -167,6 +172,7 @@ detection:
     message|re: '(?i)(?:\bitin\b|taxpayer identification)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>9[0-9]{2}[- ]?(?:5[0-9]|6[0-5]|7[0-9]|8[0-8]|9[0-24-9])[- ]?[0-9]{4})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [US]
   suggested: block
   tests:
@@ -189,6 +195,7 @@ detection:
     message|re: '(?i)(?:driver[’'']?s? licen[cs]e|\bdl ?#)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?=[A-Z0-9]*[0-9]{5})[A-Z]{0,2}[0-9]{6,13})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 150
   countries: [US]
   suggested: block
   tests:
@@ -211,6 +218,7 @@ detection:
     message|re: '(?i)(?:\bein\b|employer identification)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2}-[0-9]{7})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [US]
   suggested: block
   tests:
@@ -233,6 +241,7 @@ detection:
     message|re: '(?i)(?:alien (?:registration|number)|\ba-number|\buscis|green card)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>A[- ]?[0-9]{8,9})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [US]
   suggested: block
   tests:
@@ -255,6 +264,7 @@ detection:
     message|re: '(?i)(?:national insurance|\bni (?:no|number)|\bnino\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z] ?[0-9]{2} ?[0-9]{2} ?[0-9]{2} ?[A-D])(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [GB]
   suggested: block
   tests:
@@ -277,6 +287,7 @@ detection:
     message|re: '(?i)(?:\butr\b|taxpayer reference)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{5} ?[0-9]{5})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [GB]
   suggested: block
   tests:
@@ -299,6 +310,7 @@ detection:
     message|re: '(?i)(?:(?:uk|british)[^\n0-9]{0,12}passport|passport[^\n0-9]{0,12}(?:\buk\b|british))[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{9})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [GB]
   suggested: block
   tests:
@@ -321,6 +333,7 @@ detection:
     message|re: '(?i)(?:driving licence|driver number)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z9]{5}[0-9]{6}[A-Z9]{2}[0-9][A-Z]{2})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [GB]
   suggested: block
   tests:
@@ -343,6 +356,7 @@ detection:
     message|re: '(?i)(?:\bppsn?\b|personal public service)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{7}[A-W][A-IW]?)(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [IE]
   suggested: block
   tests:
@@ -365,6 +379,7 @@ detection:
     message|re: '(?i)(?:social insurance|\bsin(?: (?:no|number)|:)|assurance sociale)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-79][0-9]{2}[ -]?[0-9]{3}[ -]?[0-9]{3})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [CA]
   suggested: block
   checksum: {selection: key, validator: luhn}
@@ -388,6 +403,7 @@ detection:
     message|re: '(?i)(?:canad(?:a|ian)[^\n0-9]{0,12}passport|passport[^\n0-9]{0,12}canad(?:a|ian))[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z]{2}[0-9]{6})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [CA]
   suggested: block
   tests:
@@ -410,6 +426,7 @@ detection:
     message|re: '(?i)(?:\btfn\b|tax file n)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{3}[ -]?[0-9]{3}[ -]?[0-9]{3})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [AU]
   suggested: block
   checksum: {selection: key, validator: {name: weighted_mod, weights: [1, 4, 3, 7, 5, 8, 6, 9], modulus: 11}}
@@ -433,6 +450,7 @@ detection:
     message|re: '(?i)(?:australian?[^\n0-9]{0,12}passport|passport[^\n0-9]{0,12}australian?)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z]{1,2}[0-9]{7})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [AU]
   suggested: block
   tests:
@@ -455,6 +473,7 @@ detection:
     message|re: '(?i)(?:\bird\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2,3}[ -]?[0-9]{3}[ -]?[0-9]{3})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [NZ]
   suggested: block
   tests:
@@ -477,6 +496,7 @@ detection:
     message|re: '(?i)(?:steuer-?id(?:entifikationsnummer|ent-?nr|nr)?|steuer-identifikationsnummer|\bidnr)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-9][0-9] ?[0-9]{3} ?[0-9]{3} ?[0-9]{3})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [DE]
   suggested: block
   tests:
@@ -499,6 +519,7 @@ detection:
     message|re: '(?i)(?:personalausweis|ausweisnummer)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[CFGHJKLMNPRTVWXYZ][0-9CFGHJKLMNPRTVWXYZ]{7}[0-9][0-9]?)(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [DE]
   suggested: block
   tests:
@@ -521,6 +542,7 @@ detection:
     message|re: '(?i)(?:rentenversicherung(?:s?(?:nummer|nr))?|sozialversicherungs(?:nummer|nr)|versicherungsnummer)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2} ?[0-9]{6} ?[A-Z] ?[0-9]{3})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [DE]
   suggested: block
   tests:
@@ -543,6 +565,7 @@ detection:
     message|re: '(?i)(?:s[ée]curit[ée] sociale|\bnir\b|carte vitale)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[12] ?[0-9]{2} ?(?:0[1-9]|1[0-2]|[2-9][0-9]) ?(?:[0-9]{2}|2[AB]) ?[0-9]{3} ?[0-9]{3}(?: ?[0-9]{2})?)(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [FR]
   suggested: block
   tests:
@@ -565,6 +588,7 @@ detection:
     message|re: '(?i)(?:\b(?:dni|nie|nif)\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:[0-9]{8}|[XYZ][0-9]{7})[- ]?[A-Z])(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [ES]
   suggested: block
   tests:
@@ -587,6 +611,7 @@ detection:
     message|re: '(?i)(?:cod(?:ice|\.)? fisc(?:ale|\.)?)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z]{6}[0-9]{2}[A-EHLMPRST][0-9]{2}[A-Z][0-9]{3}[A-Z])(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [IT]
   suggested: block
   tests:
@@ -609,6 +634,7 @@ detection:
     message|re: '(?i)(?:\bnif\b|contribuinte)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1235689][0-9]{2} ?[0-9]{3} ?[0-9]{3})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [PT]
   suggested: block
   checksum: {selection: key, validator: {name: weighted_mod, weights: [9, 8, 7, 6, 5, 4, 3, 2], modulus: 11, subtract: true, remainder_map: {'10': 0}}}
@@ -632,6 +658,7 @@ detection:
     message|re: '(?i)(?:\bbsn\b|burgerservice(?:nummer|nr)|sofinummer)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{4}[. ]?[0-9]{2}[. ]?[0-9]{3})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [NL]
   suggested: block
   checksum: {selection: key, validator: {name: weighted_mod, weights: [9, 8, 7, 6, 5, 4, 3, 2], modulus: 11}}
@@ -655,6 +682,7 @@ detection:
     message|re: '(?i)(?:rijksregister(?:nummer|nr)?|registre national|national register|\binsz\b|\bniss\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2}\.?(?:0[1-9]|1[0-2])\.?(?:0[1-9]|[12]\d|3[01])[- ]?[0-9]{3}[. ]?[0-9]{2})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [BE]
   suggested: block
   tests:
@@ -677,6 +705,7 @@ detection:
     message|re: '(?i)(?:\bahv|\bavs\b|sozialversicherungsnummer)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>756\.?[0-9]{4}\.?[0-9]{4}\.?[0-9]{2})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [CH]
   suggested: block
   checksum: {selection: key, validator: {name: weighted_mod, weights: [1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3], modulus: 10, subtract: true}}
@@ -700,6 +729,7 @@ detection:
     message|re: '(?i)(?:sozialversicherungsnummer|\bsvnr|sv-nummer)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-9][0-9]{3} ?(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])[0-9]{2})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [AT]
   suggested: block
   tests:
@@ -722,6 +752,7 @@ detection:
     message|re: '(?i)(?:personnummer|samordningsnummer)[^\n0-9]{0,25}?(?:19|20)?(?P<v>[0-9]{2}(?:0[1-9]|1[0-2])[0-9]{2}[-+ ]?[0-9]{4})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [SE]
   suggested: block
   checksum: {selection: key, validator: luhn}
@@ -745,6 +776,7 @@ detection:
     message|re: '(?i)(?:f[øo]dselsnummer|personnummer|d-nummer)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-7][0-9][0-9]{4} ?[0-9]{5})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: ['NO']
   suggested: block
   checksum: {selection: key, validator: {name: weighted_mod, weights: [5, 4, 3, 2, 7, 6, 5, 4, 3, 2], modulus: 11, subtract: true}}
@@ -768,6 +800,7 @@ detection:
     message|re: '(?i)(?:\bcpr(?:-?n(?:umme)?r)?\b|personnummer)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])[0-9]{2}[- ]?[0-9]{4})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [DK]
   suggested: block
   tests:
@@ -790,6 +823,7 @@ detection:
     message|re: '(?i)(?:henkil[öo]tunnus|\bhetu\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])[0-9]{2}[-+A-FU-Y][0-9]{3}[0-9A-FHJ-NPR-Y])(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [FI]
   suggested: block
   tests:
@@ -812,6 +846,7 @@ detection:
     message|re: '(?i)(?:\bpesel\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{11})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [PL]
   suggested: block
   checksum: {selection: key, validator: {name: weighted_mod, weights: [1, 3, 7, 9, 1, 3, 7, 9, 1, 3], modulus: 10, subtract: true}}
@@ -835,6 +870,7 @@ detection:
     message|re: '(?i)(?:rodn[ée] [čc](?:[íi]slo|\.)?)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2}[0-8][0-9](?:0[1-9]|[12]\d|3[01])/?[0-9]{3,4})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [CZ, SK]
   suggested: block
   tests:
@@ -857,6 +893,7 @@ detection:
     message|re: '(?i)(?:\bcnp\b|cod numeric personal)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-9][0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[0-9]{6})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [RO]
   suggested: block
   checksum: {selection: key, validator: {name: weighted_mod, weights: [2, 7, 9, 1, 4, 6, 3, 5, 8, 2, 7, 9], modulus: 11, remainder_map: {'10': 1}}}
@@ -880,6 +917,7 @@ detection:
     message|re: '(?i)(?:\bamka\b|αμκα)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])[0-9]{7})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [GR]
   suggested: block
   checksum: {selection: key, validator: luhn}
@@ -903,6 +941,7 @@ detection:
     message|re: '(?i)(?:kimlik|\btckn\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-9][0-9]{10})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [TR]
   suggested: block
   checksum: {selection: key, validator: {name: weighted_mod, weights: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1], modulus: 10}}
@@ -926,6 +965,7 @@ detection:
     message|re: '(?i)(?:teudat zehut|תעודת זהות|israeli id)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{9})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [IL]
   suggested: block
   checksum: {selection: key, validator: luhn}
@@ -949,6 +989,7 @@ detection:
     message|re: '(?<![0-9A-Za-z-])(?P<v>784-?(?:19|20)[0-9]{2}-?[0-9]{7}-?[0-9])(?![0-9A-Za-z-])'
   condition: key
 votal:
+  window: 100
   countries: [AE]
   suggested: block
   checksum: {selection: key, validator: luhn}
@@ -972,6 +1013,7 @@ detection:
     message|re: '(?i)(?:iqama|saudi (?:national )?id|national id|إقامة|الهوية)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[12][0-9]{9})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [SA]
   suggested: block
   checksum: {selection: key, validator: luhn}
@@ -995,6 +1037,7 @@ detection:
     message|re: '(?i)(?:national id|الرقم القومي|egyptian id)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[23][0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:0[1-4]|[1-3][0-9]|88)[0-9]{5})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [EG]
   suggested: block
   tests:
@@ -1017,6 +1060,7 @@ detection:
     message|re: '(?i)(?:\bid (?:number|no)|south african id|identity number|rsa id)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[0-9]{4}[01][89][0-9])(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [ZA]
   suggested: block
   checksum: {selection: key, validator: luhn}
@@ -1040,6 +1084,7 @@ detection:
     message|re: '(?i)(?:\bnin\b|national identification number)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-9][0-9]{10})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [NG]
   suggested: block
   tests:
@@ -1062,6 +1107,7 @@ detection:
     message|re: '(?i)(?:\bkra\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[AP][0-9]{9}[A-Z])(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [KE]
   suggested: block
   tests:
@@ -1084,6 +1130,7 @@ detection:
     message|re: '(?i)(?:\bnric\b|\bfin (?:no|number)|singpass)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[STFGM][0-9]{7}[A-Z])(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [SG]
   suggested: block
   tests:
@@ -1106,6 +1153,7 @@ detection:
     message|re: '(?i)(?:mykad|kad pengenalan|\bic (?:number|no)|\bnric\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-?[0-9]{2}-?[0-9]{4})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [MY]
   suggested: block
   tests:
@@ -1128,6 +1176,7 @@ detection:
     message|re: '(?i)(?:\bnik\b|\bktp\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-9][0-9]{5}(?:[0-6][0-9]|7[01])(?:0[1-9]|1[0-2])[0-9]{6})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [ID]
   suggested: block
   tests:
@@ -1150,6 +1199,7 @@ detection:
     message|re: '(?i)(?:thai (?:national )?id|บัตรประชาชน|ประจำตัวประชาชน)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-8][- ]?[0-9]{4}[- ]?[0-9]{5}[- ]?[0-9]{2}[- ]?[0-9])(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [TH]
   suggested: block
   checksum: {selection: key, validator: {name: weighted_mod, weights: [13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2], modulus: 11, subtract: true, remainder_map: {'0': 1, '10': 0}}}
@@ -1173,6 +1223,7 @@ detection:
     message|re: '(?i)(?:\bcccd\b|c[ăa]n c[ưu][ớo]c|\bcmnd\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>0[0-9]{2}[0-3][0-9]{8})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [VN]
   suggested: block
   tests:
@@ -1195,6 +1246,7 @@ detection:
     message|re: '(?i)(?:\bsss\b|\bumid\b|philhealth|philsys)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:[0-9]{2}-[0-9]{7}-[0-9]|[0-9]{4}-[0-9]{7}-[0-9]|[0-9]{2}-[0-9]{9}-[0-9]|[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{4}))(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [PH]
   suggested: block
   tests:
@@ -1217,6 +1269,7 @@ detection:
     message|re: '(?i)(?:身份证|resident id|shenfenzheng)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-9][0-9]{5}(?:19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[0-9]{3}[0-9X])(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [CN]
   suggested: block
   tests:
@@ -1239,6 +1292,7 @@ detection:
     message|re: '(?i)(?:\bhkid\b|身份證|hong kong id)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z]{1,2}[0-9]{6}\(?[0-9A]\)?)(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [HK]
   suggested: block
   tests:
@@ -1261,6 +1315,7 @@ detection:
     message|re: '(?i)(?:身分證|taiwan(?:ese)? id)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z][12][0-9]{8})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [TW]
   suggested: block
   tests:
@@ -1283,6 +1338,7 @@ detection:
     message|re: '(?i)(?:マイナンバー|個人番号|\bmy number(?: is|:))[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{4})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [JP]
   suggested: block
   checksum: {selection: key, validator: {name: weighted_mod, weights: [6, 5, 4, 3, 2, 7, 6, 5, 4, 3, 2], modulus: 11, subtract: true, remainder_map: {'10': 0}}}
@@ -1306,6 +1362,7 @@ detection:
     message|re: '(?i)(?:주민(?:등록)?번호|resident registration|\brrn\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[- ]?[1-8][0-9]{6})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [KR]
   suggested: block
   tests:
@@ -1328,6 +1385,7 @@ detection:
     message|re: '(?i)(?:\bcnic\b|شناختی)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-7][0-9]{4}-?[0-9]{7}-?[0-9])(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [PK]
   suggested: block
   tests:
@@ -1350,6 +1408,7 @@ detection:
     message|re: '(?i)(?:\bnid\b|জাতীয় পরিচয়)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:[0-9]{17}|[0-9]{13}|[0-9]{10}))(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [BD]
   suggested: block
   tests:
@@ -1372,6 +1431,7 @@ detection:
     message|re: '(?i)(?:\bnic\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:[0-9]{9}[VX]|(?:19|20)[0-9]{10}))(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [LK]
   suggested: block
   tests:
@@ -1394,6 +1454,7 @@ detection:
     message|re: '(?i)(?:\bcpf\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{3}\.?[0-9]{3}\.?[0-9]{3}-?[0-9]{2})(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [BR]
   suggested: block
   checksum: {selection: key, validator: {name: weighted_mod, weights: [11, 10, 9, 8, 7, 6, 5, 4, 3, 2], modulus: 11, subtract: true, remainder_map: {'10': 0}}}
@@ -1417,6 +1478,7 @@ detection:
     message|re: '(?i)(?:\bcurp\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z][AEIOUX][A-Z]{2}[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[HMX][A-Z]{2}[B-DF-HJ-NP-TV-Z]{3}[0-9A-Z][0-9])(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [MX]
   suggested: block
   tests:
@@ -1439,6 +1501,7 @@ detection:
     message|re: '(?i)(?:\bcui[lt]\b|documento nacional)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:2[03467][- ]?[0-9]{8}[- ]?[0-9]|[0-9]{2}\.[0-9]{3}\.[0-9]{3}))(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [AR]
   suggested: block
   tests:
@@ -1461,6 +1524,7 @@ detection:
     message|re: '(?i)(?:\bru[tn]\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{1,2}\.?[0-9]{3}\.?[0-9]{3}-[0-9K])(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [CL]
   suggested: block
   tests:
@@ -1483,6 +1547,7 @@ detection:
     message|re: '(?i)(?:c[ée]dula)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:[0-9]{1,3}\.[0-9]{3}\.[0-9]{3}(?:\.[0-9]{3})?|[0-9]{8,10}))(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [CO, EC]
   suggested: block
   tests:
@@ -1505,6 +1570,7 @@ detection:
     message|re: '(?i)(?:паспорт|снилс|\bsnils\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:[0-9]{2} ?[0-9]{2} ?[0-9]{6}|[0-9]{3}-[0-9]{3}-[0-9]{3} [0-9]{2}))(?![0-9A-Za-z])'
   condition: key
 votal:
+  window: 100
   countries: [RU]
   suggested: block
   tests:

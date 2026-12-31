@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Optional
 
-from core.dlp_rules.loader import CATEGORIES, SPANS, STAGES, Rule, catalog  # noqa: F401
+from core.dlp_rules.loader import CATEGORIES, PRESENT, SPANS, STAGES, Rule, catalog  # noqa: F401
 from core.sigma import _Deadline, _prefilter_fold, policy_event
 
 log = logging.getLogger("votal.dlp_rules")
@@ -212,7 +212,7 @@ def scan(text: str, on: list[tuple[Rule, str]], stage: str = "input",
     event = policy_event(text, None, stage)
     found, aligned = _positions(event["message"])
     present = None if found is None else set(found)
-    cache: dict = {}
+    cache: dict = {PRESENT: present}
     for r, action in on:
         if not r.compiled.could_match(present):
             continue

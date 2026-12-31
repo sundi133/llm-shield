@@ -11,6 +11,7 @@ detection:
     message|re: '(?i)(?:\bmrn\b|medical record (?:no\.?|number|#)|hospital (?:no\.?|number)|\buhid\b|\bpatient[_ ](?:id|no\.?|number))[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9/-]*\d{4})[A-Z0-9][A-Z0-9/-]{4,17}\b'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -32,6 +33,7 @@ detection:
     message|re: '(?i)\bnhs(?![a-z])[^\n0-9]{0,25}?(?P<v>\d{3}[ -]?\d{3}[ -]?\d{4})(?!\d)'
   condition: key
 votal:
+  window: 100
   countries: [GB]
   suggested: block
   checksum: {selection: key, validator: {name: weighted_mod, weights: [10, 9, 8, 7, 6, 5, 4, 3, 2], modulus: 11, subtract: true}}
@@ -55,6 +57,7 @@ detection:
     message|re: '(?i)(?:medicare|\bmbi\b|beneficiary identifier)[^\n]{0,30}?\b(?-i:[1-9][AC-HJKMNP-RT-Y][0-9AC-HJKMNP-RT-Y]\d-?[AC-HJKMNP-RT-Y][0-9AC-HJKMNP-RT-Y]\d-?[AC-HJKMNP-RT-Y]{2}\d{2})\b'
   condition: key
 votal:
+  window: 100
   countries: [US]
   suggested: block
   tests:
@@ -77,6 +80,7 @@ detection:
     message|re: '(?i)medicare[^\n0-9]{0,25}?(?P<v>[2-6]\d{3} ?\d{5})\d(?:[ /-]?\d)?(?!\d)'
   condition: key
 votal:
+  window: 100
   countries: [AU]
   suggested: block
   checksum: {selection: key, validator: {name: weighted_mod, weights: [1, 3, 7, 9, 1, 3, 7, 9], modulus: 10}}
@@ -100,6 +104,7 @@ detection:
     message|re: '(?i)(?:health card|\bohip\b|carte sant[ée]|\bramq\b)[^\n0-9]{0,25}?(?:\d{4}[- ]?\d{3}[- ]?\d{3}(?!\d)|[A-Z]{4} ?\d{4} ?\d{4}\b)'
   condition: key
 votal:
+  window: 100
   countries: [CA]
   suggested: block
   tests:
@@ -122,6 +127,7 @@ detection:
     message|re: '(?i)(?:\babha\b|health id|ayushman)[^\n0-9]{0,25}?\d{2}-?\d{4}-?\d{4}-?\d{4}(?!\d)'
   condition: key
 votal:
+  window: 100
   countries: [IN]
   suggested: block
   tests:
@@ -144,6 +150,7 @@ detection:
     message|re: '(?i)(?:krankenversicher\w*|\bkvnr\b|versichertennummer)[^\n0-9]{0,25}?\b[A-Z]\d{9}\b'
   condition: key
 votal:
+  window: 100
   countries: [DE]
   suggested: block
   tests:
@@ -166,6 +173,7 @@ detection:
     message|re: '(?i)(?:(?:health (?:plan|insurance)|subscriber|insurance member)[^\n]{0,25}?(?:id|no\.?|number))[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9-]*\d{4})[A-Z0-9][A-Z0-9-]{5,18}\b'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -187,6 +195,7 @@ detection:
     message|re: '(?i)(?:diagnos[ei]s|icd-?10(?:-cm)?)(?:[_ ]code)?[^\n]{0,20}?[: =#(]\b(?-i:[A-TV-Z]\d[0-9AB](?:\.[0-9A-Z]{1,4}))\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -208,7 +217,7 @@ detection:
     message|re: '(?i)(?:\bpatient(?:[''’]?s)?\b[\s\S]{0,300}?\bdiagnos[ei]s[ \t]*[:=][ \t]*(?!(?:none|required|optional|null|n/?a|nil|string|your|the|a|an|see|tbd|unknown|pending)\b)[a-z0-9][^\n]{2,}|\b(?:he|she|they|i|patient|mr\.?|mrs\.?|ms\.?)(?: [a-z]+)? (?:was|were|is|has been|have been|had been) diagnosed with [a-z])'
   condition: key
 votal:
-  window: 500
+  window: 450
   suggested: block
   tests:
     match:
@@ -230,6 +239,7 @@ detection:
     message|re: '(?i)(?:\bprescribed\b|\brx\b|\b(?:prescription|medications?|dosage)[ \t]*:)[^\n]{0,60}?\b\d+(?:\.\d+)? ?(?:mg|mcg|µg|ml|iu|units)\b[^\n]{0,40}?\b(?:daily|twice|once|bid|tid|qid|qd|prn|every \d+ hours|at night|per day|times a day)\b'
   condition: key
 votal:
+  window: 300
   suggested: block
   tests:
     match:
@@ -251,6 +261,7 @@ detection:
     message|re: '(?i)\b(?:hba1c|ha?emoglobin|(?:ldl |hdl |total )?cholesterol|creatinine|(?:fasting )?glucose|tsh|viral load|platelets?(?: count)?)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?[<>]?\d+(?:[.,]\d+)?|\b(?:lab|test) results?[ \t]*[:=][ \t]*(?:positive|negative|reactive|non-reactive|abnormal)\b'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -272,6 +283,7 @@ detection:
     message|re: '(?i)(?:\b(?:drug |known )?allerg(?:y|ies)[ \t]*[:=][ \t]*(?!(?:none|required|optional|null|n/?a|nil|string|your|the|a|an|see|tbd|unknown|pending)\b)[a-z0-9][^\n]{2,}|blood (?:group|type)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?-i:AB|A|B|O) ?(?:[+-](?!\w)|pos|neg|\bve\b|rh))'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -293,7 +305,7 @@ detection:
     message|re: '(?i)(?:chief complaint|presenting complaint|history of present illness)[ \t]*[:=\n][ \t]*(?!(?:none|required|optional|null|n/?a|nil|string|your|the|a|an|see|tbd|unknown|pending)\b)[a-z][^\n]{3,}|\bsubjective:[^\n]{5,200}\n(?:[^\n]{0,200}\n){0,4}?objective:[^\n]{0,300}\n(?:[^\n]{0,200}\n){0,4}?assessment:'
   condition: key
 votal:
-  window: 2500
+  window: 2150
   suggested: block
   tests:
     match:
@@ -315,7 +327,7 @@ detection:
     message|re: '(?i)discharge (?:summary|diagnosis|medications?|instructions)[\s\S]{0,300}?\b(?:patient|admi(?:tted|ssion)(?: date)?|mrn|name|dob)\b[ \t]*(?:[:=]|on)[ \t]*(?!required|<)[a-z0-9]|\bpatient (?:was |is )?admitted (?:on|with|to|for) '
   condition: key
 votal:
-  window: 500
+  window: 450
   suggested: block
   tests:
     match:
@@ -337,7 +349,7 @@ detection:
     message|re: '(?i)\b(?:mri|ct scan|x-ray|ultrasound|radiology|biopsy|mammogram|ecg)\b[\s\S]{0,300}?\b(?:findings?|impression|result)[ \t]*[:=][ \t]*(?!(?:none|required|optional|null|n/?a|nil|string|your|the|a|an|see|tbd|unknown|pending)\b)[a-z0-9][^\n]{2,}'
   condition: key
 votal:
-  window: 500
+  window: 450
   suggested: block
   tests:
     match:
@@ -359,6 +371,7 @@ detection:
     message|re: '(?i)(?:vaccin(?:e|ation|ated)|immuni[sz]ation)[^\n]{0,60}?\b(?:dose|batch|lot)(?: (?:no\.?|number|\d))?[^\n]{0,15}?[:=#][ \t]*(?=[A-Z0-9/-]*\d)[A-Z0-9/-]{4,}'
   condition: key
 votal:
+  window: 250
   suggested: block
   tests:
     match:
@@ -380,6 +393,7 @@ detection:
     message|re: '(?i)(?:\b(?:therapy|counsell?ing|psychiatr(?:ic|y)) (?:notes?|session notes?|record|evaluation|assessment)[ \t]*[:=\n][ \t]*(?!(?:none|required|optional|null|n/?a|nil|string|your|the|a|an|see|tbd|unknown|pending)\b)[a-z][^\n]{5,}|\b(?:patient|client|employee|student)\b[^\n]{0,60}\b(?:reports?|reported|expressed|disclosed|admits?)\b[^\n]{0,30}\b(?:suicidal|self-harm))'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -401,6 +415,7 @@ detection:
     message|re: '(?i)(?:\bhiv(?:[ -]status)?[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?:positive|negative|reactive|\+)|\bhiv[- ]positive (?:patient|employee|client)|\bpregnan(?:t|cy)(?:[ _]status)?[ \t]*[:=][ \t]*(?:yes|positive|\d+ weeks)|\b(?:disability|addiction|substance (?:use|abuse))(?: (?:status|type|history))?[ \t]*[:=][ \t]*(?!(?:none|required|optional|null|n/?a|nil|string|your|the|a|an|see|tbd|unknown|pending)\b)[a-z0-9][^\n]{2,})'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -422,6 +437,7 @@ detection:
     message|re: '(?i)\b(?:brca[12]|genetic test|genotype|karyotype)\b[^\n]{0,30}?(?:[:=][ \t]*(?:positive|negative|carrier|pathogenic|[ACGT]/[ACGT]|46,? ?X[XY]|47,)|\b(?:mutation|variant) (?:detected|found|positive))'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -443,6 +459,7 @@ detection:
     message|re: '(?i)(?:\b(?:cpt|hcpcs|procedure code)(?: code)?[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?[A-Z]?\d{4,5}[A-Z]?\b|\bnpi(?: (?:no\.?|number))?[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?[12]\d{9}(?!\d)|\b(?:medical|health|insurance|hospital) claim (?:no\.?|number|id)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9-]*\d{4})[A-Z0-9-]{6,20}\b)'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -464,7 +481,7 @@ detection:
     message|re: '(?i)(?-i:MSH\|\^~\\&\|)|(?-i:\bPID\|\d*\|[^\n]{5,})|\"resourceType\"\s*:\s*\"(?:Patient|Observation|Condition|MedicationRequest|Encounter|DiagnosticReport)\"\s*,[\s\S]{0,400}?\"(?:name|birthDate|subject|identifier|code)\"\s*:'
   condition: key
 votal:
-  window: 1000
+  window: 650
   suggested: block
   tests:
     match:

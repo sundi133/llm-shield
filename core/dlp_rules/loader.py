@@ -55,6 +55,8 @@ _COUNTRY = re.compile(r"^[A-Z]{2}$")
 WINDOW, MAX_WINDOW = 400, 10_000
 #: In the per-scan cache: the (start, end) parts of the message this rule reads.
 SPANS = "spans"
+#: In the per-scan cache: the fixed words the message holds. Absent: not known.
+PRESENT = "present"
 
 
 @dataclass(frozen=True)
@@ -103,6 +105,27 @@ class _Near:
             raise SigmaEvalTimeout(str(e)) from e
 
 
+class _Word:
+    """A fixed word of a rule. The scan has already looked for every word once."""
+
+    kind = "literal"
+
+    def __init__(self, value):
+        self.value, self.necessary = value, value.necessary
+
+    def match(self, actual: Any, dl, cache: dict) -> bool:
+        present = cache.get(PRESENT)
+        return self.value.match(actual, dl, cache) if present is None else self.necessary in present
+
+
+def _wrap(v):
+    if v is None:
+        return None
+    if v.kind == "re":
+        return _Near(v.pattern)
+    return _Word(v) if v.kind == "literal" and v.mode == "contains" and not v.cased and v.necessary else v
+
+
 def _regexes(search) -> list[_Near]:
     return [v for fields in (search.maps or ()) for f in fields for v in f.values
             if isinstance(v, _Near)]
@@ -112,8 +135,7 @@ def _read_near(compiled: CompiledRule) -> None:
     for search in compiled.searches.values():
         for fields in search.maps or ():
             for f in fields:
-                f.values[:] = [_Near(v.pattern) if v is not None and v.kind == "re" else v
-                               for v in f.values]
+                f.values[:] = [_wrap(v) for v in f.values]
 
 
 def _add_checksum(compiled: CompiledRule, checksum: dict) -> None:

@@ -11,6 +11,7 @@ detection:
     message|re: '(?i)(?:\bdob\b|date[_ ]of[_ ]birth|birth[_ ]?date|\bborn(?: on)?\b)[\"'']?[ \t]*(?:[:=]|is|on)?[ \t]*[\"'']?(?:\d{1,2}[ /.-](?:\d{1,2}|[a-z]{3,9})[ /.,-]{1,2}(?:19|20)?\d{2}|(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|[a-z]{3,9} \d{1,2},? (?:19|20)\d{2})\b'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -32,6 +33,7 @@ detection:
     message|re: '(?i)(?:place of birth|birth ?place)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -53,6 +55,7 @@ detection:
     message|re: '(?i)(?:home|residential|permanent|mailing|postal|billing|shipping|delivery|current)[_ ]address[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?!https?|\d{1,3}\.\d{1,3}\.)(?=[^\n]{0,80}\d)(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\n]{8,}|(?:home|residential|permanent|mailing|postal|billing|shipping|delivery|current)[_ ]address[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?\d{1,5}[ ,]+[a-z][^\n]{4,}'
   condition: key
 votal:
+  window: 250
   suggested: block
   tests:
     match:
@@ -74,6 +77,7 @@ detection:
     message|re: '(?i)\b\d{1,5} (?:[NSEW]\.? )?[a-z][\w''.-]*(?: [a-z][\w''.-]*){0,3} (?:street|st|avenue|ave|road|rd|drive|dr|lane|ln|blvd|boulevard|court|ct|way)\b\.?[^\n]{0,60}?[, ](?-i:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY]) \d{5}(?:-\d{4})?\b'
   condition: key
 votal:
+  window: 300
   countries: [US]
   suggested: block
   tests:
@@ -96,6 +100,7 @@ detection:
     message|re: '(?i)(?:post ?code[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?|\b\d{1,4}[a-z]? [a-z][^\n]{2,40} (?:street|road|lane|avenue|close|drive)\b[^\n]{0,60}?[, ])(?-i:[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2})\b'
   condition: key
 votal:
+  window: 150
   countries: [GB]
   suggested: block
   tests:
@@ -118,6 +123,7 @@ detection:
     message|re: '(?i)(?:(?:tele)?phone|mobile|cell|whatsapp|contact)(?:[_ ](?:no\.?|number|num))?[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?\(?\+?\d[\d ().-]{6,18}\d(?!\d)|\btel[.:]+ ?\(?\+?\d[\d ().-]{6,18}\d(?!\d)'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -139,6 +145,7 @@ detection:
     message|re: '(?i)(?:personal|private|home|alternate|recovery)[_ ]e-?mail(?:[_ ](?:id|address))?[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?[\w.+-]{1,64}@[\w-]+\.[\w.-]+'
   condition: key
 votal:
+  window: 300
   suggested: block
   tests:
     match:
@@ -160,6 +167,7 @@ detection:
     message|re: '(?i)emergency contact(?: (?:name|number|no\.?|person|phone))?[\"'']?[ \t]*[:=][ \t]*[\"'']?(?:(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}|\(?\+?\d[\d ().-]{6,18}\d(?!\d))'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -181,6 +189,7 @@ detection:
     message|re: '(?i)(?:next of kin|nominee(?: name)?|beneficiary name)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -202,6 +211,7 @@ detection:
     message|re: '(?i)maiden name[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -223,6 +233,7 @@ detection:
     message|re: '(?i)(?:marital|civil) status[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?:single|married|divorced|widowed|separated|engaged|civil partner)'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -244,6 +255,7 @@ detection:
     message|re: '(?i)\b(?:nationality|citizenship(?: status)?)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -265,6 +277,7 @@ detection:
     message|re: '(?i)\b(?:ethnicity|ethnic (?:origin|group)|race)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?:asian|black|african|white|caucasian|hispanic|latin[oax]|indigenous|native|pacific|mixed|arab|roma|jewish|multiracial|two or more)'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -286,6 +299,7 @@ detection:
     message|re: '(?i)\b(?:religion|religious (?:belief|affiliation)|caste)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?:hindu|muslim|islam|christian|catholic|protestant|orthodox|sikh|buddhis|jain|jew|judaism|parsi|zoroastrian|bah[aá]|shinto|taois|atheis|agnostic|pagan|general\b|obc\b|sc\b|st\b|scheduled)'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -307,6 +321,7 @@ detection:
     message|re: '(?i)(?:sexual orientation|gender identity)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?:gay|lesbian|bi(?:sexual)?|straight|hetero|homo|queer|pansexual|asexual|trans|non-?binary|cis|woman|man\b|male|female)'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -328,6 +343,7 @@ detection:
     message|re: '(?i)(?:political (?:party|affiliation|opinion|view)s?|party membership|(?:trade )?union member(?:ship)?(?: (?:no\.?|number|id))?)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\s\"'',;][^\n\"'',;]{1,}'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -349,6 +365,7 @@ detection:
     message|re: '(?i)(?:criminal (?:record|history)|(?:previous |prior )?convictions?|arrest record)[ \t]*[:=][ \t]*(?!(?:required|optional|none|null|n/?a|no|nil)\b)[^\s][^\n]{2,}|\b(?:he|she|they|applicant|candidate|employee) (?:has|have|had) (?:a |an )?(?:criminal record|(?:previous |prior )?convictions?)'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -370,6 +387,7 @@ detection:
     message|re: '(?i)(?:licen[cs]e plate|number plate|vehicle (?:no\.?|number|reg(?:istration)?(?: (?:no\.?|number))?)|car registration)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9 -]*\d)[A-Z0-9][A-Z0-9 -]{3,11}\b'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -391,6 +409,7 @@ detection:
     message|re: '(?i)(?:\bvin\b|vehicle identification n|chassis (?:no|number))[^\n]{0,20}?\b(?=[A-HJ-NPR-Z0-9]*\d)[A-HJ-NPR-Z0-9]{17}\b'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -412,6 +431,7 @@ detection:
     message|re: '(?i)(?:employee|emp|staff|payroll|personnel)[_ ](?:id|no\.?|number|code)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9/-]*\d)[A-Z0-9][A-Z0-9/-]{3,19}\b'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -433,6 +453,7 @@ detection:
     message|re: '(?i)(?:student|enrol+ment|roll|admission|matriculation|matric)[_ ](?:id|no\.?|number)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9/-]*\d)[A-Z0-9][A-Z0-9/-]{3,19}\b'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -454,6 +475,7 @@ detection:
     message|re: '(?i)\b(?:child|pupil|minor|ward)(?:[''’]?s)?[_ ](?:full )?name[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}|\b(?:parent/)?guardian(?:[''’]?s)?(?:[_ ]name)?[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -475,6 +497,7 @@ detection:
     message|re: '(?i)\b(?:spouse|father|mother|husband|wife)(?:[''’]?s)?[_ ]name[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -496,7 +519,7 @@ detection:
     message|re: '(?i)(?:full[_ ]?name|(?:customer|applicant|patient|employee)[_ ]name)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n]{2,80}(?:\n[^\n]{0,120}){0,6}?(?:\baddress|\bphone|\bmobile|\bdob\b|date of birth|\bemail|\be-mail|\bssn\b|\bpassport)[^\n:=]{0,15}[:=][ \t\"'']*(?!required|optional|string|null)[^\s\"'']{3,}'
   condition: key
 votal:
-  window: 1500
+  window: 1050
   suggested: block
   tests:
     match:
@@ -518,7 +541,7 @@ detection:
     message|re: '(?i)\A(?=[\s\S]{0,4000}(?:[\w.+-]+@[\w-]+\.\w|\+?\d[\d ().-]{8,16}\d))(?=[\s\S]{0,8000}\beducation\b[ \t]*(?:\n|:))[\s\S]{0,8000}?(?:work experience|professional experience|employment history|curriculum vitae)[ \t]*(?:\n|:)'
   condition: key
 votal:
-  window: 8500
+  window: 10000
   suggested: block
   tests:
     match:
@@ -540,7 +563,7 @@ detection:
     message|re: '(?i)\bcandidate(?:[_ ]name)?[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}[\s\S]{0,400}?\b(?:interview|feedback|recommendation|rating|hire|expected salary|current ctc)\b[^\n:=]{0,20}[:=]'
   condition: key
 votal:
-  window: 1000
+  window: 600
   suggested: block
   tests:
     match:
@@ -562,6 +585,7 @@ detection:
     message|re: '(?i)(?:performance|appraisal)[_ ](?:rating|score|grade)[\"'']?[ \t]*[:=][ \t]*[\"'']?[\"'']?[a-z0-9][^\n]{0,}|\bplaced on a performance improvement plan'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -583,6 +607,7 @@ detection:
     message|re: '(?i)(?:disciplinary (?:action|hearing|record|outcome)|grievance(?: (?:filed|raised|by|against))?|(?:gross )?misconduct|(?:final )?written warning|reason for termination|termination reason)[ \t]*[:=][ \t]*(?!(?:none|required|optional|null|n/?a)\b)[^\s][^\n]{3,}'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -604,6 +629,7 @@ detection:
     message|re: '(?i)(?:sick|medical|maternity) leave[ \t]*(?:reason|from|dates?|taken)?[ \t]*[:=][ \t]*(?!(?:none|required|optional|null|yes|no|\d{1,2} days?)\b)[^\s][^\n]{3,}|(?:reason for (?:absence|leave)|absence reason)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -625,6 +651,7 @@ detection:
     message|re: '(?i)(?:\bvisa|(?:residence|work) permit)(?:[_ ](?:no\.?|number|id))[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9]*\d{4})[A-Z0-9]{7,14}\b'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -646,6 +673,7 @@ detection:
     message|re: '(?i)(?:security|secret) (?:question|answer)[^\n]{0,80}?(?:answer|ans)?[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}|\b(?:first pet|first school)(?:[''’]s name)? (?:is|was)\b[ \t]*[:=]?[ \t]*[a-z]{3,}'
   condition: key
 votal:
+  window: 250
   suggested: block
   tests:
     match:
@@ -667,6 +695,7 @@ detection:
     message|re: '(?i)(?:\bpolicy|insurance)[_ ](?:no\.?|number|id)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9/-]*\d{4})[A-Z0-9][A-Z0-9/-]{5,24}\b'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -688,6 +717,7 @@ detection:
     message|re: '(?i)(?:frequent flyer|loyalty(?: card)?|membership|member)[_ ](?:no\.?|number|id)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9-]*\d{4})[A-Z0-9][A-Z0-9-]{5,18}\b'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -730,6 +760,7 @@ detection:
     message|re: '(?i)\bimei\b[^\n0-9]{0,20}(?P<v>\d{2}[- ]?\d{6}[- ]?\d{6}[- ]?\d)(?!\d)'
   condition: key
 votal:
+  window: 100
   suggested: block
   checksum: {selection: key, validator: luhn}
   tests:
@@ -773,7 +804,7 @@ detection:
     message|re: '(?i)(?:fingerprint|face|iris|voice|biometric)[_ ]?(?:print|template|embedding|minutiae|code|data)[\"'']?[ \t]*[:=][ \t]*[\"'']?\[?[\"'']?(?:[A-Za-z0-9+/]{40,}|-?\d\.\d+(?:, ?-?\d\.\d+){7,})'
   condition: key
 votal:
-  window: 2000
+  window: 1950
   suggested: block
   tests:
     match:
@@ -795,6 +826,7 @@ detection:
     message|re: '(?i)(?:\bmeter|\bconsumer|electricity account|utility account)[_ ](?:no\.?|number|id)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9-]*\d{4})[A-Z0-9][A-Z0-9-]{5,18}\b'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -816,6 +848,7 @@ detection:
     message|re: '(?i)\b(?:tenant|landlord|lessee|lessor)(?:[''’]?s)?[_ ]name[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}|\bmonthly rent[\"'']?[ \t]*[:=][ \t]*[\"'']?[^\d\n]{0,5}\d[\d,.]{2,}'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -837,6 +870,7 @@ detection:
     message|re: '(?i)(?:background (?:check|verification)|reference check|police verification)(?: (?:result|status|report|outcome))?[ \t]*[:=][ \t]*(?!(?:required|optional|null|n/?a|pending)\b)[a-z][^\n]{3,}'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:

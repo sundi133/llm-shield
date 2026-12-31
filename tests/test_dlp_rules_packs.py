@@ -41,7 +41,9 @@ def _width(tree) -> int:
             n += _width(av[3])
         elif op is _c.ATOMIC_GROUP:
             n += _width(av)
-        elif op not in (_c.ASSERT, _c.ASSERT_NOT, _c.AT):
+        elif op in (_c.ASSERT, _c.ASSERT_NOT):
+            n += _width(av[1])
+        elif op is not _c.AT:
             n += 1
     return n
 
@@ -60,7 +62,7 @@ def test_the_window_covers_what_the_rule_can_match(rule):
 def test_every_pack_loads():
     assert dlp_rules.catalog().broken == ()
     assert {p.stem for p in cat.PACKS.glob("*")} <= set(dlp_rules.CATEGORIES)
-    assert len(RULES) >= 339
+    assert len(RULES) >= 399
 
 
 @pytest.mark.parametrize("rule", RULES)
@@ -149,6 +151,16 @@ def test_a_checksum_counts_only_the_named_part():
     rule = cat.build(src, "personal")
     assert _matches(rule, "kyc 7 234567890124") and not _matches(rule, "kyc 7 234567890123")
     assert _matches(rule, "kyc 7 234567890123 kyc 7 234567890124")            # any match may pass
+
+
+def test_the_result_is_the_same_without_the_word_scanner(monkeypatch):
+    """pyahocorasick is optional. Without it every rule looks for its words itself."""
+    on = [(r, "warn") for r in dlp_rules.catalog().rules]
+    texts = [_expand(r.source["votal"]["tests"]["match"][0]) for r, _a in on[::20]] + ORDINARY[:40]
+    want = [[r.id for r, _a in dlp_rules.scan(t, on, limit_s=LONG).matches] for t in texts]
+    monkeypatch.setattr(dlp_rules, "_automaton", lambda literals: None)
+    assert [[r.id for r, _a in dlp_rules.scan(t, on, limit_s=LONG).matches] for t in texts] == want
+    assert any(want)
 
 
 def test_a_broken_pack_turns_off_that_category_only(monkeypatch, tmp_path, caplog):

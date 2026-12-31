@@ -8,7 +8,7 @@ description: "About 340 tested data protection rules that ship with Shield, stor
 
 # Spec: Built-in DLP rules
 
-**Status: approved 2026-12-31, with the three recommendations in section 10. Tasks 1 to 5 are built.**
+**Status: approved 2026-12-31, with the three recommendations in section 10. Tasks 1 to 6 are built.**
 
 ## 1. Problem & outcome
 
@@ -84,7 +84,7 @@ format as today. Extra fields sit under `votal`:
 | `industries` | `[banking]` | Empty means all |
 | `stages` | `[input, output]` | Prompts, replies or both |
 | `checksum` | `{selection: number, validator: verhoeff}` | The number must also pass this check |
-| `window` | `400` (the default) | How far from a fixed word the rule reads, in characters |
+| `window` | `400` (the default) | How far from a fixed word the rule reads, in characters. A test checks that it covers the pattern |
 | `tests` | `match`, `no_match` | Samples run in CI |
 
 `checksum` reuses `core/dlp/validators.py`. Plain Sigma has no checksum, so it works only
@@ -197,7 +197,8 @@ real customer traffic, so we quote no accuracy figure. Warn mode gives that answ
    32), for 54 countries. IDs with a public check digit rule are verified.
 4. **Portal page and API.**
 5. **Health, source code and confidential documents**: 61 rules (22, 20 and 19 more).
-6. **Exfiltration and AI leakage**: about 60 rules, warn only.
+6. **Exfiltration and AI leakage**: 60 rules. They suggest warn only, because they judge
+   wording, not data. 20 of the AI rules look at prompts only and 8 at replies only.
 7. **Defaults for new customers, and customer docs.**
 
 Task 1 is one pull request. Tasks 2 to 7 are one commit each in a second one, as asked.

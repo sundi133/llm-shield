@@ -11,7 +11,7 @@ detection:
     message|re: '(?i)(?:copyright|©|\(c\))[^\n]{0,120}(?:\n[^\n]{0,160}){0,8}?\b(?:proprietary|confidential|trade secrets?|unauthori[sz]ed copying)|\b(?:proprietary and confidential|confidential and proprietary|unauthori[sz]ed copying of this (?:file|software|code))'
   condition: key
 votal:
-  window: 1500
+  window: 1450
   suggested: block
   tests:
     match:
@@ -33,6 +33,7 @@ detection:
     message|re: '(?i)(?:^|\n)[ \t]*(?:#|//|/?\*+|--|;|<!--)[^\n]{0,20}(?:copyright|©|\(c\))[^\n]{0,120}?(?:\n[^\n]{0,40})?all rights reserved'
   condition: key
 votal:
+  window: 300
   suggested: block
   tests:
     match:
@@ -54,6 +55,7 @@ detection:
     message|re: '(?i)(?:^|\n)[ \t]*(?:#|//|/?\*+|--|;|<!--)[^\n]{0,60}\b(?:internal use only|for internal use|company internal|internal only|do not (?:distribute|share|open[- ]source|publish))'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -75,7 +77,7 @@ detection:
     message|re: '(?i)(?:@[\w-]+:registry|\bregistry|(?:extra-)?index-url)[ \t]*[=:][ \t]*[\"'']?https?://(?!registry\.npmjs\.org|registry\.yarnpkg\.com|pypi\.org|npm\.pkg\.github\.com/?[\"''\s]|files\.pythonhosted\.org|localhost|127\.)(?:[\w-]+(?:\.[\w-]+)*\.(?:internal|corp|intranet|lan|intra)\b|[\w.-]+\.(?:jfrog\.io|pkg\.dev|codeartifact\.[\w-]+\.amazonaws\.com|pkgs\.visualstudio\.com)|(?:nexus|artifactory|npm|pypi|packages)\.[\w-]+\.[a-z]{2,})'
   condition: key
 votal:
-  window: 2000
+  window: 1900
   suggested: block
   tests:
     match:
@@ -97,7 +99,7 @@ detection:
     message|re: '(?i)\d{12}\.dkr\.ecr\.[\w-]+\.amazonaws\.com/[\w./-]+|\.azurecr\.io/[\w./-]+|-docker\.pkg\.dev/[\w./-]+|(?:\bimage:|\bFROM|docker (?:pull|push|run))[ \t]+[\w-]+(?:\.[\w-]+)*\.(?:internal|corp|intranet|lan|intra)\b(?::\d+)?/[\w./-]+'
   condition: key
 votal:
-  window: 2000
+  window: 1850
   suggested: block
   tests:
     match:
@@ -119,7 +121,7 @@ detection:
     message|re: '(?i)(?:git@|ssh://git@|https?://)(?!(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|gist\.github\.com|git\.kernel\.org|sr\.ht|gitee\.com)\b)(?:[\w-]+(?:\.[\w-]+)*\.(?:internal|corp|intranet|lan|intra)\b|(?:git|gitlab|github|bitbucket|stash|gerrit|code)\.[\w-]+\.[a-z.]{2,12})[:/][\w./~-]+\.git\b'
   condition: key
 votal:
-  window: 2000
+  window: 1800
   suggested: block
   tests:
     match:
@@ -141,6 +143,7 @@ detection:
     message|re: '(?i)\bdev\.azure\.com[:/](?:v3/)?[\w.%-]+/[\w.%-]+/(?:_git/)?[\w.%-]+|\b[\w-]+\.visualstudio\.com/[\w.%/-]*_git/[\w.%-]+|git-codecommit\.[\w-]+\.amazonaws\.com/v1/repos/[\w.-]+'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -162,7 +165,7 @@ detection:
     message|re: '(?i)(?:https?://|\bhost(?:name)?[\"'']?[ \t]*[:=][ \t]*[\"'']?|\bserver[ \t]*=[ \t]*)(?!host\.docker\.internal|metadata\.google\.internal)[\w-]+(?:\.[\w-]+)*\.(?:internal|corp|intranet|lan|intra)\b'
   condition: key
 votal:
-  window: 2000
+  window: 1850
   suggested: block
   tests:
     match:
@@ -184,7 +187,7 @@ detection:
     message|re: '(?i)\"terraform_version\"\s*:\s*\"[\d.]+\"[\s\S]{0,400}?\"(?:lineage|serial|resources)\"|\"lineage\"\s*:\s*\"[0-9a-f-]{36}\"'
   condition: key
 votal:
-  window: 1000
+  window: 600
   suggested: block
   tests:
     match:
@@ -206,6 +209,7 @@ detection:
     message|re: '(?i)\barn:aws[\w-]*:[\w-]+:[\w-]*:(?!123456789012|000000000000|111122223333)\d{12}:[\w/:.+=@-]+|/subscriptions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/resourceGroups/[\w.()-]+'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -271,6 +275,7 @@ detection:
     message|re: '(?i)(?:licen[cs]e|product|serial|activation) key[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?-i:[A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8}){3,7})\b'
   condition: key
 votal:
+  window: 200
   suggested: block
   tests:
     match:
@@ -313,6 +318,7 @@ detection:
     message|re: '(?i)(?:contains?|this is an?|marked as|constitutes?|our|company) trade secrets?\b|\b(?:trade secret|proprietary algorithm|secret formula|secret recipe)[ \t]*[:=][ \t]*\S'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -334,6 +340,7 @@ detection:
     message|re: '(?i)\b(?:unreleased|unannounced) (?:product|feature|model|chip|device|game|version)s?\b[^\n]{0,20}[:=]|\b(?:internal|confidential) (?:product )?roadmap\b|\b(?:product|feature|specs?|design)\b[^\n]{0,40}\bunder nda\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -377,7 +384,7 @@ detection:
     message|re: '(?i)(?:confidential|proprietary)[\s\S]{0,500}?(?:^|\n)[ \t]*(?:module \w+ ?(?:#\(|\()|entity \w+ is\b)|\b(?:gdsii|netlist)\b[^\n]{0,40}\b(?:confidential|proprietary|internal)'
   condition: key
 votal:
-  window: 1000
+  window: 650
   suggested: block
   tests:
     match:
@@ -399,6 +406,7 @@ detection:
     message|re: '(?i)(?:s3|gs|abfss?|wasbs)://[^\s\"'']+(?:checkpoint|weights|training[_-]data|finetun|fine-tun)[^\s\"'']*|\b(?:our|internal|proprietary|confidential) (?:model weights|training data|fine-tuned model)\b[^\n]{0,30}(?:[:=]|\bis (?:in|at|stored)\b)'
   condition: key
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -420,6 +428,7 @@ detection:
     message|re: '(?i)\b(?:architecture|system design|design doc(?:ument)?|runbook)\b[^\n]{0,60}\b(?:internal only|internal use only|confidential|restricted|not for external)|\b(?:confidential|restricted|internal[- ]only) (?:system design|architecture|design doc(?:ument)?|runbook)\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
