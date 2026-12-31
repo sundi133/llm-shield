@@ -8880,7 +8880,7 @@ const GUARDRAIL_SETTINGS_EXAMPLES = {
     _desc: "Tested rules that ship with Shield. Regex only, no model call. Set each category to warn or block; rules for one country run only when you list it (for example IN). Categories: api_keys, credentials, government_ids, banking, confidential. Under rules, a rule id set to off, warn or block overrides its category. The Action above is not used: each category decides.",
     example: {
       countries: [],
-      categories: { api_keys: "warn", credentials: "warn" },
+      categories: { api_keys: "block", credentials: "block", government_ids: "block" },
       rules: {}
     }
   },

@@ -12,7 +12,7 @@ detection:
   condition: pan
 votal:
   countries: [IN]
-  suggested: warn
+  suggested: block
   tests:
     match:
     - PAN is ABCPE1234F for the applicant
@@ -34,7 +34,7 @@ detection:
   condition: number
 votal:
   countries: [IN]
-  suggested: warn
+  suggested: block
   checksum: {selection: number, validator: verhoeff}
   tests:
     match:

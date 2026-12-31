@@ -141,7 +141,7 @@ detection:
     message|re: '\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'
   condition: jwt
 votal:
-  suggested: warn
+  suggested: block
   tests:
     match:
     - 'Authorization: Bearer eyJ{{an:20}}.eyJ{{an:24}}.{{an:32}}'

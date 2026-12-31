@@ -10,7 +10,7 @@ detection:
     message|re: '(?i)\b(?:strictly (?:private and )?confidential|(?:for )?internal use only|for internal circulation(?: only)?|(?:classification|sensitivity)\s*[:=-]\s*(?:internal|confidential|restricted|secret))\b'
   condition: marking
 votal:
-  suggested: warn
+  suggested: block
   tests:
     match:
     - "INTERNAL USE ONLY\nQ3 branch plan"

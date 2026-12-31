@@ -33,6 +33,9 @@ industries, sees which rules are on, and sets each category or rule to **off**, 
 | AI and prompt data leakage | 30 to 50 | 30 | Requests for hidden instructions, stored data, or other people's data | Warn only |
 | **Total** | **300 to 470** | **340** | | |
 
+**Changed 2026-12-31:** every rule shipped in tasks 1 and 2 suggests **block**, also where
+the table says warn. The admin's setting still decides, and nothing is on by default.
+
 **The number is a target, not a promise.** A rule ships only if it passes section 8. If a
 category yields fewer good rules, it ships with fewer.
 

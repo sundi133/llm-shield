@@ -15,7 +15,7 @@ detection:
   condition: ifsc and account
 votal:
   countries: [IN]
-  suggested: warn
+  suggested: block
   tests:
     match:
     - Transfer to 123456789012, IFSC ABCD0001234
@@ -39,7 +39,7 @@ detection:
   condition: upi
 votal:
   countries: [IN]
-  suggested: warn
+  suggested: block
   tests:
     match:
     - Send it to test.person@okhdfcbank today
@@ -63,7 +63,7 @@ detection:
   condition: topic and record
 votal:
   countries: [IN]
-  suggested: warn
+  suggested: block
   tests:
     match:
     - "Loan application\nApplicant name: Test Person\nDOB: 01/01/1990"
