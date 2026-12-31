@@ -3228,6 +3228,9 @@
   .bdr-name { font-size: var(--t-sm); font-weight: 500; color: var(--c-fg); }
   .bdr-sub { font-size: var(--t-xs); color: var(--c-fg-subtle); line-height: 1.5; margin-top: 0.125rem; }
   .bdr-badges { display: flex; gap: 0.375rem; justify-content: flex-end; }
+  .bdr-need { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: space-between; margin: 0 0.875rem 0.75rem 2.375rem; padding: 0.625rem 0.75rem; border: 1px solid var(--c-border); border-radius: var(--r-md); background: var(--c-bg-subtle); }
+  .bdr-need > div { flex: 1 1 260px; }
+  .bdr-need select { width: 200px; max-width: 100%; }
   .bdr-list { max-height: 420px; overflow-y: auto; background: var(--c-bg-subtle); border-top: 1px solid var(--c-border); }
   .bdr-rule { padding-left: 2.375rem; }
   .bdr-rule + .bdr-rule { border-top: 1px solid var(--c-border); }
@@ -3242,6 +3245,7 @@
     .bdr-head > :nth-child(2) { display: none; }
     .bdr-badges { grid-row: 2; grid-column: 1; justify-content: flex-start; padding-left: 1.5rem; }
     .bdr-rule { padding-left: 0.875rem; }
+    .bdr-need { margin-left: 0.875rem; }
     .bdr-rule .bdr-badges { display: none; }
   }
 
@@ -26345,6 +26349,30 @@ function bdrMissing(r) {
     if (r[k].length && !r[k].some(x => BDR.s[k].includes(x))) return r[k].map(x => bdrName(k, x)).join(' or ');
   return '';
 }
+// What a category that is on still waits for: 'countries' or 'industries' when its
+// rules need one and none that fits is added, else ''.
+function bdrNeeds(all) {
+  return ['countries', 'industries'].find(k => {
+    const mine = all.filter(r => r[k].length && !BDR.s.rules[r.id]);
+    return mine.length && !mine.some(r => r[k].some(x => BDR.s[k].includes(x)));
+  }) || '';
+}
+// The message under such a category, with a picker of the ones its rules use.
+function bdrNeedBox(c, all) {
+  const kind = bdrNeeds(all), one = { countries: 'country', industries: 'industry' }[kind];
+  const count = {};
+  all.forEach(r => { if (!BDR.s.rules[r.id]) r[kind].forEach(x => { count[x] = (count[x] || 0) + 1; }); });
+  const waiting = all.filter(r => !BDR.s.rules[r.id] && r[kind].length).length;
+  const set = BDR_ACTIONS[BDR.s.categories[c.name]];
+  const text = all.some(r => bdrAction(r) !== 'off')
+    ? `${waiting} more ${waiting === 1 ? 'rule starts' : 'rules start'} when you add ${one === 'industry' ? 'an' : 'a'} ${one}.`
+    : `${set} is set, but no rule here runs until you add ${one === 'industry' ? 'an' : 'a'} ${one}.`;
+  const names = Object.keys(count).sort((a, b) => bdrName(kind, a).localeCompare(bdrName(kind, b)));
+  return `<div class="bdr-need"><div class="bdr-name">${text}</div>
+    <select ${bdrLocked()} aria-label="Add ${one === 'industry' ? 'an' : 'a'} ${one} for ${arEsc(c.label)}" onchange="bdrPick('${kind}', this)">
+      <option value="">Add ${one === 'industry' ? 'an' : 'a'} ${one}</option>${names.map(x =>
+      `<option value="${arEsc(x)}">${arEsc(bdrName(kind, x))} (${count[x]})</option>`).join('')}</select></div>`;
+}
 async function bdrLoad() {
   try {
     bdrShow(await ddApi('/dlp-rules'));
@@ -26445,7 +26473,9 @@ function bdrRules() {
     if (!shown.length) return '';
     const open = words.length > 0 || BDR.open.has(c.name);
     const n = a => all.filter(r => bdrAction(r) === a).length;
-    const badges = ['block', 'warn'].filter(a => n(a)).map(a => bdrBadge(a, n(a))).join('') || bdrBadge('off');
+    const needs = BDR.s.categories[c.name] ? bdrNeeds(all) : '';
+    const badges = ['block', 'warn'].filter(a => n(a)).map(a => bdrBadge(a, n(a))).join('')
+      || (needs ? `<span class="badge badge-warn" style="text-transform:none;">${needs === 'countries' ? 'Needs a country' : 'Needs an industry'}</span>` : bdrBadge('off'));
     const waiting = BDR.s.categories[c.name] ? all.filter(r => !BDR.s.rules[r.id] && bdrMissing(r)).length : 0;
     return `<div class="bdr-cat">
       <div class="bdr-row">
@@ -26456,6 +26486,7 @@ function bdrRules() {
         <div class="bdr-badges">${badges}</div>
         ${bdrSelect(BDR.s.categories[c.name] || 'off', `bdrSetCat('${c.name}', this.value)`, c.label)}
       </div>
+      ${needs ? bdrNeedBox(c, all) : ''}
       ${open ? `<div class="bdr-list" data-cat="${c.name}">` + shown.map(r => `
         <div class="bdr-row bdr-rule">
           <div><div class="bdr-name">${arEsc(r.title)}</div><div class="bdr-sub">${arEsc(r.description)}${!BDR.s.rules[r.id] && bdrMissing(r) ? ` Add ${arEsc(bdrMissing(r))} to use it.` : ''}</div></div>

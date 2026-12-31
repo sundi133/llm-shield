@@ -54,7 +54,8 @@ numbers have their own check. See
    replies**, or both.
 3. Add your countries and industries. A rule for one country runs only when you
    add that country.
-4. Set each category to **Off**, **Warn** or **Block**.
+4. Set each category to **Off**, **Warn** or **Block**. If its rules need a country you have
+   not added, the page says so under the category and lets you add one there.
 5. Press **Save Changes** in the bar at the top. New requests use the settings within two minutes.
 
 Start with **Warn**. A warning lets the message through and records the match,
