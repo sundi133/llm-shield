@@ -92,7 +92,7 @@ def validate_form(body: Any) -> tuple[dict, list[str]]:
             errors.append("The example has no digits. Use Words to find fixed text")
         elif not fixed and not also:
             errors.append("Nothing in this number is fixed, so it would also match dates and phone numbers. "
-                          'Add a word under "Also mentions", such as membership')
+                          "Add a word that the text must also mention, such as membership")
     return form, errors
 
 
@@ -183,10 +183,13 @@ def _count(n: int, what: str) -> str:
     return f"{n} {what}" + ("" if n == 1 else "s")
 
 
+def _either(words: list[str]) -> str:
+    return " or ".join(filter(None, [", ".join(words[:-1]), words[-1]]))
+
+
 def summary(form: dict) -> str:
     if form["kind"] == "words":
-        w = form["words"]
-        return w[0] if len(w) == 1 else "Any of: " + ", ".join(w)
+        return _either(form["words"])
     said, fixed = [], ""
     for part in _PART.findall(form["example"]):
         if part[0].isdigit() or (form["letters"] == "any" and part[0].isalpha()):
@@ -200,7 +203,7 @@ def summary(form: dict) -> str:
         said.append(fixed.strip())
     text = ", then ".join(said)
     if form["also"]:
-        text += ", when the text also mentions " + " or ".join(form["also"])
+        text += ", when the text also mentions " + _either(form["also"])
     return text
 
 

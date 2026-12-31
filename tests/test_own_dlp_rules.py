@@ -1,8 +1,11 @@
 """A customer's own DLP rules, made with a form (docs/specs/own-dlp-rules.md)."""
 import asyncio
 import json
+import shutil
+import subprocess
 import time
 import uuid
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -64,7 +67,7 @@ def test_letters_can_be_any_and_a_second_word_is_then_needed():
 
 def test_digits_alone_need_a_second_word():
     _, errors = own.validate_form(_code("20417733"))
-    assert len(errors) == 1 and "Also mentions" in errors[0]
+    assert len(errors) == 1 and "must also mention" in errors[0]
     assert _finds(_code("20417733", also=["membership"]), "membership 11112222")
     assert not _finds(_code("20417733", also=["membership"]), "order 11112222")
 
@@ -87,8 +90,9 @@ def test_a_wildcard_in_a_word_is_plain_text():
 
 
 @pytest.mark.parametrize("form, said", [
-    (_words("Falcon"), "Falcon"), (_words("Falcon", "Neptune"), "Any of: Falcon, Neptune"),
-    (_code("ACME-20417733"), "ACME-, then 8 digits"), (_code("A-1"[:3] + "2"), "A-, then 2 digits"),
+    (_words("Falcon"), "Falcon"), (_words("Falcon", "Neptune"), "Falcon or Neptune"),
+    (_code("ACME-20417733"), "ACME-, then 8 digits"), (_code("A-12"), "A-, then 2 digits"),
+    (_words("One", "Two", "Three"), "One, Two or Three"),
     (_code("AB-1234", letters="any", also=["member"]),
      "2 letters, then -, then 4 digits, when the text also mentions member")])
 def test_the_rule_in_words(form, said):
@@ -332,3 +336,25 @@ def test_the_guardrails_run_the_rule_and_name_it(make, stage):
     assert (blocked.action, warned.action, passed.action) == ("block", "warn", "pass")
     assert WORDS["name"] in str(blocked.message) + json.dumps(blocked.details, default=str)
     assert not blocked.passed and passed.passed
+
+
+# ── the page ────────────────────────────────────────────────────────────
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_the_page_sends_what_the_api_takes():
+    html = (Path(__file__).resolve().parent.parent / "static" / "tenant.html").read_text()
+    js = html[html.index("function bdrOwnFind("):html.index("function bdrOwnWhy(")]
+    form = {"name": "N", "words": " Project Falcon \n\nNeptune", "example": "AB-1234", "any": True,
+            "also": "member, , member id", "input": True, "output": False, "action": "block"}
+    script = js + f"""
+      const d = {json.dumps(form)};
+      console.log(JSON.stringify([bdrOwnBody({{ ...d, kind: 'words', setting: 'warn' }}),
+                                  bdrOwnBody({{ ...d, kind: 'code', setting: 'off' }})]));"""
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    words, code = json.loads(out.stdout)
+    assert own.validate(words) == ({"name": "N", "form": {"kind": "words", "words": ["Project Falcon", "Neptune"]},
+                                    "stages": PROMPTS, "action": "warn", "enabled": True}, [])
+    clean, errors = own.validate(code)
+    assert errors == [] and clean["form"]["also"] == ["member", "member id"] and clean["form"]["letters"] == "any"
+    assert clean["action"] == "block" and clean["enabled"] is False         # off keeps the action it had

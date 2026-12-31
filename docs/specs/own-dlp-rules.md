@@ -8,7 +8,7 @@ description: "A form on the Built-in DLP Rules page where a customer types words
 
 # Spec: Add your own DLP rule
 
-**Status: draft, waiting for approval. Three questions in section 10.**
+**Status: approved with the recommendations in section 10. Tasks 1 to 3 are built.**
 
 ## 1. Problem & outcome
 

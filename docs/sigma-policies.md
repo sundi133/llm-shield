@@ -39,6 +39,10 @@ are unchanged and stay natural language.
 A Sigma policy makes no model call, so it adds no model latency. A match is
 certain, so the confidence threshold does not apply to it.
 
+For a list of words or a company number format you do not need to write Sigma.
+Use the form under [Add your own rule](/builtin-dlp-rules/#add-your-own-rule), and
+Shield writes the rule for you.
+
 ## Writing a Sigma policy
 
 Create it like any custom policy, with `format: "sigma"` and the rule in

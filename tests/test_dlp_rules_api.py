@@ -14,6 +14,7 @@ from starlette.testclient import TestClient
 
 from api import routes_dlp_rules as api
 from core import dlp_rules
+from core.dlp_rules import own as own_rules
 from storage import tenant_store
 
 URL = "/v1/tenant/me/dlp-rules"
@@ -211,10 +212,13 @@ def test_a_viewer_cannot_change_the_page():
     """Every control that edits settings carries the portal's read-only marker."""
     html = (ROOT / "static" / "tenant.html").read_text()
     page = html[html.index('<div id="tab-dlp-rules"'):html.index('<div id="tab-exception-requests"')]
-    for name in ("bdr-input", "bdr-output", "bdr-country", "bdr-industry", "bdr-save"):
+    for name in ("bdr-input", "bdr-output", "bdr-country", "bdr-industry", "bdr-save", "bdr-ownadd"):
         assert "data-config-write" in re.search(rf'<[^>]*id="{name}"[^>]*>', page).group(0), name
     js = html[html.index("function bdrSelect("):html.index("function bdrBadge(")]
     assert "bdrLocked()" in js
+    own = html[html.index("function bdrOwnList("):html.index("function bdrOwnKind(")]
+    for action in ("bdrOwnOpen('${", "bdrOwnDelete(", "bdrOwnSave("):
+        assert re.search(r"<button[^`]*\$\{bdrLocked\(\)\}[^`]*" + re.escape(action), own), action
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
@@ -304,7 +308,7 @@ def test_the_customer_page_matches_the_rules():
     assert f"{len(dlp_rules.catalog().rules)} ready-made rules" in doc
     assert f"for {len(dlp_rules.choices()[0])} countries" in doc
     assert "\u2014" not in doc
-    body = json.loads(re.search(r"```json\n(.*?)```", doc, re.S).group(1))
-    assert dlp_rules.validate(body["settings"])[1] == []
+    body, mine = map(json.loads, re.findall(r"```json\n(.*?)```", doc, re.S))
+    assert dlp_rules.validate(body["settings"])[1] == [] and own_rules.validate(mine)[1] == []
     for name in ("SHIELD_DLP_RULES_DEFAULT", "SHIELD_DLP_RULES_BUDGET_MS"):
         assert name in doc and name in (ROOT / "core" / "dlp_rules" / "__init__.py").read_text()

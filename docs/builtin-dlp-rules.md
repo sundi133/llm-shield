@@ -79,6 +79,38 @@ Paste a made-up sample at the bottom of the page and press **Test**. The page
 lists every rule that matches, also rules that are off, and uses the settings
 on screen even if you have not saved them. The sample is not stored.
 
+## Add your own rule
+
+Use this for words or numbers that only your company uses. You do not write a
+pattern. In **Your own rules** on the same page, press **Add your own rule** and
+choose what to find:
+
+| Kind | You type | Shield finds |
+|---|---|---|
+| **Words** | Words or phrases, one per line, such as `Project Falcon` | Any of them as whole words, in capital or small letters |
+| **Number or code** | One made-up example, such as `ACME-20417733` | Every value with that shape: `ACME-`, then any 8 digits |
+
+1. Give the rule a name. People see the name when a prompt is blocked, so do not
+   put the secret in it.
+2. Type the words or the example. The page says in plain words what the rule finds.
+3. If the letters in the example change too, tick **The letters change too**.
+4. Choose **Prompts**, **AI replies** or both, and **Warn** or **Block**.
+5. Try a made-up sample, then press **Save rule**. The rule is saved at once,
+   apart from the **Save Changes** bar.
+
+When nothing in the example is fixed, such as `20417733`, any date or phone number
+of that length would match. Shield then asks for a word that the text must also
+mention, such as `membership`.
+
+Start with **Warn** here too. Look at the matches in Telemetry, then edit the rule
+and choose **Block**.
+
+Your rules are ordinary [Sigma policies](/sigma-policies/), so they also appear
+under **Input & Output Guardrails**, and exceptions, monitor mode and version
+history work the same way. They count towards the limit of 100 Sigma policies
+that are on for prompts, and 100 for replies. If you change one there as Sigma,
+this page shows it as edited and no longer opens it in the form.
+
 ## New and existing workspaces
 
 - **New workspaces** start with API keys and credentials set to **Warn**, for
@@ -111,7 +143,12 @@ the configuration.
 |---|---|
 | `GET /v1/tenant/me/dlp-rules` | Lists the rules and your settings. Filters: `category`, `country`, `industry`, `q`, `limit`, `offset` |
 | `PUT /v1/tenant/me/dlp-rules` | Saves your settings and replaces the old ones |
-| `POST /v1/tenant/me/dlp-rules/test` | Says which rules match `{"text": "..."}` |
+| `POST /v1/tenant/me/dlp-rules/test` | Says which rules match `{"text": "..."}`. Your own rules are in `own_matches` |
+| `GET /v1/tenant/me/dlp-rules/own` | Lists your own rules |
+| `POST /v1/tenant/me/dlp-rules/own` | Adds one |
+| `PUT /v1/tenant/me/dlp-rules/own/{id}` | Replaces one |
+| `DELETE /v1/tenant/me/dlp-rules/own/{id}` | Deletes one |
+| `POST /v1/tenant/me/dlp-rules/own/test` | Tries a rule on `text` without saving it |
 
 A body for `PUT`:
 
@@ -128,6 +165,25 @@ A body for `PUT`:
 ```
 
 `input` means prompts and uploaded text. `output` means AI replies.
+
+A rule of your own:
+
+```json
+{
+  "name": "Customer number",
+  "kind": "code",
+  "example": "ACME-20417733",
+  "letters": "fixed",
+  "also": [],
+  "stages": {"input": true, "output": false},
+  "action": "warn",
+  "enabled": true
+}
+```
+
+Set `letters` to `any` when they change too. `also` holds the words the text must
+also mention. For words, send `"kind": "words"` and `"words": ["Project Falcon"]`
+instead of `example`, `letters` and `also`.
 
 ## Settings for your own servers
 
