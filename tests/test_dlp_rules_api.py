@@ -2,6 +2,8 @@
 (docs/specs/builtin-dlp-rules.md, task 4)."""
 import json
 import re
+import shutil
+import subprocess
 import uuid
 from pathlib import Path
 from unittest.mock import patch
@@ -213,6 +215,42 @@ def test_a_viewer_cannot_change_the_page():
         assert "data-config-write" in re.search(rf'<[^>]*id="{name}"[^>]*>', page).group(0), name
     js = html[html.index("function bdrSelect("):html.index("function bdrBadge(")]
     assert "bdrLocked()" in js
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_a_category_that_waits_for_a_country_says_so_and_offers_it():
+    html = (ROOT / "static" / "tenant.html").read_text()
+    js = html[html.index("// ── Built-in DLP rules (docs/"):html.index("async function bdrLoad()")]
+    select = html[html.index("function bdrLocked()"):html.index("function bdrRender()")]
+    rules = [{"id": r.id, "category": r.category, "countries": sorted(r.countries),
+              "industries": sorted(r.industries)} for r in dlp_rules.catalog().rules]
+    script = f"""
+      const arEsc = x => String(x), canWriteConfig = () => true;
+      {js}
+      {select}
+      const rules = {json.dumps(rules)};
+      const run = (cat, s) => {{
+        BDR.s = {{ countries: [], industries: [], categories: {{ [cat]: 'block' }}, rules: {{}}, ...s }};
+        const all = rules.filter(r => r.category === cat), needs = bdrNeeds(all);
+        return [needs, needs ? bdrNeedBox({{ name: cat, label: cat }}, all) : ''];
+      }};
+      const ids = rules.filter(r => r.category === 'government_ids');
+      console.log(JSON.stringify([
+        run('government_ids', {{}}), run('government_ids', {{ countries: ['IN'] }}),
+        run('banking', {{}}), run('api_keys', {{}}),
+        run('government_ids', {{ rules: {{ 'in-pan': 'block' }} }}),
+        run('government_ids', {{ rules: Object.fromEntries(ids.map(r => [r.id, 'warn'])) }}),
+      ]));"""
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    nothing, india, banking, keys, one_rule, all_rules = json.loads(out.stdout)
+    assert nothing[0] == "countries" and "Block is set, but no rule here runs until you add a country." in nothing[1]
+    in_rules = sum("IN" in r["countries"] for r in rules if r["category"] == "government_ids")
+    assert f'<option value="IN">India ({in_rules})</option>' in nothing[1] and "data-config-write" in nothing[1]
+    assert india == ["", ""] and keys == ["", ""] and all_rules == ["", ""]
+    waiting = sum(bool(r["countries"]) for r in rules if r["category"] == "banking")
+    assert banking[0] == "countries" and f"{waiting} more rules start when you add a country." in banking[1]
+    assert "67 more rules start when you add a country." in one_rule[1]
 
 
 # ── new customers (task 7) ──────────────────────────────────────────────
