@@ -411,6 +411,7 @@ async def verify(request: Request, token: str = Form(""), nonce: str = Form(""),
         return _page("Sign-ups are paused for today",
                      "<p>We have reached today's limit for new workspaces. Try tomorrow.</p>", 429)
 
+    from core.dlp_rules import with_starter
     from core.policy_templates import get_template
     from storage.tenant_store import create_tenant
     tpl = get_template("general") or {}
@@ -427,7 +428,7 @@ async def verify(request: Request, token: str = Form(""), nonce: str = Form(""),
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
     }
     try:
-        create_tenant(tenant_id, config, [])
+        create_tenant(tenant_id, with_starter(config), [])
     except Exception:
         store.release_email(email)
         logger.exception("self-serve tenant not created")

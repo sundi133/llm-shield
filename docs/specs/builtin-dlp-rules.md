@@ -3,12 +3,12 @@ title: "Spec: Built-in DLP rules"
 layout: default
 nav_exclude: true
 permalink: /specs/builtin-dlp-rules/
-description: "About 340 tested data protection rules that ship with Shield, stored once, run on CPU without a model, and switched on by category, country and industry."
+description: "399 tested data protection rules that ship with Shield, stored once, run on CPU without a model, and switched on by category, country and industry."
 ---
 
 # Spec: Built-in DLP rules
 
-**Status: approved 2026-12-31, with the three recommendations in section 10. Task 1 is built.**
+**Status: approved 2026-12-31, with the three recommendations in section 10. All seven tasks are built.**
 
 ## 1. Problem & outcome
 
@@ -33,8 +33,10 @@ industries, sees which rules are on, and sets each category or rule to **off**, 
 | AI and prompt data leakage | 30 to 50 | 30 | Requests for hidden instructions, stored data, or other people's data | Warn only |
 | **Total** | **300 to 470** | **340** | | |
 
-**Changed 2026-12-31:** every rule shipped in tasks 1 and 2 suggests **block**, also where
+**Changed 2026-12-31:** every rule in the first eight categories suggests **block**, also where
 the table says warn. The admin's setting still decides, and nothing is on by default.
+
+**Shipped: 399 rules.** 91, 46, 68, 40, 32, 22, 20, 20, 30 and 30, in the order of the table.
 
 **The number is a target, not a promise.** A rule ships only if it passes section 8. If a
 category yields fewer good rules, it ships with fewer.
@@ -57,8 +59,12 @@ category yields fewer good rules, it ships with fewer.
 - **Data plane:** one new CPU check. **Admin plane:** the catalog, the settings and the page.
 - **Touches the guard path** (`/guardrails/*` and the chat proxies that use the same
   checks). `cap/mint` and `tools/call` do not change.
-- **Limit with every rule on: 5 ms at p95 for 2 KB and 20 ms at p95 for 64 KB.** A test
-  enforces it. With the check off, the cost is zero.
+- **Limit with every rule on: 5 ms at p95 for 2 KB and 20 ms at p95 for 64 KB**, on
+  a laptop. A CI machine needed 24 to 32 ms for 64 KB, so a test holds it to 50 ms there.
+  With the check off, the cost is zero.
+- **Cut-off:** 25 ms up to 16K characters, then rising to 100 ms at 64K, so that a slow
+  server still judges a long message in full (changed 2026-12-31, approved). Blocking rules
+  are judged first.
 
 First timing, with 470 made-up rules in the current engine on a busy laptop:
 
@@ -68,7 +74,8 @@ First timing, with 470 made-up rules in the current engine on a busy laptop:
 | No fixed word | 4.6 / 17.8 ms | 16.6 / 17.1 ms |
 
 So **every rule must contain a fixed word or prefix**, which lets the engine skip it at
-once. The engine also hashes each rule on every request; the built-in set is compiled once
+once. A rule reads only the text near its fixed words, so a long message costs little more
+than a short one. The engine also hashes each rule on every request; the built-in set is compiled once
 at start instead.
 
 ## 3. Data model
@@ -83,6 +90,7 @@ format as today. Extra fields sit under `votal`:
 | `industries` | `[banking]` | Empty means all |
 | `stages` | `[input, output]` | Prompts, replies or both |
 | `checksum` | `{selection: number, validator: verhoeff}` | The number must also pass this check |
+| `window` | `400` (the default) | How far from a fixed word the rule reads, in characters. A test checks that it covers the pattern |
 | `tests` | `match`, `no_match` | Samples run in CI |
 
 `checksum` reuses `core/dlp/validators.py`. Plain Sigma has no checksum, so it works only
@@ -114,8 +122,8 @@ session.
 | Method and path | Does |
 |---|---|
 | `GET /v1/tenant/me/dlp-rules` | The catalog and this customer's setting for each rule. Filters: `category`, `country`, `industry`, `q`, `limit`, `offset` |
-| `PUT /v1/tenant/me/dlp-rules` | Saves the settings block above. 422 for an unknown category, country, action or rule id |
-| `POST /v1/tenant/me/dlp-rules/test` | Runs sample text and returns the rules that match. Stores nothing |
+| `PUT /v1/tenant/me/dlp-rules` | Saves `{"stages": {"input", "output"}, "settings"}`: where the rules run, and one settings block for both. 422 for an unknown category, country, action or rule id |
+| `POST /v1/tenant/me/dlp-rules/test` | Runs sample text, up to 20,000 characters, and returns the rules that match, also those that are off. Takes unsaved settings. Stores nothing |
 
 **Verdict.** One result named `builtin_dlp` with the strictest action among the matches. Its
 details list rule ids, titles and categories: every rule that blocks, because an approved
@@ -129,7 +137,9 @@ industries, set each category, open a category to change single rules, and test 
 
 - **Existing customers:** nothing changes until an admin turns rules on.
 - **New customers:** API keys and credentials start as **warn**. A warn is recorded and the
-  message goes through. `SHIELD_DLP_RULES_DEFAULT=off` stops this for a whole install.
+  message goes through. This covers sign-up and workspaces an operator creates, for prompts
+  and replies. Settings sent by whoever creates the workspace are kept.
+  `SHIELD_DLP_RULES_DEFAULT=off` stops this for a whole install.
 - `SHIELD_DLP_RULES=off` turns the check off everywhere.
 - Writes need the same permission as other guardrail settings (`require_config_write`).
 - **Teams** can only make a customer's settings stricter, never weaker. `core/policy_scopes.py`
@@ -150,7 +160,7 @@ industries, set each category, open a category to change single rules, and test 
   `storage/telemetry_rows.py` and `storage/guardrail_metrics.py`.
 - Rebuild both images. New rules arrive with a new image, on-prem included.
 - Settings: `SHIELD_DLP_RULES`, `SHIELD_DLP_RULES_DEFAULT`, `SHIELD_DLP_RULES_BUDGET_MS`
-  (default 25).
+  (default 25, four times that for 64K characters).
 
 ## 7. Failure modes & edge cases
 
@@ -185,18 +195,21 @@ industries, set each category, open a category to change single rules, and test 
 These tests show that rules behave as written. They do not measure how often rules match
 real customer traffic, so we quote no accuracy figure. Warn mode gives that answer.
 
-## 9. Tasks (one PR each)
+## 9. Tasks
 
 1. **The check itself**: loader, settings, checksum, registration, limits, with 14 of the
    16 existing sensitive data rules. US SSN and card numbers stay out, as section 1 says.
-2. **API keys and credentials**: about 100 rules.
-3. **Government IDs, personal and banking**: about 120 rules.
+2. **API keys and credentials**: 137 rules with the 8 from task 1 (91 and 46), against a
+   target of 100.
+3. **Government IDs, personal and banking**: 140 rules with the 5 from task 1 (68, 40 and
+   32), for 54 countries. IDs with a public check digit rule are verified.
 4. **Portal page and API.**
-5. **Health, source code and confidential documents**: about 60 rules.
-6. **Exfiltration and AI leakage**: about 60 rules, warn only.
-7. **Defaults for new customers, and customer docs.**
+5. **Health, source code and confidential documents**: 61 rules (22, 20 and 19 more).
+6. **Exfiltration and AI leakage**: 60 rules. They suggest warn only, because they judge
+   wording, not data. 20 of the AI rules look at prompts only and 8 at replies only.
+7. **Defaults for new customers, and customer docs** (`docs/builtin-dlp-rules.md`).
 
-Tasks 1, 2 and 4 are useful on their own.
+Task 1 is one pull request. Tasks 2 to 7 are one commit each in a second one, as asked.
 
 ## 10. Decisions, approved as recommended
 

@@ -40,6 +40,8 @@ groups:
       # rules) send the human, so it follows the pages that raise approvals.
       - { title: Human-in-the-Loop Approvals, url: /hitl-approvals/ }
       - { title: Secret Vault, url: /prevent-secret-leakage/ }
+      # The ready-made rules, before the ones a customer writes.
+      - { title: Built-in DLP Rules, url: /builtin-dlp-rules/ }
       # Custom input/output policies written as Sigma rules, and the ASIM
       # telemetry format; next to the lifecycle those policies go through.
       - { title: Sigma Policies & ASIM Telemetry, url: /sigma-policies/ }

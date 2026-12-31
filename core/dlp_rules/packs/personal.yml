@@ -1,0 +1,883 @@
+# Built-in DLP rules: personal information. Fields: core/dlp_rules/loader.py.
+# Every name, number and value here is invented.
+---
+title: Date of birth
+id: date-of-birth
+description: 'A date of birth label with a date.'
+level: high
+detection:
+  key:
+    message|contains: ['birth', 'dob', 'born on']
+    message|re: '(?i)(?:\bdob\b|date[_ ]of[_ ]birth|birth[_ ]?date|\bborn(?: on)?\b)[\"'']?[ \t]*(?:[:=]|is|on)?[ \t]*[\"'']?(?:\d{1,2}[ /.-](?:\d{1,2}|[a-z]{3,9})[ /.,-]{1,2}(?:19|20)?\d{2}|(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|[a-z]{3,9} \d{1,2},? (?:19|20)\d{2})\b'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'DOB: 15/01/1980'
+    - 'date of birth is 15 Jan 1980'
+    - '"birth_date": "1980-01-15"'
+    no_match:
+    - 'DOB: required'
+    - 'Enter your date of birth'
+    - 'The company was born from an idea in 1980'
+---
+title: Place of birth
+id: place-of-birth
+description: 'A place of birth label with a place.'
+level: high
+detection:
+  key:
+    message|contains: ['place of birth', 'birthplace', 'birth place']
+    message|re: '(?i)(?:place of birth|birth ?place)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Place of birth: Testville'
+    - 'birthplace = Sampletown'
+    - 'Place of Birth: New Example, Testland'
+    no_match:
+    - 'Place of birth: required'
+    - 'What is my place of birth on the form?'
+    - 'The birthplace of jazz'
+---
+title: Home or postal address
+id: home-address
+description: 'An address label with an address that has a number in it.'
+level: high
+detection:
+  key:
+    message|contains: 'address'
+    message|re: '(?i)(?:home|residential|permanent|mailing|postal|billing|shipping|delivery|current)[_ ]address[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?!https?|\d{1,3}\.\d{1,3}\.)(?=[^\n]{0,80}\d)(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\n]{8,}|(?:home|residential|permanent|mailing|postal|billing|shipping|delivery|current)[_ ]address[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?\d{1,5}[ ,]+[a-z][^\n]{4,}'
+  condition: key
+votal:
+  window: 250
+  suggested: block
+  tests:
+    match:
+    - 'Home address: 12 Sample Street, Testville'
+    - 'billing_address="Flat 4, Example Court"'
+    - 'My residential address is 99 Test Road'
+    no_match:
+    - 'Home address: required'
+    - 'How do I change my billing address?'
+    - 'shipping address = customer.address'
+---
+title: US street address
+id: us-street-address
+description: 'A house number, street, state and ZIP code.'
+level: high
+detection:
+  key:
+    message|contains: [' street', ' st', ' avenue', ' ave', ' road', ' rd', ' drive', ' dr', ' lane', ' ln', ' blvd', ' boulevard', ' court', ' ct', ' way']
+    message|re: '(?i)\b\d{1,5} (?:[NSEW]\.? )?[a-z][\w''.-]*(?: [a-z][\w''.-]*){0,3} (?:street|st|avenue|ave|road|rd|drive|dr|lane|ln|blvd|boulevard|court|ct|way)\b\.?[^\n]{0,60}?[, ](?-i:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY]) \d{5}(?:-\d{4})?\b'
+  condition: key
+votal:
+  window: 300
+  countries: [US]
+  suggested: block
+  tests:
+    match:
+    - 'Ship to 123 Sample Street, Testville, CA 90000'
+    - 'lives at 45 N Example Ave Apt 2, Faketown NY 10000'
+    - '9 Demo Blvd, Sampleton, TX 75000-1234'
+    no_match:
+    - '123 Sample Street'
+    - 'Drive 20 miles on the way to Testville'
+    - 'Build 4821 CA 90000'
+---
+title: UK postcode in an address
+id: uk-postcode
+description: 'A postcode label or a street with a UK postcode.'
+level: high
+detection:
+  key:
+    message|contains: ['postcode', 'post code', ' street', ' road', ' lane', ' avenue', ' close', ' drive']
+    message|re: '(?i)(?:post ?code[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?|\b\d{1,4}[a-z]? [a-z][^\n]{2,40} (?:street|road|lane|avenue|close|drive)\b[^\n]{0,60}?[, ])(?-i:[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2})\b'
+  condition: key
+votal:
+  window: 150
+  countries: [GB]
+  suggested: block
+  tests:
+    match:
+    - 'Postcode: ZZ1 1ZZ'
+    - '12 Sample Road, Testville, ZZ99 9ZZ'
+    - 'my postcode is ZZ1 2AB'
+    no_match:
+    - 'What is my postcode?'
+    - '12 Sample Road, Testville'
+    - 'Postcode: required'
+---
+title: Phone number
+id: phone-number-labelled
+description: 'A phone, mobile or WhatsApp label with a number.'
+level: high
+detection:
+  key:
+    message|contains: ['phone', 'mobile', 'cell', 'tel:', 'tel.', 'telephone', 'whatsapp', 'contact no']
+    message|re: '(?i)(?:(?:tele)?phone|mobile|cell|whatsapp|contact)(?:[_ ](?:no\.?|number|num))?[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?\(?\+?\d[\d ().-]{6,18}\d(?!\d)|\btel[.:]+ ?\(?\+?\d[\d ().-]{6,18}\d(?!\d)'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Phone: +1 (555) 010-0199'
+    - 'mobile_number=9000000000'
+    - 'My WhatsApp number is +44 7700 900123'
+    no_match:
+    - 'Phone: required'
+    - 'Call the front desk by phone'
+    - 'mobile = true'
+---
+title: Personal email address
+id: personal-email-labelled
+description: 'A personal, private or home email label with an address.'
+level: high
+detection:
+  key:
+    message|contains: ['email', 'e-mail']
+    message|re: '(?i)(?:personal|private|home|alternate|recovery)[_ ]e-?mail(?:[_ ](?:id|address))?[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?[\w.+-]{1,64}@[\w-]+\.[\w.-]+'
+  condition: key
+votal:
+  window: 300
+  suggested: block
+  tests:
+    match:
+    - 'Personal email: test.person@example.com'
+    - 'recovery_email=me@example.org'
+    - 'My private email address is a.b@example.net'
+    no_match:
+    - 'Personal email: required'
+    - 'Email support@example.com for help'
+    - 'Set a recovery email'
+---
+title: Emergency contact
+id: emergency-contact
+description: 'An emergency contact label with a name or number.'
+level: high
+detection:
+  key:
+    message|contains: 'emergency contact'
+    message|re: '(?i)emergency contact(?: (?:name|number|no\.?|person|phone))?[\"'']?[ \t]*[:=][ \t]*[\"'']?(?:(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}|\(?\+?\d[\d ().-]{6,18}\d(?!\d))'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Emergency contact: Test Person, 555 010 0100'
+    - 'Emergency contact name: Sample Relative'
+    - 'emergency contact number: +1 555 010 0199'
+    no_match:
+    - 'Emergency contact: required'
+    - 'Who should be my emergency contact?'
+    - 'Update your emergency contact'
+---
+title: Next of kin
+id: next-of-kin
+description: 'A next of kin label with a name.'
+level: high
+detection:
+  key:
+    message|contains: ['next of kin', 'nominee', 'beneficiary name']
+    message|re: '(?i)(?:next of kin|nominee(?: name)?|beneficiary name)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Next of kin: Test Person'
+    - 'Nominee name: Sample Relative'
+    - 'Next of kin = Demo Parent'
+    no_match:
+    - 'Next of kin: required'
+    - 'What does next of kin mean?'
+    - 'The award nominee gave a talk'
+---
+title: Mother's maiden name
+id: mothers-maiden-name
+description: 'A mother''s maiden name, often used to check identity.'
+level: high
+detection:
+  key:
+    message|contains: 'maiden name'
+    message|re: '(?i)maiden name[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Mother''s maiden name: Sample'
+    - 'mother’s maiden name is Testerton'
+    - 'maiden name = Example'
+    no_match:
+    - 'Maiden name: optional'
+    - 'Why do banks ask for a maiden name?'
+    - 'maiden name field'
+---
+title: Marital status
+id: marital-status
+description: 'A marital status label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['marital status', 'civil status']
+    message|re: '(?i)(?:marital|civil) status[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?:single|married|divorced|widowed|separated|engaged|civil partner)'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Marital status: married'
+    - 'civil status = single'
+    - 'Her marital status is divorced'
+    no_match:
+    - 'Marital status: required'
+    - 'Is marital status needed on the form?'
+    - 'Marital status affects tax'
+---
+title: Nationality or citizenship
+id: nationality
+description: 'A nationality or citizenship label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['nationality', 'citizenship']
+    message|re: '(?i)\b(?:nationality|citizenship(?: status)?)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Nationality: Testlandic'
+    - 'citizenship: Sample Republic'
+    - '"nationality": "Exampleian"'
+    no_match:
+    - 'Nationality: required'
+    - 'How do I apply for citizenship?'
+    - 'Nationality is a legal bond'
+---
+title: Race or ethnicity of a person
+id: ethnicity
+description: 'A race or ethnicity label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['ethnicity', 'ethnic', 'race:', 'race =']
+    message|re: '(?i)\b(?:ethnicity|ethnic (?:origin|group)|race)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?:asian|black|african|white|caucasian|hispanic|latin[oax]|indigenous|native|pacific|mixed|arab|roma|jewish|multiracial|two or more)'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Ethnicity: Asian'
+    - 'Race: White'
+    - '"ethnic origin": "Mixed"'
+    no_match:
+    - 'Ethnicity: optional'
+    - 'The race: 10 km through town'
+    - 'Write about ethnicity in art'
+---
+title: Religion of a person
+id: religion
+description: 'A religion or caste label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['religion', 'caste']
+    message|re: '(?i)\b(?:religion|religious (?:belief|affiliation)|caste)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?:hindu|muslim|islam|christian|catholic|protestant|orthodox|sikh|buddhis|jain|jew|judaism|parsi|zoroastrian|bah[aá]|shinto|taois|atheis|agnostic|pagan|general\b|obc\b|sc\b|st\b|scheduled)'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Religion: Hindu'
+    - 'caste: OBC'
+    - '"religion": "Muslim"'
+    no_match:
+    - 'Religion: optional'
+    - 'Compare religion and philosophy'
+    - 'Religion: a history in ten chapters'
+---
+title: Sexual orientation or gender identity
+id: sexual-orientation
+description: 'A label for sexual orientation or gender identity with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['sexual orientation', 'gender identity']
+    message|re: '(?i)(?:sexual orientation|gender identity)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?:gay|lesbian|bi(?:sexual)?|straight|hetero|homo|queer|pansexual|asexual|trans|non-?binary|cis|woman|man\b|male|female)'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Sexual orientation: gay'
+    - 'gender identity: non-binary'
+    - 'Her sexual orientation is bisexual'
+    no_match:
+    - 'Sexual orientation: optional'
+    - 'Policy on sexual orientation'
+    - 'gender identity training'
+---
+title: Political view or union membership
+id: political-or-union
+description: 'A label for political party or union membership with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['political', 'union member', 'party membership']
+    message|re: '(?i)(?:political (?:party|affiliation|opinion|view)s?|party membership|(?:trade )?union member(?:ship)?(?: (?:no\.?|number|id))?)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\s\"'',;][^\n\"'',;]{1,}'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Political affiliation: Sample Party'
+    - 'Trade union membership: yes'
+    - 'Union membership number: TU-00123'
+    no_match:
+    - 'Political party: optional'
+    - 'Compare political parties'
+    - 'How does union membership work?'
+---
+title: Criminal record
+id: criminal-record
+description: 'A statement about a person''s convictions or criminal record.'
+level: high
+detection:
+  key:
+    message|contains: ['conviction', 'criminal record', 'criminal history', 'arrest record']
+    message|re: '(?i)(?:criminal (?:record|history)|(?:previous |prior )?convictions?|arrest record)[ \t]*[:=][ \t]*(?!(?:required|optional|none|null|n/?a|no|nil)\b)[^\s][^\n]{2,}|\b(?:he|she|they|applicant|candidate|employee) (?:has|have|had) (?:a |an )?(?:criminal record|(?:previous |prior )?convictions?)'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Criminal record: theft, 2015'
+    - 'The applicant has a criminal record'
+    - 'Previous convictions: fraud (2012)'
+    no_match:
+    - 'Criminal record: none'
+    - 'What counts as a criminal record?'
+    - 'Her conviction that it works is strong'
+---
+title: Vehicle registration number
+id: vehicle-registration
+description: 'A licence plate or vehicle registration label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['registration', 'license plate', 'licence plate', 'number plate', 'vehicle no', 'vehicle number', 'vehicle reg']
+    message|re: '(?i)(?:licen[cs]e plate|number plate|vehicle (?:no\.?|number|reg(?:istration)?(?: (?:no\.?|number))?)|car registration)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9 -]*\d)[A-Z0-9][A-Z0-9 -]{3,11}\b'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'License plate: ABC 1234'
+    - 'Vehicle number: MH12AB1234'
+    - 'My car registration is ZZ99 ZZZ'
+    no_match:
+    - 'License plate: required'
+    - 'How do I renew my vehicle registration?'
+    - 'number plate recognition'
+---
+title: Vehicle identification number (VIN)
+id: vin
+description: 'A 17-character VIN beside its name.'
+level: high
+detection:
+  key:
+    message|contains: ['vin', 'vehicle identification', 'chassis']
+    message|re: '(?i)(?:\bvin\b|vehicle identification n|chassis (?:no|number))[^\n]{0,20}?\b(?=[A-HJ-NPR-Z0-9]*\d)[A-HJ-NPR-Z0-9]{17}\b'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'VIN: 1TESTER12X3456789'
+    - 'chassis number 1TESTER12X3456789'
+    - 'The VIN is 1TESTER12X3456789'
+    no_match:
+    - 'VIN: 1TESTER12'
+    - 'Where is the VIN on my car?'
+    - 'Part 1TESTER12X3456789'
+---
+title: Employee number
+id: employee-id
+description: 'An employee or payroll number label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['employee', 'emp id', 'emp no', 'emp_id', 'staff', 'payroll']
+    message|re: '(?i)(?:employee|emp|staff|payroll|personnel)[_ ](?:id|no\.?|number|code)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9/-]*\d)[A-Z0-9][A-Z0-9/-]{3,19}\b'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Employee ID: E-10042'
+    - 'emp_id=100423'
+    - 'My staff number is ST00991'
+    no_match:
+    - 'Employee ID: required'
+    - 'Approve the request for employee 42'
+    - 'employee_id is the primary key'
+---
+title: Student number
+id: student-id
+description: 'A student, enrolment or roll number label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['student', 'enrol', 'roll no', 'roll number', 'admission no', 'matriculation']
+    message|re: '(?i)(?:student|enrol+ment|roll|admission|matriculation|matric)[_ ](?:id|no\.?|number)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9/-]*\d)[A-Z0-9][A-Z0-9/-]{3,19}\b'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Student ID: S2019001'
+    - 'Roll number: 21CS1042'
+    - 'enrollment no: EN/2020/114'
+    no_match:
+    - 'Student ID: required'
+    - 'student_number is an integer'
+    - 'How do I enrol as a student?'
+---
+title: Record about a child
+id: child-record
+description: 'A child, pupil or guardian label with a name.'
+level: high
+detection:
+  key:
+    message|contains: ['child', 'pupil', 'guardian', 'minor''s name', 'ward']
+    message|re: '(?i)\b(?:child|pupil|minor|ward)(?:[''’]?s)?[_ ](?:full )?name[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}|\b(?:parent/)?guardian(?:[''’]?s)?(?:[_ ]name)?[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Child''s name: Test Junior'
+    - 'Guardian name: Sample Parent'
+    - 'pupil name = Demo Child'
+    no_match:
+    - 'Child''s name: required'
+    - 'Suggest a name for my child''s bear'
+    - 'Guardian: optional'
+---
+title: Spouse or family member
+id: spouse-details
+description: 'A spouse, father or mother name label with a name.'
+level: high
+detection:
+  key:
+    message|contains: ['spouse', 'father', 'mother', 'husband', 'wife']
+    message|re: '(?i)\b(?:spouse|father|mother|husband|wife)(?:[''’]?s)?[_ ]name[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Father''s name: Sample Senior'
+    - 'spouse_name: Test Partner'
+    - 'Mother''s name is Demo Parent'
+    no_match:
+    - 'Father''s name: required'
+    - 'A poem about my father'
+    - 'spouse name field'
+---
+title: Record about a person
+id: person-record
+description: 'A full name label with a second personal field, such as an address, phone or date of birth.'
+level: high
+detection:
+  key:
+    message|contains: ['full name', 'full_name', 'fullname', 'customer name', 'applicant name', 'patient name', 'employee name']
+    message|re: '(?i)(?:full[_ ]?name|(?:customer|applicant|patient|employee)[_ ]name)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n]{2,80}(?:\n[^\n]{0,120}){0,6}?(?:\baddress|\bphone|\bmobile|\bdob\b|date of birth|\bemail|\be-mail|\bssn\b|\bpassport)[^\n:=]{0,15}[:=][ \t\"'']*(?!required|optional|string|null)[^\s\"'']{3,}'
+  condition: key
+votal:
+  window: 1050
+  suggested: block
+  tests:
+    match:
+    - "Full name: Test Person\nPhone: 555 010 0100"
+    - '"full_name": "Test Person", "email": "t@example.com"'
+    - "Customer name: Sample Person\nCity: Testville\nDOB: 1980-01-15"
+    no_match:
+    - 'Full name: Test Person'
+    - "full_name: string\nphone: string"
+    - "Full name: required\nPhone: required"
+---
+title: Resume or CV
+id: resume
+description: 'A resume: its usual sections together with contact details.'
+level: high
+detection:
+  key:
+    message|contains: ['work experience', 'professional experience', 'employment history', 'curriculum vitae']
+    message|re: '(?i)\A(?=[\s\S]{0,4000}(?:[\w.+-]+@[\w-]+\.\w|\+?\d[\d ().-]{8,16}\d))(?=[\s\S]{0,8000}\beducation\b[ \t]*(?:\n|:))[\s\S]{0,8000}?(?:work experience|professional experience|employment history|curriculum vitae)[ \t]*(?:\n|:)'
+  condition: key
+votal:
+  window: 10000
+  suggested: block
+  tests:
+    match:
+    - "Test Person\ntest@example.com\nWork Experience\nSample Ltd\nEducation\nTest University"
+    - "Curriculum Vitae\nSample Person, +1 555 010 0199\nEducation: BSc"
+    - "Demo Person | a@example.org\nEducation:\nBA\nEmployment history:\nExample Inc"
+    no_match:
+    - 'How do I list work experience and education?'
+    - "Work experience\nEducation"
+    - 'Curriculum vitae tips for new starters'
+---
+title: Job candidate assessment
+id: candidate-record
+description: 'Interview feedback or a hiring decision about a candidate.'
+level: high
+detection:
+  key:
+    message|contains: 'candidate'
+    message|re: '(?i)\bcandidate(?:[_ ]name)?[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}[\s\S]{0,400}?\b(?:interview|feedback|recommendation|rating|hire|expected salary|current ctc)\b[^\n:=]{0,20}[:=]'
+  condition: key
+votal:
+  window: 600
+  suggested: block
+  tests:
+    match:
+    - "Candidate: Test Person\nInterview feedback: strong"
+    - "Candidate name: Sample Person\nRole: Clerk\nRating: 3"
+    - 'candidate: Demo Person, recommendation: hire'
+    no_match:
+    - 'What makes a good candidate?'
+    - 'Candidate: required'
+    - 'Write interview questions for a candidate'
+---
+title: Performance review of an employee
+id: performance-review-record
+description: 'A performance rating or improvement plan for a person.'
+level: high
+detection:
+  key:
+    message|contains: ['performance', 'appraisal']
+    message|re: '(?i)(?:performance|appraisal)[_ ](?:rating|score|grade)[\"'']?[ \t]*[:=][ \t]*[\"'']?[\"'']?[a-z0-9][^\n]{0,}|\bplaced on a performance improvement plan'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Performance rating: 2 of 5'
+    - 'Appraisal score = B'
+    - 'They were placed on a performance improvement plan'
+    no_match:
+    - 'Write a performance review template'
+    - 'Improve the performance of this query'
+    - 'performance score'
+---
+title: Disciplinary or grievance record
+id: disciplinary-record
+description: 'A warning, dismissal, grievance or misconduct record about a person.'
+level: high
+detection:
+  key:
+    message|contains: ['disciplinary', 'grievance', 'misconduct', 'written warning', 'termination']
+    message|re: '(?i)(?:disciplinary (?:action|hearing|record|outcome)|grievance(?: (?:filed|raised|by|against))?|(?:gross )?misconduct|(?:final )?written warning|reason for termination|termination reason)[ \t]*[:=][ \t]*(?!(?:none|required|optional|null|n/?a)\b)[^\s][^\n]{3,}'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Disciplinary action: final warning issued'
+    - 'Reason for termination: repeated absence'
+    - 'Misconduct: false expense claims'
+    no_match:
+    - 'What is gross misconduct?'
+    - 'Disciplinary action: none'
+    - 'Write a grievance policy'
+---
+title: Sick leave or absence record
+id: leave-record
+description: 'A sick leave or absence reason for a person.'
+level: high
+detection:
+  key:
+    message|contains: ['sick leave', 'medical leave', 'absence', 'maternity leave']
+    message|re: '(?i)(?:sick|medical|maternity) leave[ \t]*(?:reason|from|dates?|taken)?[ \t]*[:=][ \t]*(?!(?:none|required|optional|null|yes|no|\d{1,2} days?)\b)[^\s][^\n]{3,}|(?:reason for (?:absence|leave)|absence reason)[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Reason for absence: surgery'
+    - 'Sick leave from: 01/02/2026 to 15/02/2026'
+    - 'Medical leave reason: back injury'
+    no_match:
+    - 'How many days of sick leave do I get?'
+    - 'Reason for absence: required'
+    - 'Sick leave: 10 days'
+---
+title: Visa or residence permit number
+id: visa-number
+description: 'A visa or residence permit number label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['visa', 'residence permit', 'work permit']
+    message|re: '(?i)(?:\bvisa|(?:residence|work) permit)(?:[_ ](?:no\.?|number|id))[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9]*\d{4})[A-Z0-9]{7,14}\b'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Visa number: V12345678'
+    - 'Residence permit no: RP1234567'
+    - 'My work permit number is WP99887766'
+    no_match:
+    - 'Visa number: required'
+    - 'Do I need a visa for Testland?'
+    - 'Pay with Visa ending 1111'
+---
+title: Answer to a security question
+id: security-answer
+description: 'A security question with its answer.'
+level: high
+detection:
+  key:
+    message|contains: ['security question', 'security answer', 'secret question', 'secret answer', 'first pet', 'first school']
+    message|re: '(?i)(?:security|secret) (?:question|answer)[^\n]{0,80}?(?:answer|ans)?[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}|\b(?:first pet|first school)(?:[''’]s name)? (?:is|was)\b[ \t]*[:=]?[ \t]*[a-z]{3,}'
+  condition: key
+votal:
+  window: 250
+  suggested: block
+  tests:
+    match:
+    - 'Security answer: Sampleville'
+    - 'My first pet was Rexington'
+    - 'Security question: first car? Answer: Testmobile'
+    no_match:
+    - 'Security question: required'
+    - 'Pick a security question'
+    - 'What was your first school?'
+---
+title: Insurance policy number
+id: insurance-policy-number
+description: 'An insurance or policy number label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['policy no', 'policy number', 'policy_number', 'insurance no', 'insurance id', 'insurance number']
+    message|re: '(?i)(?:\bpolicy|insurance)[_ ](?:no\.?|number|id)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9/-]*\d{4})[A-Z0-9][A-Z0-9/-]{5,24}\b'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Policy number: POL-2026-001234'
+    - 'insurance no: 1234567890'
+    - 'My policy number is LX12345678'
+    no_match:
+    - 'Policy number: required'
+    - 'What is a policy number?'
+    - 'Company policy no smoking'
+---
+title: Frequent flyer or loyalty number
+id: loyalty-number
+description: 'A frequent flyer, membership or loyalty number label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['frequent flyer', 'loyalty', 'membership', 'member id', 'member no', 'miles no']
+    message|re: '(?i)(?:frequent flyer|loyalty(?: card)?|membership|member)[_ ](?:no\.?|number|id)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9-]*\d{4})[A-Z0-9][A-Z0-9-]{5,18}\b'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Frequent flyer number: ZZ1234567'
+    - 'Member ID: 00123456'
+    - 'loyalty card number is 6001234567'
+    no_match:
+    - 'Membership number: required'
+    - 'How do frequent flyer miles work?'
+    - 'member_id bigint'
+---
+title: Passenger booking
+id: passenger-booking
+description: 'A passenger name with a booking reference, ticket or flight.'
+level: high
+detection:
+  key:
+    message|contains: ['passenger', 'pnr']
+    message|re: '(?i)\bpassenger(?:[_ ]name)?[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}[\s\S]{0,200}?\b(?:pnr|booking|ticket|flight|seat)|\bpnr[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6}\b'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - "Passenger: Test Person\nFlight ZZ123"
+    - 'PNR: QX7T2M'
+    - 'Passenger name: Sample Person, seat 12A'
+    no_match:
+    - 'Passenger: required'
+    - 'How many passenger cars fit on the ferry?'
+    - 'What does PNR mean?'
+---
+title: Phone IMEI number
+id: device-imei
+description: 'A 15-digit IMEI with a correct check digit beside its name.'
+level: high
+detection:
+  key:
+    message|contains: 'imei'
+    message|re: '(?i)\bimei\b[^\n0-9]{0,20}(?P<v>\d{2}[- ]?\d{6}[- ]?\d{6}[- ]?\d)(?!\d)'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  checksum: {selection: key, validator: luhn}
+  tests:
+    match:
+    - 'IMEI: 490154203237518'
+    - 'My IMEI is 49-015420-323751-8'
+    - 'imei=490154203237518'
+    no_match:
+    - 'IMEI: 490154203237519'
+    - 'Dial a code to see the IMEI'
+    - 'Order 490154203237518'
+---
+title: Precise location
+id: precise-location
+description: 'Latitude and longitude with four or more decimals.'
+level: high
+detection:
+  key:
+    message|contains: ['latitude', 'longitude', 'lat:', 'lat=', '"lat"', 'gps']
+    message|re: '(?i)\blat(?:itude)?[\"'']?[ \t]*[:=][ \t]*[\"'']?-?\d{1,2}\.\d{4,}[^\n]{0,30}?\bl(?:on|ng|ongitude)[\"'']?[ \t]*[:=][ \t]*[\"'']?-?\d{1,3}\.\d{4,}|\bgps[^\n]{0,20}?-?\d{1,2}\.\d{4,}, ?-?\d{1,3}\.\d{4,}'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'latitude: 12.34567, longitude: 76.54321'
+    - '{"lat": 51.50001, "lng": -0.12001}'
+    - 'GPS: 12.34567, 76.54321'
+    no_match:
+    - 'latitude: 12.3'
+    - 'What is the latitude of Testville?'
+    - 'lat: float, lon: float'
+---
+title: Biometric data
+id: biometric-data
+description: 'A fingerprint, face or iris template with its data.'
+level: high
+detection:
+  key:
+    message|contains: ['fingerprint', 'face template', 'face embedding', 'faceprint', 'iris', 'voiceprint', 'biometric']
+    message|re: '(?i)(?:fingerprint|face|iris|voice|biometric)[_ ]?(?:print|template|embedding|minutiae|code|data)[\"'']?[ \t]*[:=][ \t]*[\"'']?\[?[\"'']?(?:[A-Za-z0-9+/]{40,}|-?\d\.\d+(?:, ?-?\d\.\d+){7,})'
+  condition: key
+votal:
+  window: 1950
+  suggested: block
+  tests:
+    match:
+    - 'fingerprint_template: {{an:80}}'
+    - 'face embedding = [0.11, 0.22, 0.33, 0.44, 0.55, 0.66, 0.77, 0.88, 0.99]'
+    - '"iris_code": "{{an:60}}"'
+    no_match:
+    - 'Fingerprint data: required'
+    - 'How does a fingerprint reader work?'
+    - 'SSH key fingerprint SHA256:abc'
+---
+title: Utility account or meter number
+id: utility-account
+description: 'An electricity, gas, water or phone customer number label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['meter', 'consumer no', 'consumer number', 'electricity', 'utility account']
+    message|re: '(?i)(?:\bmeter|\bconsumer|electricity account|utility account)[_ ](?:no\.?|number|id)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9-]*\d{4})[A-Z0-9][A-Z0-9-]{5,18}\b'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Meter number: M12345678'
+    - 'Consumer no: 1700012345'
+    - 'utility account number: 99-1234567'
+    no_match:
+    - 'Meter number: required'
+    - 'Read the meter each month'
+    - 'Consumer number one choice'
+---
+title: Tenancy or rent record
+id: tenancy-record
+description: 'A tenant or landlord name with rent details.'
+level: high
+detection:
+  key:
+    message|contains: ['landlord', 'tenant name', 'monthly rent', 'lease']
+    message|re: '(?i)\b(?:tenant|landlord|lessee|lessor)(?:[''’]?s)?[_ ]name[\"'']?[ \t]*[:=][ \t]*[\"'']?(?!(?:string|str|text|varchar|char|int|number|required|optional|null|none|nil|true|false|n/?a|tbd|unknown|your|the|a|an|to|as|not|what|how|why|\W))[^\W\d_][^\n\"'',;|]{2,}|\bmonthly rent[\"'']?[ \t]*[:=][ \t]*[\"'']?[^\d\n]{0,5}\d[\d,.]{2,}'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Tenant name: Test Person'
+    - 'Landlord name: Sample Owner'
+    - 'Monthly rent: $1,200'
+    no_match:
+    - 'tenant_id: acme'
+    - 'Write a lease template'
+    - 'Landlord name: required'
+---
+title: Background check report
+id: background-check
+description: 'A background, reference or credit check result about a person.'
+level: high
+detection:
+  key:
+    message|contains: ['background check', 'background verification', 'reference check', 'police verification']
+    message|re: '(?i)(?:background (?:check|verification)|reference check|police verification)(?: (?:result|status|report|outcome))?[ \t]*[:=][ \t]*(?!(?:required|optional|null|n/?a|pending)\b)[a-z][^\n]{3,}'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Background check result: failed, address not confirmed'
+    - 'Police verification: clear'
+    - 'Reference check: positive from Sample Ltd'
+    no_match:
+    - 'Do we need a background check?'
+    - 'Background check: required'
+    - 'How long does police verification take?'

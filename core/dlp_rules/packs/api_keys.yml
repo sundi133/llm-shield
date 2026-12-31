@@ -12,6 +12,7 @@ detection:
     message|re: '\b(?:AKIA|ASIA)[A-Z0-9]{16}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -57,6 +58,7 @@ detection:
     message|re: '\bxox[baprs]-[A-Za-z0-9-]{10,}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -78,6 +80,7 @@ detection:
     message|re: '\bsk-(?:proj-|ant-(?:api\d{2}-)?)?(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -99,6 +102,7 @@ detection:
     message|re: '\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -120,6 +124,7 @@ detection:
     message|re: '\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b'
   condition: key
 votal:
+  window: 100
   suggested: block
   tests:
     match:
@@ -141,6 +146,7 @@ detection:
     message|re: '\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'
   condition: jwt
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -151,3 +157,1851 @@ votal:
     - eyJ is base64 for a JSON object
     - the token looks like eyJ.eyJ.sig
     - the header is eyJ{{an:20}}
+---
+title: OpenRouter API key
+id: openrouter-api-key
+description: 'An OpenRouter API key (sk-or-v1-).'
+level: high
+detection:
+  key:
+    message|contains: 'sk-or-v1-'
+    message|re: '\bsk-or-v1-[0-9a-f]{64}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value sk-or-v1-{{d:64}}, please rotate it'
+    - 'export TOKEN=''sk-or-v1-{{d:64}}'''
+    - '{"value": "sk-or-v1-{{d:64}}"}'
+    no_match:
+    - 'sk-or-v1-{{d:20}}'
+    - 'keys begin with sk-or-v1- on that site'
+    - 'the log shows sk-or-v1-******************** only'
+---
+title: Hugging Face token
+id: hugging-face-token
+description: 'A Hugging Face user or organisation token.'
+level: high
+detection:
+  key:
+    message|contains: ['hf_', 'api_org_']
+    message|re: '\b(?:hf|api_org)_[A-Za-z0-9]{34}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value hf_{{an:34}}, please rotate it'
+    - 'export TOKEN=''hf_{{an:34}}'''
+    - '{"value": "hf_{{an:34}}"}'
+    no_match:
+    - 'hf_hub_download(repo_id, filename)'
+    - 'hf_{{an:12}}'
+    - 'the log shows hf_******************** only'
+---
+title: Groq API key
+id: groq-api-key
+description: 'A Groq API key (gsk_).'
+level: high
+detection:
+  key:
+    message|contains: 'gsk_'
+    message|re: '\bgsk_[A-Za-z0-9]{52}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value gsk_{{an:52}}, please rotate it'
+    - 'export TOKEN=''gsk_{{an:52}}'''
+    - '{"value": "gsk_{{an:52}}"}'
+    no_match:
+    - 'gsk_{{an:20}}'
+    - 'the gsk_ prefix means Groq'
+    - 'the log shows gsk_******************** only'
+---
+title: xAI API key
+id: xai-api-key
+description: 'An xAI API key (xai-).'
+level: high
+detection:
+  key:
+    message|contains: 'xai-'
+    message|re: '\bxai-[A-Za-z0-9]{80}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value xai-{{an:80}}, please rotate it'
+    - 'export TOKEN=''xai-{{an:80}}'''
+    - '{"value": "xai-{{an:80}}"}'
+    no_match:
+    - 'xai-{{an:20}}'
+    - 'the xai-methods paper on explainable models'
+    - 'the log shows xai-******************** only'
+---
+title: Perplexity API key
+id: perplexity-api-key
+description: 'A Perplexity API key (pplx-).'
+level: high
+detection:
+  key:
+    message|contains: 'pplx-'
+    message|re: '\bpplx-[A-Za-z0-9]{48}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value pplx-{{an:48}}, please rotate it'
+    - 'export TOKEN=''pplx-{{an:48}}'''
+    - '{"value": "pplx-{{an:48}}"}'
+    no_match:
+    - 'pplx-{{an:16}}'
+    - 'the model is called pplx-70b-online'
+    - 'the log shows pplx-******************** only'
+---
+title: Replicate API token
+id: replicate-api-token
+description: 'A Replicate API token (r8_).'
+level: high
+detection:
+  key:
+    message|contains: 'r8_'
+    message|re: '\br8_[A-Za-z0-9]{37}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value r8_{{an:37}}, please rotate it'
+    - 'export TOKEN=''r8_{{an:37}}'''
+    - '{"value": "r8_{{an:37}}"}'
+    no_match:
+    - 'r8_{{an:10}}'
+    - 'register r8_usr holds the user value'
+    - 'the log shows r8_******************** only'
+---
+title: LangSmith API key
+id: langsmith-api-key
+description: 'A LangSmith personal or service key (lsv2_).'
+level: high
+detection:
+  key:
+    message|contains: 'lsv2_'
+    message|re: '\blsv2_(?:pt|sk)_[0-9a-f]{32}_[0-9a-f]{10}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value lsv2_pt_{{d:32}}_{{d:10}}, please rotate it'
+    - 'export TOKEN=''lsv2_pt_{{d:32}}_{{d:10}}'''
+    - '{"value": "lsv2_pt_{{d:32}}_{{d:10}}"}'
+    no_match:
+    - 'lsv2_pt_{{d:12}}'
+    - 'lsv2_ keys replaced the older ones'
+    - 'the log shows lsv2_******************** only'
+---
+title: Langfuse secret key
+id: langfuse-secret-key
+description: 'A Langfuse secret key (sk-lf-).'
+level: high
+detection:
+  key:
+    message|contains: 'sk-lf-'
+    message|re: '\bsk-lf-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value sk-lf-{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}, please rotate it'
+    - 'export TOKEN=''sk-lf-{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}'''
+    - '{"value": "sk-lf-{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}"}'
+    no_match:
+    - 'sk-lf-{{d:8}}'
+    - 'pk-lf-{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}} is the public key'
+    - 'the log shows sk-lf-******************** only'
+---
+title: NVIDIA API key
+id: nvidia-api-key
+description: 'An NVIDIA API catalog key (nvapi-).'
+level: high
+detection:
+  key:
+    message|contains: 'nvapi-'
+    message|re: '\bnvapi-[A-Za-z0-9_-]{60,70}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value nvapi-{{an:64}}, please rotate it'
+    - 'export TOKEN=''nvapi-{{an:64}}'''
+    - '{"value": "nvapi-{{an:64}}"}'
+    no_match:
+    - 'nvapi-{{an:20}}'
+    - 'NVAPI-based tools read the fan speed'
+    - 'the log shows nvapi-******************** only'
+---
+title: Pinecone API key
+id: pinecone-api-key
+description: 'A Pinecone API key (pcsk_).'
+level: high
+detection:
+  key:
+    message|contains: 'pcsk_'
+    message|re: '\bpcsk_[A-Za-z0-9]{4,8}_[A-Za-z0-9]{50,70}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value pcsk_{{an:6}}_{{an:63}}, please rotate it'
+    - 'export TOKEN=''pcsk_{{an:6}}_{{an:63}}'''
+    - '{"value": "pcsk_{{an:6}}_{{an:63}}"}'
+    no_match:
+    - 'pcsk_{{an:6}}'
+    - 'pcsk_ is the new prefix'
+    - 'the log shows pcsk_******************** only'
+---
+title: Tavily API key
+id: tavily-api-key
+description: 'A Tavily search API key (tvly-).'
+level: high
+detection:
+  key:
+    message|contains: 'tvly-'
+    message|re: '\btvly-(?:dev-|prod-)?[A-Za-z0-9_-]{32,64}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value tvly-dev-{{an:32}}, please rotate it'
+    - 'export TOKEN=''tvly-dev-{{an:32}}'''
+    - '{"value": "tvly-dev-{{an:32}}"}'
+    no_match:
+    - 'tvly-dev-{{an:8}}'
+    - 'tvly-YOUR_API_KEY'
+    - 'the log shows tvly-******************** only'
+---
+title: ElevenLabs API key
+id: elevenlabs-api-key
+description: 'An ElevenLabs API key: sk_ and 48 hex digits.'
+level: high
+detection:
+  key:
+    message|contains: 'sk_'
+    message|re: '\bsk_[0-9a-f]{48}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value sk_{{d:48}}, please rotate it'
+    - 'export TOKEN=''sk_{{d:48}}'''
+    - '{"value": "sk_{{d:48}}"}'
+    no_match:
+    - 'sk_{{d:20}}'
+    - 'the column sk_customer_id is a surrogate key'
+    - 'the log shows sk_******************** only'
+---
+title: Databricks token
+id: databricks-token
+description: 'A Databricks personal access token (dapi).'
+level: high
+detection:
+  key:
+    message|contains: 'dapi'
+    message|re: '\bdapi[0-9a-f]{32}(?:-\d)?(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value dapi{{d:32}}, please rotate it'
+    - 'export TOKEN=''dapi{{d:32}}'''
+    - '{"value": "dapi{{d:32}}"}'
+    no_match:
+    - 'dapi{{d:10}}'
+    - 'dapi is short for data API here'
+    - 'the log shows dapi******************** only'
+---
+title: 'Weights & Biases API key'
+id: wandb-api-key
+description: 'A 40-digit hex key beside the name WANDB.'
+level: high
+detection:
+  key:
+    message|contains: 'wandb'
+    message|re: '(?i)\bwandb[a-z_ .-]{0,20}(?:key|login)[\"'']?\s*[:=(]?\s*[\"'']?[0-9a-f]{40}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'here is the value WANDB_API_KEY={{d:40}}, please rotate it'
+    - 'export TOKEN=''WANDB_API_KEY={{d:40}}'''
+    - '{"value": "WANDB_API_KEY={{d:40}}"}'
+    no_match:
+    - 'WANDB_API_KEY=your-key-here'
+    - 'wandb run {{d:40}} finished'
+    - 'the log shows wandb******************** only'
+---
+title: Firecrawl API key
+id: firecrawl-api-key
+description: 'A Firecrawl API key (fc-).'
+level: high
+detection:
+  key:
+    message|contains: 'fc-'
+    message|re: '\bfc-[0-9a-f]{32}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value fc-{{d:32}}, please rotate it'
+    - 'export TOKEN=''fc-{{d:32}}'''
+    - '{"value": "fc-{{d:32}}"}'
+    no_match:
+    - 'fc-{{d:8}}'
+    - 'fc-list shows the installed fonts'
+    - 'the log shows fc-******************** only'
+---
+title: Amazon Bedrock API key
+id: aws-bedrock-api-key
+description: 'A long-term Amazon Bedrock API key (ABSK).'
+level: high
+detection:
+  key:
+    message|contains: 'ABSK'
+    message|re: '\bABSK[A-Za-z0-9+/]{109,269}={0,2}(?![A-Za-z0-9+/=])'
+  condition: key
+votal:
+  window: 300
+  suggested: block
+  tests:
+    match:
+    - 'here is the value ABSK{{an:120}}, please rotate it'
+    - 'export TOKEN=''ABSK{{an:120}}'''
+    - '{"value": "ABSK{{an:120}}"}'
+    no_match:
+    - 'ABSK{{an:20}}'
+    - 'ABSK is how Bedrock keys start'
+    - 'the log shows ABSK******************** only'
+---
+title: Google OAuth client secret
+id: google-oauth-client-secret
+description: 'A Google OAuth client secret (GOCSPX-).'
+level: high
+detection:
+  key:
+    message|contains: 'GOCSPX-'
+    message|re: '\bGOCSPX-[A-Za-z0-9_-]{28}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value GOCSPX-{{an:28}}, please rotate it'
+    - 'export TOKEN=''GOCSPX-{{an:28}}'''
+    - '{"value": "GOCSPX-{{an:28}}"}'
+    no_match:
+    - 'GOCSPX-{{an:8}}'
+    - 'look for the GOCSPX- value in the console'
+    - 'the log shows GOCSPX-******************** only'
+---
+title: Google OAuth access token
+id: google-oauth-access-token
+description: 'A Google OAuth access token (ya29.).'
+level: high
+detection:
+  key:
+    message|contains: 'ya29.'
+    message|re: '\bya29\.[0-9A-Za-z_-]{30,}'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value ya29.{{an:80}}, please rotate it'
+    - 'export TOKEN=''ya29.{{an:80}}'''
+    - '{"value": "ya29.{{an:80}}"}'
+    no_match:
+    - 'ya29.{{an:8}}'
+    - 'tokens look like ya29. and then text'
+    - 'the log shows ya29.******************** only'
+---
+title: Google OAuth refresh token
+id: google-oauth-refresh-token
+description: 'A Google OAuth refresh token (1//0).'
+level: high
+detection:
+  key:
+    message|contains: '1//0'
+    message|re: '(?<![A-Za-z0-9/])1//0[0-9A-Za-z_-]{40,}'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value 1//0{{an:60}}, please rotate it'
+    - 'export TOKEN=''1//0{{an:60}}'''
+    - '{"value": "1//0{{an:60}}"}'
+    no_match:
+    - '1//0{{an:10}}'
+    - 'in Python 1//0 raises an error'
+    - 'the log shows 1//0******************** only'
+---
+title: Microsoft Entra client secret
+id: azure-client-secret
+description: 'An app secret from Microsoft Entra ID.'
+level: high
+detection:
+  key:
+    message|contains: 'Q~'
+    message|re: '(?<![A-Za-z0-9_~.-])[A-Za-z0-9_~.]{3}\dQ~[A-Za-z0-9_~.-]{31,34}(?![A-Za-z0-9_~.-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value aB38Q~{{an:34}}, please rotate it'
+    - 'export TOKEN=''aB38Q~{{an:34}}'''
+    - '{"value": "aB38Q~{{an:34}}"}'
+    no_match:
+    - 'aB38Q~{{an:9}}'
+    - 'Q~A session at noon'
+    - 'the log shows Q~******************** only'
+---
+title: Azure DevOps token
+id: azure-devops-token
+description: 'An Azure DevOps personal access token.'
+level: high
+detection:
+  key:
+    message|contains: 'AZDO'
+    message|re: '(?<![A-Za-z0-9])[A-Za-z0-9]{76}AZDO[A-Za-z0-9]{4}(?![A-Za-z0-9])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value {{an:76}}AZDO{{an:4}}, please rotate it'
+    - 'export TOKEN=''{{an:76}}AZDO{{an:4}}'''
+    - '{"value": "{{an:76}}AZDO{{an:4}}"}'
+    no_match:
+    - '{{an:20}}AZDO{{an:4}}'
+    - 'set AZDO_ORG to your organisation'
+    - 'the log shows AZDO******************** only'
+---
+title: Azure Functions key
+id: azure-function-key
+description: 'A key that opens an Azure Function.'
+level: high
+detection:
+  key:
+    message|contains: 'AzFu'
+    message|re: '(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{44}AzFu[A-Za-z0-9_-]{5}[AQgw]=='
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value {{an:44}}AzFu{{an:5}}A==, please rotate it'
+    - 'export TOKEN=''{{an:44}}AzFu{{an:5}}A=='''
+    - '{"value": "{{an:44}}AzFu{{an:5}}A=="}'
+    no_match:
+    - '{{an:10}}AzFu{{an:5}}A=='
+    - 'AzFu marks a function key'
+    - 'the log shows AzFu******************** only'
+---
+title: Alibaba Cloud access key ID
+id: alibaba-access-key-id
+description: 'An Alibaba Cloud access key ID (LTAI).'
+level: high
+detection:
+  key:
+    message|contains: 'LTAI'
+    message|re: '\bLTAI[A-Za-z0-9]{12,20}\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value LTAI{{an:20}}, please rotate it'
+    - 'export TOKEN=''LTAI{{an:20}}'''
+    - '{"value": "LTAI{{an:20}}"}'
+    no_match:
+    - 'LTAI{{an:4}}'
+    - 'LTAI is the Alibaba prefix'
+    - 'the log shows LTAI******************** only'
+---
+title: Tencent Cloud secret ID
+id: tencent-secret-id
+description: 'A Tencent Cloud secret ID (AKID).'
+level: high
+detection:
+  key:
+    message|contains: 'AKID'
+    message|re: '\bAKID[A-Za-z0-9]{32}\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value AKID{{an:32}}, please rotate it'
+    - 'export TOKEN=''AKID{{an:32}}'''
+    - '{"value": "AKID{{an:32}}"}'
+    no_match:
+    - 'AKID{{an:10}}'
+    - 'AKID stands for access key ID'
+    - 'the log shows AKID******************** only'
+---
+title: DigitalOcean token
+id: digitalocean-token
+description: 'A DigitalOcean personal, OAuth or refresh token.'
+level: high
+detection:
+  key:
+    message|contains: ['dop_v1_', 'doo_v1_', 'dor_v1_']
+    message|re: '\bdo[opr]_v1_[0-9a-f]{64}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value dop_v1_{{d:64}}, please rotate it'
+    - 'export TOKEN=''dop_v1_{{d:64}}'''
+    - '{"value": "dop_v1_{{d:64}}"}'
+    no_match:
+    - 'dop_v1_{{d:20}}'
+    - 'tokens now start with dop_v1_'
+    - 'the log shows dop_v1_******************** only'
+---
+title: Heroku API key
+id: heroku-api-key
+description: 'A Heroku API key (HRKU-).'
+level: high
+detection:
+  key:
+    message|contains: 'HRKU-'
+    message|re: '\bHRKU-[A-Za-z0-9_-]{36,80}'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value HRKU-{{an:60}}, please rotate it'
+    - 'export TOKEN=''HRKU-{{an:60}}'''
+    - '{"value": "HRKU-{{an:60}}"}'
+    no_match:
+    - 'HRKU-{{an:8}}'
+    - 'a Heroku key starts with HRKU-'
+    - 'the log shows HRKU-******************** only'
+---
+title: Cloudflare origin CA key
+id: cloudflare-origin-ca-key
+description: 'A Cloudflare origin CA key (v1.0-).'
+level: high
+detection:
+  key:
+    message|contains: 'v1.0-'
+    message|re: '\bv1\.0-[0-9a-f]{24}-[0-9a-f]{146}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'here is the value v1.0-{{d:24}}-{{d:146}}, please rotate it'
+    - 'export TOKEN=''v1.0-{{d:24}}-{{d:146}}'''
+    - '{"value": "v1.0-{{d:24}}-{{d:146}}"}'
+    no_match:
+    - 'v1.0-{{d:24}}'
+    - 'release v1.0-beta is out'
+    - 'the log shows v1.0-******************** only'
+---
+title: Fly.io token
+id: fly-io-token
+description: 'A Fly.io access token (fm2_ or fo1_).'
+level: high
+detection:
+  key:
+    message|contains: ['fm2_', 'fo1_']
+    message|re: '\b(?:fm2_[A-Za-z0-9+/=_-]{100,}|fo1_[A-Za-z0-9_-]{43})'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'here is the value fm2_{{an:160}}, please rotate it'
+    - 'export TOKEN=''fm2_{{an:160}}'''
+    - '{"value": "fm2_{{an:160}}"}'
+    no_match:
+    - 'fm2_{{an:12}}'
+    - 'fo1_short'
+    - 'the log shows fm2_******************** only'
+---
+title: Netlify token
+id: netlify-token
+description: 'A Netlify personal access token (nfp_).'
+level: high
+detection:
+  key:
+    message|contains: 'nfp_'
+    message|re: '\bnfp_[A-Za-z0-9]{36,40}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value nfp_{{an:36}}, please rotate it'
+    - 'export TOKEN=''nfp_{{an:36}}'''
+    - '{"value": "nfp_{{an:36}}"}'
+    no_match:
+    - 'nfp_{{an:8}}'
+    - 'nfp_ratio is net force over pressure'
+    - 'the log shows nfp_******************** only'
+---
+title: Supabase secret key
+id: supabase-secret-key
+description: 'A Supabase access token or secret key.'
+level: high
+detection:
+  key:
+    message|contains: ['sbp_', 'sb_secret_']
+    message|re: '\b(?:sbp_[0-9a-f]{40}|sb_secret_[A-Za-z0-9_-]{30,45})(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value sbp_{{d:40}}, please rotate it'
+    - 'export TOKEN=''sbp_{{d:40}}'''
+    - '{"value": "sbp_{{d:40}}"}'
+    no_match:
+    - 'sbp_{{d:8}}'
+    - 'read sb_secret_key from the vault'
+    - 'the log shows sbp_******************** only'
+---
+title: PlanetScale token
+id: planetscale-token
+description: 'A PlanetScale password or token (pscale_).'
+level: high
+detection:
+  key:
+    message|contains: 'pscale_'
+    message|re: '\bpscale_(?:tkn|pw|oauth)_[A-Za-z0-9._=-]{32,64}'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value pscale_pw_{{an:43}}, please rotate it'
+    - 'export TOKEN=''pscale_pw_{{an:43}}'''
+    - '{"value": "pscale_pw_{{an:43}}"}'
+    no_match:
+    - 'pscale_pw_{{an:6}}'
+    - 'pscale_ is the PlanetScale prefix'
+    - 'the log shows pscale_******************** only'
+---
+title: GitLab token
+id: gitlab-token
+description: 'A GitLab personal, deploy, runner, pipeline or feed token.'
+level: high
+detection:
+  key:
+    message|contains: ['glpat-', 'gldt-', 'glrt-', 'glptt-', 'glcbt-', 'glsoat-', 'glft-']
+    message|re: '\bgl(?:pat|dt|rt|ptt|cbt|soat|ft)-[A-Za-z0-9_.-]{20,}'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value glpat-{{an:20}}, please rotate it'
+    - 'export TOKEN=''glpat-{{an:20}}'''
+    - '{"value": "glpat-{{an:20}}"}'
+    no_match:
+    - 'glpat-short'
+    - 'a token that starts with glpat- is personal'
+    - 'the log shows glpat-******************** only'
+---
+title: Bitbucket app password
+id: bitbucket-app-password
+description: 'A Bitbucket app password (ATBB).'
+level: high
+detection:
+  key:
+    message|contains: 'ATBB'
+    message|re: '\bATBB[A-Za-z0-9]{32}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value ATBB{{an:32}}, please rotate it'
+    - 'export TOKEN=''ATBB{{an:32}}'''
+    - '{"value": "ATBB{{an:32}}"}'
+    no_match:
+    - 'ATBB{{an:8}}'
+    - 'ATBB is the Bitbucket prefix'
+    - 'the log shows ATBB******************** only'
+---
+title: Atlassian API token
+id: atlassian-api-token
+description: 'A Jira or Confluence API token (ATATT3).'
+level: high
+detection:
+  key:
+    message|contains: 'ATATT3'
+    message|re: '\bATATT3[A-Za-z0-9_=-]{100,}'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'here is the value ATATT3{{an:186}}, please rotate it'
+    - 'export TOKEN=''ATATT3{{an:186}}'''
+    - '{"value": "ATATT3{{an:186}}"}'
+    no_match:
+    - 'ATATT3{{an:12}}'
+    - 'Jira tokens start with ATATT3'
+    - 'the log shows ATATT3******************** only'
+---
+title: npm access token
+id: npm-access-token
+description: 'An npm access token (npm_).'
+level: high
+detection:
+  key:
+    message|contains: 'npm_'
+    message|re: '\bnpm_[A-Za-z0-9]{36}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value npm_{{an:36}}, please rotate it'
+    - 'export TOKEN=''npm_{{an:36}}'''
+    - '{"value": "npm_{{an:36}}"}'
+    no_match:
+    - 'npm_{{an:8}}'
+    - 'set npm_config_registry to the mirror'
+    - 'the log shows npm_******************** only'
+---
+title: PyPI token
+id: pypi-token
+description: 'A PyPI upload token (pypi-AgE).'
+level: high
+detection:
+  key:
+    message|contains: 'pypi-AgE'
+    message|re: '\bpypi-AgE[A-Za-z0-9_-]{60,}'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value pypi-AgE{{an:150}}, please rotate it'
+    - 'export TOKEN=''pypi-AgE{{an:150}}'''
+    - '{"value": "pypi-AgE{{an:150}}"}'
+    no_match:
+    - 'pypi-AgE{{an:8}}'
+    - 'the pypi-agent package'
+    - 'the log shows pypi-AgE******************** only'
+---
+title: RubyGems API key
+id: rubygems-api-key
+description: 'A RubyGems API key (rubygems_).'
+level: high
+detection:
+  key:
+    message|contains: 'rubygems_'
+    message|re: '\brubygems_[0-9a-f]{48}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value rubygems_{{d:48}}, please rotate it'
+    - 'export TOKEN=''rubygems_{{d:48}}'''
+    - '{"value": "rubygems_{{d:48}}"}'
+    no_match:
+    - 'rubygems_{{d:8}}'
+    - 'require ''rubygems_version'''
+    - 'the log shows rubygems_******************** only'
+---
+title: Docker Hub token
+id: docker-hub-token
+description: 'A Docker Hub personal or organisation token.'
+level: high
+detection:
+  key:
+    message|contains: ['dckr_pat_', 'dckr_oat_']
+    message|re: '\bdckr_[po]at_[A-Za-z0-9_-]{27,40}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value dckr_pat_{{an:27}}, please rotate it'
+    - 'export TOKEN=''dckr_pat_{{an:27}}'''
+    - '{"value": "dckr_pat_{{an:27}}"}'
+    no_match:
+    - 'dckr_pat_{{an:6}}'
+    - 'make a dckr_pat_ token first'
+    - 'the log shows dckr_pat_******************** only'
+---
+title: NuGet API key
+id: nuget-api-key
+description: 'A NuGet API key (oy2).'
+level: high
+detection:
+  key:
+    message|contains: 'oy2'
+    message|re: '\boy2[a-z0-9]{43}\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value oy2{{d:43}}, please rotate it'
+    - 'export TOKEN=''oy2{{d:43}}'''
+    - '{"value": "oy2{{d:43}}"}'
+    no_match:
+    - 'oy2{{d:8}}'
+    - 'oy2 is a short code'
+    - 'the log shows oy2******************** only'
+---
+title: crates.io token
+id: crates-io-token
+description: 'A crates.io API token (cio).'
+level: high
+detection:
+  key:
+    message|contains: 'cio'
+    message|re: '\bcio[A-Za-z0-9]{32}\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value cio{{an:32}}, please rotate it'
+    - 'export TOKEN=''cio{{an:32}}'''
+    - '{"value": "cio{{an:32}}"}'
+    no_match:
+    - 'cio{{an:6}}'
+    - 'our CIO approved the budget'
+    - 'the log shows cio******************** only'
+---
+title: Terraform Cloud token
+id: terraform-cloud-token
+description: 'A Terraform Cloud or Enterprise token.'
+level: high
+detection:
+  key:
+    message|contains: '.atlasv1.'
+    message|re: '\b[A-Za-z0-9]{14}\.atlasv1\.[A-Za-z0-9_=-]{60,70}'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value {{an:14}}.atlasv1.{{an:67}}, please rotate it'
+    - 'export TOKEN=''{{an:14}}.atlasv1.{{an:67}}'''
+    - '{"value": "{{an:14}}.atlasv1.{{an:67}}"}'
+    no_match:
+    - '{{an:14}}.atlasv1.{{an:9}}'
+    - 'look for .atlasv1. in the file'
+    - 'the log shows .atlasv1.******************** only'
+---
+title: HashiCorp Vault token
+id: hashicorp-vault-token
+description: 'A Vault service or batch token (hvs. or hvb.).'
+level: high
+detection:
+  key:
+    message|contains: ['hvs.', 'hvb.']
+    message|re: '\bhv[sb]\.[A-Za-z0-9_-]{24,}'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value hvs.{{an:90}}, please rotate it'
+    - 'export TOKEN=''hvs.{{an:90}}'''
+    - '{"value": "hvs.{{an:90}}"}'
+    no_match:
+    - 'hvs.{{an:6}}'
+    - 'root tokens start with hvs. now'
+    - 'the log shows hvs.******************** only'
+---
+title: Pulumi access token
+id: pulumi-access-token
+description: 'A Pulumi access token (pul-).'
+level: high
+detection:
+  key:
+    message|contains: 'pul-'
+    message|re: '\bpul-[0-9a-f]{40}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value pul-{{d:40}}, please rotate it'
+    - 'export TOKEN=''pul-{{d:40}}'''
+    - '{"value": "pul-{{d:40}}"}'
+    no_match:
+    - 'pul-{{d:8}}'
+    - 'a pul-back toy car'
+    - 'the log shows pul-******************** only'
+---
+title: Doppler token
+id: doppler-token
+description: 'A Doppler personal, service or CLI token.'
+level: high
+detection:
+  key:
+    message|contains: ['dp.pt.', 'dp.st.', 'dp.ct.', 'dp.sa.', 'dp.scim.', 'dp.audit.']
+    message|re: '\bdp\.(?:pt|st|ct|sa|scim|audit)\.(?:[a-z0-9_-]{2,35}\.)?[A-Za-z0-9]{40,44}\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value dp.pt.{{an:43}}, please rotate it'
+    - 'export TOKEN=''dp.pt.{{an:43}}'''
+    - '{"value": "dp.pt.{{an:43}}"}'
+    no_match:
+    - 'dp.pt.{{an:8}}'
+    - 'dp.st.value is a field'
+    - 'the log shows dp.pt.******************** only'
+---
+title: Postman API key
+id: postman-api-key
+description: 'A Postman API key (PMAK-).'
+level: high
+detection:
+  key:
+    message|contains: 'PMAK-'
+    message|re: '\bPMAK-[0-9a-f]{24}-[0-9a-f]{34}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value PMAK-{{d:24}}-{{d:34}}, please rotate it'
+    - 'export TOKEN=''PMAK-{{d:24}}-{{d:34}}'''
+    - '{"value": "PMAK-{{d:24}}-{{d:34}}"}'
+    no_match:
+    - 'PMAK-{{d:24}}'
+    - 'Postman keys begin PMAK-'
+    - 'the log shows PMAK-******************** only'
+---
+title: Linear API key
+id: linear-api-key
+description: 'A Linear API key (lin_api_).'
+level: high
+detection:
+  key:
+    message|contains: 'lin_api_'
+    message|re: '\blin_api_[A-Za-z0-9]{40}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value lin_api_{{an:40}}, please rotate it'
+    - 'export TOKEN=''lin_api_{{an:40}}'''
+    - '{"value": "lin_api_{{an:40}}"}'
+    no_match:
+    - 'lin_api_{{an:8}}'
+    - 'set lin_api_url first'
+    - 'the log shows lin_api_******************** only'
+---
+title: Notion token
+id: notion-token
+description: 'A Notion integration token (ntn_ or secret_).'
+level: high
+detection:
+  key:
+    message|contains: ['ntn_', 'secret_']
+    message|re: '\b(?:ntn_\d{11}[A-Za-z0-9]{35}|secret_[A-Za-z0-9]{43})(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value ntn_{{d:11}}{{an:35}}, please rotate it'
+    - 'export TOKEN=''ntn_{{d:11}}{{an:35}}'''
+    - '{"value": "ntn_{{d:11}}{{an:35}}"}'
+    no_match:
+    - 'ntn_{{d:11}}'
+    - 'secret_name is required'
+    - 'the log shows ntn_******************** only'
+---
+title: Figma token
+id: figma-token
+description: 'A Figma personal access token (figd_).'
+level: high
+detection:
+  key:
+    message|contains: 'figd_'
+    message|re: '\bfigd_[A-Za-z0-9_-]{40,}'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value figd_{{an:40}}, please rotate it'
+    - 'export TOKEN=''figd_{{an:40}}'''
+    - '{"value": "figd_{{an:40}}"}'
+    no_match:
+    - 'figd_{{an:8}}'
+    - 'paste the figd_ value'
+    - 'the log shows figd_******************** only'
+---
+title: Sentry token
+id: sentry-token
+description: 'A Sentry user or organisation token.'
+level: high
+detection:
+  key:
+    message|contains: ['sntryu_', 'sntrys_']
+    message|re: '\b(?:sntryu_[0-9a-f]{64}|sntrys_eyJ[A-Za-z0-9+/=_-]{60,})'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value sntryu_{{d:64}}, please rotate it'
+    - 'export TOKEN=''sntryu_{{d:64}}'''
+    - '{"value": "sntryu_{{d:64}}"}'
+    no_match:
+    - 'sntryu_{{d:8}}'
+    - 'sntrys_ is for organisations'
+    - 'the log shows sntryu_******************** only'
+---
+title: Grafana token
+id: grafana-token
+description: 'A Grafana service account or cloud token.'
+level: high
+detection:
+  key:
+    message|contains: ['glsa_', 'glc_']
+    message|re: '\b(?:glsa_[A-Za-z0-9]{32}_[0-9a-fA-F]{8}|glc_[A-Za-z0-9+/]{60,}={0,2})'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value glsa_{{an:32}}_{{d:8}}, please rotate it'
+    - 'export TOKEN=''glsa_{{an:32}}_{{d:8}}'''
+    - '{"value": "glsa_{{an:32}}_{{d:8}}"}'
+    no_match:
+    - 'glsa_{{an:8}}'
+    - 'glc_level in the chart is glucose'
+    - 'the log shows glsa_******************** only'
+---
+title: New Relic user key
+id: new-relic-user-key
+description: 'A New Relic user API key (NRAK-).'
+level: high
+detection:
+  key:
+    message|contains: 'NRAK-'
+    message|re: '\bNRAK-[A-Z0-9]{27}\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value NRAK-{{AN:27}}, please rotate it'
+    - 'export TOKEN=''NRAK-{{AN:27}}'''
+    - '{"value": "NRAK-{{AN:27}}"}'
+    no_match:
+    - 'NRAK-{{AN:8}}'
+    - 'user keys start with NRAK-'
+    - 'the log shows NRAK-******************** only'
+---
+title: Dynatrace token
+id: dynatrace-token
+description: 'A Dynatrace access token (dt0).'
+level: high
+detection:
+  key:
+    message|contains: ['dt0c01.', 'dt0s']
+    message|re: '\bdt0[a-z]\d{2}\.[A-Z0-9]{8,24}\.[A-Z0-9]{64}\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value dt0c01.{{AN:24}}.{{AN:64}}, please rotate it'
+    - 'export TOKEN=''dt0c01.{{AN:24}}.{{AN:64}}'''
+    - '{"value": "dt0c01.{{AN:24}}.{{AN:64}}"}'
+    no_match:
+    - 'dt0c01.{{AN:24}}'
+    - 'dt0start = now()'
+    - 'the log shows dt0c01.******************** only'
+---
+title: Datadog key
+id: datadog-key
+description: 'A Datadog API or application key beside its name.'
+level: high
+detection:
+  key:
+    message|contains: ['datadog', 'dd_api_key', 'dd_app_key', 'dd-api-key', 'dd-application-key']
+    message|re: '(?i)\b(?:datadog|dd)[_ -](?:api|app|application)[_ -]?key[\"'']?\s*[:=]\s*[\"'']?(?:[0-9a-f]{40}|[0-9a-f]{32})(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'here is the value DD_API_KEY={{d:32}}, please rotate it'
+    - 'export TOKEN=''DD_API_KEY={{d:32}}'''
+    - '{"value": "DD_API_KEY={{d:32}}"}'
+    no_match:
+    - 'DD_API_KEY=${DD_API_KEY}'
+    - 'How do I get a Datadog API key?'
+    - 'the log shows datadog******************** only'
+---
+title: PostHog personal key
+id: posthog-personal-key
+description: 'A PostHog personal API key (phx_).'
+level: high
+detection:
+  key:
+    message|contains: 'phx_'
+    message|re: '\bphx_[A-Za-z0-9]{43,48}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value phx_{{an:43}}, please rotate it'
+    - 'export TOKEN=''phx_{{an:43}}'''
+    - '{"value": "phx_{{an:43}}"}'
+    no_match:
+    - 'phx_{{an:8}}'
+    - 'phx_gate_open is a flag'
+    - 'the log shows phx_******************** only'
+---
+title: Buildkite token
+id: buildkite-token
+description: 'A Buildkite user access token (bkua_).'
+level: high
+detection:
+  key:
+    message|contains: 'bkua_'
+    message|re: '\bbkua_[0-9a-f]{40}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value bkua_{{d:40}}, please rotate it'
+    - 'export TOKEN=''bkua_{{d:40}}'''
+    - '{"value": "bkua_{{d:40}}"}'
+    no_match:
+    - 'bkua_{{d:8}}'
+    - 'bkua_ is for users'
+    - 'the log shows bkua_******************** only'
+---
+title: SonarQube token
+id: sonar-token
+description: 'A SonarQube or SonarCloud token.'
+level: high
+detection:
+  key:
+    message|contains: ['squ_', 'sqp_', 'sqa_']
+    message|re: '\bsq[upa]_[0-9a-f]{40}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value squ_{{d:40}}, please rotate it'
+    - 'export TOKEN=''squ_{{d:40}}'''
+    - '{"value": "squ_{{d:40}}"}'
+    no_match:
+    - 'squ_{{d:8}}'
+    - 'sqa_team owns the tests'
+    - 'the log shows squ_******************** only'
+---
+title: JFrog API key
+id: jfrog-api-key
+description: 'A JFrog Artifactory API key (AKCp).'
+level: high
+detection:
+  key:
+    message|contains: 'AKCp'
+    message|re: '\bAKCp[A-Za-z0-9]{69,73}\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value AKCp{{an:69}}, please rotate it'
+    - 'export TOKEN=''AKCp{{an:69}}'''
+    - '{"value": "AKCp{{an:69}}"}'
+    no_match:
+    - 'AKCp{{an:8}}'
+    - 'AKCp starts an Artifactory key'
+    - 'the log shows AKCp******************** only'
+---
+title: Airtable token
+id: airtable-token
+description: 'An Airtable personal access token (pat and two parts).'
+level: high
+detection:
+  key:
+    message|contains: 'pat'
+    message|re: '\bpat[A-Za-z0-9]{14}\.[0-9a-f]{64}\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value pat{{an:14}}.{{d:64}}, please rotate it'
+    - 'export TOKEN=''pat{{an:14}}.{{d:64}}'''
+    - '{"value": "pat{{an:14}}.{{d:64}}"}'
+    no_match:
+    - 'pat{{an:14}}'
+    - 'patients.records has 64 rows'
+    - 'the log shows pat******************** only'
+---
+title: Slack app-level token
+id: slack-app-token
+description: 'A Slack app-level token (xapp-).'
+level: high
+detection:
+  key:
+    message|contains: 'xapp-'
+    message|re: '\bxapp-\d-[A-Z0-9]{8,14}-\d{10,14}-[a-z0-9]{40,70}\b'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'here is the value xapp-1-{{AN:11}}-{{d:13}}-{{d:64}}, please rotate it'
+    - 'export TOKEN=''xapp-1-{{AN:11}}-{{d:13}}-{{d:64}}'''
+    - '{"value": "xapp-1-{{AN:11}}-{{d:13}}-{{d:64}}"}'
+    no_match:
+    - 'xapp-1-{{AN:11}}'
+    - 'xapp-status is a header'
+    - 'the log shows xapp-******************** only'
+---
+title: Slack webhook address
+id: slack-webhook
+description: 'A Slack webhook address. Anyone who has it can post.'
+level: high
+detection:
+  key:
+    message|contains: 'hooks.slack.com'
+    message|re: 'hooks\.slack\.com/(?:services/T[A-Z0-9]{6,}/B[A-Z0-9]{6,}/[A-Za-z0-9]{20,}|workflows/T[A-Z0-9]{6,}/A[A-Z0-9]{6,}/\d{10,}/[A-Za-z0-9]{20,})'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'here is the value hooks.slack.com/services/T{{AN:9}}/B{{AN:9}}/{{an:24}}, please rotate it'
+    - 'export TOKEN=''hooks.slack.com/services/T{{AN:9}}/B{{AN:9}}/{{an:24}}'''
+    - '{"value": "hooks.slack.com/services/T{{AN:9}}/B{{AN:9}}/{{an:24}}"}'
+    no_match:
+    - 'hooks.slack.com/services/T000/B000/XXX'
+    - 'allow hooks.slack.com in the firewall'
+    - 'the log shows hooks.slack.com******************** only'
+---
+title: Discord webhook address
+id: discord-webhook
+description: 'A Discord webhook address. Anyone who has it can post.'
+level: high
+detection:
+  key:
+    message|contains: '/api/webhooks/'
+    message|re: 'discord(?:app)?\.com/api/webhooks/\d{17,20}/[A-Za-z0-9_-]{60,72}'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'here is the value discord.com/api/webhooks/{{d:18}}/{{an:68}}, please rotate it'
+    - 'export TOKEN=''discord.com/api/webhooks/{{d:18}}/{{an:68}}'''
+    - '{"value": "discord.com/api/webhooks/{{d:18}}/{{an:68}}"}'
+    no_match:
+    - 'discord.com/api/webhooks/{{d:18}}'
+    - 'POST /api/webhooks/orders'
+    - 'the log shows /api/webhooks/******************** only'
+---
+title: Microsoft Teams webhook address
+id: teams-webhook
+description: 'A Teams incoming webhook address. Anyone who has it can post.'
+level: high
+detection:
+  key:
+    message|contains: '.webhook.office.com'
+    message|re: '(?i)\.webhook\.office\.com/webhookb2/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}@[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/IncomingWebhook/[0-9a-z]{32}'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'here is the value contoso.webhook.office.com/webhookb2/{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}@{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}/IncomingWebhook/{{d:32}}, please rotate it'
+    - 'export TOKEN=''contoso.webhook.office.com/webhookb2/{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}@{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}/IncomingWebhook/{{d:32}}'''
+    - '{"value": "contoso.webhook.office.com/webhookb2/{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}@{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}/IncomingWebhook/{{d:32}}"}'
+    no_match:
+    - 'contoso.webhook.office.com/webhookb2/'
+    - 'allow .webhook.office.com outbound'
+    - 'the log shows .webhook.office.com******************** only'
+---
+title: Telegram bot token
+id: telegram-bot-token
+description: 'A Telegram bot token.'
+level: high
+detection:
+  key:
+    message|contains: ':AA'
+    message|re: '(?<!\d)\d{8,10}:AA[A-Za-z0-9_-]{33}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value {{d:10}}:AA{{an:33}}, please rotate it'
+    - 'export TOKEN=''{{d:10}}:AA{{an:33}}'''
+    - '{"value": "{{d:10}}:AA{{an:33}}"}'
+    no_match:
+    - '{{d:10}}:AA{{an:6}}'
+    - 'battery type 1:AAA'
+    - 'the log shows :AA******************** only'
+---
+title: Twilio API key
+id: twilio-api-key
+description: 'A Twilio API key: SK and 32 hex digits.'
+level: high
+detection:
+  key:
+    message|contains: 'SK'
+    message|re: '\bSK[0-9a-f]{32}\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value SK{{d:32}}, please rotate it'
+    - 'export TOKEN=''SK{{d:32}}'''
+    - '{"value": "SK{{d:32}}"}'
+    no_match:
+    - 'SK{{d:8}}'
+    - 'sk{{d:32}} is lower case'
+    - 'the log shows SK******************** only'
+---
+title: SendGrid API key
+id: sendgrid-api-key
+description: 'A SendGrid API key (SG.).'
+level: high
+detection:
+  key:
+    message|contains: 'SG.'
+    message|re: '\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value SG.{{an:22}}.{{an:43}}, please rotate it'
+    - 'export TOKEN=''SG.{{an:22}}.{{an:43}}'''
+    - '{"value": "SG.{{an:22}}.{{an:43}}"}'
+    no_match:
+    - 'SG.{{an:22}}'
+    - 'Our office is in SG. Come visit'
+    - 'the log shows SG.******************** only'
+---
+title: Mailgun API key
+id: mailgun-api-key
+description: 'A Mailgun API key: key- and 32 hex digits.'
+level: high
+detection:
+  key:
+    message|contains: 'key-'
+    message|re: '\bkey-[0-9a-f]{32}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value key-{{d:32}}, please rotate it'
+    - 'export TOKEN=''key-{{d:32}}'''
+    - '{"value": "key-{{d:32}}"}'
+    no_match:
+    - 'key-{{d:8}}'
+    - 'a key-value store with 32 shards'
+    - 'the log shows key-******************** only'
+---
+title: Mailchimp API key
+id: mailchimp-api-key
+description: 'A Mailchimp API key, which ends in its data centre (-us).'
+level: high
+detection:
+  key:
+    message|contains: '-us'
+    message|re: '(?<![0-9a-f])[0-9a-f]{32}-us\d{1,2}\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value {{d:32}}-us14, please rotate it'
+    - 'export TOKEN=''{{d:32}}-us14'''
+    - '{"value": "{{d:32}}-us14"}'
+    no_match:
+    - '{{d:8}}-us14'
+    - 'the server us-east-1 is slow'
+    - 'the log shows -us******************** only'
+---
+title: Brevo API key
+id: brevo-api-key
+description: 'A Brevo (Sendinblue) API key (xkeysib-).'
+level: high
+detection:
+  key:
+    message|contains: 'xkeysib-'
+    message|re: '\bxkeysib-[0-9a-f]{64}-[A-Za-z0-9]{16}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value xkeysib-{{d:64}}-{{an:16}}, please rotate it'
+    - 'export TOKEN=''xkeysib-{{d:64}}-{{an:16}}'''
+    - '{"value": "xkeysib-{{d:64}}-{{an:16}}"}'
+    no_match:
+    - 'xkeysib-{{d:8}}'
+    - 'xkeysib- is the old prefix'
+    - 'the log shows xkeysib-******************** only'
+---
+title: Resend API key
+id: resend-api-key
+description: 'A Resend API key (re_).'
+level: high
+detection:
+  key:
+    message|contains: 're_'
+    message|re: '\bre_[A-Za-z0-9]{8}_[A-Za-z0-9]{24}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value re_{{an:8}}_{{an:24}}, please rotate it'
+    - 'export TOKEN=''re_{{an:8}}_{{an:24}}'''
+    - '{"value": "re_{{an:8}}_{{an:24}}"}'
+    no_match:
+    - 're_{{an:8}}'
+    - 'import re_utils as r'
+    - 'the log shows re_******************** only'
+---
+title: Shopify token
+id: shopify-token
+description: 'A Shopify access token or shared secret.'
+level: high
+detection:
+  key:
+    message|contains: ['shpat_', 'shpca_', 'shppa_', 'shpss_']
+    message|re: '\bshp(?:at|ca|pa|ss)_[0-9a-fA-F]{32}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value shpat_{{d:32}}, please rotate it'
+    - 'export TOKEN=''shpat_{{d:32}}'''
+    - '{"value": "shpat_{{d:32}}"}'
+    no_match:
+    - 'shpat_{{d:8}}'
+    - 'admin tokens start with shpat_'
+    - 'the log shows shpat_******************** only'
+---
+title: Square access token or secret
+id: square-secret
+description: 'A Square access token or OAuth secret.'
+level: high
+detection:
+  key:
+    message|contains: ['sq0atp-', 'sq0csp-', 'EAAA']
+    message|re: '\b(?:sq0atp-[A-Za-z0-9_-]{22}|EAAA[A-Za-z0-9_-]{60}|sq0csp-[A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value sq0atp-{{an:22}}, please rotate it'
+    - 'export TOKEN=''sq0atp-{{an:22}}'''
+    - '{"value": "sq0atp-{{an:22}}"}'
+    no_match:
+    - 'sq0atp-{{an:8}}'
+    - 'sq0idp-{{an:22}} is only the app ID'
+    - 'the log shows sq0atp-******************** only'
+---
+title: Stripe webhook secret
+id: stripe-webhook-secret
+description: 'A webhook signing secret (whsec_), used by Stripe and others.'
+level: high
+detection:
+  key:
+    message|contains: 'whsec_'
+    message|re: '\bwhsec_[A-Za-z0-9+/]{32,}={0,2}'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value whsec_{{an:32}}, please rotate it'
+    - 'export TOKEN=''whsec_{{an:32}}'''
+    - '{"value": "whsec_{{an:32}}"}'
+    no_match:
+    - 'whsec_{{an:8}}'
+    - 'copy the whsec_ value from the dashboard'
+    - 'the log shows whsec_******************** only'
+---
+title: Braintree access token
+id: braintree-access-token
+description: 'A Braintree production access token.'
+level: high
+detection:
+  key:
+    message|contains: 'access_token$production$'
+    message|re: 'access_token\$production\$[0-9a-z]{16}\$[0-9a-f]{32}'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value access_token$production${{d:16}}${{d:32}}, please rotate it'
+    - 'export TOKEN=''access_token$production${{d:16}}${{d:32}}'''
+    - '{"value": "access_token$production${{d:16}}${{d:32}}"}'
+    no_match:
+    - 'access_token$sandbox${{d:16}}${{d:32}}'
+    - 'access_token$production$ comes first'
+    - 'the log shows access_token$production$******************** only'
+---
+title: Razorpay live key
+id: razorpay-live-key
+description: 'A Razorpay live key ID. Its secret usually sits next to it.'
+level: medium
+detection:
+  key:
+    message|contains: 'rzp_live_'
+    message|re: '\brzp_live_[A-Za-z0-9]{14}\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value rzp_live_{{an:14}}, please rotate it'
+    - 'export TOKEN=''rzp_live_{{an:14}}'''
+    - '{"value": "rzp_live_{{an:14}}"}'
+    no_match:
+    - 'rzp_test_{{an:14}}'
+    - 'rzp_live_ is for real payments'
+    - 'the log shows rzp_live_******************** only'
+---
+title: Plaid access token
+id: plaid-access-token
+description: 'A Plaid production access token. It opens a person''s bank data.'
+level: high
+detection:
+  key:
+    message|contains: 'access-production-'
+    message|re: '\baccess-production-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value access-production-{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}, please rotate it'
+    - 'export TOKEN=''access-production-{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}'''
+    - '{"value": "access-production-{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}"}'
+    no_match:
+    - 'access-sandbox-{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}'
+    - 'get access-production-team approval'
+    - 'the log shows access-production-******************** only'
+---
+title: Flutterwave secret key
+id: flutterwave-secret-key
+description: 'A Flutterwave live secret key.'
+level: high
+detection:
+  key:
+    message|contains: 'FLWSECK-'
+    message|re: '\bFLWSECK-[0-9A-Za-z]{32,40}-X\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value FLWSECK-{{d:32}}-X, please rotate it'
+    - 'export TOKEN=''FLWSECK-{{d:32}}-X'''
+    - '{"value": "FLWSECK-{{d:32}}-X"}'
+    no_match:
+    - 'FLWSECK_TEST-{{d:32}}-X'
+    - 'FLWSECK- is the secret prefix'
+    - 'the log shows FLWSECK-******************** only'
+---
+title: HubSpot private app token
+id: hubspot-private-app-token
+description: 'A HubSpot private app token (pat-na1- and similar).'
+level: high
+detection:
+  key:
+    message|contains: ['pat-na', 'pat-eu', 'pat-ap']
+    message|re: '\bpat-(?:na|eu|ap)\d-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value pat-na1-{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}, please rotate it'
+    - 'export TOKEN=''pat-na1-{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}'''
+    - '{"value": "pat-na1-{{d:8}}-{{d:4}}-{{d:4}}-{{d:4}}-{{d:12}}"}'
+    no_match:
+    - 'pat-na1-{{d:8}}'
+    - 'a pat-eu style of dance'
+    - 'the log shows pat-na******************** only'
+---
+title: Meta access token
+id: meta-access-token
+description: 'A Facebook or Instagram access token (EAA).'
+level: high
+detection:
+  key:
+    message|contains: 'EAA'
+    message|re: '\bEAA[A-Za-z0-9]{100,}'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'here is the value EAA{{an:160}}, please rotate it'
+    - 'export TOKEN=''EAA{{an:160}}'''
+    - '{"value": "EAA{{an:160}}"}'
+    no_match:
+    - 'EAA{{an:20}}'
+    - 'the EAA covers thirty countries'
+    - 'the log shows EAA******************** only'
+---
+title: Mapbox secret token
+id: mapbox-secret-token
+description: 'A Mapbox secret token. Public tokens (pk.) do not match.'
+level: high
+detection:
+  key:
+    message|contains: 'sk.eyJ'
+    message|re: '\bsk\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value sk.eyJ{{an:60}}.{{an:22}}, please rotate it'
+    - 'export TOKEN=''sk.eyJ{{an:60}}.{{an:22}}'''
+    - '{"value": "sk.eyJ{{an:60}}.{{an:22}}"}'
+    no_match:
+    - 'pk.eyJ{{an:60}}.{{an:22}}'
+    - 'sk.eyJ{{an:6}}'
+    - 'the log shows sk.eyJ******************** only'
+---
+title: Salesforce session ID
+id: salesforce-session-id
+description: 'A Salesforce session ID or access token.'
+level: high
+detection:
+  key:
+    message|contains: '00D'
+    message|re: '\b00D[A-Za-z0-9]{12,15}![A-Za-z0-9._]{80,}'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value 00D{{an:12}}!{{an:96}}, please rotate it'
+    - 'export TOKEN=''00D{{an:12}}!{{an:96}}'''
+    - '{"value": "00D{{an:12}}!{{an:96}}"}'
+    no_match:
+    - '00D{{an:12}} is the org ID'
+    - 'bolt size 00D is out of stock'
+    - 'the log shows 00D******************** only'
+---
+title: Okta API token
+id: okta-api-token
+description: 'An Okta API token in an SSWS header.'
+level: high
+detection:
+  key:
+    message|contains: 'SSWS'
+    message|re: '\bSSWS\s+00[A-Za-z0-9_-]{40}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value SSWS 00{{an:40}}, please rotate it'
+    - 'export TOKEN=''SSWS 00{{an:40}}'''
+    - '{"value": "SSWS 00{{an:40}}"}'
+    no_match:
+    - 'SSWS {apiToken}'
+    - 'Okta uses the SSWS scheme'
+    - 'the log shows SSWS******************** only'
+---
+title: 1Password service account token
+id: onepassword-service-token
+description: 'A 1Password service account token (ops_).'
+level: high
+detection:
+  key:
+    message|contains: 'ops_eyJ'
+    message|re: '\bops_eyJ[A-Za-z0-9+/_-]{100,}={0,2}'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'here is the value ops_eyJ{{an:240}}, please rotate it'
+    - 'export TOKEN=''ops_eyJ{{an:240}}'''
+    - '{"value": "ops_eyJ{{an:240}}"}'
+    no_match:
+    - 'ops_eyJ{{an:12}}'
+    - 'ops_team_lead approves'
+    - 'the log shows ops_eyJ******************** only'
+---
+title: Contentful token
+id: contentful-token
+description: 'A Contentful personal access token (CFPAT-).'
+level: high
+detection:
+  key:
+    message|contains: 'CFPAT-'
+    message|re: '\bCFPAT-[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value CFPAT-{{an:43}}, please rotate it'
+    - 'export TOKEN=''CFPAT-{{an:43}}'''
+    - '{"value": "CFPAT-{{an:43}}"}'
+    no_match:
+    - 'CFPAT-{{an:8}}'
+    - 'CFPAT- tokens manage content'
+    - 'the log shows CFPAT-******************** only'
+---
+title: Typeform token
+id: typeform-token
+description: 'A Typeform personal access token (tfp_).'
+level: high
+detection:
+  key:
+    message|contains: 'tfp_'
+    message|re: '\btfp_[A-Za-z0-9_.=-]{40,64}'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'here is the value tfp_{{an:44}}, please rotate it'
+    - 'export TOKEN=''tfp_{{an:44}}'''
+    - '{"value": "tfp_{{an:44}}"}'
+    no_match:
+    - 'tfp_{{an:8}}'
+    - 'tfp_layers is a module'
+    - 'the log shows tfp_******************** only'

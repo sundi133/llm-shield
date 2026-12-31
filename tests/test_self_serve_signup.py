@@ -106,6 +106,8 @@ def test_sign_up_confirm_land_in_the_portal_and_make_a_key(client, mail, captcha
     assert abs(t["trial"]["expires_at"] - (time.time() + 30 * 86400)) < 120
     assert t["trial"]["email_domain"] == "acme-corp.example"
     assert "adversarial_detection" in t["input_guardrails"]          # the general template
+    for stage in ("input", "output"):                               # and the built-in DLP rules, as warn
+        assert set(t[f"{stage}_guardrails"]["builtin_dlp"]["settings"]["categories"].values()) == {"warn"}
     assert store.member_role(tid, "ana@acme-corp.example") == "admin"
 
     # Their own key, from the portal's existing key route, and it works.

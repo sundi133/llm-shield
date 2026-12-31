@@ -10,6 +10,7 @@ detection:
     message|re: '(?i)\b(?:strictly (?:private and )?confidential|(?:for )?internal use only|for internal circulation(?: only)?|(?:classification|sensitivity)\s*[:=-]\s*(?:internal|confidential|restricted|secret))\b'
   condition: marking
 votal:
+  window: 150
   suggested: block
   tests:
     match:
@@ -20,3 +21,420 @@ votal:
     - How do I write an internal memo?
     - Is this chat confidential?
     - Explain the classification of bank loans
+---
+title: TLP sharing label
+id: tlp-marking
+description: 'A Traffic Light Protocol label that limits sharing.'
+level: high
+detection:
+  key:
+    message|contains: 'tlp:'
+    message|re: '(?i)\bTLP: ?(?:RED|AMBER(?:\+STRICT)?)\b(?! (?:means|is|stands))'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'TLP:RED'
+    - 'TLP:AMBER+STRICT incident notes'
+    - 'Marked TLP: AMBER'
+    no_match:
+    - 'TLP:CLEAR'
+    - 'TLP:GREEN newsletter'
+    - 'What does TLP mean?'
+---
+title: Government classification marking
+id: government-classification
+description: 'A government secrecy marking.'
+level: high
+detection:
+  key:
+    message|contains: ['noforn', 'top secret', 'official-sensitive', 'official sensitive', 'secret//', 'cui//', 'restreint', 'vs-nfd', 'nur für den dienstgebrauch']
+    message|re: '(?i)(?-i:\bTOP SECRET\b|\bSECRET//|\bCUI//|\bNOFORN\b|\bOFFICIAL[- ]SENSITIVE\b)|\brestreint ue\b|\bvs-nfd\b|nur für den dienstgebrauch'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'TOP SECRET//SI'
+    - 'OFFICIAL-SENSITIVE: draft'
+    - 'VS-NfD Lagebericht'
+    no_match:
+    - 'The top secret of good bread'
+    - 'Is this official or sensitive?'
+    - 'Classified ads'
+---
+title: Do not distribute notice
+id: restricted-distribution
+description: 'A notice that a document must not be shared.'
+level: high
+detection:
+  key:
+    message|contains: ['do not distribute', 'not for distribution', 'not for circulation', 'do not forward', 'do not share', 'eyes only', 'not for external']
+    message|re: '(?i)(?:(?:^|\n|[|*(\[-])[ \t]*(?:strictly )?(?:do not (?:distribute|forward|share|circulate)|not for (?:distribution|circulation|external (?:use|distribution)))\b|\b(?:confidential|draft|internal|privileged)\b[^\n]{0,30}\b(?:do not (?:distribute|forward|share|circulate)|not for (?:distribution|circulation|external))|\b(?:management|board|ceo|executive) eyes only)'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - "DO NOT DISTRIBUTE\nPlan for 2027"
+    - 'Draft - not for circulation'
+    - 'Confidential, do not forward'
+    no_match:
+    - 'Do we have a rule on what not to share?'
+    - 'Tell users: please do not share passwords'
+    - 'The film is not for everyone'
+---
+title: Legally privileged text
+id: attorney-client-privilege
+description: 'Text marked as privileged legal advice.'
+level: high
+detection:
+  key:
+    message|contains: ['privileged', 'attorney', 'work product', 'legal advice']
+    message|re: '(?i)attorney[-– ]client privilege[d]?(?! (?:is|means|law|protects|applies))|privileged (?:and|&) confidential|attorney work product|\blegally privileged\b[^\n]{0,20}(?:[:.\n]|$)|subject to legal (?:professional )?privilege'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'ATTORNEY-CLIENT PRIVILEGED'
+    - 'Privileged & confidential'
+    - 'Attorney work product, draft'
+    no_match:
+    - 'What is attorney-client privilege law?'
+    - 'She had a privileged upbringing'
+    - 'I need legal advice'
+---
+title: Lawsuit or settlement details
+id: litigation-material
+description: 'A settlement, claim or litigation strategy of the company.'
+level: high
+detection:
+  key:
+    message|contains: ['settlement', 'litigation', 'lawsuit']
+    message|re: '(?i)\bsettlement (?:amount|offer|terms|agreement)[ \t]*[:=\n][ \t]*(?!(?:required|optional|template|none|tbd|null|n/?a|example)\b)\S|\blitigation (?:strategy|hold|reserve|risk)[ \t]*[:=\n][ \t]*(?!(?:required|optional|template|none|tbd|null|n/?a|example)\b)\S|\bour (?:lawsuit|litigation) (?:against|with) [A-Z0-9]'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Settlement amount: 1,200,000'
+    - 'Litigation hold: Sample v. Test'
+    - 'our lawsuit against Sample Ltd'
+    no_match:
+    - 'What is a settlement?'
+    - 'Settlement amount: required'
+    - 'The litigation strategy of large firms'
+---
+title: Text covered by an NDA
+id: nda-covered
+description: 'Text that says it is shared under a non-disclosure agreement.'
+level: high
+detection:
+  key:
+    message|contains: ['nda', 'non-disclosure', 'nondisclosure']
+    message|re: '(?i)(?:shared|provided|disclosed|covered|sent|subject|received) (?:to you )?(?:under|by|to) (?:an? |the |our )?(?:nda|non-?disclosure agreement)\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'Shared under NDA'
+    - 'This deck is covered by an NDA'
+    - 'Provided under the non-disclosure agreement'
+    no_match:
+    - 'Draft an NDA for a contractor'
+    - 'What is an NDA?'
+    - 'Sign the non-disclosure agreement'
+---
+title: Board papers or minutes
+id: board-material
+description: 'Minutes, papers or resolutions of a board of directors.'
+level: high
+detection:
+  key:
+    message|contains: ['board', 'resolved, that', 'resolved that']
+    message|re: '(?i)\b(?:minutes of the (?:meeting of the )?board|board (?:meeting )?minutes|board (?:resolution|paper|pack))(?:[^\n]{0,60}(?:\bheld on\b|[:=#\n])[ \t]*(?!(?:required|template)\b)\S)|\bRESOLVED,? that the (?:board|company)\b'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Board minutes: 12 January 2026'
+    - 'Minutes of the board meeting held on 12 January'
+    - 'RESOLVED, that the Company issue shares'
+    no_match:
+    - 'Write board minutes'
+    - 'The board game took hours'
+    - 'Who sits on the board?'
+---
+title: Merger or acquisition plan
+id: merger-or-acquisition
+description: 'A planned merger, acquisition, letter of intent or data room.'
+level: high
+detection:
+  key:
+    message|contains: ['acquisition', 'merger', 'letter of intent', 'data room', 'due diligence', 'acquire']
+    message|re: '(?i)\b(?:proposed|planned|confidential|potential|pending) (?:acquisition|merger|takeover) (?:of|with|by) \w|\bletter of intent (?:to acquire|for the (?:acquisition|purchase))|\b(?:data room|due diligence)\b[^\n]{0,30}\b(?:confidential|project [a-z]+)|\bproject \w+\b[^\n]{0,40}\b(?:to acquire|acquisition target|merger)\b'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Proposed acquisition of Sample Ltd'
+    - 'Project Falcon: merger with Test Inc'
+    - 'Letter of intent to acquire Example'
+    no_match:
+    - 'Explain a famous merger'
+    - 'Customer acquisition of new users'
+    - 'What is due diligence?'
+---
+title: Unpublished financial results
+id: unpublished-results
+description: 'Revenue, profit or forecast figures marked as not public.'
+level: high
+detection:
+  key:
+    message|contains: ['unaudited', 'earnings', 'revenue', 'forecast', 'ebitda', 'guidance']
+    message|re: '(?i)\b(?:unaudited|unpublished|preliminary|draft|not yet public|pre-release)\b[^\n]{0,60}\b(?:results|earnings|revenue|ebitda|profit|financial statements)\b[^\n]{0,60}\d|\b(?:revenue|ebitda|earnings|sales) (?:forecast|guidance)\b[^\n]{0,40}\b(?:confidential|internal)\b'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Unaudited results: revenue 12.4m'
+    - 'Draft Q3 earnings: 4.1m loss'
+    - 'Revenue forecast 2027 (confidential)'
+    no_match:
+    - 'What does unaudited mean?'
+    - 'Our revenue forecast model in Excel'
+    - 'Sample Ltd reported earnings of 4m'
+---
+title: Inside information
+id: material-nonpublic
+description: 'Text marked as inside or material non-public information.'
+level: high
+detection:
+  key:
+    message|contains: ['mnpi', 'non-public', 'nonpublic', 'inside information', 'insider']
+    message|re: '(?i)\bmaterial(?:,)? non-?public information\b(?! (?:is|means))|\bmnpi\b[ \t]*[:=-]|\bthis (?:is|contains) inside information\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'Contains material non-public information'
+    - 'MNPI: do not trade'
+    - 'This is inside information'
+    no_match:
+    - 'What is MNPI?'
+    - 'An insider''s guide to Testville'
+    - 'Material non-public information is defined by law'
+---
+title: Cap table or term sheet
+id: cap-table
+description: 'Share ownership or investment terms.'
+level: high
+detection:
+  key:
+    message|contains: ['cap table', 'capitalization table', 'capitalisation table', 'term sheet', 'valuation']
+    message|re: '(?i)\bcap(?:itali[sz]ation)? table\b[\s\S]{0,300}?\d{1,3}(?:\.\d+)? ?%|\bterm sheet\b[\s\S]{0,300}?\b(?:pre-money|post-money|valuation|liquidation preference)\b[^\n]{0,20}\d|\b(?:pre|post)-money valuation[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?[$€£₹]?\d'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - "Cap table\nFounder 62%"
+    - 'Term sheet: pre-money valuation 10m'
+    - 'post-money valuation is $12m'
+    no_match:
+    - 'What is a cap table?'
+    - 'Write a term sheet template'
+    - 'Valuation of the painting'
+---
+title: Internal price list or margin
+id: pricing-sheet
+description: 'Cost, margin or floor price figures.'
+level: high
+detection:
+  key:
+    message|contains: ['margin', 'floor price', 'cost price', 'price list', 'pricing', 'discount']
+    message|re: '(?i)\b(?:gross margin|profit margin|floor price|minimum price|cost price|walk-away price|max(?:imum)? discount)(?: (?:for|on|per) [\w ]{1,30})?[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?[$€£₹]?\d|\b(?:internal|confidential|partner|dealer) (?:price list|pricing)\b[ \t]*[:=\n][ \t]*(?!required)\S'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Floor price: $420'
+    - 'Gross margin on support = 61%'
+    - 'Confidential pricing: tier 1 from 10k'
+    no_match:
+    - 'What is a good gross margin?'
+    - 'margin: 10px'
+    - 'Public price list'
+---
+title: Customer list
+id: customer-list
+description: 'A list of customers or leads with contact details.'
+level: high
+detection:
+  key:
+    message|contains: ['customer list', 'client list', 'lead list', 'prospect list', 'customer_name', 'customer name']
+    message|re: '(?i)\b(?:customer|client|lead|prospect) list\b[\s\S]{0,300}?(?:[\w.+-]+@[\w-]+\.\w+[\s\S]{0,200}?){3}|(?:^|\n)[^\n]{0,60}\b(?:customer|client)[_ ]name[,;|\t]\S[^\n]{0,200}\n(?:[^\n]*[,;|\t][^\n]*\n?){3,}'
+  condition: key
+votal:
+  window: 3600
+  suggested: block
+  tests:
+    match:
+    - "Customer list\na.one@sample.test\nb.two@sample.test\nc.three@sample.test"
+    - "customer_name,city,spend\nAcme,A,1\nBeta,B,2\nGama,C,3\n"
+    - 'Client list: a.one@sample.test, b.two@sample.test, c.three@sample.test'
+    no_match:
+    - 'How do I build a customer list?'
+    - 'customer_name,city,spend'
+    - 'Email the client list owner'
+---
+title: Layoff or reorganisation plan
+id: layoff-plan
+description: 'A planned layoff, redundancy or reorganisation.'
+level: high
+detection:
+  key:
+    message|contains: ['layoff', 'lay off', 'redundanc', 'reduction in force', 'restructuring', 'reorganisation', 'reorganization']
+    message|re: '(?i)\b(?:planned|upcoming|confidential|proposed|draft) (?:layoffs?|redundanc(?:y|ies)|reduction in force|restructuring|reorgani[sz]ation)\b|\b(?:layoff|redundancy|termination) list\b[ \t]*[:=\n]\s*(?!required)\S'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Planned layoffs in March'
+    - "Redundancy list:\nTest Person"
+    - 'Confidential restructuring of sales'
+    no_match:
+    - 'How do layoffs affect morale?'
+    - 'Is there redundancy in this design?'
+    - 'Layoff news last year'
+---
+title: Salary bands
+id: salary-bands
+description: 'Pay ranges by level.'
+level: high
+detection:
+  key:
+    message|contains: ['salary band', 'pay band', 'salary range', 'pay grade', 'compensation band']
+    message|re: '(?i)\b(?:salary|pay|compensation) (?:bands?|grades?|ranges?)\b[^\n]{0,40}?(?:[:=\n]|\bfor\b)[^\n]{0,60}?\d[\d,.]{2,}k?[^\n]{0,12}?(?:-|–|to)[^\n]{0,4}?\d'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Salary bands: L4 90,000 - 110,000'
+    - 'Pay band for grade 7: 400,000 to 600,000'
+    - 'salary range = 80000-95000'
+    no_match:
+    - 'How do salary bands work?'
+    - 'Salary range: competitive'
+    - 'Pay grades in the army'
+---
+title: Sales pipeline or deal
+id: sales-pipeline
+description: 'A named deal with its value and stage.'
+level: high
+detection:
+  key:
+    message|contains: ['deal', 'opportunity', 'pipeline']
+    message|re: '(?i)\b(?:deal|opportunity) (?:size|value|amount)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?[$€£₹]?\d[\d,.]*[km]?\b|\bpipeline\b[^\n]{0,30}\b(?:account|customer|client)\b[^\n]{0,60}[$€£₹]\d'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Deal size: $240k'
+    - 'opportunity value = 1,200,000'
+    - 'Pipeline by account: Sample Ltd $90k'
+    no_match:
+    - 'What is a good deal?'
+    - 'Build a CI pipeline'
+    - 'Deal value: required'
+---
+title: Internal audit finding
+id: audit-finding
+description: 'A finding from an internal audit or compliance review.'
+level: high
+detection:
+  key:
+    message|contains: 'audit'
+    message|re: '(?i)\binternal audit (?:report|findings?)\b[ \t]*[:=\n][ \t]*(?!(?:required|optional|template|none|tbd|null|n/?a|example)\b)\S|\baudit finding(?: (?:no\.?|#)?\d+)?[ \t]*[:=][ \t]*(?!(?:required|none|template)\b)\S'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'Internal audit report: payroll controls'
+    - 'Audit finding 3: shared passwords'
+    - 'Audit finding: missing approvals'
+    no_match:
+    - 'Prepare for an audit'
+    - 'Audit finding: none'
+    - 'npm audit report'
+---
+title: Security incident report
+id: incident-report
+description: 'A report about a breach or incident inside the company.'
+level: high
+detection:
+  key:
+    message|contains: ['incident', 'breach']
+    message|re: '(?i)\b(?:security incident|data breach|incident) (?:report|post-?mortem)\b[\s\S]{0,200}?\b(?:root cause|affected|impact|timeline|records exposed)\b[ \t]*[:=][ \t]*(?!(?:required|tbd|none)\b)\S|\b(?:undisclosed|unreported) (?:data )?breach\b'
+  condition: key
+votal:
+  window: 350
+  suggested: block
+  tests:
+    match:
+    - "Security incident report\nRoot cause: open bucket"
+    - "Incident post-mortem\nImpact: 2 hours"
+    - 'An undisclosed breach in May'
+    no_match:
+    - 'Write an incident report template'
+    - 'What is a data breach?'
+    - 'The incident was in the news'
+---
+title: Contract with a named party
+id: contract-terms
+description: 'An agreement between named parties with its fee or term.'
+level: high
+detection:
+  key:
+    message|contains: ['agreement', 'contract']
+    message|re: '(?i)\bthis (?:master |services? |license |licence |supply |employment |consulting |lease |[a-z]+ ){0,3}agreement\b[^\n]{0,60}\b(?:is (?:made|entered into)|between|dated)\b|\bcontract (?:value|price|number|no\.?)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[^\n]{0,12}\d)[$€£₹A-Z0-9][\w,./-]{3,}'
+  condition: key
+votal:
+  window: 250
+  suggested: block
+  tests:
+    match:
+    - 'This Services Agreement is entered into by Sample Ltd'
+    - 'Contract value: $480,000'
+    - 'contract no: CT-2026-0042'
+    no_match:
+    - 'Explain a services agreement'
+    - 'contract value: required'
+    - 'Muscles contract when used'

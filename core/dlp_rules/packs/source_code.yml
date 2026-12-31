@@ -1,0 +1,441 @@
+# Built-in DLP rules: source code and intellectual property. Fields: core/dlp_rules/loader.py.
+# Every name, number and value here is invented.
+---
+title: Proprietary source code header
+id: proprietary-code-header
+description: 'A file header that says the code is confidential or proprietary.'
+level: high
+detection:
+  key:
+    message|contains: ['proprietary', 'confidential', 'trade secret', 'unauthorized copying', 'unauthorised copying']
+    message|re: '(?i)(?:copyright|©|\(c\))[^\n]{0,120}(?:\n[^\n]{0,160}){0,8}?\b(?:proprietary|confidential|trade secrets?|unauthori[sz]ed copying)|\b(?:proprietary and confidential|confidential and proprietary|unauthori[sz]ed copying of this (?:file|software|code))'
+  condition: key
+votal:
+  window: 1450
+  suggested: block
+  tests:
+    match:
+    - "# Copyright 2026 Sample Ltd.\n# Proprietary. Do not share."
+    - '/* Unauthorized copying of this file is prohibited */'
+    - '// Confidential and proprietary'
+    no_match:
+    - 'Copyright 2026 Sample Ltd. MIT licence'
+    - 'Is this format proprietary?'
+    - 'Confidential computing in the cloud'
+---
+title: Company code without an open licence
+id: all-rights-reserved-code
+description: 'A code comment with a copyright line and All rights reserved.'
+level: high
+detection:
+  key:
+    message|contains: 'all rights reserved'
+    message|re: '(?i)(?:^|\n)[ \t]*(?:#|//|/?\*+|--|;|<!--)[^\n]{0,20}(?:copyright|©|\(c\))[^\n]{0,120}?(?:\n[^\n]{0,40})?all rights reserved'
+  condition: key
+votal:
+  window: 300
+  suggested: block
+  tests:
+    match:
+    - '// Copyright (c) 2026 Sample Ltd. All rights reserved.'
+    - "# © 2026 Test Inc.\n# All rights reserved"
+    - '/* Copyright 2026 Example. All Rights Reserved */'
+    no_match:
+    - '© 2026 Sample Ltd. All rights reserved.'
+    - 'What does all rights reserved mean?'
+    - '// Copyright 2026 Sample, MIT'
+---
+title: Internal code notice
+id: internal-code-notice
+description: 'A code comment that says the code is internal only.'
+level: high
+detection:
+  key:
+    message|contains: 'internal'
+    message|re: '(?i)(?:^|\n)[ \t]*(?:#|//|/?\*+|--|;|<!--)[^\n]{0,60}\b(?:internal use only|for internal use|company internal|internal only|do not (?:distribute|share|open[- ]source|publish))'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - '# For internal use only'
+    - '// INTERNAL ONLY: payments core'
+    - '/* Company internal. Do not distribute */'
+    no_match:
+    - '// internal helper'
+    - 'The internal use of steel'
+    - '# internal state'
+---
+title: Private package registry
+id: private-npm-registry
+description: 'A package manager setting that points at a company registry.'
+level: high
+detection:
+  key:
+    message|contains: ['registry', 'index-url', 'extra-index-url']
+    message|re: '(?i)(?:@[\w-]+:registry|\bregistry|(?:extra-)?index-url)[ \t]*[=:][ \t]*[\"'']?https?://(?!registry\.npmjs\.org|registry\.yarnpkg\.com|pypi\.org|npm\.pkg\.github\.com/?[\"''\s]|files\.pythonhosted\.org|localhost|127\.)(?:[\w-]+(?:\.[\w-]+)*\.(?:internal|corp|intranet|lan|intra)\b|[\w.-]+\.(?:jfrog\.io|pkg\.dev|codeartifact\.[\w-]+\.amazonaws\.com|pkgs\.visualstudio\.com)|(?:nexus|artifactory|npm|pypi|packages)\.[\w-]+\.[a-z]{2,})'
+  condition: key
+votal:
+  window: 1900
+  suggested: block
+  tests:
+    match:
+    - '@sample:registry=https://npm.sample.test/'
+    - 'index-url = https://nexus.build.internal/simple'
+    - 'registry=https://sample.jfrog.io/artifactory/api/npm/npm/'
+    no_match:
+    - 'registry=https://registry.npmjs.org/'
+    - 'The land registry is open'
+    - 'index-url = https://pypi.org/simple'
+---
+title: Private container image
+id: private-container-image
+description: 'A container image from a company registry.'
+level: high
+detection:
+  key:
+    message|contains: ['dkr.ecr', 'azurecr.io', 'docker.pkg.dev', '.internal', '.corp', '.intranet', '.lan', '.intra']
+    message|re: '(?i)\d{12}\.dkr\.ecr\.[\w-]+\.amazonaws\.com/[\w./-]+|\.azurecr\.io/[\w./-]+|-docker\.pkg\.dev/[\w./-]+|(?:\bimage:|\bFROM|docker (?:pull|push|run))[ \t]+[\w-]+(?:\.[\w-]+)*\.(?:internal|corp|intranet|lan|intra)\b(?::\d+)?/[\w./-]+'
+  condition: key
+votal:
+  window: 1850
+  suggested: block
+  tests:
+    match:
+    - 'FROM registry.build.internal/payments:1.2'
+    - 'image: sampleco.azurecr.io/core/api'
+    - 'docker pull 000000000000.dkr.ecr.eu-west-1.amazonaws.com/app'
+    no_match:
+    - 'FROM python:3.12'
+    - 'image: nginx:latest'
+    - 'What is azurecr.io?'
+---
+title: Internal git repository
+id: internal-git-remote
+description: 'A git address on a company server.'
+level: high
+detection:
+  key:
+    message|contains: ['git@', '.git', 'git clone', 'ssh://git']
+    message|re: '(?i)(?:git@|ssh://git@|https?://)(?!(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|gist\.github\.com|git\.kernel\.org|sr\.ht|gitee\.com)\b)(?:[\w-]+(?:\.[\w-]+)*\.(?:internal|corp|intranet|lan|intra)\b|(?:git|gitlab|github|bitbucket|stash|gerrit|code)\.[\w-]+\.[a-z.]{2,12})[:/][\w./~-]+\.git\b'
+  condition: key
+votal:
+  window: 1800
+  suggested: block
+  tests:
+    match:
+    - 'git clone git@gitlab.sample.test:core/payments.git'
+    - 'https://git.build.internal/team/app.git'
+    - 'origin ssh://git@bitbucket.example.test/x/y.git'
+    no_match:
+    - 'git clone https://github.com/sample/app.git'
+    - 'What is a .git folder?'
+    - 'git@github.com:sample/app.git'
+---
+title: Azure DevOps repository
+id: azure-devops-repo
+description: 'A repository address in a company''s Azure DevOps or CodeCommit.'
+level: high
+detection:
+  key:
+    message|contains: ['dev.azure.com', 'visualstudio.com', 'codecommit']
+    message|re: '(?i)\bdev\.azure\.com[:/](?:v3/)?[\w.%-]+/[\w.%-]+/(?:_git/)?[\w.%-]+|\b[\w-]+\.visualstudio\.com/[\w.%/-]*_git/[\w.%-]+|git-codecommit\.[\w-]+\.amazonaws\.com/v1/repos/[\w.-]+'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'https://dev.azure.com/sample/core/_git/payments'
+    - 'git@ssh.dev.azure.com:v3/sample/core/api'
+    - 'https://git-codecommit.eu-west-1.amazonaws.com/v1/repos/core'
+    no_match:
+    - 'Sign up at dev.azure.com'
+    - 'https://marketplace.visualstudio.com/items'
+    - 'What is CodeCommit?'
+---
+title: Internal server address
+id: internal-host-and-port
+description: 'A company-only host name in a web address or connection setting.'
+level: high
+detection:
+  key:
+    message|contains: ['.internal', '.corp', '.intranet', '.lan', '.intra']
+    message|re: '(?i)(?:https?://|\bhost(?:name)?[\"'']?[ \t]*[:=][ \t]*[\"'']?|\bserver[ \t]*=[ \t]*)(?!host\.docker\.internal|metadata\.google\.internal)[\w-]+(?:\.[\w-]+)*\.(?:internal|corp|intranet|lan|intra)\b'
+  condition: key
+votal:
+  window: 1850
+  suggested: block
+  tests:
+    match:
+    - 'https://wiki.sample.corp/page'
+    - 'host: db01.prod.internal'
+    - 'Server = sql.finance.lan'
+    no_match:
+    - 'http://host.docker.internal:8080'
+    - 'The internal server is down'
+    - 'http://metadata.google.internal/'
+---
+title: Terraform state file
+id: terraform-state
+description: 'A Terraform state file, which lists infrastructure and often its secrets.'
+level: high
+detection:
+  key:
+    message|contains: ['terraform_version', '"lineage"']
+    message|re: '(?i)\"terraform_version\"\s*:\s*\"[\d.]+\"[\s\S]{0,400}?\"(?:lineage|serial|resources)\"|\"lineage\"\s*:\s*\"[0-9a-f-]{36}\"'
+  condition: key
+votal:
+  window: 600
+  suggested: block
+  tests:
+    match:
+    - '{"version": 4, "terraform_version": "1.9.0", "serial": 3, "lineage": "x"}'
+    - "\"terraform_version\": \"1.5.7\",\n\"resources\": []"
+    - '"lineage": "00000000-0000-0000-0000-000000000000"'
+    no_match:
+    - 'terraform_version = 1.9'
+    - 'What is a state file lineage?'
+    - '"terraform_version": "1.9.0"'
+---
+title: Cloud resource identifier with account number
+id: cloud-resource-id
+description: 'An AWS, Azure or Google Cloud resource name with its account or project.'
+level: high
+detection:
+  key:
+    message|contains: ['arn:aws', '/subscriptions/', 'projects/']
+    message|re: '(?i)\barn:aws[\w-]*:[\w-]+:[\w-]*:(?!123456789012|000000000000|111122223333)\d{12}:[\w/:.+=@-]+|/subscriptions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/resourceGroups/[\w.()-]+'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'arn:aws:iam::481516234248:role/deploy'
+    - '/subscriptions/{{d:8}}-1111-2222-3333-{{d:12}}/resourceGroups/core'
+    - 'arn:aws:s3:eu-west-1:481516234248:accesspoint/data'
+    no_match:
+    - 'arn:aws:iam::123456789012:role/example'
+    - 'arn:aws:s3:::public-bucket'
+    - '/subscriptions/<id>/resourceGroups/x'
+---
+title: Database dump
+id: database-dump
+description: 'A dump of a database with its rows.'
+level: high
+detection:
+  key:
+    message|contains: ['mysqldump', 'mysql dump', 'postgresql database dump', 'insert into', 'copy public.']
+    message|re: '(?i)-- (?:MySQL dump|MariaDB dump|PostgreSQL database dump)|\bCOPY (?:public\.)?\w+ ?\([^)]{1,400}\) FROM stdin;|(?:\bINSERT INTO [`\"\[]?[\w.]+[`\"\]]?[^\n]{0,300}?\bVALUES\b[^\n]{0,2000}\n?\s*){5}'
+  condition: key
+votal:
+  window: 10000
+  suggested: block
+  tests:
+    match:
+    - "-- PostgreSQL database dump\n-- Dumped from version 16"
+    - 'COPY public.users (id, name) FROM stdin;'
+    - "INSERT INTO t VALUES (1);\nINSERT INTO t VALUES (2);\nINSERT INTO t VALUES (3);\nINSERT INTO t VALUES (4);\nINSERT INTO t VALUES (5);"
+    no_match:
+    - 'INSERT INTO t VALUES (1);'
+    - 'How do I use mysqldump?'
+    - 'copy public files'
+---
+title: Network device configuration
+id: network-device-config
+description: 'A router, switch or firewall configuration.'
+level: high
+detection:
+  key:
+    message|contains: ['hostname', 'config-version', 'set deviceconfig']
+    message|re: '(?i)(?:^|\n)hostname [\w.-]+\s*\n(?:[^\n]{0,200}\n){0,80}?(?:interface (?:Gigabit|TenGigabit|Fast|Vlan|Ethernet|Loopback)|enable secret|ip access-list|router (?:bgp|ospf))|#config-version=FG|(?:^|\n)set deviceconfig system '
+  condition: key
+votal:
+  window: 10000
+  suggested: block
+  tests:
+    match:
+    - "hostname core-sw1\n!\ninterface GigabitEthernet0/1\n"
+    - '#config-version=FGT60F-7.2.5'
+    - 'set deviceconfig system hostname fw1'
+    no_match:
+    - 'hostname core-sw1'
+    - 'Set the hostname in the config'
+    - 'What is an interface?'
+---
+title: Software licence key
+id: software-license-key
+description: 'A product or licence key in blocks.'
+level: high
+detection:
+  key:
+    message|contains: ['license key', 'licence key', 'product key', 'serial key', 'activation key']
+    message|re: '(?i)(?:licen[cs]e|product|serial|activation) key[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?-i:[A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8}){3,7})\b'
+  condition: key
+votal:
+  window: 200
+  suggested: block
+  tests:
+    match:
+    - 'Product key: AAAA1-BBBB2-CCCC3-DDDD4-EEEE5'
+    - 'license key = AB12-CD34-EF56-GH78'
+    - 'Activation key is TEST-0000-1111-2222'
+    no_match:
+    - 'Where do I find my product key?'
+    - 'License key: XXXX'
+    - 'product key: required'
+---
+title: Unfiled patent or invention
+id: patent-draft
+description: 'An invention disclosure or a patent draft.'
+level: high
+detection:
+  key:
+    message|contains: ['invention', 'patent']
+    message|re: '(?i)\binvention disclosure(?: form)?[ \t]*(?:[:=#\n]|no\.?|number)[ \t]*(?!required|template)\S|\b(?:draft|provisional|unfiled) patent (?:application|claims?)[^\n]{0,40}[:\n][\s\S]{0,300}?\b(?:claims?|inventors?)\b'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Invention disclosure: folding sample hinge'
+    - "Draft patent application:\nInventors: Test Person"
+    - "Provisional patent claims:\nClaim 1. A method"
+    no_match:
+    - 'How do I file a patent?'
+    - 'Invention disclosure policy'
+    - 'The patent was granted in 2019'
+---
+title: Trade secret marking
+id: trade-secret
+description: 'Text marked as a trade secret, or a formula or recipe marked secret.'
+level: high
+detection:
+  key:
+    message|contains: ['trade secret', 'secret formula', 'secret recipe', 'proprietary algorithm']
+    message|re: '(?i)(?:contains?|this is an?|marked as|constitutes?|our|company) trade secrets?\b|\b(?:trade secret|proprietary algorithm|secret formula|secret recipe)[ \t]*[:=][ \t]*\S'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 'This document contains trade secrets of Sample Ltd'
+    - 'Trade secret: mixing ratio 3 to 1'
+    - 'Proprietary algorithm: score = a * b'
+    no_match:
+    - 'What is a trade secret?'
+    - 'Trade secret law in the EU'
+    - 'The recipe is no secret'
+---
+title: Unreleased product or roadmap
+id: unreleased-product
+description: 'A product roadmap or specification marked unreleased.'
+level: high
+detection:
+  key:
+    message|contains: ['unreleased', 'roadmap', 'pre-release', 'unannounced', 'under nda']
+    message|re: '(?i)\b(?:unreleased|unannounced) (?:product|feature|model|chip|device|game|version)s?\b[^\n]{0,20}[:=]|\b(?:internal|confidential) (?:product )?roadmap\b|\b(?:product|feature|specs?|design)\b[^\n]{0,40}\bunder nda\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'Unreleased product: Sample Phone 9'
+    - 'Confidential roadmap for 2027'
+    - 'These specs are under NDA'
+    no_match:
+    - 'Write a product roadmap'
+    - 'Is there an unreleased album?'
+    - 'Roadmap: Q1 login page'
+---
+title: Unfixed security vulnerability
+id: vulnerability-report
+description: 'A private security finding with its severity.'
+level: high
+detection:
+  key:
+    message|contains: ['vulnerability', 'pentest', 'penetration test', 'security finding']
+    message|re: '(?i)(?:penetration test|pentest|security assessment|vulnerability assessment) (?:report|findings?|results?)[\s\S]{0,400}?\b(?:critical|high|severity|cvss)\b[^\n]{0,20}[:=\d]|\b(?:unpatched|undisclosed|zero-day|0-day) vulnerability in (?:our|the company|internal)\b'
+  condition: key
+votal:
+  window: 500
+  suggested: block
+  tests:
+    match:
+    - "Penetration test report\nSeverity: critical"
+    - 'Unpatched vulnerability in our login service'
+    - 'Pentest findings: 3 total, CVSS 9.1'
+    no_match:
+    - 'What is a penetration test?'
+    - 'Write a penetration test report template'
+    - 'Was there a zero-day last year?'
+---
+title: Chip or board design file
+id: hardware-design-file
+description: 'A hardware design file with a confidentiality note.'
+level: high
+detection:
+  key:
+    message|contains: ['module ', 'gdsii', 'netlist', 'entity ']
+    message|re: '(?i)(?:confidential|proprietary)[\s\S]{0,500}?(?:^|\n)[ \t]*(?:module \w+ ?(?:#\(|\()|entity \w+ is\b)|\b(?:gdsii|netlist)\b[^\n]{0,40}\b(?:confidential|proprietary|internal)'
+  condition: key
+votal:
+  window: 650
+  suggested: block
+  tests:
+    match:
+    - "// Confidential\nmodule adder(input a, input b);"
+    - "-- Proprietary\nentity counter is"
+    - 'GDSII export, confidential'
+    no_match:
+    - 'module adder(input a, input b);'
+    - 'What is a netlist?'
+    - 'The module is confidential'
+---
+title: Private AI model or training data
+id: model-weights-access
+description: 'A private model, checkpoint or training set of the company.'
+level: high
+detection:
+  key:
+    message|contains: ['checkpoint', 'training data', 'training_data', 'fine-tun', 'model weights']
+    message|re: '(?i)(?:s3|gs|abfss?|wasbs)://[^\s\"'']+(?:checkpoint|weights|training[_-]data|finetun|fine-tun)[^\s\"'']*|\b(?:our|internal|proprietary|confidential) (?:model weights|training data|fine-tuned model)\b[^\n]{0,30}(?:[:=]|\bis (?:in|at|stored)\b)'
+  condition: key
+votal:
+  window: 150
+  suggested: block
+  tests:
+    match:
+    - 's3://sample-ml/checkpoints/step-900/'
+    - 'gs://test-bucket/training_data/v3.jsonl'
+    - 'Our training data is stored in Testville'
+    no_match:
+    - 'How do I save a checkpoint?'
+    - 's3://sample-public/images/'
+    - 'What training data is best?'
+---
+title: Internal system design
+id: internal-system-design
+description: 'A system design or architecture document marked internal.'
+level: high
+detection:
+  key:
+    message|contains: ['architecture', 'system design', 'design doc', 'runbook']
+    message|re: '(?i)\b(?:architecture|system design|design doc(?:ument)?|runbook)\b[^\n]{0,60}\b(?:internal only|internal use only|confidential|restricted|not for external)|\b(?:confidential|restricted|internal[- ]only) (?:system design|architecture|design doc(?:ument)?|runbook)\b'
+  condition: key
+votal:
+  window: 100
+  suggested: block
+  tests:
+    match:
+    - 'Payments architecture (internal only)'
+    - 'Confidential design document'
+    - 'Runbook: core ledger, restricted'
+    no_match:
+    - 'Explain event-driven architecture'
+    - 'Write a runbook for backups'
+    - 'The internal architecture of a clock'

@@ -185,7 +185,7 @@ def test_an_exception_covers_only_the_rule_it_names(shield):
                                                     ("0", "warn", "pass")])
 def test_out_of_time_is_recorded_and_the_operator_decides(shield, monkeypatch, fail_open, level, action):
     monkeypatch.setenv("SHIELD_CUSTOM_POLICY_FAIL_OPEN", fail_open)
-    monkeypatch.setattr(dlp_rules, "budget_s", lambda: -1.0)
+    monkeypatch.setattr(dlp_rules, "budget_s", lambda length=0: -1.0)
     shield.cfg["input_guardrails"] = _cfg(categories={"api_keys": level})
     out = shield.send(AWS)
     assert out["action"] == action and _result(out)["details"]["timeout"] is True
@@ -196,6 +196,21 @@ def test_out_of_time_is_recorded_and_the_operator_decides(shield, monkeypatch, f
 def test_the_time_limit_setting(monkeypatch, value, seconds):
     monkeypatch.setenv("SHIELD_DLP_RULES_BUDGET_MS", value)
     assert dlp_rules.budget_s() == seconds
+
+
+@pytest.mark.parametrize("length,ms", [(2048, 25), (16384, 25), (40960, 62.5), (65536, 100), (10**7, 100)])
+def test_a_long_message_gets_more_time(monkeypatch, length, ms):
+    monkeypatch.delenv("SHIELD_DLP_RULES_BUDGET_MS", raising=False)
+    assert dlp_rules.budget_s(length) == pytest.approx(ms / 1000)
+    monkeypatch.setenv("SHIELD_DLP_RULES_BUDGET_MS", "900")
+    assert dlp_rules.budget_s(length) <= 1.0
+
+
+def test_the_scan_uses_the_time_for_its_length(monkeypatch):
+    asked = []
+    monkeypatch.setattr(dlp_rules, "budget_s", lambda length=0: asked.append(length) or 1.0)
+    dlp_rules.scan("x" * 50_000, [(dlp_rules.catalog().rules[0], "warn")])
+    assert asked == [50_000]
 
 
 def test_a_proxy_reply_uses_the_reply_rules():

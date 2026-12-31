@@ -24,11 +24,11 @@ LABELS = {
     "kill-switch": "Emergency Controls", "governance": "Governance", "exception-requests": "Policy Exceptions",
     "board-report": "Executive Reports", "apis": "APIs & SDKs", "webhooks": "Webhooks",
     "inbound-webhooks": "Inbound Webhooks", "siem": "SIEM Integration", "usage": "Usage",
-    "system-health": "System Health",
+    "system-health": "System Health", "dlp-rules": "Built-in DLP Rules",
 }
 
 GROUPS = {
-    "policies": ["policies", "exception-requests", "kill-switch"],
+    "policies": ["policies", "dlp-rules", "exception-requests", "kill-switch"],
     "activity": ["telemetry", "activity", "traces", "analytics", "guardrail-metrics", "board-report"],
     "agents-tools": ["ai-inventory", "agents", "tool-policies", "mcp-gateway", "agent-detection",
                      "governance", "aibom"],
@@ -66,7 +66,7 @@ def _sections():
 def test_every_page_is_in_the_sidebar_exactly_once():
     tabs = _tabs()
     assert sorted(tabs) == sorted(LABELS), set(tabs) ^ set(LABELS)
-    assert len(tabs) == len(set(tabs)) == 32
+    assert len(tabs) == len(set(tabs)) == 33
 
 
 def test_every_page_keeps_its_label():
