@@ -195,6 +195,12 @@ def _translate_settings(guardrail_name: str, raw: dict) -> dict:
             if k in src:
                 settings[k] = src[k]
 
+    elif guardrail_name == "builtin_dlp":
+        src = raw.get("settings") if isinstance(raw.get("settings"), dict) else raw
+        for k in ("countries", "industries", "categories", "rules"):
+            if k in src:
+                settings[k] = src[k]
+
     elif guardrail_name == "source_code_protection":
         src = raw.get("settings") if isinstance(raw.get("settings"), dict) else raw
         for k in ("github_orgs", "markers", "block_any_repo_archive", "unsanctioned_only",

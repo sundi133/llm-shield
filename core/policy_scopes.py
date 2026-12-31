@@ -101,6 +101,9 @@ DENYLIST_KEYS = frozenset({
 ALLOWLIST_KEYS = frozenset({"allowed_languages", "allowed_topics", "trusted_domains"})
 
 _CUSTOM_POLICY_GUARDRAILS = frozenset({"custom_policy_input", "custom_policy_output"})
+# Its settings turn rules on, so a team's are kept under the global ones and the
+# stricter of the two applies to each rule (core/dlp_rules, TEAM_KEY).
+_LAYERED_GUARDRAILS = frozenset({"builtin_dlp"})
 _LOCAL_FORBIDDEN_GUARDRAILS = frozenset({"tool_allowlist"})
 
 
@@ -354,6 +357,8 @@ def _merge_guardrail(name: str, g: dict, l: dict) -> dict:
         settings = dict(gs)
         settings["policies"] = _merge_custom_policies(gs.get("policies") or [], ls.get("policies") or [])
         merged["settings"] = settings
+    elif name in _LAYERED_GUARDRAILS and not g.get("delegable"):
+        merged["settings"] = {**gs, "team": ls}
     else:
         merged["settings"] = _merge_settings(gs, ls, bool(g.get("delegable")))
     return merged
@@ -660,7 +665,7 @@ def _validate_local_stage(stage: str, local: dict, global_stage: Optional[dict],
             errors.extend(_validate_custom_policies(p, gs.get("policies") or [],
                                                     ls.get("policies") or []))
             continue
-        if g.get("delegable"):
+        if g.get("delegable") or name in _LAYERED_GUARDRAILS:
             continue
         for key, lv in ls.items():
             gv = gs.get(key)

@@ -453,6 +453,7 @@ _CRITICAL_GUARDRAILS = {
     "system_prompt_leak",
     "custom_policy_input",
     "sensitive_identifiers",
+    "builtin_dlp",
 }
 _CRITICAL_PREFIXES = ("pii",)
 

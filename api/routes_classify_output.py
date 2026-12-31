@@ -387,6 +387,12 @@ def _translate_settings(guardrail_name: str, raw: dict) -> dict:
         if "pii_patterns" in raw:
             settings["pii_patterns"] = raw["pii_patterns"]
 
+    elif guardrail_name == "builtin_dlp":
+        src = raw.get("settings") if isinstance(raw.get("settings"), dict) else raw
+        for k in ("countries", "industries", "categories", "rules"):
+            if k in src:
+                settings[k] = src[k]
+
     return settings
 
 
@@ -813,6 +819,7 @@ async def _classify_with_overrides(
             "enabled": True,
             "action": request_cfg.get("action", "warn"),
             "settings": _translate_settings(guardrail_name, request_cfg),
+            "stage": "output",
         }
         g = get_guardrail(guardrail_name)
         if g:

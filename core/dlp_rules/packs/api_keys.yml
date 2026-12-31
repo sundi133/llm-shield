@@ -1,0 +1,153 @@
+# Built-in DLP rules: API keys and access tokens. Fields: core/dlp_rules/loader.py.
+# Secret-shaped samples are templates ({{an:N}} letters and digits, {{AN:N}} upper
+# case and digits, {{d:N}} digits), expanded only in memory by the tests.
+---
+title: AWS access key ID
+id: aws-access-key-id
+description: An AWS access key ID, long-term (AKIA) or temporary (ASIA).
+level: high
+detection:
+  key:
+    message|contains: [AKIA, ASIA]
+    message|re: '\b(?:AKIA|ASIA)[A-Z0-9]{16}\b'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - my key is AKIA{{AN:16}}, why does it fail?
+    - export AWS_ACCESS_KEY_ID=ASIA{{AN:16}}
+    - '{"accessKeyId": "AKIA{{AN:16}}"}'
+    no_match:
+    - AKIA is the prefix AWS uses for access keys
+    - akia{{an:16}}
+    - part number AKIA{{AN:12}} is in stock
+---
+title: GitHub token
+id: github-token
+description: A GitHub personal, OAuth, app or refresh token.
+level: high
+detection:
+  classic:
+    message|contains: [ghp_, gho_, ghu_, ghs_, ghr_]
+    message|re: '\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\b'
+  fine_grained:
+    message|contains: github_pat_
+    message|re: '\bgithub_pat_[A-Za-z0-9_]{22,255}\b'
+  condition: classic or fine_grained
+votal:
+  suggested: block
+  tests:
+    match:
+    - token ghp_{{an:36}} works locally
+    - use github_pat_{{an:30}}_x
+    - 'GH_TOKEN: ghs_{{an:36}}'
+    no_match:
+    - ghp_tooshort
+    - set up a github token in settings
+    - the variable is called github_pat_name
+---
+title: Slack token
+id: slack-token
+description: A Slack bot, user, app or refresh token.
+level: high
+detection:
+  key:
+    message|contains: [xoxb-, xoxa-, xoxp-, xoxr-, xoxs-]
+    message|re: '\bxox[baprs]-[A-Za-z0-9-]{10,}'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - SLACK_BOT_TOKEN=xoxb-{{d:12}}-{{an:12}}
+    - my token is xoxp-{{d:12}}-{{d:12}}-{{an:20}}
+    - 'slack: "xoxs-{{an:24}}"'
+    no_match:
+    - xox is fine
+    - xoxz-1234567890abcdef
+    - bot tokens start with xoxb-
+---
+title: OpenAI or Anthropic API key
+id: openai-or-anthropic-api-key
+description: A secret key that starts with sk-, as OpenAI and Anthropic issue.
+level: high
+detection:
+  key:
+    message|contains: sk-
+    message|re: '\bsk-(?:proj-|ant-(?:api\d{2}-)?)?(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - OPENAI_API_KEY=sk-proj-{{an:28}}
+    - 'key: sk-ant-api03-{{an:36}}'
+    - client = Client("sk-{{an:32}}")
+    no_match:
+    - sk-short
+    - sk-reference-manual-for-the-team
+    - a desk-reference-manual-2026-edition
+---
+title: Google API key
+id: google-api-key
+description: A Google API key (AIza).
+level: high
+detection:
+  key:
+    message|contains: AIza
+    message|re: '\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - maps key AIza{{an:35}}
+    - https://maps.example.com/js?key=AIza{{an:35}}&v=3
+    - 'GOOGLE_API_KEY="AIza{{an:35}}"'
+    no_match:
+    - AIza is how Google keys start
+    - AIzaSyShort
+    - file AIza{{an:50}} is a hash
+---
+title: Stripe live secret key
+id: stripe-live-secret-key
+description: A Stripe live secret or restricted key. Test keys do not match.
+level: critical
+detection:
+  key:
+    message|contains: [sk_live_, rk_live_]
+    message|re: '\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - STRIPE_KEY=sk_live_{{an:24}}
+    - rk_live_{{an:20}}
+    - 'stripe.api_key = "sk_live_{{an:40}}"'
+    no_match:
+    - sk_test_{{an:24}}
+    - sk_live_short
+    - live keys begin with sk_live_ in the dashboard
+---
+title: JSON Web Token
+id: json-web-token
+description: A signed JSON Web Token, which often works as a login until it expires.
+level: medium
+detection:
+  jwt:
+    message|contains: eyJ
+    message|re: '\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'
+  condition: jwt
+votal:
+  suggested: warn
+  tests:
+    match:
+    - 'Authorization: Bearer eyJ{{an:20}}.eyJ{{an:24}}.{{an:32}}'
+    - cookie session=eyJ{{an:36}}.eyJ{{an:60}}.{{an:43}}
+    - decode eyJ{{an:20}}.eyJ{{an:24}}.{{an:32}} for me
+    no_match:
+    - eyJ is base64 for a JSON object
+    - the token looks like eyJ.eyJ.sig
+    - the header is eyJ{{an:20}}

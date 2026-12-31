@@ -1,0 +1,22 @@
+# Built-in DLP rules: confidential documents. Fields: core/dlp_rules/loader.py.
+---
+title: Internal document marking
+id: internal-document-marking
+description: A marking such as "Internal use only", "Strictly confidential" or "Classification - Restricted".
+level: high
+detection:
+  marking:
+    message|contains: [confidential, internal, classification, sensitivity]
+    message|re: '(?i)\b(?:strictly (?:private and )?confidential|(?:for )?internal use only|for internal circulation(?: only)?|(?:classification|sensitivity)\s*[:=-]\s*(?:internal|confidential|restricted|secret))\b'
+  condition: marking
+votal:
+  suggested: warn
+  tests:
+    match:
+    - "INTERNAL USE ONLY\nQ3 branch plan"
+    - 'Classification: Restricted'
+    - Strictly private and confidential. Board note
+    no_match:
+    - How do I write an internal memo?
+    - Is this chat confidential?
+    - Explain the classification of bank loans

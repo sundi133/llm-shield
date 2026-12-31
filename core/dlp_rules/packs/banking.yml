@@ -1,0 +1,75 @@
+# Built-in DLP rules: banking and financial. Fields: core/dlp_rules/loader.py.
+# Card numbers, IBAN, US routing numbers and SWIFT codes are not here: the
+# sensitive_identifiers check verifies those. Every value here is invented.
+---
+title: IFSC with account number
+id: in-ifsc-account
+description: An IFSC code together with a number of 9 to 18 digits, enough to pay into an account.
+level: high
+detection:
+  ifsc:
+    message|contains: ifsc
+    message|re: '(?i)(?<![a-z0-9])[a-z]{4}0[a-z0-9]{6}(?![a-z0-9])'
+  account:
+    message|re: '(?<![A-Za-z0-9])[0-9]{9,18}(?![0-9])'
+  condition: ifsc and account
+votal:
+  countries: [IN]
+  suggested: warn
+  tests:
+    match:
+    - Transfer to 123456789012, IFSC ABCD0001234
+    - "A/c no: 000123456789\nifsc: abcd0001234"
+    - 'IFSC code ABCD0ABC123 account 12345678901234'
+    no_match:
+    - Which branch is IFSC ABCD0001234?
+    - Reference 123456789012 was paid
+    - How long is an IFSC code? 11 characters
+---
+title: UPI ID
+id: in-upi-id
+description: A UPI ID that uses a known bank or wallet handle. Email addresses do not match.
+level: medium
+detection:
+  upi:
+    message|contains: ['@ok', '@pt', '@wa', '@ybl', '@ibl', '@axl', '@apl', '@yapl', '@rapl', '@paytm', '@upi',
+      '@sbi', '@hdfcbank', '@icici', '@axisbank', '@kotak', '@barodampay', '@pnb', '@cnrb', '@idfcbank',
+      '@federal', '@indus', '@freecharge', '@ikwik', '@airtel', '@naviaxis', '@jupiteraxis', '@superyes']
+    message|re: '(?i)(?<![a-z0-9._-])[a-z0-9._-]{2,64}@(?:ok(?:axis|hdfcbank|icici|sbi)|pt(?:yes|sbi|hdfc|axis)|wa(?:axis|hdfcbank|icici|sbi)|ybl|ibl|axl|apl|yapl|rapl|paytm|upi|sbi|hdfcbank|icici|axisbank|kotak|barodampay|pnb|cnrb|idfcbank|federal|indus|freecharge|ikwik|airtel|naviaxis|jupiteraxis|superyes)(?![a-z0-9-]|\.[a-z0-9])'
+  condition: upi
+votal:
+  countries: [IN]
+  suggested: warn
+  tests:
+    match:
+    - Send it to test.person@okhdfcbank today
+    - My UPI is testshop@ybl.
+    - 'collect from TESTSHOP@PAYTM'
+    no_match:
+    - Write to test.person@example.com
+    - Write to help@upi.example.com
+    - How do I create a UPI ID?
+---
+title: Loan or KYC record
+id: in-loan-kyc-record
+description: A loan, credit or KYC term with a customer field such as a name, ID or date of birth. It does not catch the same facts written as a sentence.
+level: medium
+detection:
+  topic:
+    message|contains: [kyc, loan, sanction letter, cibil, credit, bureau report, policy proposal, claim form]
+    message|re: '(?i)\b(?:c?kyc|loan (?:account|application|file|agreement)|sanction letter|cibil|credit (?:score|report)|bureau report|policy proposal|claim form)\b'
+  record:
+    message|re: '(?i)\b(?:borrower|applicant|customer|nominee|policyholder|insured)(?: ?(?:name|id|no|number|dob))?\s*[:=]|\b(?:dob|date of birth|customer id)\s*[:=]'
+  condition: topic and record
+votal:
+  countries: [IN]
+  suggested: warn
+  tests:
+    match:
+    - "Loan application\nApplicant name: Test Person\nDOB: 01/01/1990"
+    - "KYC file\nCustomer ID: 000111222"
+    - "Credit report. Borrower: Test Person"
+    no_match:
+    - Explain what a KYC check is
+    - How do I improve my credit score?
+    - "Customer name: Test Person, wants a refund"
