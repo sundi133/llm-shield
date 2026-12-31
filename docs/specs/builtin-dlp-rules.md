@@ -8,7 +8,7 @@ description: "About 340 tested data protection rules that ship with Shield, stor
 
 # Spec: Built-in DLP rules
 
-**Status: approved 2026-12-31, with the three recommendations in section 10. Tasks 1 and 2 are built.**
+**Status: approved 2026-12-31, with the three recommendations in section 10. Tasks 1 to 3 are built.**
 
 ## 1. Problem & outcome
 
@@ -33,7 +33,7 @@ industries, sees which rules are on, and sets each category or rule to **off**, 
 | AI and prompt data leakage | 30 to 50 | 30 | Requests for hidden instructions, stored data, or other people's data | Warn only |
 | **Total** | **300 to 470** | **340** | | |
 
-**Changed 2026-12-31:** every rule shipped in tasks 1 and 2 suggests **block**, also where
+**Changed 2026-12-31:** every rule shipped in tasks 1 to 3 suggests **block**, also where
 the table says warn. The admin's setting still decides, and nothing is on by default.
 
 **The number is a target, not a promise.** A rule ships only if it passes section 8. If a
@@ -68,7 +68,8 @@ First timing, with 470 made-up rules in the current engine on a busy laptop:
 | No fixed word | 4.6 / 17.8 ms | 16.6 / 17.1 ms |
 
 So **every rule must contain a fixed word or prefix**, which lets the engine skip it at
-once. The engine also hashes each rule on every request; the built-in set is compiled once
+once. A rule reads only the text near its fixed words, so a long message costs little more
+than a short one. The engine also hashes each rule on every request; the built-in set is compiled once
 at start instead.
 
 ## 3. Data model
@@ -83,6 +84,7 @@ format as today. Extra fields sit under `votal`:
 | `industries` | `[banking]` | Empty means all |
 | `stages` | `[input, output]` | Prompts, replies or both |
 | `checksum` | `{selection: number, validator: verhoeff}` | The number must also pass this check |
+| `window` | `1000` (the default) | How far from a fixed word the rule reads, in characters |
 | `tests` | `match`, `no_match` | Samples run in CI |
 
 `checksum` reuses `core/dlp/validators.py`. Plain Sigma has no checksum, so it works only
@@ -185,19 +187,20 @@ industries, set each category, open a category to change single rules, and test 
 These tests show that rules behave as written. They do not measure how often rules match
 real customer traffic, so we quote no accuracy figure. Warn mode gives that answer.
 
-## 9. Tasks (one PR each)
+## 9. Tasks
 
 1. **The check itself**: loader, settings, checksum, registration, limits, with 14 of the
    16 existing sensitive data rules. US SSN and card numbers stay out, as section 1 says.
 2. **API keys and credentials**: 137 rules with the 8 from task 1 (91 and 46), against a
    target of 100.
-3. **Government IDs, personal and banking**: about 120 rules.
+3. **Government IDs, personal and banking**: 140 rules with the 5 from task 1 (68, 40 and
+   32), for 54 countries. IDs with a public check digit rule are verified.
 4. **Portal page and API.**
 5. **Health, source code and confidential documents**: about 60 rules.
 6. **Exfiltration and AI leakage**: about 60 rules, warn only.
 7. **Defaults for new customers, and customer docs.**
 
-Tasks 1, 2 and 4 are useful on their own.
+Task 1 is one pull request. Tasks 2 to 7 are one commit each in a second one, as asked.
 
 ## 10. Decisions, approved as recommended
 

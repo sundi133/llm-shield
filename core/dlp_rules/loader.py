@@ -13,6 +13,9 @@ these fields under `votal`:
                 named `v` in the regex is the value; without one, the whole match
     tests       {match: [...], no_match: [...]}, run in CI
 
+    window      how far from a fixed word its regexes look, in characters
+                (default 1000)
+
 Every rule must need a fixed word or prefix, so a message without it costs only
 the one scan all rules share. The loader refuses a rule that does not.
 """
@@ -49,6 +52,9 @@ STAGES = ("input", "output")
 
 _ID = re.compile(r"^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$")
 _COUNTRY = re.compile(r"^[A-Z]{2}$")
+WINDOW, MAX_WINDOW = 1000, 10_000
+#: In the per-scan cache: the (start, end) parts of the message this rule reads.
+SPANS = "spans"
 
 
 @dataclass(frozen=True)
@@ -61,6 +67,7 @@ class Rule:
     industries: frozenset
     stages: tuple
     suggested: str
+    window: int
     compiled: CompiledRule = field(repr=False, compare=False)
     source: dict = field(repr=False, compare=False)
 
@@ -74,19 +81,39 @@ class Catalog:
     broken: tuple
 
 
-class _Checked:
-    """A rule's regex value that counts only when a match passes a checksum."""
+class _Near:
+    """A rule's regex value. It reads only the parts of the message near the
+    rule's fixed words, and with a checksum it counts only a match that passes."""
 
-    def __init__(self, pattern, spec: Any):
-        self.pattern, self.spec = pattern, spec
+    kind = "re"
+
+    def __init__(self, pattern):
+        self.pattern, self.spec = pattern, None
         self.group = "v" if "v" in pattern.groupindex else 0
 
     def match(self, actual: Any, dl, cache: dict) -> bool:
+        spans = cache.get(SPANS) or [(0, len(actual))]
         try:
+            if self.spec is None:
+                return any(self.pattern.search(actual, a, b, timeout=dl.remaining()) for a, b in spans)
             return any(validators.validate(self.spec, m.group(self.group) or "")
-                       for m in self.pattern.finditer(actual, timeout=dl.remaining()))
+                       for a, b in spans
+                       for m in self.pattern.finditer(actual, a, b, timeout=dl.remaining()))
         except TimeoutError as e:
             raise SigmaEvalTimeout(str(e)) from e
+
+
+def _regexes(search) -> list[_Near]:
+    return [v for fields in (search.maps or ()) for f in fields for v in f.values
+            if isinstance(v, _Near)]
+
+
+def _read_near(compiled: CompiledRule) -> None:
+    for search in compiled.searches.values():
+        for fields in search.maps or ():
+            for f in fields:
+                f.values[:] = [_Near(v.pattern) if v is not None and v.kind == "re" else v
+                               for v in f.values]
 
 
 def _add_checksum(compiled: CompiledRule, checksum: dict) -> None:
@@ -96,15 +123,11 @@ def _add_checksum(compiled: CompiledRule, checksum: dict) -> None:
     names = checksum.get("selection")
     for name in names if isinstance(names, list) else [names]:
         search = compiled.searches.get(name)
-        found = False
-        for fields in (search.maps or ()) if search else ():
-            for f in fields:
-                for i, v in enumerate(f.values):
-                    if v is not None and v.kind == "re":
-                        f.values[i] = _Checked(v.pattern, checksum["validator"])
-                        found = True
+        found = _regexes(search) if search else []
         if not found:
             raise SigmaRuleError(f"checksum selection {name!r} has no regex")
+        for v in found:
+            v.spec = checksum["validator"]
 
 
 def build(source: dict, category: str) -> Rule:
@@ -127,11 +150,15 @@ def build(source: dict, category: str) -> Rule:
     compiled = CompiledRule(source)
     if compiled.could_match(set()):
         raise SigmaRuleError(f"{rid}: must need a fixed word or prefix (message|contains)")
+    window = votal.get("window", WINDOW)
+    if not isinstance(window, int) or isinstance(window, bool) or not 0 < window <= MAX_WINDOW:
+        raise SigmaRuleError(f"{rid}: window must be 1 to {MAX_WINDOW}")
+    _read_near(compiled)
     if votal.get("checksum"):
         _add_checksum(compiled, votal["checksum"])
     return Rule(id=rid, title=source["title"], description=str(source.get("description") or ""),
                 category=category, countries=frozenset(countries), industries=frozenset(industries),
-                stages=stages, suggested=suggested, compiled=compiled, source=source)
+                stages=stages, suggested=suggested, window=window, compiled=compiled, source=source)
 
 
 def load_pack(text: str, category: str) -> list[Rule]:

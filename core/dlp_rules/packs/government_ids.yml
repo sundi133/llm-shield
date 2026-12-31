@@ -46,3 +46,1473 @@ votal:
     - Aadhaar ending XXXX XXXX 0124
     - aadhaar tracking 9876 5432 1098 7654
     - How do I update my Aadhaar address?
+---
+title: Indian voter ID
+id: in-voter-id
+description: 'An Indian voter ID next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['voter', 'epic no', 'epic number', 'मतदाता']
+    message|re: '(?i)(?:voter(?:''?s)? ?(?:id|identity|card)|epic (?:no|number)|मतदाता)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z]{3}[0-9]{7})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [IN]
+  suggested: block
+  tests:
+    match:
+    - 'Voter ID: ABC1234567'
+    - 'My Voter ID number is ABC1234567, please update it'
+    - "Voter ID no. ABC1234567\nName: Test Person"
+    no_match:
+    - 'Voter ID: ABC12345'
+    - 'Order ABC1234567 has shipped'
+    - 'How do I replace a lost Voter ID?'
+---
+title: Indian passport number
+id: in-passport
+description: 'An Indian passport number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: 'passport'
+    message|re: '(?i)(?:passport)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-PR-WY][1-9][0-9]{5}[1-9])(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [IN]
+  suggested: block
+  tests:
+    match:
+    - 'Passport: K1234567'
+    - 'My Passport number is K1234567, please update it'
+    - "Passport no. K1234567\nName: Test Person"
+    no_match:
+    - 'Passport: K12345'
+    - 'Order K1234567 has shipped'
+    - 'How do I replace a lost Passport?'
+---
+title: Indian driving licence number
+id: in-driving-licence
+description: 'An Indian driving licence number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['driving licen', 'driver licen', 'driver''s licen', 'dl no', 'dl number']
+    message|re: '(?i)(?:(?:driving|driver''?s?) licen[cs]e|\bdl (?:no|number))[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z]{2}[ -]?[0-9]{2}[ -]?(?:19|20)[0-9]{2}[ -]?[0-9]{7})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [IN]
+  suggested: block
+  tests:
+    match:
+    - 'Driving licence: MH12 20110012345'
+    - 'My Driving licence number is MH12 20110012345, please update it'
+    - "Driving licence no. MH12 20110012345\nName: Test Person"
+    no_match:
+    - 'Driving licence: MH12 2011001'
+    - 'Order MH12 20110012345 has shipped'
+    - 'How do I replace a lost Driving licence?'
+---
+title: Indian provident fund account number (UAN)
+id: in-uan
+description: 'An Indian provident fund account number (UAN) next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['uan', 'universal account']
+    message|re: '(?i)(?:\buan\b|universal account n(?:o|umber))[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>1[0-9]{11})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [IN]
+  suggested: block
+  tests:
+    match:
+    - 'UAN: 100123456789'
+    - 'My UAN number is 100123456789, please update it'
+    - "UAN no. 100123456789\nName: Test Person"
+    no_match:
+    - 'UAN: 10012345'
+    - 'Order 100123456789 has shipped'
+    - 'How do I replace a lost UAN?'
+---
+title: US passport number
+id: us-passport
+description: 'A US passport number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: 'passport'
+    message|re: '(?i)(?:(?:u\.?s\.?a?|american|united states)[^\n0-9]{0,12}passport|passport[^\n0-9]{0,12}(?:u\.?s\.?a?\b|american|united states))[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z]?[0-9]{8,9})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [US]
+  suggested: block
+  tests:
+    match:
+    - 'US passport: A12345678'
+    - 'My US passport number is A12345678, please update it'
+    - "US passport no. A12345678\nName: Test Person"
+    no_match:
+    - 'US passport: A12345'
+    - 'Order A12345678 has shipped'
+    - 'How do I replace a lost US passport?'
+---
+title: US individual taxpayer number (ITIN)
+id: us-itin
+description: 'A US individual taxpayer number (ITIN) next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['itin', 'taxpayer identification']
+    message|re: '(?i)(?:\bitin\b|taxpayer identification)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>9[0-9]{2}[- ]?(?:5[0-9]|6[0-5]|7[0-9]|8[0-8]|9[0-24-9])[- ]?[0-9]{4})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [US]
+  suggested: block
+  tests:
+    match:
+    - 'ITIN: 912-71-1234'
+    - 'My ITIN number is 912-71-1234, please update it'
+    - "ITIN no. 912-71-1234\nName: Test Person"
+    no_match:
+    - 'ITIN: 812-71-1234'
+    - 'Order 912-71-1234 has shipped'
+    - 'How do I replace a lost ITIN?'
+---
+title: US driver's license number
+id: us-driver-license
+description: 'A US driver''s license number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['driver''s licen', 'drivers licen', 'driver licen', 'driver’s licen', 'dl#', 'dl #']
+    message|re: '(?i)(?:driver[’'']?s? licen[cs]e|\bdl ?#)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?=[A-Z0-9]*[0-9]{5})[A-Z]{0,2}[0-9]{6,13})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [US]
+  suggested: block
+  tests:
+    match:
+    - 'Driver''s license: D1234567'
+    - 'My Driver''s license number is D1234567, please update it'
+    - "Driver's license no. D1234567\nName: Test Person"
+    no_match:
+    - 'Driver''s license: D1234'
+    - 'Order D1234567 has shipped'
+    - 'How do I replace a lost Driver''s license?'
+---
+title: US employer identification number (EIN)
+id: us-ein
+description: 'A US employer identification number (EIN) next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['ein', 'employer identification']
+    message|re: '(?i)(?:\bein\b|employer identification)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2}-[0-9]{7})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [US]
+  suggested: block
+  tests:
+    match:
+    - 'EIN: 12-3456789'
+    - 'My EIN number is 12-3456789, please update it'
+    - "EIN no. 12-3456789\nName: Test Person"
+    no_match:
+    - 'EIN: 12-34567'
+    - 'Order 12-3456789 has shipped'
+    - 'How do I replace a lost EIN?'
+---
+title: US alien registration number
+id: us-alien-number
+description: 'A US alien registration number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['alien', 'a-number', 'uscis', 'green card']
+    message|re: '(?i)(?:alien (?:registration|number)|\ba-number|\buscis|green card)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>A[- ]?[0-9]{8,9})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [US]
+  suggested: block
+  tests:
+    match:
+    - 'Alien registration: A123456789'
+    - 'My Alien registration number is A123456789, please update it'
+    - "Alien registration no. A123456789\nName: Test Person"
+    no_match:
+    - 'Alien registration: A12345'
+    - 'Order A123456789 has shipped'
+    - 'How do I replace a lost Alien registration?'
+---
+title: UK National Insurance number
+id: uk-national-insurance
+description: 'A UK National Insurance number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['national insurance', 'ni number', 'ni no', 'nino']
+    message|re: '(?i)(?:national insurance|\bni (?:no|number)|\bnino\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z] ?[0-9]{2} ?[0-9]{2} ?[0-9]{2} ?[A-D])(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [GB]
+  suggested: block
+  tests:
+    match:
+    - 'National insurance: AB 12 34 56 C'
+    - 'My National insurance number is AB 12 34 56 C, please update it'
+    - "National insurance no. AB 12 34 56 C\nName: Test Person"
+    no_match:
+    - 'National insurance: AB 12 34 56'
+    - 'Order AB 12 34 56 C has shipped'
+    - 'How do I replace a lost National insurance?'
+---
+title: UK unique taxpayer reference (UTR)
+id: uk-utr
+description: 'A UK unique taxpayer reference (UTR) next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['utr', 'taxpayer reference']
+    message|re: '(?i)(?:\butr\b|taxpayer reference)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{5} ?[0-9]{5})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [GB]
+  suggested: block
+  tests:
+    match:
+    - 'Utr: 12345 67890'
+    - 'My Utr number is 12345 67890, please update it'
+    - "Utr no. 12345 67890\nName: Test Person"
+    no_match:
+    - 'Utr: 12345 678'
+    - 'Order 12345 67890 has shipped'
+    - 'How do I replace a lost Utr?'
+---
+title: UK passport number
+id: uk-passport
+description: 'A UK passport number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: 'passport'
+    message|re: '(?i)(?:(?:uk|british)[^\n0-9]{0,12}passport|passport[^\n0-9]{0,12}(?:\buk\b|british))[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{9})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [GB]
+  suggested: block
+  tests:
+    match:
+    - 'UK passport: 123456789'
+    - 'My UK passport number is 123456789, please update it'
+    - "UK passport no. 123456789\nName: Test Person"
+    no_match:
+    - 'UK passport: 1234567'
+    - 'Order 123456789 has shipped'
+    - 'How do I replace a lost UK passport?'
+---
+title: UK driving licence number
+id: uk-driving-licence
+description: 'A UK driving licence number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['driving licence', 'driver number']
+    message|re: '(?i)(?:driving licence|driver number)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z9]{5}[0-9]{6}[A-Z9]{2}[0-9][A-Z]{2})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [GB]
+  suggested: block
+  tests:
+    match:
+    - 'Driving licence: TESTP801015T99AA'
+    - 'My Driving licence number is TESTP801015T99AA, please update it'
+    - "Driving licence no. TESTP801015T99AA\nName: Test Person"
+    no_match:
+    - 'Driving licence: TESTP801015'
+    - 'Order TESTP801015T99AA has shipped'
+    - 'How do I replace a lost Driving licence?'
+---
+title: Irish PPS number
+id: ie-pps
+description: 'An Irish PPS number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['pps', 'personal public service']
+    message|re: '(?i)(?:\bppsn?\b|personal public service)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{7}[A-W][A-IW]?)(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [IE]
+  suggested: block
+  tests:
+    match:
+    - 'PPS: 1234567T'
+    - 'My PPS number is 1234567T, please update it'
+    - "PPS no. 1234567T\nName: Test Person"
+    no_match:
+    - 'PPS: 12345T'
+    - 'Order 1234567T has shipped'
+    - 'How do I replace a lost PPS?'
+---
+title: Canadian social insurance number (SIN)
+id: ca-sin
+description: 'A Canadian social insurance number (SIN) next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: ['social insurance', 'sin number', 'sin no', 'sin:', 'assurance sociale']
+    message|re: '(?i)(?:social insurance|\bsin(?: (?:no|number)|:)|assurance sociale)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-79][0-9]{2}[ -]?[0-9]{3}[ -]?[0-9]{3})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [CA]
+  suggested: block
+  checksum: {selection: key, validator: luhn}
+  tests:
+    match:
+    - 'Social insurance number: 123 456 782'
+    - 'My Social insurance number number is 123 456 782, please update it'
+    - "Social insurance number no. 123 456 782\nName: Test Person"
+    no_match:
+    - 'Social insurance number: 123 456 783'
+    - 'Order 123 456 782 has shipped'
+    - 'How do I replace a lost Social insurance number?'
+---
+title: Canadian passport number
+id: ca-passport
+description: 'A Canadian passport number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: 'passport'
+    message|re: '(?i)(?:canad(?:a|ian)[^\n0-9]{0,12}passport|passport[^\n0-9]{0,12}canad(?:a|ian))[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z]{2}[0-9]{6})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [CA]
+  suggested: block
+  tests:
+    match:
+    - 'Canadian passport: GA123456'
+    - 'My Canadian passport number is GA123456, please update it'
+    - "Canadian passport no. GA123456\nName: Test Person"
+    no_match:
+    - 'Canadian passport: GA1234'
+    - 'Order GA123456 has shipped'
+    - 'How do I replace a lost Canadian passport?'
+---
+title: Australian tax file number (TFN)
+id: au-tfn
+description: 'An Australian tax file number (TFN) next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: ['tfn', 'tax file']
+    message|re: '(?i)(?:\btfn\b|tax file n)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{3}[ -]?[0-9]{3}[ -]?[0-9]{3})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [AU]
+  suggested: block
+  checksum: {selection: key, validator: {name: weighted_mod, weights: [1, 4, 3, 7, 5, 8, 6, 9], modulus: 11}}
+  tests:
+    match:
+    - 'TFN: 123 456 782'
+    - 'My TFN number is 123 456 782, please update it'
+    - "TFN no. 123 456 782\nName: Test Person"
+    no_match:
+    - 'TFN: 123 456 783'
+    - 'Order 123 456 782 has shipped'
+    - 'How do I replace a lost TFN?'
+---
+title: Australian passport number
+id: au-passport
+description: 'An Australian passport number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: 'passport'
+    message|re: '(?i)(?:australian?[^\n0-9]{0,12}passport|passport[^\n0-9]{0,12}australian?)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z]{1,2}[0-9]{7})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [AU]
+  suggested: block
+  tests:
+    match:
+    - 'Australian passport: PA1234567'
+    - 'My Australian passport number is PA1234567, please update it'
+    - "Australian passport no. PA1234567\nName: Test Person"
+    no_match:
+    - 'Australian passport: PA12345'
+    - 'Order PA1234567 has shipped'
+    - 'How do I replace a lost Australian passport?'
+---
+title: New Zealand IRD number
+id: nz-ird
+description: 'A New Zealand IRD number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: 'ird'
+    message|re: '(?i)(?:\bird\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2,3}[ -]?[0-9]{3}[ -]?[0-9]{3})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [NZ]
+  suggested: block
+  tests:
+    match:
+    - 'Ird: 123-456-789'
+    - 'My Ird number is 123-456-789, please update it'
+    - "Ird no. 123-456-789\nName: Test Person"
+    no_match:
+    - 'Ird: 123-456'
+    - 'Order 123-456-789 has shipped'
+    - 'How do I replace a lost Ird?'
+---
+title: German tax ID
+id: de-tax-id
+description: 'A German tax ID next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['steuer-id', 'steuerid', 'steueridentifikation', 'steuer-identifikation', 'idnr']
+    message|re: '(?i)(?:steuer-?id(?:entifikationsnummer|ent-?nr|nr)?|steuer-identifikationsnummer|\bidnr)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-9][0-9] ?[0-9]{3} ?[0-9]{3} ?[0-9]{3})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [DE]
+  suggested: block
+  tests:
+    match:
+    - 'Steuer-ID: 12 345 678 901'
+    - 'My Steuer-ID number is 12 345 678 901, please update it'
+    - "Steuer-ID no. 12 345 678 901\nName: Test Person"
+    no_match:
+    - 'Steuer-ID: 12 345 678'
+    - 'Order 12 345 678 901 has shipped'
+    - 'How do I replace a lost Steuer-ID?'
+---
+title: German ID card number
+id: de-id-card
+description: 'A German ID card number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['personalausweis', 'ausweisnummer']
+    message|re: '(?i)(?:personalausweis|ausweisnummer)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[CFGHJKLMNPRTVWXYZ][0-9CFGHJKLMNPRTVWXYZ]{7}[0-9][0-9]?)(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [DE]
+  suggested: block
+  tests:
+    match:
+    - 'Personalausweis: L01X00T471'
+    - 'My Personalausweis number is L01X00T471, please update it'
+    - "Personalausweis no. L01X00T471\nName: Test Person"
+    no_match:
+    - 'Personalausweis: L01X0'
+    - 'Order L01X00T471 has shipped'
+    - 'How do I replace a lost Personalausweis?'
+---
+title: German pension insurance number
+id: de-pension-number
+description: 'A German pension insurance number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['rentenversicherung', 'sozialversicherungsnummer', 'versicherungsnummer']
+    message|re: '(?i)(?:rentenversicherung(?:s?(?:nummer|nr))?|sozialversicherungs(?:nummer|nr)|versicherungsnummer)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2} ?[0-9]{6} ?[A-Z] ?[0-9]{3})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [DE]
+  suggested: block
+  tests:
+    match:
+    - 'Rentenversicherung: 12 150780 M 123'
+    - 'My Rentenversicherung number is 12 150780 M 123, please update it'
+    - "Rentenversicherung no. 12 150780 M 123\nName: Test Person"
+    no_match:
+    - 'Rentenversicherung: 12 150780'
+    - 'Order 12 150780 M 123 has shipped'
+    - 'How do I replace a lost Rentenversicherung?'
+---
+title: French social security number (NIR)
+id: fr-social-security
+description: 'A French social security number (NIR) next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['sécurité sociale', 'securite sociale', 'nir', 'carte vitale']
+    message|re: '(?i)(?:s[ée]curit[ée] sociale|\bnir\b|carte vitale)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[12] ?[0-9]{2} ?(?:0[1-9]|1[0-2]|[2-9][0-9]) ?(?:[0-9]{2}|2[AB]) ?[0-9]{3} ?[0-9]{3}(?: ?[0-9]{2})?)(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [FR]
+  suggested: block
+  tests:
+    match:
+    - 'Sécurité sociale: 1 85 05 78 006 084 36'
+    - 'My Sécurité sociale number is 1 85 05 78 006 084 36, please update it'
+    - "Sécurité sociale no. 1 85 05 78 006 084 36\nName: Test Person"
+    no_match:
+    - 'Sécurité sociale: 1 85 05 78'
+    - 'Order 1 85 05 78 006 084 36 has shipped'
+    - 'How do I replace a lost Sécurité sociale?'
+---
+title: Spanish DNI or NIE number
+id: es-dni-nie
+description: 'A Spanish DNI or NIE number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['dni', 'nie', 'nif']
+    message|re: '(?i)(?:\b(?:dni|nie|nif)\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:[0-9]{8}|[XYZ][0-9]{7})[- ]?[A-Z])(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [ES]
+  suggested: block
+  tests:
+    match:
+    - 'DNI: 12345678Z'
+    - 'My DNI number is 12345678Z, please update it'
+    - "DNI no. 12345678Z\nName: Test Person"
+    no_match:
+    - 'DNI: 1234Z'
+    - 'Order 12345678Z has shipped'
+    - 'How do I replace a lost DNI?'
+---
+title: Italian tax code (codice fiscale)
+id: it-codice-fiscale
+description: 'An Italian tax code (codice fiscale) next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['codice fiscale', 'cod. fisc', 'cod fisc']
+    message|re: '(?i)(?:cod(?:ice|\.)? fisc(?:ale|\.)?)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z]{6}[0-9]{2}[A-EHLMPRST][0-9]{2}[A-Z][0-9]{3}[A-Z])(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [IT]
+  suggested: block
+  tests:
+    match:
+    - 'Codice fiscale: TSTPRS80A01H501X'
+    - 'My Codice fiscale number is TSTPRS80A01H501X, please update it'
+    - "Codice fiscale no. TSTPRS80A01H501X\nName: Test Person"
+    no_match:
+    - 'Codice fiscale: TSTPRS80A01'
+    - 'Order TSTPRS80A01H501X has shipped'
+    - 'How do I replace a lost Codice fiscale?'
+---
+title: Portuguese tax number (NIF)
+id: pt-nif
+description: 'A Portuguese tax number (NIF) next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: ['nif', 'contribuinte']
+    message|re: '(?i)(?:\bnif\b|contribuinte)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1235689][0-9]{2} ?[0-9]{3} ?[0-9]{3})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [PT]
+  suggested: block
+  checksum: {selection: key, validator: {name: weighted_mod, weights: [9, 8, 7, 6, 5, 4, 3, 2], modulus: 11, subtract: true, remainder_map: {'10': 0}}}
+  tests:
+    match:
+    - 'Nif: 123 456 789'
+    - 'My Nif number is 123 456 789, please update it'
+    - "Nif no. 123 456 789\nName: Test Person"
+    no_match:
+    - 'Nif: 123 456 780'
+    - 'Order 123 456 789 has shipped'
+    - 'How do I replace a lost Nif?'
+---
+title: Dutch citizen service number (BSN)
+id: nl-bsn
+description: 'A Dutch citizen service number (BSN) next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: ['bsn', 'burgerservice', 'sofinummer']
+    message|re: '(?i)(?:\bbsn\b|burgerservice(?:nummer|nr)|sofinummer)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{4}[. ]?[0-9]{2}[. ]?[0-9]{3})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [NL]
+  suggested: block
+  checksum: {selection: key, validator: {name: weighted_mod, weights: [9, 8, 7, 6, 5, 4, 3, 2], modulus: 11}}
+  tests:
+    match:
+    - 'BSN: 123456782'
+    - 'My BSN number is 123456782, please update it'
+    - "BSN no. 123456782\nName: Test Person"
+    no_match:
+    - 'BSN: 123456783'
+    - 'Order 123456782 has shipped'
+    - 'How do I replace a lost BSN?'
+---
+title: Belgian national number
+id: be-national-number
+description: 'A Belgian national number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['rijksregister', 'registre national', 'national register', 'insz', 'niss']
+    message|re: '(?i)(?:rijksregister(?:nummer|nr)?|registre national|national register|\binsz\b|\bniss\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2}\.?(?:0[1-9]|1[0-2])\.?(?:0[1-9]|[12]\d|3[01])[- ]?[0-9]{3}[. ]?[0-9]{2})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [BE]
+  suggested: block
+  tests:
+    match:
+    - 'Rijksregister: 80.01.15-123.45'
+    - 'My Rijksregister number is 80.01.15-123.45, please update it'
+    - "Rijksregister no. 80.01.15-123.45\nName: Test Person"
+    no_match:
+    - 'Rijksregister: 80.01.15'
+    - 'Order 80.01.15-123.45 has shipped'
+    - 'How do I replace a lost Rijksregister?'
+---
+title: Swiss social insurance number (AHV)
+id: ch-ahv
+description: 'A Swiss social insurance number (AHV) next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: ['ahv', 'avs', '756.']
+    message|re: '(?i)(?:\bahv|\bavs\b|sozialversicherungsnummer)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>756\.?[0-9]{4}\.?[0-9]{4}\.?[0-9]{2})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [CH]
+  suggested: block
+  checksum: {selection: key, validator: {name: weighted_mod, weights: [1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3], modulus: 10, subtract: true}}
+  tests:
+    match:
+    - 'AHV: 756.1234.5678.97'
+    - 'My AHV number is 756.1234.5678.97, please update it'
+    - "AHV no. 756.1234.5678.97\nName: Test Person"
+    no_match:
+    - 'AHV: 756.1234.5678.98'
+    - 'Order 756.1234.5678.97 has shipped'
+    - 'How do I replace a lost AHV?'
+---
+title: Austrian social insurance number
+id: at-social-insurance
+description: 'An Austrian social insurance number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['sozialversicherungsnummer', 'svnr', 'sv-nummer']
+    message|re: '(?i)(?:sozialversicherungsnummer|\bsvnr|sv-nummer)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-9][0-9]{3} ?(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])[0-9]{2})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [AT]
+  suggested: block
+  tests:
+    match:
+    - 'Sozialversicherungsnummer: 1237 150180'
+    - 'My Sozialversicherungsnummer number is 1237 150180, please update it'
+    - "Sozialversicherungsnummer no. 1237 150180\nName: Test Person"
+    no_match:
+    - 'Sozialversicherungsnummer: 1237 1501'
+    - 'Order 1237 150180 has shipped'
+    - 'How do I replace a lost Sozialversicherungsnummer?'
+---
+title: Swedish personal number
+id: se-personnummer
+description: 'A Swedish personal number next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: ['personnummer', 'samordningsnummer']
+    message|re: '(?i)(?:personnummer|samordningsnummer)[^\n0-9]{0,25}?(?:19|20)?(?P<v>[0-9]{2}(?:0[1-9]|1[0-2])[0-9]{2}[-+ ]?[0-9]{4})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [SE]
+  suggested: block
+  checksum: {selection: key, validator: luhn}
+  tests:
+    match:
+    - 'Personnummer: 800115-1235'
+    - 'My Personnummer number is 800115-1235, please update it'
+    - "Personnummer no. 800115-1235\nName: Test Person"
+    no_match:
+    - 'Personnummer: 800115-1236'
+    - 'Order 800115-1235 has shipped'
+    - 'How do I replace a lost Personnummer?'
+---
+title: Norwegian national ID number
+id: no-national-id
+description: 'A Norwegian national ID number next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: ['fødselsnummer', 'fodselsnummer', 'personnummer', 'd-nummer']
+    message|re: '(?i)(?:f[øo]dselsnummer|personnummer|d-nummer)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-7][0-9][0-9]{4} ?[0-9]{5})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: ['NO']
+  suggested: block
+  checksum: {selection: key, validator: {name: weighted_mod, weights: [5, 4, 3, 2, 7, 6, 5, 4, 3, 2], modulus: 11, subtract: true}}
+  tests:
+    match:
+    - 'Fødselsnummer: 150180 12348'
+    - 'My Fødselsnummer number is 150180 12348, please update it'
+    - "Fødselsnummer no. 150180 12348\nName: Test Person"
+    no_match:
+    - 'Fødselsnummer: 150180 12349'
+    - 'Order 150180 12348 has shipped'
+    - 'How do I replace a lost Fødselsnummer?'
+---
+title: Danish CPR number
+id: dk-cpr
+description: 'A Danish CPR number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['cpr', 'personnummer']
+    message|re: '(?i)(?:\bcpr(?:-?n(?:umme)?r)?\b|personnummer)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])[0-9]{2}[- ]?[0-9]{4})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [DK]
+  suggested: block
+  tests:
+    match:
+    - 'Cpr: 150180-1234'
+    - 'My Cpr number is 150180-1234, please update it'
+    - "Cpr no. 150180-1234\nName: Test Person"
+    no_match:
+    - 'Cpr: 150180'
+    - 'Order 150180-1234 has shipped'
+    - 'How do I replace a lost Cpr?'
+---
+title: Finnish personal identity code
+id: fi-personal-code
+description: 'A Finnish personal identity code next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['henkilötunnus', 'henkilotunnus', 'hetu']
+    message|re: '(?i)(?:henkil[öo]tunnus|\bhetu\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])[0-9]{2}[-+A-FU-Y][0-9]{3}[0-9A-FHJ-NPR-Y])(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [FI]
+  suggested: block
+  tests:
+    match:
+    - 'Henkilötunnus: 150180-123A'
+    - 'My Henkilötunnus number is 150180-123A, please update it'
+    - "Henkilötunnus no. 150180-123A\nName: Test Person"
+    no_match:
+    - 'Henkilötunnus: 150180-1'
+    - 'Order 150180-123A has shipped'
+    - 'How do I replace a lost Henkilötunnus?'
+---
+title: Polish PESEL number
+id: pl-pesel
+description: 'A Polish PESEL number next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: 'pesel'
+    message|re: '(?i)(?:\bpesel\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{11})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [PL]
+  suggested: block
+  checksum: {selection: key, validator: {name: weighted_mod, weights: [1, 3, 7, 9, 1, 3, 7, 9, 1, 3], modulus: 10, subtract: true}}
+  tests:
+    match:
+    - 'Pesel: 80011512347'
+    - 'My Pesel number is 80011512347, please update it'
+    - "Pesel no. 80011512347\nName: Test Person"
+    no_match:
+    - 'Pesel: 80011512348'
+    - 'Order 80011512347 has shipped'
+    - 'How do I replace a lost Pesel?'
+---
+title: Czech or Slovak birth number
+id: cz-birth-number
+description: 'A Czech or Slovak birth number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['rodné číslo', 'rodne cislo', 'rodné č']
+    message|re: '(?i)(?:rodn[ée] [čc](?:[íi]slo|\.)?)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2}[0-8][0-9](?:0[1-9]|[12]\d|3[01])/?[0-9]{3,4})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [CZ, SK]
+  suggested: block
+  tests:
+    match:
+    - 'Rodné číslo: 800115/1234'
+    - 'My Rodné číslo number is 800115/1234, please update it'
+    - "Rodné číslo no. 800115/1234\nName: Test Person"
+    no_match:
+    - 'Rodné číslo: 800115/1'
+    - 'Order 800115/1234 has shipped'
+    - 'How do I replace a lost Rodné číslo?'
+---
+title: Romanian personal code (CNP)
+id: ro-cnp
+description: 'A Romanian personal code (CNP) next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: ['cnp', 'cod numeric personal']
+    message|re: '(?i)(?:\bcnp\b|cod numeric personal)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-9][0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[0-9]{6})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [RO]
+  suggested: block
+  checksum: {selection: key, validator: {name: weighted_mod, weights: [2, 7, 9, 1, 4, 6, 3, 5, 8, 2, 7, 9], modulus: 11, remainder_map: {'10': 1}}}
+  tests:
+    match:
+    - 'Cnp: 1800115123457'
+    - 'My Cnp number is 1800115123457, please update it'
+    - "Cnp no. 1800115123457\nName: Test Person"
+    no_match:
+    - 'Cnp: 1800115123458'
+    - 'Order 1800115123457 has shipped'
+    - 'How do I replace a lost Cnp?'
+---
+title: Greek social security number (AMKA)
+id: gr-amka
+description: 'A Greek social security number (AMKA) next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: ['amka', 'αμκα']
+    message|re: '(?i)(?:\bamka\b|αμκα)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])[0-9]{7})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [GR]
+  suggested: block
+  checksum: {selection: key, validator: luhn}
+  tests:
+    match:
+    - 'Amka: 15018012342'
+    - 'My Amka number is 15018012342, please update it'
+    - "Amka no. 15018012342\nName: Test Person"
+    no_match:
+    - 'Amka: 15018012343'
+    - 'Order 15018012342 has shipped'
+    - 'How do I replace a lost Amka?'
+---
+title: Turkish ID number
+id: tr-kimlik
+description: 'A Turkish ID number next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: ['kimlik', 'tckn']
+    message|re: '(?i)(?:kimlik|\btckn\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-9][0-9]{10})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [TR]
+  suggested: block
+  checksum: {selection: key, validator: {name: weighted_mod, weights: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1], modulus: 10}}
+  tests:
+    match:
+    - 'Kimlik: 12345678905'
+    - 'My Kimlik number is 12345678905, please update it'
+    - "Kimlik no. 12345678905\nName: Test Person"
+    no_match:
+    - 'Kimlik: 12345678906'
+    - 'Order 12345678905 has shipped'
+    - 'How do I replace a lost Kimlik?'
+---
+title: Israeli ID number
+id: il-teudat-zehut
+description: 'An Israeli ID number next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: ['teudat zehut', 'תעודת זהות', 'israeli id']
+    message|re: '(?i)(?:teudat zehut|תעודת זהות|israeli id)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{9})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [IL]
+  suggested: block
+  checksum: {selection: key, validator: luhn}
+  tests:
+    match:
+    - 'Teudat zehut: 123456782'
+    - 'My Teudat zehut number is 123456782, please update it'
+    - "Teudat zehut no. 123456782\nName: Test Person"
+    no_match:
+    - 'Teudat zehut: 123456783'
+    - 'Order 123456782 has shipped'
+    - 'How do I replace a lost Teudat zehut?'
+---
+title: Emirates ID number
+id: ae-emirates-id
+description: 'An Emirates ID number, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: '784'
+    message|re: '(?<![0-9A-Za-z-])(?P<v>784-?(?:19|20)[0-9]{2}-?[0-9]{7}-?[0-9])(?![0-9A-Za-z-])'
+  condition: key
+votal:
+  countries: [AE]
+  suggested: block
+  checksum: {selection: key, validator: luhn}
+  tests:
+    match:
+    - 'Emirates ID: 784-1980-1234567-8'
+    - 'My Emirates ID number is 784-1980-1234567-8, please update it'
+    - "Emirates ID no. 784-1980-1234567-8\nName: Test Person"
+    no_match:
+    - 'Emirates ID: 784-1980-1234567-9'
+    - 'Order 784-1980-1234567-87 has shipped'
+    - 'How do I replace a lost Emirates ID?'
+---
+title: Saudi national ID or Iqama number
+id: sa-national-id
+description: 'A Saudi national ID or Iqama number next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: ['iqama', 'saudi id', 'national id', 'إقامة', 'الهوية']
+    message|re: '(?i)(?:iqama|saudi (?:national )?id|national id|إقامة|الهوية)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[12][0-9]{9})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [SA]
+  suggested: block
+  checksum: {selection: key, validator: luhn}
+  tests:
+    match:
+    - 'Iqama: 1012345672'
+    - 'My Iqama number is 1012345672, please update it'
+    - "Iqama no. 1012345672\nName: Test Person"
+    no_match:
+    - 'Iqama: 1012345673'
+    - 'Order 1012345672 has shipped'
+    - 'How do I replace a lost Iqama?'
+---
+title: Egyptian national ID number
+id: eg-national-id
+description: 'An Egyptian national ID number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['national id', 'الرقم القومي', 'egyptian id']
+    message|re: '(?i)(?:national id|الرقم القومي|egyptian id)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[23][0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:0[1-4]|[1-3][0-9]|88)[0-9]{5})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [EG]
+  suggested: block
+  tests:
+    match:
+    - 'National ID: 28001150112345'
+    - 'My National ID number is 28001150112345, please update it'
+    - "National ID no. 28001150112345\nName: Test Person"
+    no_match:
+    - 'National ID: 2800115011'
+    - 'Order 28001150112345 has shipped'
+    - 'How do I replace a lost National ID?'
+---
+title: South African ID number
+id: za-id-number
+description: 'A South African ID number next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: ['id number', 'id no', 'south african id', 'identity number', 'rsa id']
+    message|re: '(?i)(?:\bid (?:number|no)|south african id|identity number|rsa id)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[0-9]{4}[01][89][0-9])(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [ZA]
+  suggested: block
+  checksum: {selection: key, validator: luhn}
+  tests:
+    match:
+    - 'South African ID: 8001155009087'
+    - 'My South African ID number is 8001155009087, please update it'
+    - "South African ID no. 8001155009087\nName: Test Person"
+    no_match:
+    - 'South African ID: 8001155009088'
+    - 'Order 8001155009087 has shipped'
+    - 'How do I replace a lost South African ID?'
+---
+title: Nigerian national ID number (NIN)
+id: ng-nin
+description: 'A Nigerian national ID number (NIN) next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['nin', 'national identification number']
+    message|re: '(?i)(?:\bnin\b|national identification number)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-9][0-9]{10})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [NG]
+  suggested: block
+  tests:
+    match:
+    - 'Nin: 12345678901'
+    - 'My Nin number is 12345678901, please update it'
+    - "Nin no. 12345678901\nName: Test Person"
+    no_match:
+    - 'Nin: 12345678'
+    - 'Order 12345678901 has shipped'
+    - 'How do I replace a lost Nin?'
+---
+title: Kenyan tax PIN
+id: ke-kra-pin
+description: 'A Kenyan tax PIN next to its name.'
+level: high
+detection:
+  key:
+    message|contains: 'kra'
+    message|re: '(?i)(?:\bkra\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[AP][0-9]{9}[A-Z])(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [KE]
+  suggested: block
+  tests:
+    match:
+    - 'Kra: A123456789Z'
+    - 'My Kra number is A123456789Z, please update it'
+    - "Kra no. A123456789Z\nName: Test Person"
+    no_match:
+    - 'Kra: A12345Z'
+    - 'Order A123456789Z has shipped'
+    - 'How do I replace a lost Kra?'
+---
+title: Singapore NRIC or FIN
+id: sg-nric
+description: 'A Singapore NRIC or FIN next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['nric', 'fin no', 'fin number', 'singpass']
+    message|re: '(?i)(?:\bnric\b|\bfin (?:no|number)|singpass)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[STFGM][0-9]{7}[A-Z])(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [SG]
+  suggested: block
+  tests:
+    match:
+    - 'NRIC: S1234567D'
+    - 'My NRIC number is S1234567D, please update it'
+    - "NRIC no. S1234567D\nName: Test Person"
+    no_match:
+    - 'NRIC: S1234D'
+    - 'Order S1234567D has shipped'
+    - 'How do I replace a lost NRIC?'
+---
+title: Malaysian ID number (MyKad)
+id: my-mykad
+description: 'A Malaysian ID number (MyKad) next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['mykad', 'kad pengenalan', 'ic number', 'ic no', 'nric']
+    message|re: '(?i)(?:mykad|kad pengenalan|\bic (?:number|no)|\bnric\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-?[0-9]{2}-?[0-9]{4})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [MY]
+  suggested: block
+  tests:
+    match:
+    - 'MyKad: 800115-14-1234'
+    - 'My MyKad number is 800115-14-1234, please update it'
+    - "MyKad no. 800115-14-1234\nName: Test Person"
+    no_match:
+    - 'MyKad: 800115-14'
+    - 'Order 800115-14-1234 has shipped'
+    - 'How do I replace a lost MyKad?'
+---
+title: Indonesian ID number (NIK)
+id: id-nik
+description: 'An Indonesian ID number (NIK) next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['nik', 'ktp']
+    message|re: '(?i)(?:\bnik\b|\bktp\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-9][0-9]{5}(?:[0-6][0-9]|7[01])(?:0[1-9]|1[0-2])[0-9]{6})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [ID]
+  suggested: block
+  tests:
+    match:
+    - 'NIK: 3171011501800001'
+    - 'My NIK number is 3171011501800001, please update it'
+    - "NIK no. 3171011501800001\nName: Test Person"
+    no_match:
+    - 'NIK: 317101150180'
+    - 'Order 3171011501800001 has shipped'
+    - 'How do I replace a lost NIK?'
+---
+title: Thai national ID number
+id: th-national-id
+description: 'A Thai national ID number next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: ['thai id', 'thai national id', 'บัตรประชาชน', 'ประจำตัวประชาชน']
+    message|re: '(?i)(?:thai (?:national )?id|บัตรประชาชน|ประจำตัวประชาชน)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-8][- ]?[0-9]{4}[- ]?[0-9]{5}[- ]?[0-9]{2}[- ]?[0-9])(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [TH]
+  suggested: block
+  checksum: {selection: key, validator: {name: weighted_mod, weights: [13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2], modulus: 11, subtract: true, remainder_map: {'0': 1, '10': 0}}}
+  tests:
+    match:
+    - 'Thai id: 1-2345-67890-12-1'
+    - 'My Thai id number is 1-2345-67890-12-1, please update it'
+    - "Thai id no. 1-2345-67890-12-1\nName: Test Person"
+    no_match:
+    - 'Thai id: 1-2345-67890-12-2'
+    - 'Order 1-2345-67890-12-1 has shipped'
+    - 'How do I replace a lost Thai id?'
+---
+title: Vietnamese citizen ID number
+id: vn-citizen-id
+description: 'A Vietnamese citizen ID number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['cccd', 'căn cước', 'can cuoc', 'cmnd']
+    message|re: '(?i)(?:\bcccd\b|c[ăa]n c[ưu][ớo]c|\bcmnd\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>0[0-9]{2}[0-3][0-9]{8})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [VN]
+  suggested: block
+  tests:
+    match:
+    - 'Cccd: 001080012345'
+    - 'My Cccd number is 001080012345, please update it'
+    - "Cccd no. 001080012345\nName: Test Person"
+    no_match:
+    - 'Cccd: 00108001'
+    - 'Order 001080012345 has shipped'
+    - 'How do I replace a lost Cccd?'
+---
+title: Philippine SSS, UMID or TIN number
+id: ph-id-number
+description: 'A Philippine SSS, UMID or TIN number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['sss', 'umid', 'philhealth', 'philsys']
+    message|re: '(?i)(?:\bsss\b|\bumid\b|philhealth|philsys)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:[0-9]{2}-[0-9]{7}-[0-9]|[0-9]{4}-[0-9]{7}-[0-9]|[0-9]{2}-[0-9]{9}-[0-9]|[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{4}))(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [PH]
+  suggested: block
+  tests:
+    match:
+    - 'SSS: 34-1234567-8'
+    - 'My SSS number is 34-1234567-8, please update it'
+    - "SSS no. 34-1234567-8\nName: Test Person"
+    no_match:
+    - 'SSS: 34-12345'
+    - 'Order 34-1234567-8 has shipped'
+    - 'How do I replace a lost SSS?'
+---
+title: Chinese resident ID number
+id: cn-resident-id
+description: 'A Chinese resident ID number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['身份证', 'resident id', 'shenfenzheng']
+    message|re: '(?i)(?:身份证|resident id|shenfenzheng)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-9][0-9]{5}(?:19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[0-9]{3}[0-9X])(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [CN]
+  suggested: block
+  tests:
+    match:
+    - '身份证: 11010119800115123X'
+    - 'My 身份证 number is 11010119800115123X, please update it'
+    - "身份证 no. 11010119800115123X\nName: Test Person"
+    no_match:
+    - '身份证: 1101011980'
+    - 'Order 11010119800115123X has shipped'
+    - 'How do I replace a lost 身份证?'
+---
+title: Hong Kong ID card number
+id: hk-id-card
+description: 'A Hong Kong ID card number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['hkid', '身份證', 'hong kong id']
+    message|re: '(?i)(?:\bhkid\b|身份證|hong kong id)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z]{1,2}[0-9]{6}\(?[0-9A]\)?)(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [HK]
+  suggested: block
+  tests:
+    match:
+    - 'Hkid: A123456(3)'
+    - 'My Hkid number is A123456(3), please update it'
+    - "Hkid no. A123456(3)\nName: Test Person"
+    no_match:
+    - 'Hkid: A123'
+    - 'Order A123456(3) has shipped'
+    - 'How do I replace a lost Hkid?'
+---
+title: Taiwanese national ID number
+id: tw-national-id
+description: 'A Taiwanese national ID number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['身分證', 'taiwan id', 'taiwanese id']
+    message|re: '(?i)(?:身分證|taiwan(?:ese)? id)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z][12][0-9]{8})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [TW]
+  suggested: block
+  tests:
+    match:
+    - '身分證: A123456789'
+    - 'My 身分證 number is A123456789, please update it'
+    - "身分證 no. A123456789\nName: Test Person"
+    no_match:
+    - '身分證: A12345'
+    - 'Order A123456789 has shipped'
+    - 'How do I replace a lost 身分證?'
+---
+title: Japanese My Number
+id: jp-my-number
+description: 'A Japanese My Number next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: ['マイナンバー', '個人番号', 'my number']
+    message|re: '(?i)(?:マイナンバー|個人番号|\bmy number(?: is|:))[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{4})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [JP]
+  suggested: block
+  checksum: {selection: key, validator: {name: weighted_mod, weights: [6, 5, 4, 3, 2, 7, 6, 5, 4, 3, 2], modulus: 11, subtract: true, remainder_map: {'10': 0}}}
+  tests:
+    match:
+    - 'マイナンバー: 1234 5678 9018'
+    - 'My マイナンバー number is 1234 5678 9018, please update it'
+    - "マイナンバー no. 1234 5678 9018\nName: Test Person"
+    no_match:
+    - 'マイナンバー: 1234 5678 9019'
+    - 'Order 1234 5678 9018 has shipped'
+    - 'How do I replace a lost マイナンバー?'
+---
+title: Korean resident registration number
+id: kr-resident-number
+description: 'A Korean resident registration number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['주민등록번호', '주민번호', 'resident registration', 'rrn']
+    message|re: '(?i)(?:주민(?:등록)?번호|resident registration|\brrn\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[- ]?[1-8][0-9]{6})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [KR]
+  suggested: block
+  tests:
+    match:
+    - '주민등록번호: 800115-1234567'
+    - 'My 주민등록번호 number is 800115-1234567, please update it'
+    - "주민등록번호 no. 800115-1234567\nName: Test Person"
+    no_match:
+    - '주민등록번호: 800115-1'
+    - 'Order 800115-1234567 has shipped'
+    - 'How do I replace a lost 주민등록번호?'
+---
+title: Pakistani ID card number (CNIC)
+id: pk-cnic
+description: 'A Pakistani ID card number (CNIC) next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['cnic', 'شناختی']
+    message|re: '(?i)(?:\bcnic\b|شناختی)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[1-7][0-9]{4}-?[0-9]{7}-?[0-9])(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [PK]
+  suggested: block
+  tests:
+    match:
+    - 'Cnic: 35202-1234567-1'
+    - 'My Cnic number is 35202-1234567-1, please update it'
+    - "Cnic no. 35202-1234567-1\nName: Test Person"
+    no_match:
+    - 'Cnic: 35202-123'
+    - 'Order 35202-1234567-1 has shipped'
+    - 'How do I replace a lost Cnic?'
+---
+title: Bangladeshi national ID number
+id: bd-national-id
+description: 'A Bangladeshi national ID number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['nid', 'জাতীয় পরিচয়']
+    message|re: '(?i)(?:\bnid\b|জাতীয় পরিচয়)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:[0-9]{17}|[0-9]{13}|[0-9]{10}))(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [BD]
+  suggested: block
+  tests:
+    match:
+    - 'Nid: 1234567890123'
+    - 'My Nid number is 1234567890123, please update it'
+    - "Nid no. 1234567890123\nName: Test Person"
+    no_match:
+    - 'Nid: 1234567'
+    - 'Order 1234567890123 has shipped'
+    - 'How do I replace a lost Nid?'
+---
+title: Sri Lankan ID card number (NIC)
+id: lk-nic
+description: 'A Sri Lankan ID card number (NIC) next to its name.'
+level: high
+detection:
+  key:
+    message|contains: 'nic'
+    message|re: '(?i)(?:\bnic\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:[0-9]{9}[VX]|(?:19|20)[0-9]{10}))(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [LK]
+  suggested: block
+  tests:
+    match:
+    - 'Nic: 801234567V'
+    - 'My Nic number is 801234567V, please update it'
+    - "Nic no. 801234567V\nName: Test Person"
+    no_match:
+    - 'Nic: 80123V'
+    - 'Order 801234567V has shipped'
+    - 'How do I replace a lost Nic?'
+---
+title: Brazilian CPF number
+id: br-cpf
+description: 'A Brazilian CPF number next to its name, with a correct check digit.'
+level: high
+detection:
+  key:
+    message|contains: 'cpf'
+    message|re: '(?i)(?:\bcpf\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{3}\.?[0-9]{3}\.?[0-9]{3}-?[0-9]{2})(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [BR]
+  suggested: block
+  checksum: {selection: key, validator: {name: weighted_mod, weights: [11, 10, 9, 8, 7, 6, 5, 4, 3, 2], modulus: 11, subtract: true, remainder_map: {'10': 0}}}
+  tests:
+    match:
+    - 'Cpf: 123.456.789-09'
+    - 'My Cpf number is 123.456.789-09, please update it'
+    - "Cpf no. 123.456.789-09\nName: Test Person"
+    no_match:
+    - 'Cpf: 123.456.789-00'
+    - 'Order 123.456.789-09 has shipped'
+    - 'How do I replace a lost Cpf?'
+---
+title: Mexican CURP
+id: mx-curp
+description: 'A Mexican CURP next to its name.'
+level: high
+detection:
+  key:
+    message|contains: 'curp'
+    message|re: '(?i)(?:\bcurp\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[A-Z][AEIOUX][A-Z]{2}[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[HMX][A-Z]{2}[B-DF-HJ-NP-TV-Z]{3}[0-9A-Z][0-9])(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [MX]
+  suggested: block
+  tests:
+    match:
+    - 'Curp: TEPX800115HDFSRN09'
+    - 'My Curp number is TEPX800115HDFSRN09, please update it'
+    - "Curp no. TEPX800115HDFSRN09\nName: Test Person"
+    no_match:
+    - 'Curp: TEPX800115'
+    - 'Order TEPX800115HDFSRN09 has shipped'
+    - 'How do I replace a lost Curp?'
+---
+title: Argentine DNI or CUIL number
+id: ar-dni-cuil
+description: 'An Argentine DNI or CUIL number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['cuil', 'cuit', 'documento nacional']
+    message|re: '(?i)(?:\bcui[lt]\b|documento nacional)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:2[03467][- ]?[0-9]{8}[- ]?[0-9]|[0-9]{2}\.[0-9]{3}\.[0-9]{3}))(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [AR]
+  suggested: block
+  tests:
+    match:
+    - 'CUIL: 20-12345678-6'
+    - 'My CUIL number is 20-12345678-6, please update it'
+    - "CUIL no. 20-12345678-6\nName: Test Person"
+    no_match:
+    - 'CUIL: 20-1234'
+    - 'Order 20-12345678-6 has shipped'
+    - 'How do I replace a lost CUIL?'
+---
+title: Chilean RUT
+id: cl-rut
+description: 'A Chilean RUT next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['rut', 'run']
+    message|re: '(?i)(?:\bru[tn]\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>[0-9]{1,2}\.?[0-9]{3}\.?[0-9]{3}-[0-9K])(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [CL]
+  suggested: block
+  tests:
+    match:
+    - 'Rut: 12.345.678-5'
+    - 'My Rut number is 12.345.678-5, please update it'
+    - "Rut no. 12.345.678-5\nName: Test Person"
+    no_match:
+    - 'Rut: 12.345'
+    - 'Order 12.345.678-5 has shipped'
+    - 'How do I replace a lost Rut?'
+---
+title: Colombian or Ecuadorian ID number (cédula)
+id: co-cedula
+description: 'A Colombian or Ecuadorian ID number (cédula) next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['cédula', 'cedula']
+    message|re: '(?i)(?:c[ée]dula)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:[0-9]{1,3}\.[0-9]{3}\.[0-9]{3}(?:\.[0-9]{3})?|[0-9]{8,10}))(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [CO, EC]
+  suggested: block
+  tests:
+    match:
+    - 'Cédula: 1.012.345.678'
+    - 'My Cédula number is 1.012.345.678, please update it'
+    - "Cédula no. 1.012.345.678\nName: Test Person"
+    no_match:
+    - 'Cédula: 1.012'
+    - 'Order 1.012.345.678 has shipped'
+    - 'How do I replace a lost Cédula?'
+---
+title: Russian passport or SNILS number
+id: ru-passport-snils
+description: 'A Russian passport or SNILS number next to its name.'
+level: high
+detection:
+  key:
+    message|contains: ['паспорт', 'снилс', 'snils']
+    message|re: '(?i)(?:паспорт|снилс|\bsnils\b)[^\n0-9]{0,25}?(?<![0-9A-Za-z])(?P<v>(?:[0-9]{2} ?[0-9]{2} ?[0-9]{6}|[0-9]{3}-[0-9]{3}-[0-9]{3} [0-9]{2}))(?![0-9A-Za-z])'
+  condition: key
+votal:
+  countries: [RU]
+  suggested: block
+  tests:
+    match:
+    - 'Паспорт: 45 08 123456'
+    - 'My Паспорт number is 45 08 123456, please update it'
+    - "Паспорт no. 45 08 123456\nName: Test Person"
+    no_match:
+    - 'Паспорт: 45 08'
+    - 'Order 45 08 123456 has shipped'
+    - 'How do I replace a lost Паспорт?'

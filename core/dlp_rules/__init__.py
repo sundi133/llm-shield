@@ -14,10 +14,11 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Optional
 
-from core.dlp_rules.loader import CATEGORIES, STAGES, Rule, catalog  # noqa: F401
-from core.sigma import _Deadline, _prefilter_fold, _present_literals, policy_event
+from core.dlp_rules.loader import CATEGORIES, SPANS, STAGES, Rule, catalog  # noqa: F401
+from core.sigma import _Deadline, _prefilter_fold, policy_event
 
 log = logging.getLogger("votal.dlp_rules")
 
@@ -94,6 +95,58 @@ class Scan:
     unjudged: list = field(default_factory=list)
 
 
+#: A rule whose words appear more often than this reads the whole message.
+MAX_HITS = 200
+
+
+@lru_cache(maxsize=2)
+def _automaton(literals: frozenset):
+    """Finds every fixed word in one pass, or None without pyahocorasick."""
+    try:
+        import ahocorasick
+    except ImportError:
+        return None
+    a = ahocorasick.Automaton()
+    for word in literals:
+        a.add_word(word, word)
+    a.make_automaton()
+    return a
+
+
+def _positions(message: str) -> tuple[Optional[dict], bool]:
+    """{fixed word: where it ends}, or None when unknown, and whether those
+    places are the same in the message as in its folded form."""
+    folded = _prefilter_fold(message)
+    if not catalog().literals:
+        return {}, True
+    automaton = _automaton(catalog().literals)
+    if automaton is None:
+        return None, False
+    found: dict[str, list[int]] = {}
+    for end, word in automaton.iter(folded):
+        found.setdefault(word, []).append(end)
+    # Folding can only lengthen a character or drop a U+0307 dot.
+    return found, len(folded) == len(message) and "\u0307" not in message
+
+
+def _spans(rule: Rule, found: dict, message: str) -> Optional[list[tuple[int, int]]]:
+    """The parts of the message near the rule's fixed words. None: all of it."""
+    hits = [p for word in rule.compiled.literals for p in found.get(word, ())]
+    if len(message) <= rule.window or len(hits) > MAX_HITS:
+        return None
+    out: list[tuple[int, int]] = []
+    for p in sorted(hits):
+        start, end = max(0, p - rule.window), min(len(message), p + rule.window)
+        # End between words, so a number is never read as a shorter one.
+        while end < len(message) and end < p + rule.window + 200 and message[end - 1].isalnum():
+            end += 1
+        if out and start <= out[-1][1]:
+            out[-1] = (out[-1][0], max(end, out[-1][1]))
+        else:
+            out.append((start, end))
+    return out
+
+
 def scan(text: str, on: list[tuple[Rule, str]], stage: str = "input",
          limit_s: Optional[float] = None) -> Scan:
     """Which of these rules the text matches. CPU only, within one time budget."""
@@ -102,11 +155,13 @@ def scan(text: str, on: list[tuple[Rule, str]], stage: str = "input",
         return out
     end = time.monotonic() + (budget_s() if limit_s is None else limit_s)
     event = policy_event(text, None, stage)
-    present = _present_literals(catalog().literals, _prefilter_fold(event["message"]))
+    found, aligned = _positions(event["message"])
+    present = None if found is None else set(found)
     cache: dict = {}
     for r, action in on:
         if not r.compiled.could_match(present):
             continue
+        cache[SPANS] = _spans(r, found, event["message"]) if aligned else None
         try:
             if r.compiled.evaluate(event, _Deadline(end - time.monotonic()), cache).matched:
                 out.matches.append((r, action))

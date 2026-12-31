@@ -30,7 +30,7 @@ def _matches(rule, text) -> bool:
 def test_every_pack_loads():
     assert dlp_rules.catalog().broken == ()
     assert {p.stem for p in cat.PACKS.glob("*")} <= set(dlp_rules.CATEGORIES)
-    assert len(RULES) >= 143
+    assert len(RULES) >= 278
 
 
 @pytest.mark.parametrize("rule", RULES)
@@ -39,6 +39,35 @@ def test_rule_matches_its_samples_and_not_the_near_misses(rule):
     assert len(tests["match"]) >= 3 and len(tests["no_match"]) >= 3
     assert [t for t in tests["match"] if not _matches(rule, t)] == []
     assert [t for t in tests["no_match"] if _matches(rule, t)] == []
+
+
+@pytest.mark.parametrize("rule", RULES)
+def test_rule_matches_inside_a_long_message(rule):
+    """A rule reads only near its fixed words, so a long message must not hide a match."""
+    filler = "nothing to see here\n" * 600
+    missed = [t for t in rule.source["votal"]["tests"]["match"]
+              if not _matches(rule, t + "\n" + filler)
+              or (r"\A" not in str(rule.source["detection"]) and not _matches(rule, filler + t + "\n" + filler))]
+    assert missed == []
+
+
+@pytest.mark.parametrize("rule", RULES)
+def test_a_repeated_near_miss_does_not_stall_a_rule(rule):
+    """64 KB of almost-matches. Far above the normal time, so only a pattern that
+    backtracks badly fails here."""
+    for t in rule.source["votal"]["tests"]["no_match"]:
+        line = _expand(t) + " "
+        text = (line * (65536 // len(line) + 1))[:65536]
+        assert not dlp_rules.scan(text, [(rule, "warn")], rule.stages[0], limit_s=1.0).unjudged, t
+
+
+def test_the_window_is_per_rule_and_does_not_cut_a_number_short():
+    rule = cat.build(_source(tests={}, suggested="warn", window=5), "personal")
+    assert dlp_rules.scan("kyc " + "x" * 50, [(rule, "warn")], limit_s=LONG).matches == []
+    digits = {"k": {"message|contains": "kyc", "message|re": r"(?<!\d)\d{4}(?!\d)"}, "condition": "k"}
+    rule = cat.build(_source(suggested="warn", window=6) | {"detection": digits}, "personal")
+    assert dlp_rules.scan("kyc 12345678" + " z" * 50, [(rule, "warn")], limit_s=LONG).matches == []
+    assert dlp_rules.scan("kyc 1234" + " z" * 50, [(rule, "warn")], limit_s=LONG).matches
 
 
 def test_no_rule_matches_an_ordinary_message():

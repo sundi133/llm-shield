@@ -73,3 +73,631 @@ votal:
     - Explain what a KYC check is
     - How do I improve my credit score?
     - "Customer name: Test Person, wants a refund"
+---
+title: Bank account number
+id: bank-account-number
+description: 'A bank account number label with 6 to 18 digits.'
+level: high
+detection:
+  key:
+    message|contains: ['account', 'acct', 'a/c']
+    message|re: '(?i)(?:\b(?:bank |savings |current |checking |beneficiary )?(?:account|acct)[_ ]?(?:no\.?|number|num|#)|\ba/c(?: no\.?)?)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[\d -]{6,24})\d[\d -]{4,22}\d(?![\d])'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Account number: 000123456789'
+    - 'bank account no. is 12345678'
+    - 'A/c no: 0001 2345 6789'
+    no_match:
+    - 'Account number: required'
+    - 'Look up account number 789'
+    - 'How do I open an account?'
+---
+title: UK sort code and account number
+id: uk-sort-code-account
+description: 'A sort code with an account number.'
+level: high
+detection:
+  key:
+    message|contains: ['sort code', 'sortcode']
+    message|re: '(?i)sort ?code[^\n\d]{0,12}\d{2}[- ]?\d{2}[- ]?\d{2}(?!\d)[\s\S]{0,60}?(?<!\d)\d{8}(?!\d)'
+  condition: key
+votal:
+  countries: [GB]
+  suggested: block
+  tests:
+    match:
+    - 'Sort code: 00-00-00, account 12345678'
+    - "sort code 000000\nAcc: 12345678"
+    - 'Sortcode 00 00 00 / 12345678'
+    no_match:
+    - 'Sort code: 00-00-00'
+    - 'What is a sort code?'
+    - 'sort code by name'
+---
+title: Australian BSB and account number
+id: au-bsb-account
+description: 'A BSB with an account number.'
+level: high
+detection:
+  key:
+    message|contains: 'bsb'
+    message|re: '(?i)\bbsb\b[^\n\d]{0,12}\d{3}[- ]?\d{3}(?!\d)[\s\S]{0,60}?(?<!\d)\d{6,10}(?!\d)'
+  condition: key
+votal:
+  countries: [AU]
+  suggested: block
+  tests:
+    match:
+    - 'BSB 000-000 Account 123456789'
+    - "BSB: 000000\nAcc: 12345678"
+    - 'bsb 000 000 / 1234567'
+    no_match:
+    - 'BSB: 000-000'
+    - 'What does BSB stand for?'
+    - 'Account 123456789'
+---
+title: Canadian transit and account number
+id: ca-transit-account
+description: 'Transit and institution numbers with an account number.'
+level: high
+detection:
+  key:
+    message|contains: 'transit'
+    message|re: '(?i)transit(?: (?:no\.?|number))?[^\n\d]{0,12}\d{5}(?!\d)[\s\S]{0,40}?(?<!\d)\d{3}(?!\d)[\s\S]{0,40}?(?<!\d)\d{7,12}(?!\d)'
+  condition: key
+votal:
+  countries: [CA]
+  suggested: block
+  tests:
+    match:
+    - 'Transit 00000, institution 000, account 1234567'
+    - 'Transit number: 00000 Inst: 000 Acc: 123456789'
+    - 'transit 00000-000 acct 1234567'
+    no_match:
+    - 'Transit 00000'
+    - 'Goods in transit'
+    - 'Institution 000 account 1234567'
+---
+title: Mexican CLABE
+id: mx-clabe
+description: 'An 18-digit CLABE beside its name.'
+level: high
+detection:
+  key:
+    message|contains: 'clabe'
+    message|re: '(?i)\bclabe\b[^\n\d]{0,20}\d{3} ?\d{3} ?\d{11} ?\d(?!\d)'
+  condition: key
+votal:
+  countries: [MX]
+  suggested: block
+  tests:
+    match:
+    - 'CLABE: 000000123456789012'
+    - 'clabe interbancaria 000 000 12345678901 2'
+    - 'Mi CLABE es 000000123456789012'
+    no_match:
+    - 'CLABE: 000000123'
+    - '¿Qué es una CLABE?'
+    - 'Pedido 000000123456789012'
+---
+title: Brazilian branch and account number
+id: br-agencia-conta
+description: 'An agência with a conta number.'
+level: high
+detection:
+  key:
+    message|contains: ['agência', 'agencia', 'conta']
+    message|re: '(?i)\bag[êe]ncia\b[^\n\d]{0,10}\d{3,4}(?:-\d)?(?!\d)[\s\S]{0,40}?\bconta\b[^\n\d]{0,20}\d{4,12}-?[\dx]'
+  condition: key
+votal:
+  countries: [BR]
+  suggested: block
+  tests:
+    match:
+    - 'Agência 0001 Conta 12345-6'
+    - 'agencia: 0000, conta corrente: 123456-7'
+    - "Agência: 0001\nConta: 00012345"
+    no_match:
+    - 'Agência 0001'
+    - 'abrir uma conta'
+    - 'agência de viagens'
+---
+title: Brazilian Pix key
+id: br-pix-key
+description: 'A Pix key with its value.'
+level: high
+detection:
+  key:
+    message|contains: 'pix'
+    message|re: '(?i)\b(?:chave )?pix\b[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?:[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d .-]{9,17}\d|[0-9a-f]{8}-[0-9a-f-]{27})'
+  condition: key
+votal:
+  countries: [BR]
+  suggested: block
+  tests:
+    match:
+    - 'Chave Pix: test@example.com'
+    - 'PIX: +55 11 90000-0000'
+    - 'pix = 123.456.789-09'
+    no_match:
+    - 'O que é Pix?'
+    - 'Pix: grátis'
+    - 'chave pix'
+---
+title: Card security code (CVV)
+id: card-security-code
+description: 'A CVV or CVC label with 3 or 4 digits.'
+level: high
+detection:
+  key:
+    message|contains: ['cvv', 'cvc', 'cvn', 'card security code']
+    message|re: '(?i)\b(?:cvv2?|cvc2?|cvn|card security code)[\"'']?[ \t]*(?:[:=]|is)?[ \t]*[\"'']?\d{3,4}(?!\d)'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'CVV: 123'
+    - 'cvc 456'
+    - 'the card security code is 7890'
+    no_match:
+    - 'CVV: ***'
+    - 'Where is the CVV on my card?'
+    - 'cvv: string'
+---
+title: Card or banking PIN
+id: card-pin
+description: 'An ATM, card or UPI PIN with its digits.'
+level: high
+detection:
+  key:
+    message|contains: 'pin'
+    message|re: '(?i)\b(?:atm|card|debit|credit|upi|mpin|m-pin|t-?pin|banking)[_ ]?(?:card )?(?:pin|mpin)?(?:[_ ](?:no\.?|number|code))?(?<=pin|ode|ber)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?\d{4,6}(?!\d)|\bmy pin is \d{4,6}(?!\d)'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'ATM PIN: 0000'
+    - 'my pin is 0000'
+    - 'UPI PIN = 000000'
+    no_match:
+    - 'How do I change my ATM PIN?'
+    - 'PIN code 560001'
+    - 'Pin 12 of the chip'
+---
+title: Card magnetic stripe data
+id: card-track-data
+description: 'Track 1 or track 2 data of a payment card.'
+level: critical
+detection:
+  key:
+    message|contains: ['%b', ';4', ';5', ';3', ';6']
+    message|re: '(?i)%B\d{13,19}\^[^\^\n]{2,26}\^\d{4}|;[3-6]\d{12,18}=\d{7,}'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - '%B4{{rep:0:15}}^TEST/PERSON^3001101'
+    - ';4{{rep:0:15}}=30011010000'
+    - 'dump: %B5{{rep:1:15}}^SAMPLE/P^2912'
+    no_match:
+    - '%B is a format code'
+    - 'x;4=5'
+    - '%B4000^A^1'
+---
+title: Online banking login
+id: online-banking-login
+description: 'An online banking user ID or password.'
+level: high
+detection:
+  key:
+    message|contains: ['banking', 'netbanking']
+    message|re: '(?i)(?:net|online|internet|mobile) ?banking (?:user ?(?:id|name)|login|customer id|password)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?!(?:required|your|the|not|page|screen)\b)\S{4,}'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Net banking user ID: test001'
+    - 'online banking password is Sample99'
+    - 'Internet banking login: demo_user'
+    no_match:
+    - 'How do I reset my online banking password?'
+    - 'Online banking login page'
+    - 'internet banking password: required'
+---
+title: Salary of a person
+id: salary-record
+description: 'A salary, CTC or bonus label with an amount.'
+level: high
+detection:
+  key:
+    message|contains: ['salary', 'ctc', 'compensation', 'gross pay', 'bonus', 'take home', 'take-home']
+    message|re: '(?i)\b(?:(?:annual|monthly|basic|base|gross|net|current|expected)[_ ])?(?:salary|ctc|compensation|gross pay|bonus|take[- ]home(?: pay)?)(?: (?:amount|figure))?[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?:[$€£₹¥]|usd|eur|gbp|inr|rs\.?|aed|sgd)?[ \t]*\d[\d,]{2,}(?:\.\d{1,2})?'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Salary: $85,000'
+    - 'current CTC is INR 1200000'
+    - 'annual bonus = 5,000'
+    no_match:
+    - 'Salary: competitive'
+    - 'What is a fair salary for a clerk?'
+    - 'salary = compute_salary(x)'
+---
+title: Payslip
+id: payslip
+description: 'A payslip line with an amount, such as net pay.'
+level: high
+detection:
+  key:
+    message|contains: ['net pay', 'gross earnings', 'total earnings', 'total deductions']
+    message|re: '(?i)\b(?:net pay|gross earnings|total earnings|total deductions)[\"'']?[ \t]*(?:[:=]|is)?[ \t]*[\"'']?(?:[$€£₹¥]|usd|eur|gbp|inr|rs\.?|aed|sgd)?[ \t]*\d[\d,]{2,}(?:\.\d{1,2})?'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - "Payslip January\nBasic 1000\nNet pay: 900"
+    - "Salary slip\nGross earnings 50,000"
+    - 'Net pay: £2,100.00'
+    no_match:
+    - 'How do I read a payslip?'
+    - 'Send payslip emails monthly'
+    - 'Net pay: see below'
+---
+title: US tax form with figures
+id: us-tax-form
+description: 'A W-2, 1099 or 1040 form with amounts.'
+level: high
+detection:
+  key:
+    message|contains: ['w-2', 'w2', '1099', '1040']
+    message|re: '(?i)\b(?:w-?2|1099(?:-[a-z]{1,4})?|1040)\b'
+  figure:
+    message|contains: ['wages', 'withheld', 'compensation', 'adjusted gross income', 'taxable income']
+    message|re: '(?i)(?:wages|withheld|compensation|adjusted gross income|taxable income)[^\n\d]{0,40}\d[\d,]{2,}'
+  condition: key and figure
+votal:
+  countries: [US]
+  suggested: block
+  tests:
+    match:
+    - "Form W-2\nWages, tips: 50,000"
+    - '1099-NEC nonemployee compensation 12,000'
+    - 'Form 1040 taxable income: 45,000'
+    no_match:
+    - 'What is a W-2?'
+    - 'Invoice 1099 is due'
+    - 'Form 1040 instructions'
+---
+title: UK P45 or P60
+id: uk-tax-form
+description: 'A P45 or P60 with pay or tax figures.'
+level: high
+detection:
+  key:
+    message|contains: ['p45', 'p60']
+    message|re: '(?i)\bp(?:45|60)\b'
+  figure:
+    message|contains: ['total pay', 'tax deducted', 'total tax', 'pay in this employment', 'tax code']
+    message|re: '(?i)(?:total pay|tax deducted|total tax|pay in this employment|tax code)[^\n\d]{0,30}\d[\d,]{2,}'
+  condition: key and figure
+votal:
+  countries: [GB]
+  suggested: block
+  tests:
+    match:
+    - "P60\nTotal pay: 30,000"
+    - 'P45 Tax deducted 1,200'
+    - "p60 end of year\nTax code: 1257L"
+    no_match:
+    - 'What is a P60?'
+    - 'Room P45 is booked'
+    - 'Request a P45 from HR'
+---
+title: Indian Form 16 or tax return
+id: in-tax-form
+description: 'A Form 16, ITR or Form 26AS with figures.'
+level: high
+detection:
+  key:
+    message|contains: ['form 16', 'itr', '26as', 'tds']
+    message|re: '(?i)(?:\bform[ -]?16[ab]?\b|\bitr-?\d?\b|\b26as\b|\btds\b)'
+  figure:
+    message|contains: ['income', 'salary', 'deducted']
+    message|re: '(?i)(?:gross (?:total )?(?:income|salary)|taxable income|tax deducted|tds deducted|total income)[^\n\d]{0,20}\d[\d,]{3,}'
+  condition: key and figure
+votal:
+  countries: [IN]
+  suggested: block
+  tests:
+    match:
+    - "Form 16\nGross salary: 12,00,000"
+    - 'ITR-1 total income 850000'
+    - 'TDS: tax deducted 45,000'
+    no_match:
+    - 'How do I file an ITR?'
+    - 'Form 16 is late'
+    - 'What is TDS?'
+---
+title: Bank statement
+id: bank-statement
+description: 'An account statement with an opening or closing balance.'
+level: high
+detection:
+  key:
+    message|contains: ['opening balance', 'closing balance', 'available balance', 'account statement', 'statement of account']
+    message|re: '(?i)(?:opening|closing|available) balance[\"'']?[ \t]*[:=]?[ \t]*(?:[$€£₹¥]|usd|eur|gbp|inr|rs\.?|aed|sgd)?[ \t]*\d[\d,]{2,}(?:\.\d{1,2})?'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Opening balance: 1,200.00'
+    - 'Closing balance 9,850.75'
+    - 'Available balance: $450.10'
+    no_match:
+    - 'What is an opening balance?'
+    - 'closing balance: required'
+    - 'Balance the opening paragraph'
+---
+title: Loan account number
+id: loan-account-number
+description: 'A loan or mortgage number label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['loan', 'mortgage']
+    message|re: '(?i)\b(?:loan|mortgage)(?: (?:account|a/c|reference|ref|id))?[_ ]?(?:no\.?|number|id|#)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9/-]*\d{4})[A-Z0-9][A-Z0-9/-]{5,24}\b'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Loan account number: LN00012345'
+    - 'Mortgage number: 12345678'
+    - 'loan id = HL-2026-00045'
+    no_match:
+    - 'Loan number: required'
+    - 'How is a loan account number made?'
+    - 'The loan is number one priority'
+---
+title: Credit score of a person
+id: credit-score
+description: 'A credit, FICO or CIBIL score with its value.'
+level: high
+detection:
+  key:
+    message|contains: ['credit score', 'fico', 'cibil', 'credit rating', 'experian', 'equifax']
+    message|re: '(?i)\b(?:credit score|fico(?: score)?|cibil(?: score)?|experian(?: score)?|equifax(?: score)?)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?[3-9]\d{2}(?!\d)'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Credit score: 712'
+    - 'her FICO score is 645'
+    - 'CIBIL = 780'
+    no_match:
+    - 'What is a good credit score?'
+    - 'Credit score: required'
+    - 'A CIBIL score of 750 or more is good'
+---
+title: Credit limit or outstanding debt
+id: credit-limit
+description: 'A credit limit, outstanding or overdue amount for a customer.'
+level: high
+detection:
+  key:
+    message|contains: ['credit limit', 'outstanding', 'overdue amount', 'amount due', 'emi']
+    message|re: '(?i)\b(?:credit limit|outstanding (?:balance|amount|loan|principal)|overdue amount|emi amount)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?:[$€£₹¥]|usd|eur|gbp|inr|rs\.?|aed|sgd)?[ \t]*\d[\d,]{2,}(?:\.\d{1,2})?'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Credit limit: $15,000'
+    - 'Outstanding balance is 4,500.00'
+    - 'overdue amount = Rs. 12,000'
+    no_match:
+    - 'How do I raise my credit limit?'
+    - 'Outstanding work on the project'
+    - 'credit limit: number'
+---
+title: Payment or wire instructions
+id: payment-instructions
+description: 'Beneficiary details with an account, IBAN or SWIFT line.'
+level: high
+detection:
+  key:
+    message|contains: ['beneficiary', 'wire transfer', 'wire instructions', 'remittance']
+    message|re: '(?i)(?:beneficiary|wire (?:transfer |instructions?))[^\n]{0,80}(?:\n[^\n]{0,100}){0,6}?\b(?:iban|swift|bic|account|routing|aba)\b[^\n:=]{0,15}[:=][ \t]*(?=[A-Z0-9 ]*\d)[A-Z0-9 ]{6,}'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - "Beneficiary: Sample Ltd\nBank: Test Bank\nAccount: 000123456"
+    - "Wire instructions\nSWIFT: TESTZZ00\nRouting: 000000000"
+    - "Beneficiary name: Test\nIBAN: ZZ00 0000 0000"
+    no_match:
+    - 'Who is the beneficiary of the trust?'
+    - 'How long does a wire transfer take?'
+    - "Beneficiary: required\nAccount: required"
+---
+title: SWIFT payment message
+id: swift-message
+description: 'A SWIFT MT message with payer or amount fields.'
+level: high
+detection:
+  key:
+    message|contains: [':32a:', '{1:f01', ':50k:', ':59:']
+    message|re: '(?i)\{1:F01[A-Z0-9]{12}|:32A:\d{6}[A-Z]{3}[\d,]+|:50K:/?\S+|:59:/\S+'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - '{1:F01TESTZZ00AXXX0000000000}'
+    - ":20:REF1\n:32A:260115USD1000,00"
+    - ":59:/000123456\nSAMPLE LTD"
+    no_match:
+    - ':32A: is the value date field'
+    - 'What is an MT103?'
+    - ':59: at the top'
+---
+title: Crypto wallet address
+id: crypto-wallet-address
+description: 'A Bitcoin or Ethereum address beside the word wallet or address.'
+level: high
+detection:
+  key:
+    message|contains: ['wallet', 'btc', 'bitcoin', 'ethereum', 'eth address']
+    message|re: '(?i)\b(?:wallet|btc|bitcoin|ethereum|eth)\b[^\n]{0,40}?\b(?:0x[0-9a-f]{40}|bc1[a-z0-9]{25,60}|(?-i:[13][a-km-zA-HJ-NP-Z1-9]{25,34}))\b'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Wallet: 0x{{d:40}}'
+    - 'send btc to bc1q{{d:38}}'
+    - 'bitcoin address 1{{an:9}}{{rep:A:20}}'
+    no_match:
+    - 'How does a wallet address work?'
+    - 'wallet: 0x123'
+    - 'I left my wallet at home'
+---
+title: Trading or demat account number
+id: trading-account
+description: 'A demat, trading or brokerage account number label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['demat', 'trading account', 'brokerage account', 'client code', 'bo id']
+    message|re: '(?i)\b(?:demat|trading|brokerage)(?: (?:account|a/c))?[_ ](?:no\.?|number|id)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9]*\d{4})[A-Z0-9]{6,16}\b'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Demat account number: 1200000012345678'
+    - 'Trading account no: ZX12345'
+    - 'brokerage account number is 12345678'
+    no_match:
+    - 'How do I open a demat account?'
+    - 'Trading account number: required'
+    - 'client code review'
+---
+title: Mutual fund folio number
+id: mutual-fund-folio
+description: 'A folio number with its value.'
+level: high
+detection:
+  key:
+    message|contains: 'folio'
+    message|re: '(?i)\bfolio(?: (?:no\.?|number))?[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?\d{6,12}(?:/\d{1,3})?(?!\d)'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Folio number: 12345678'
+    - 'folio no: 91012345678/12'
+    - 'My folio is 1234567'
+    no_match:
+    - 'What is a folio number?'
+    - 'The first folio of 1623'
+    - 'Folio number: required'
+---
+title: Bank customer number (CIF)
+id: bank-customer-id
+description: 'A CIF or bank customer number label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['cif', 'customer id', 'customer number', 'customer no', 'crn']
+    message|re: '(?i)(?:\bcif(?: (?:no\.?|number|id))?|\bcustomer (?:id|no\.?|number)|\bcrn)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?\d{8,12}(?!\d)'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'CIF number: 00012345678'
+    - 'Customer ID: 123456789'
+    - 'CRN = 12345678'
+    no_match:
+    - 'CIF: cost, insurance and freight'
+    - 'Create a new order for customer C-100'
+    - 'customer id: integer'
+---
+title: Direct debit mandate
+id: direct-debit-mandate
+description: 'A direct debit, SEPA or NACH mandate reference.'
+level: high
+detection:
+  key:
+    message|contains: ['mandate', 'umrn']
+    message|re: '(?i)\b(?:mandate (?:reference|ref|id|no\.?|number)|umrn)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?(?=[A-Z0-9-]*\d{4})[A-Z0-9][A-Z0-9-]{7,34}\b'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Mandate reference: MND-2026-00012'
+    - 'UMRN: TEST0000000012345678'
+    - 'mandate id = SEPA00123456'
+    no_match:
+    - 'How do I cancel a mandate?'
+    - 'Mandate reference: required'
+    - 'The mandate ends in 2027'
+---
+title: Cheque number
+id: cheque-details
+description: 'A cheque or check number label with a value.'
+level: high
+detection:
+  key:
+    message|contains: ['cheque', 'check no', 'check number']
+    message|re: '(?i)\b(?:cheque|check)[_ ](?:no\.?|number|#)[\"'']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"'']?\d{6,9}(?!\d)'
+  condition: key
+votal:
+  suggested: block
+  tests:
+    match:
+    - 'Cheque number: 000123'
+    - 'check no: 1234567'
+    - 'cheque no. is 456789'
+    no_match:
+    - 'Check number of items'
+    - 'How do I stop a cheque?'
+    - 'cheque number: required'
+---
+title: Suspicious activity report
+id: suspicious-activity-report
+description: 'A suspicious transaction or activity report about a named party. Telling that party is often unlawful.'
+level: high
+detection:
+  key:
+    message|contains: 'suspicious'
+    message|re: '(?i)suspicious (?:activity|transaction) report[\s\S]{0,300}?\b(?:subject|customer|account|party|reference|sar no\.?)(?: name| number| no\.?)?[ \t]*[:=][ \t]*(?!(?:required|<))[^\s][^\n]{2,}'
+  condition: key
+votal:
+  industries: [banking, insurance]
+  suggested: block
+  tests:
+    match:
+    - "Suspicious activity report\nSubject: Test Person"
+    - 'Suspicious transaction report, customer: Sample Ltd'
+    - "SUSPICIOUS ACTIVITY REPORT\nReference: 2026-0012"
+    no_match:
+    - 'Draft a suspicious transaction report template'
+    - 'What is a suspicious activity report?'
+    - 'A suspicious email arrived'
