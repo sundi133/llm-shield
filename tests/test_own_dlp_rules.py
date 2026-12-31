@@ -1,5 +1,4 @@
 """A customer's own DLP rules, made with a form (docs/specs/own-dlp-rules.md)."""
-import asyncio
 import json
 import shutil
 import subprocess
@@ -17,6 +16,7 @@ from core.dlp_rules import own
 from core.sigma import evaluate_rules, policy_event
 from core.sigma_policy import rule_to_policy_data, sigma_policy_to_rule
 from storage import custom_policies, tenant_store
+from tests.test_builtin_dlp_guardrail import app, shield  # noqa: F401
 
 URL = "/v1/tenant/me/dlp-rules/own"
 PROMPTS, REPLIES, BOTH = ({"input": i, "output": o} for i, o in ((True, False), (False, True), (True, True)))
@@ -323,19 +323,19 @@ def test_a_rule_the_form_did_not_make_is_not_listed(votal):
 # ── enforcement ─────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("stage", ["input", "output"])
-def test_the_guardrails_run_the_rule_and_name_it(make, stage):
-    from guardrails.input.custom_policy import CustomPolicyInputGuardrail
-    from guardrails.output.custom_policy import CustomPolicyOutputGuardrail
+def test_a_saved_rule_warns_and_blocks_over_http(make, shield, stage):
     c, t = make()
     c.post(URL, json=WORDS)
     c.post(URL, json={**CODE, "stages": BOTH})
-    g = (CustomPolicyInputGuardrail if stage == "input" else CustomPolicyOutputGuardrail)()
-    g._temp_config = tenant_store.get_tenant(t)[f"{stage}_guardrails"][f"custom_policy_{stage}"]
-    run = lambda text: asyncio.run(g.check(text, {"tenant_id": t}))      # noqa: E731
-    blocked, warned, passed = run("the neptune plan"), run("for ACME-11112222"), run("hello there")
-    assert (blocked.action, warned.action, passed.action) == ("block", "warn", "pass")
-    assert WORDS["name"] in str(blocked.message) + json.dumps(blocked.details, default=str)
-    assert not blocked.passed and passed.passed
+    shield.cfg[f"{stage}_guardrails"] = tenant_store.get_tenant(t)[f"{stage}_guardrails"]
+    for text, action, name in (("the neptune plan", "block", WORDS["name"]),
+                               ("for ACME-11112222", "warn", CODE["name"]), ("hello there", "pass", "")):
+        out = shield.send(text, stage)
+        assert (out["action"], out["safe"]) == (action, action != "block"), out
+        got = next(g for g in out["guardrail_results"] if g["guardrail"] == f"custom_policy_{stage}")
+        said = json.dumps(got).lower()
+        assert name.lower() in said
+        assert "falcon" not in said and "11112222" not in said      # neither the words nor the match
 
 
 # ── the page ────────────────────────────────────────────────────────────
