@@ -48,6 +48,7 @@ log = logging.getLogger("shield.agent_detection.tagless_score")
 PACK_PATH = pathlib.Path(__file__).with_name("tagless_pack.json")
 CLIENT_TTL_S = 86_400
 TOP_TEMPLATES = 10
+MAX_JA4S = 3
 MAX_TEMPLATE_IDS = 64          # distinct template hashes kept for the H3 count
 MAX_IDS_PER_TEMPLATE = 16      # distinct `ph` values kept per template (ID walking)
 MAX_ID_TEMPLATES = 20
@@ -142,6 +143,11 @@ def add(cli: dict, rec: dict, beaconed: bool) -> None:
     if not cli["ua"]:
         cli["ua"] = (rec.get("ua") or "")[:120]
         cli["tool"] = bool(_tool_re().search(rec.get("ua") or ""))
+    ja4 = (rec.get("ja4") or "")[:40]
+    if ja4:                              # first 3 distinct TLS fingerprints (attribution)
+        ja4s = cli.setdefault("ja4s", [])
+        if ja4 not in ja4s and len(ja4s) < MAX_JA4S:
+            ja4s.append(ja4)
     shs = rec.get("shs") or ""
     if shs and shs not in cli["shs"] and len(cli["shs"]) < MAX_SHS:
         cli["shs"].append(shs)
@@ -211,6 +217,21 @@ def verdict(cli: dict, sig: dict, allow_service: bool = True) -> dict:
     return out
 
 
+def _attribute(cli: dict) -> None:
+    """Tool attribution on the client's verdict (agd-attribution-export 3.1).
+    A label only: the band above is already decided."""
+    from core.agent_detection import attribution
+    if not attribution.enabled():
+        return
+    try:
+        a = attribution.for_client(cli)
+    except Exception as exc:            # noqa: BLE001 - attribution never stops scoring
+        log.warning("attribution failed: %s", type(exc).__name__)
+        return
+    if a:
+        cli["verdict"]["attribution"] = a
+
+
 def _allow_service(tenant: str) -> bool:
     try:
         from core.agent_detection import tagless
@@ -275,6 +296,7 @@ def score_batch(tenant: str, records: list[dict], r, now: Optional[float] = None
             add(cli, rec, (rec.get("shs") or "") in beaconed)
         cli["signals"] = signals(cli)
         cli["verdict"] = verdict(cli, cli["signals"], allow_service)
+        _attribute(cli)
         band = cli["verdict"]["band"]
         if band != before and band in ("needs_review", "proof"):
             done[band] += 1
@@ -323,7 +345,13 @@ def view(cli: dict) -> dict:
             "ua": cli.get("ua") or "", "tool": bool(cli.get("tool")), "auth": cli.get("auth") or {},
             "sessions": list(cli.get("shs") or []), "proof": cli.get("proof") or {},
             "signals": cli.get("signals") or {}, "band": v.get("band", "none"), "reasons": v.get("reasons") or [],
-            "pack": v.get("pack"), "measured": bool(v.get("measured"))}
+            "pack": v.get("pack"), "measured": bool(v.get("measured")), "ja4s": list(cli.get("ja4s") or []),
+            **_attribution_view(v)}
+
+
+def _attribution_view(v: dict) -> dict:
+    from core.agent_detection import attribution
+    return {"attribution": v.get("attribution")} if attribution.enabled() else {}
 
 
 def page(tenant: str, *, verdict: str = "flagged", since: float = 0.0, q: str = "", offset: int = 0,

@@ -31,9 +31,12 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import logging
 import os
 import pathlib
 from typing import Optional
+
+log = logging.getLogger("shield.agent_detection.scoring")
 
 PACK_PATH = pathlib.Path(__file__).with_name("pack.json")
 # SHIELD_AGENT_DETECTION_PACK=legacy: score with the pack before the real-agent
@@ -489,6 +492,15 @@ def score(sess: dict) -> dict:
     d = declared(sess)
     if d:
         out["declared"] = d
+    from core.agent_detection import attribution
+    if attribution.enabled():
+        try:                             # a label only: never changes score or band
+            a = attribution.for_session(sess, d)
+        except Exception as exc:         # noqa: BLE001 - attribution never stops scoring
+            log.warning("attribution failed: %s", type(exc).__name__)
+            a = None
+        if a:
+            out["attribution"] = a
     return out
 
 

@@ -417,7 +417,15 @@ def _summary(s: dict) -> dict:
             "decoys": (s.get("decoys") or [])[:20], "pseudo": bool(s.get("pseudo")),
             "decoy_total": s.get("decoy_total", len(s.get("decoys") or [])),
             "findings": scoring.findings_of(v), "browser": scoring.browser_label(s),
-            "declared": v.get("declared"), "display": scoring.display_label(s, v)}
+            "declared": v.get("declared"), "display": scoring.display_label(s, v),
+            **_attribution_of(v)}
+
+
+def _attribution_of(v: dict) -> dict:
+    """Tool attribution (agd-attribution-export 3.1); None for verdicts stored
+    before it existed. Left out when SHIELD_AGD_ATTRIBUTION=off."""
+    from core.agent_detection import attribution
+    return {"attribution": v.get("attribution")} if attribution.enabled() else {}
 
 
 @router.get("/v1/agent-detection/detections")

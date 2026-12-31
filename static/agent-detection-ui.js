@@ -68,6 +68,30 @@
     const why = Object.prototype.hasOwnProperty.call(SIG_REASON, dc.reason) ? `: ${SIG_REASON[dc.reason]}` : '';
     return ` <span class="badge badge-basic" title="${esc(DECLARED_HELP)}">Declared agent: ${esc(dc.name)} (unverified${esc(why)})</span>`;
   }
+  // Tool attribution (docs/specs/agd-attribution-export.md 3.1): a label only, never part of the verdict.
+  const ATTR_LEVEL = { verified: ['badge badge-basic', 'Verified'], high: ['badge badge-danger', 'High confidence'],
+                       medium: ['badge badge-warn', 'Medium confidence'], low: ['badge badge-basic', 'Low confidence'] };
+  const ATTR_HELP = 'Which tool sent this traffic, from the evidence Shield saw. Verified: a checked signature. ' +
+    'High: two kinds of evidence agree. Medium: one hard-to-fake kind (TLS fingerprint or automation traces). ' +
+    'Low: the user agent alone, which anyone can set. It never changes the verdict.';
+  const ATTR_CATEGORY = { ai_agent: 'AI agent', automation_framework: 'Automation framework', http_library: 'HTTP library or script',
+                          scanner: 'Scanner', unknown: 'Unknown' };
+  const ATTR_KIND = { signature: 'Signature', ja4: 'TLS fingerprint', automation: 'Automation trace', ua: 'User agent' };
+  function toolChip(a) {
+    if (!a || !a.name) return '<span style="color:var(--text-muted);">Not identified</span>';
+    const lv = Object.prototype.hasOwnProperty.call(ATTR_LEVEL, a.confidence) ? ATTR_LEVEL[a.confidence] : ATTR_LEVEL.low;
+    return `${esc(a.display || a.name)}<br><span class="${lv[0]}" title="${esc(ATTR_HELP)}">${esc(lv[1])}</span>` +
+      ((a.conflicts || []).length ? ' <span class="badge badge-warn" title="' + esc(a.conflicts.join('; ')) + '">Conflict</span>' : '');
+  }
+  function toolDetail(a) {
+    if (!a || !a.name) return 'Not identified';
+    const lv = Object.prototype.hasOwnProperty.call(ATTR_LEVEL, a.confidence) ? ATTR_LEVEL[a.confidence] : ATTR_LEVEL.low;
+    const cat = Object.prototype.hasOwnProperty.call(ATTR_CATEGORY, a.category) ? ATTR_CATEGORY[a.category] : a.category;
+    return `${esc(a.display || a.name)} · ${esc(cat)} · <span class="${lv[0]}" title="${esc(ATTR_HELP)}">${esc(lv[1])}</span>
+      <ul style="margin:0.25rem 0 0 1.1rem;padding:0;">${(a.evidence || []).map(e => `<li>${esc(Object.prototype.hasOwnProperty.call(ATTR_KIND, e.kind) ? ATTR_KIND[e.kind] : e.kind)}:
+        <code>${esc(e.value)}</code>${e.supports && e.supports !== a.name ? ' (points to ' + esc(e.supports) + ')' : ''}</li>`).join('')}
+        ${(a.conflicts || []).map(c => `<li style="color:var(--warning, #b45309);">Conflict: ${esc(c)}</li>`).join('')}</ul>`;
+  }
   const GPU_CLASS = { gpu: 'real graphics card', software: 'software graphics, common in cloud browsers',
                       vm: 'virtual machine graphics', unavailable: 'graphics blocked or off', none: 'no graphics reported' };
   const TRAPS = { T1: 'hidden instruction', T2: 'hidden link', T4: 'hidden form field' };
@@ -296,12 +320,13 @@
             browser did on your pages. <b>Strong</b>: enough on its own to need review. <b>Supporting</b>: counts only
             together with other evidence. Click a row for the details. ${esc(BAND_HELP)}</div>
           ${rows.length ? `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
-            <th>Last seen</th><th>Visit</th><th>Verdict</th><th>Why</th><th>Suggested action</th><th>Fleet</th></tr></thead><tbody>
+            <th>Last seen</th><th>Visit</th><th>Verdict</th><th>Tool</th><th>Why</th><th>Suggested action</th><th>Fleet</th></tr></thead><tbody>
             ${rows.map(r => `<tr data-ad-act="open-session" data-shs="${esc(r.shs)}" style="cursor:pointer;">
               <td>${esc(when(r.last))}</td>
               <td style="font-size:12px;">${esc((r.pages || []).join(', ') || '(no page)')}<br>
                 <span style="color:var(--text-muted);">${esc(r.browser || 'Unknown browser')}</span></td>
               <td style="white-space:nowrap;">${verdict(r.band, r.score, r.display)}${declaredChip(r.declared)}</td>
+              <td style="font-size:12px;">${toolChip(r.attribution)}</td>
               <td style="font-size:12px;">${findings(r.findings) || '<span style="color:var(--text-muted);">Nothing unusual</span>'}</td>
               <td style="font-size:12px;">${action(r.band, r.display)}</td>
               <td>${r.fleet_id ? short(r.fleet_id) : ''}</td></tr>`).join('')}
@@ -321,6 +346,7 @@
           · ${esc(s.beacons)} reports · ${esc(s.clients)} browser(s) · ${esc(s.networks)} network(s) · detector pack ${esc(s.pack)}</div>
         <div style="font-size:13px;"><b>Why</b>${findings(s.findings) || ' Nothing unusual'}</div>
         <div style="font-size:13px;margin-top:0.5rem;"><b>Suggested action</b> ${action(s.band, s.display)}</div>
+        <div style="font-size:13px;margin-top:0.5rem;"><b>Tool</b> ${toolDetail(s.attribution)}</div>
         <details style="font-size:12px;margin-top:0.5rem;"><summary>Technical detail</summary>
           ${(s.reasons || []).map(x => esc(x)).join('<br>') || 'none'}</details>
         <div style="font-size:13px;margin-top:0.5rem;"><b>Pages</b> ${esc((s.pages || []).join(' → '))}</div>
@@ -386,13 +412,14 @@
             <span style="font-size:12px;color:var(--text-muted);">${esc(rows.length)} shown, last 24 h</span>
           </div>
           ${rows.length ? `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
-            <th>Last seen</th><th>Client</th><th>Requests</th><th>Verdict</th><th>Why</th><th>Suggested action</th></tr></thead><tbody>
+            <th>Last seen</th><th>Client</th><th>Requests</th><th>Verdict</th><th>Tool</th><th>Why</th><th>Suggested action</th></tr></thead><tbody>
             ${rows.map(r => `<tr data-ad-act="open-client" data-cid="${esc(r.id)}" style="cursor:pointer;">
               <td>${esc(when(r.last))}</td>
               <td style="font-size:12px;" title="${esc(r.ua)}">${esc(clientOf(r.ua) || 'No user agent')}<br>
                 <span style="color:var(--text-muted);">${esc(Object.keys(r.top || {}).slice(0, 3).join(', '))}</span></td>
               <td>${esc(r.requests)}</td>
               <td style="white-space:nowrap;">${clBand(r.band)}</td>
+              <td style="font-size:12px;">${toolChip(r.attribution)}</td>
               <td style="font-size:12px;">${clSignals(r.signals) || '<span style="color:var(--text-muted);">Nothing unusual</span>'}</td>
               <td style="font-size:12px;">${esc(own(CL_ACTION, r.band) ? CL_ACTION[r.band] : '')}</td></tr>`).join('')}
             </tbody></table></div>
@@ -414,7 +441,9 @@
         <div style="font-size:12px;color:var(--text-muted);margin:0.25rem 0 0.5rem;">${esc(when(c.first))} to ${esc(when(c.last))}
           · ${esc(c.requests)} requests · detector pack ${esc(c.pack)}${c.measured ? '' : ' (first-guess thresholds: Needs review at most)'}</div>
         ${row('Why', (c.reasons || []).map(x => esc(x)).join('<br>') || 'Nothing unusual')}
+        ${row('Tool', toolDetail(c.attribution))}
         ${row('User agent', `<code>${esc(c.ua || 'none')}</code>`)}
+        ${row('TLS fingerprint', (c.ja4s || []).length ? c.ja4s.map(j => `<code>${esc(j)}</code>`).join(' ') : '<span style="color:var(--text-muted);">not sent by your edge</span>')}
         ${row('Routes', esc(pairs(c.routes) || 'none') + ' · status ' + esc(pairs(c.status) || 'none'))}
         ${row('Most requested', esc(pairs(c.top) || 'none'))}
         ${row('What it tried', `${esc(c.templates)} different routes, up to ${esc(c.most_ids)} IDs on one route,
