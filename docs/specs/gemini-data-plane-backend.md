@@ -146,8 +146,8 @@ these with Google before relying on them.**
 |---|---|
 | Is there a Google Cloud region in India? | Yes, `asia-south1` (Mumbai) |
 | Gemini processed in Mumbai? | Gemini 3.5 Flash and 3.5 Flash-Lite list `asia-south1` for processing |
-| Pay as you go in Mumbai? | **No.** It is listed for `global`, `us` and `eu` only |
-| So what is needed? | **Provisioned Throughput** in `asia-south1`: capacity reserved for a term. For 3.5 Flash it must be the single zone kind |
+| Pay as you go in Mumbai? | Listed for `global`, `us` and `eu` only. **But live calls to 3.5 Flash-Lite in `asia-south1` on 2026-12-30 answered with traffic type `ON_DEMAND`** |
+| So what is needed? | Pay as you go works for testing. For production, Google's confirmation that it is supported there, or **Provisioned Throughput** (capacity reserved for a term; for 3.5 Flash the single zone kind) |
 | The `global` endpoint? | No residency guarantee |
 | The Gemini API with a key? | No region choice found, so not for data that must stay in India |
 

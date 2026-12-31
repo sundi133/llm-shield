@@ -25,9 +25,9 @@ key or through your own Google Cloud project.
 ---
 
 {: .note }
-**Status: configurable, not validated.** It is tested with mocked replies
-written from Google's documentation, not yet against a live Gemini model, and no
-Gemini model has passed Votal's quality evaluation. Run your own test set before you
+**Status: configurable, not validated.** A short live check with Gemini 3.5
+Flash-Lite in `asia-south1` passed (plain and structured answers), but no Gemini
+model has passed Votal's quality evaluation. Run your own test set before you
 enforce.
 
 ## Pick how to connect
@@ -101,11 +101,11 @@ location only.
 | `us` or `eu` | Google's multi-region endpoint |
 | `global` | Anywhere Google chooses. No residency guarantee |
 
-Not every model is offered in every location, and some are offered in a region
-only with **Provisioned Throughput** (capacity you reserve for a term), not pay as
-you go. For Mumbai (`asia-south1`), Google's documentation listed Gemini 3.5 Flash
-and 3.5 Flash-Lite with Provisioned Throughput only when this guide was written.
-Confirm the model, the location, the price and the residency terms with Google
+Not every model is offered in every location. For Mumbai (`asia-south1`), Gemini 3.5
+Flash and 3.5 Flash-Lite answered **pay as you go** on 2026-12-30, with no reserved
+capacity. Google's documentation listed only **Provisioned Throughput** (capacity you
+reserve for a term) there at the time, so ask Google whether pay as you go in Mumbai
+is supported for production. Confirm the model, the location, the price and the residency terms with Google
 before you rely on them.
 
 ## Install on Google Kubernetes Engine
@@ -212,10 +212,9 @@ The overlay sends the text it checks to `asia-south1` and to no other Google
 location, but the rest of the installation is yours to place. Check each of these:
 
 - **Gemini:** Google confirms in writing that your model processes text in
-  `asia-south1`, and you have the Provisioned Throughput it needs there. Google lists
-  the Single Zone kind for single regions, ordered through your Google account
-  representative. Traffic above your reservation is billed as pay as you go; ask
-  Google to confirm that it stays in the region too.
+  `asia-south1` for the way you pay: pay as you go, or Provisioned Throughput. For a
+  single region, Google lists the Single Zone kind of Provisioned Throughput, ordered
+  through your Google account representative.
 - **Location setting:** `GOOGLE_CLOUD_LOCATION=asia-south1`, not `global`.
 - **Cluster:** the GKE cluster, its disks and its snapshots or backups are in
   `asia-south1`.
