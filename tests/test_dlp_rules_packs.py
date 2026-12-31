@@ -30,7 +30,7 @@ def _matches(rule, text) -> bool:
 def test_every_pack_loads():
     assert dlp_rules.catalog().broken == ()
     assert {p.stem for p in cat.PACKS.glob("*")} <= set(dlp_rules.CATEGORIES)
-    assert len(RULES) >= 14
+    assert len(RULES) >= 143
 
 
 @pytest.mark.parametrize("rule", RULES)

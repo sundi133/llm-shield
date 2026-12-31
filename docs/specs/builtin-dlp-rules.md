@@ -8,7 +8,7 @@ description: "About 340 tested data protection rules that ship with Shield, stor
 
 # Spec: Built-in DLP rules
 
-**Status: approved 2026-12-31, with the three recommendations in section 10. Task 1 is built.**
+**Status: approved 2026-12-31, with the three recommendations in section 10. Tasks 1 and 2 are built.**
 
 ## 1. Problem & outcome
 
@@ -189,7 +189,8 @@ real customer traffic, so we quote no accuracy figure. Warn mode gives that answ
 
 1. **The check itself**: loader, settings, checksum, registration, limits, with 14 of the
    16 existing sensitive data rules. US SSN and card numbers stay out, as section 1 says.
-2. **API keys and credentials**: about 100 rules.
+2. **API keys and credentials**: 137 rules with the 8 from task 1 (91 and 46), against a
+   target of 100.
 3. **Government IDs, personal and banking**: about 120 rules.
 4. **Portal page and API.**
 5. **Health, source code and confidential documents**: about 60 rules.
