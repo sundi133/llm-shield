@@ -978,6 +978,27 @@
     color: var(--c-blue);
     background: var(--c-blue-bg);
   }
+  /* The policies a message broke (docs/specs/telemetry-policy-tags.md). */
+  .telemetry-policies { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.3rem; }
+  .telemetry-policy-tag {
+    display: inline-block;
+    max-width: min(220px, 100%);
+    padding: 0.1rem 0.45rem;
+    border-radius: 6px;
+    font-size: var(--t-xs);
+    font-weight: 600;
+    line-height: 1.5;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+  }
+  .telemetry-policy-tag.block { color: var(--c-red); background: var(--c-red-bg); border-color: transparent; }
+  .telemetry-policy-tag.warn,
+  .telemetry-policy-tag.redact { color: var(--c-amber); background: var(--c-amber-bg); border-color: transparent; }
+  .telemetry-policy-tag.monitor { color: var(--c-blue); background: var(--c-blue-bg); border-color: transparent; }
+  .telemetry-guardrail-row .telemetry-policy-tag { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   /* Shadow report (docs/specs/shadow-mode-report.md, task 3). Would-blocks use
      the monitor pill's blue so they never read as real (red) blocks. */
   .shadow-report > summary { cursor: pointer; list-style: none; }
@@ -3272,6 +3293,10 @@
   /* The message column takes whatever width is left and truncates, so the
      table fits its card and the Details column stays in view. */
   .telemetry-table td:has(> .telemetry-row-message) { width: 100%; max-width: 1px; }
+  .telemetry-table td > .telemetry-row-message { min-width: 0; }
+  @media (max-width: 900px) {
+    .telemetry-table td:has(> .telemetry-row-message) { max-width: none; }
+  }
   .telemetry-table tr.telemetry-detail-row > td { padding: 0; }
 
   /* Empty states inside tables and cards */
@@ -5011,7 +5036,7 @@
         <div class="telemetry-filter-bar">
           <div class="field telemetry-filter-search" style="margin-bottom:0;">
             <label for="telemetry-search">Search</label>
-            <input id="telemetry-search" type="text" placeholder="message, tool, block reason, agent">
+            <input id="telemetry-search" type="text" placeholder="message, policy, tool, block reason, agent">
           </div>
           <div class="field" style="margin-bottom:0;">
             <label for="telemetry-status-filter">Status</label>
@@ -13109,7 +13134,51 @@ function renderTelemetryToolRows(toolCalls) {
   }).join('');
 }
 
-function renderTelemetryGuardrailRows(title, rows) {
+// ── Policy tags (docs/specs/telemetry-policy-tags.md) ──
+// Every policy a message broke. In monitor mode a block did not happen, so it
+// is blue and says so, never red. Rows from before this list have none.
+function telemetryPolicyTag(policy, monitor) {
+  const action = String(policy.action || '');
+  const would = monitor && action === 'block';
+  const known = ['block', 'warn', 'redact'].includes(action);
+  const cls = would ? 'monitor' : (known ? action : '');
+  const label = would ? 'would block' : action;
+  const name = policy.name || policy.id || 'policy';
+  return `<span class="telemetry-policy-tag ${cls}" title="${escapeHtml(name)}${label ? ` (${escapeHtml(label)})` : ''}">${escapeHtml(name)}</span>`;
+}
+
+function telemetryPolicyList(rows) {
+  const order = { block: 0, redact: 1, warn: 2 };
+  let hidden = 0;
+  const all = (rows || []).flatMap(row => {
+    const list = Array.isArray(row && row.policies) ? row.policies : [];
+    hidden += Math.max(0, (Number(row && row.policies_total) || 0) - list.length);
+    return list;
+  });
+  all.sort((a, b) => (order[a.action] ?? 3) - (order[b.action] ?? 3));
+  return { all, total: all.length + hidden };
+}
+
+function telemetryPolicyCell(entry) {
+  const { all, total } = telemetryPolicyList([...(entry.input_guardrails || []), ...(entry.output_guardrails || [])]);
+  if (!all.length) return '';
+  const monitor = entry.status === 'monitor';
+  const more = total - Math.min(2, all.length);
+  return `<div class="telemetry-policies">${all.slice(0, 2).map(p => telemetryPolicyTag(p, monitor)).join('')}${
+    more > 0 ? `<span class="telemetry-policy-tag" title="Open Details for all of them">+${more} more</span>` : ''}</div>`;
+}
+
+function telemetryPolicyDetail(row, monitor) {
+  const { all, total } = telemetryPolicyList([row]);
+  if (!all.length) return '';
+  const more = total - all.length;
+  return `<div class="telemetry-policies">${all.map(p => {
+    const action = monitor && p.action === 'block' ? 'would block' : p.action;
+    return telemetryPolicyTag({ ...p, name: `${p.name || p.id || 'policy'}${action ? ': ' + action : ''}` }, monitor);
+  }).join('')}${more > 0 ? `<span class="telemetry-policy-tag">+${more} more not listed</span>` : ''}</div>`;
+}
+
+function renderTelemetryGuardrailRows(title, rows, monitor) {
   if (!rows || !rows.length) return '';
   return `
     <div class="telemetry-section-title">${escapeHtml(title)}</div>
@@ -13119,6 +13188,7 @@ function renderTelemetryGuardrailRows(title, rows) {
           <div>
             <div class="telemetry-guardrail-name">${escapeHtml(row.guardrail || 'guardrail')}</div>
             <div class="telemetry-guardrail-sub">${escapeHtml(row.message || (row.passed ? 'Passed' : 'Triggered'))}</div>
+            ${telemetryPolicyDetail(row, monitor)}
           </div>
           <div>${telemetryPill(row.passed ? 'pass' : (row.action || 'warn'))}</div>
         </div>
@@ -13302,7 +13372,7 @@ function renderTelemetryEntries(entries) {
               <td><div class="telemetry-row-message">${
                 telemetryDevicePrompt(entry)
                   ? telemetryDeviceMessageCell(entry, telemetryDevicePrompt(entry))
-                  : telemetryMessagePreview(entry.message)}</div></td>
+                  : telemetryMessagePreview(entry.message)}</div>${telemetryPolicyCell(entry)}</td>
               <td>
                 <div class="telemetry-row-meta">
                   <div>${telemetryPill(telemetryDisplayStatus(entry))}</div>
@@ -13332,8 +13402,8 @@ function renderTelemetryEntries(entries) {
                       <div class="telemetry-section-title">Tool Calls</div>
                       <div class="telemetry-tool-grid">${renderTelemetryToolRows(entry.tool_calls || [])}</div>
                     </div>
-                    ${renderTelemetryGuardrailRows('Input Guardrails', entry.input_guardrails || [])}
-                    ${renderTelemetryGuardrailRows('Output Guardrails', entry.output_guardrails || [])}
+                    ${renderTelemetryGuardrailRows('Input Guardrails', entry.input_guardrails || [], entry.status === 'monitor')}
+                    ${renderTelemetryGuardrailRows('Output Guardrails', entry.output_guardrails || [], entry.status === 'monitor')}
                   </div>
                 </div>
               </td>

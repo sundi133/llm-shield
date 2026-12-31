@@ -19,6 +19,7 @@ from core.pipeline import run_pipeline
 from core.policy_mode import MONITOR, resolve_mode
 from core.policy_scopes import scope_audit_fields
 from core.run_context import resolve_run_id
+from core.telemetry_policies import entries as guardrail_entries
 from core.text_utils import modified_text
 from core.tenant_pipeline import (
     apply_mode_to_pipeline_result,
@@ -377,7 +378,7 @@ async def _stream_chat_completion(
                                             "tool_calls": [],
                                             "tool_call_count": 0,
                                             "input_guardrails": [],
-                                            "output_guardrails": [{"guardrail": blocked_result.guardrail_name, "passed": False, "action": "block", "message": blocked_result.message, "enforced": False}],
+                                            "output_guardrails": [{**guardrail_entries([blocked_result])[0], "passed": False, "action": "block", "enforced": False}],
                                             "usage": {},
                                             "streaming": True,
                                             "partial_output_chars": current_len,
@@ -408,7 +409,7 @@ async def _stream_chat_completion(
                                             "tool_calls": [],
                                             "tool_call_count": 0,
                                             "input_guardrails": [],
-                                            "output_guardrails": [{"guardrail": blocked_result.guardrail_name, "passed": False, "action": "block", "message": blocked_result.message}],
+                                            "output_guardrails": [{**guardrail_entries([blocked_result])[0], "passed": False, "action": "block"}],
                                             "usage": {},
                                             "streaming": True,
                                             "partial_output_chars": current_len,
@@ -475,7 +476,7 @@ async def _stream_chat_completion(
                         "tool_calls": [],
                         "tool_call_count": 0,
                         "input_guardrails": [],
-                        "output_guardrails": [{"guardrail": r.guardrail_name, "passed": r.passed, "action": r.action, "message": r.message} for r in output_result.results],
+                        "output_guardrails": guardrail_entries(output_result.results),
                         "usage": usage or {},
                         "streaming": True,
                     },
@@ -609,7 +610,7 @@ async def shield_chat_completions(request: Request):
                     "session_id": "",
                     "tool_calls": [],
                     "tool_call_count": 0,
-                    "input_guardrails": [{"guardrail": r.guardrail_name, "passed": r.passed, "action": r.action, "message": r.message} for r in input_result.results],
+                    "input_guardrails": guardrail_entries(input_result.results),
                     "output_guardrails": [],
                     "usage": {},
                 },
@@ -805,8 +806,8 @@ async def shield_chat_completions(request: Request):
                     "session_id": "",
                     "tool_calls": tool_results,
                     "tool_call_count": len(tool_results),
-                    "input_guardrails": [{"guardrail": r.guardrail_name, "passed": r.passed, "action": r.action, "message": r.message} for r in input_result.results],
-                    "output_guardrails": [{"guardrail": r.guardrail_name, "passed": r.passed, "action": r.action, "message": r.message} for r in output_result.results],
+                    "input_guardrails": guardrail_entries(input_result.results),
+                    "output_guardrails": guardrail_entries(output_result.results),
                     "usage": usage or {},
                     **({"routing": routing} if routing else {}),
                 },
@@ -868,8 +869,8 @@ async def shield_chat_completions(request: Request):
                 "session_id": "",
                 "tool_calls": tool_results,
                 "tool_call_count": len(tool_results),
-                "input_guardrails": [{"guardrail": r.guardrail_name, "passed": r.passed, "action": r.action, "message": r.message} for r in input_result.results],
-                "output_guardrails": [{"guardrail": r.guardrail_name, "passed": r.passed, "action": r.action, "message": r.message} for r in output_result.results],
+                "input_guardrails": guardrail_entries(input_result.results),
+                "output_guardrails": guardrail_entries(output_result.results),
                 "usage": usage or {},
                 **({"routing": routing} if routing else {}),
             },

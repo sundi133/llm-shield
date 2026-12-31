@@ -105,6 +105,15 @@ def _entries(n=360, seed=7):
                 "block_reason": rnd.choice([None, "custom policy: margin disclosed", "PII"])}
         if scope != "absent":
             meta["policy_scope"] = scope
+        # Its own generator, so the rows above stay the same for a given seed.
+        own = random.Random(seed * 1000 + i)
+        if own.random() < 0.4:
+            broke = [{"id": f"p{k}", "name": own.choice(["No tax advice", "Kein ÄRGER", "Say \"no\", twice"]),
+                      "action": "block"} for k in range(own.randrange(0, 3))]
+            meta[own.choice(["input_guardrails", "output_guardrails"])] = [
+                {"guardrail": "keyword", "passed": True, "action": "pass", "message": ""},
+                {"guardrail": "custom_policy_input", "passed": False, "action": "block", "message": "",
+                 **({"policies": broke} if broke else {})}]
         if rnd.random() < 0.5:
             meta["device_id"] = rnd.choice(["dev_1", "dev_2", "dev_3"])
             meta["device_user"] = {"key": rnd.choice(["u1", "u2", "u3", "u4"]),
@@ -270,6 +279,7 @@ CASES = [
     {"team": "tenant1"}, {"team": "ops"}, {"team": "(none)"}, {"team": "global"},
     {"q": "payroll"}, {"q": "PAYROLL"}, {"q": "école"}, {"q": "alice"}, {"q": "finance"},
     {"q": "crm.lookup"}, {"q": "margin disclosed"}, {"q": "dev_2"}, {"q": "nothing-matches-this"},
+    {"q": "tax advice"}, {"q": "kein ärger"}, {"q": 'say "no", TWICE'},
     {"department": "finance"}, {"department": "Engineering"}, {"department": "nobody"},
     {"source": "chat"}, {"source": "coding-agent"}, {"source": "coding-agent", "q": "payroll"},
     {"status": "block", "team": "tenant1", "q": "msg"}, {"tool_name": "crm.lookup", "agent_key": "hr"},

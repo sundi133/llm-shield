@@ -8,7 +8,7 @@ description: "Each Telemetry row stores and shows every policy that was violated
 
 # Spec: Telemetry names every policy a message broke
 
-**Status: draft, waiting for approval. Nothing is built.**
+**Status: approved 2026-12-31 with the recommendations in section 10. Both tasks are built.**
 
 ## 1. Problem & outcome
 
@@ -80,7 +80,7 @@ ClickHouse reader.
 
 **Portal, Telemetry tab**
 
-- Under the status: up to two tags with the policy names, then "+3 more". Red for block,
+- Under the message: up to two tags with the policy names, then "+3 more". Red for block,
   amber for warn and redact, in the existing pill style.
 - In Details, under the guardrail: every policy with its action.
 - Older rows have no list and look as they do today.
@@ -100,8 +100,8 @@ ClickHouse reader.
 
 ## 6. Packaging & deploy
 
-No new dependency. The helper is a small pure module used by the data plane. If an
-`admin_app.py` import reaches it, it is added to `Dockerfile.admin` in the same PR. Rebuild
+No new dependency. The helper is a small pure module used by the data plane. The
+portal's search uses it too, so it is in `Dockerfile.admin`. Rebuild
 both images. They can be updated in either order: an old portal ignores the list, and a new
 portal shows older rows as before.
 
@@ -115,7 +115,8 @@ portal shows older rows as before.
 | A policy was renamed later | The row keeps the name it had then; the id still matches |
 | Two policies share a name | Both are listed, told apart by id |
 | Over 20 violated policies | 20 are kept, and the total is shown |
-| Monitor-only team or policy | Listed with the action it has in the result |
+| Monitor mode | Listed with the action it has in the result. The page shows a block as "would block", in blue |
+| Browser reply and copy checks | The customer's setting for that check decides what happens, so no policy shows a stricter action than that |
 | An approved exception let the message through | The row lists what the final result still reports |
 
 ## 8. Test plan
@@ -127,7 +128,7 @@ portal shows older rows as before.
 - Laptop rows that don't store text contain the policy names and none of the prompt's words.
 - Grouped policy checks on and off give the same list.
 - Search finds a policy that was not the most serious one, with the same rows from Redis and
-  ClickHouse.
+  ClickHouse. CI did not run that comparison against a real ClickHouse; now it does.
 - `off` gives today's rows exactly. `Dockerfile.admin` import test stays green.
 - Browser check of the Telemetry tab: one policy, several, more than two, a name with HTML in
   it, an old row, phone width, light and dark.
@@ -140,9 +141,9 @@ portal shows older rows as before.
 
 Both fit in one PR.
 
-## 10. Decisions needed
+## 10. Decisions (approved)
 
-| Question | Recommendation |
+| Question | Decision |
 |---|---|
 | Store policy names on laptop rows that don't keep the prompt | Yes, names only |
 | Default | On, with an off switch |

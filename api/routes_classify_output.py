@@ -15,6 +15,7 @@ from core.models import GuardrailResult, PipelineResult
 from core.pipeline import run_pipeline
 from core.policy_scopes import request_scope
 from core.run_context import resolve_run_id
+from core.telemetry_policies import entries as guardrail_entries
 from core.tenant_pipeline import REPLACE, run_tenant_pipeline
 from guardrails.base import _request_configs
 from guardrails.registry import get_by_stage, get_guardrail
@@ -639,7 +640,7 @@ async def classify_output(request: Request, body: dict):
             }] if tool_name else [],
             "tool_call_count": 1 if tool_name else 0,
             "input_guardrails": [],
-            "output_guardrails": [{"guardrail": gr["guardrail"], "passed": gr["passed"], "action": gr["action"], "message": gr.get("message", "")} for gr in guardrail_results],
+            "output_guardrails": guardrail_entries(guardrail_results),
             "usage": {},
             "policy_scope": _policy_scope,
         },

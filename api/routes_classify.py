@@ -15,6 +15,7 @@ from core.pipeline import run_pipeline, screening
 from core.run_context import resolve_run_id
 from core.policy_mode import resolve_mode, apply_to_response as apply_policy_mode
 from core.policy_scopes import request_scope
+from core.telemetry_policies import entries as guardrail_entries
 from core.tenant_pipeline import REPLACE, run_tenant_pipeline
 from guardrails.base import (_request_configs, _request_destination, _request_sanctioned,
                              _request_upload)
@@ -617,7 +618,7 @@ async def classify(request: Request, body: dict):
             "exception": result.get("exception") or result.get("exception_error"),
             "tool_calls": [],
             "tool_call_count": 0,
-            "input_guardrails": [{"guardrail": gr["guardrail"], "passed": gr["passed"], "action": gr["action"], "message": gr.get("message", "") if _keep_messages else ""} for gr in guardrail_results],
+            "input_guardrails": guardrail_entries(guardrail_results, keep_messages=_keep_messages),
             "output_guardrails": [],
             "usage": {},
             "policy_scope": _policy_scope,
@@ -1175,7 +1176,7 @@ async def screen_file(
             },
             "tool_calls": [],
             "tool_call_count": 0,
-            "input_guardrails": [{"guardrail": gr["guardrail"], "passed": gr["passed"], "action": gr["action"], "message": gr.get("message", "") if _keep_messages else ""} for gr in guardrail_results],
+            "input_guardrails": guardrail_entries(guardrail_results, keep_messages=_keep_messages),
             "output_guardrails": [],
             "usage": {},
             "policy_scope": _policy_scope,

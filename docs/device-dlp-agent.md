@@ -603,8 +603,8 @@ and later).
   on `capture_excerpt`.
 - With Shield's model, it sends the message the user typed, after your rules
   redacted it, to your own Shield to be checked. Shield stores its hash and
-  length, not its text, and the names of the guardrails that fired, not their
-  explanations, unless you turn on `capture_excerpt` (then the first 200
+  length, not its text, and the names of the guardrails that fired and of your
+  policies the message broke, not their explanations, unless you turn on `capture_excerpt` (then the first 200
   characters) or `capture_full` (then the whole message, up to 8,000
   characters, with the explanations; agent 0.5.5 or later, older agents keep
   sending what `capture_excerpt` says). Tell employees before you turn on
