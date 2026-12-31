@@ -38,6 +38,8 @@ match warns or blocks.
 | Exfiltration and transfers | `exfiltration` | 30 | Long contact lists, uploads to file sharing sites |
 | AI and prompt data leakage | `ai_leakage` | 30 | Requests for hidden instructions or other people's chats |
 
+See [every rule by name](/builtin-dlp-rules-list/).
+
 Where a country publishes how its check digit works, the rule verifies the
 number, not only its shape.
 
