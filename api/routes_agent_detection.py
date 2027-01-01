@@ -14,6 +14,8 @@ Portal reads (R7, spec section 9):
   GET    /v1/agent-detection/detections?band=     flagged sessions with reasons (clear_agent, grey, all,
                                                    declared: sessions naming an agent, any band)
   GET    /v1/agent-detection/sessions/{shs}       one session's summary and verdict
+  GET    /v1/agent-detection/export?format=csv|json&from=&to=&band=&kind=&limit=   detection log
+                                                   download (agd-attribution-export 3.3 and 4), 6 a minute
   GET    /v1/agent-detection/history?from=&to=&band=&kind=&limit=   detections past 24 h from
                                                    ClickHouse (agd-attribution-export 3.2); enabled false when off
   GET    /v1/agent-detection/fleets               fleets seen in the last 24 h
@@ -57,6 +59,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -565,6 +568,91 @@ def list_detection_log(request: Request, band: str = "flagged", kind: str = "all
         rows = [r for r in rows if r.get("declared_name")][:limit]
     return {"enabled": True, "detections": [_log_view(r) for r in rows], "from": since, "to": until,
             "days": dlog.days()}
+
+
+_EXPORT_TYPES = {"csv": "text/csv; charset=utf-8", "json": "application/x-ndjson; charset=utf-8"}
+
+
+def _export_name(tid: str, since: float, until: float, ext: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", tid)[:64] or "tenant"
+    day = lambda t: time.strftime("%Y%m%d", time.gmtime(t))      # noqa: E731
+    return f"agent-detections-{safe}-{day(since)}-{day(until)}.{ext}"
+
+
+@router.get("/v1/agent-detection/export")
+def export_detections(request: Request, format: str = "csv", band: str = "flagged", kind: str = "all",
+                      limit: int = 50_000, frm: Optional[str] = Query(None, alias="from"),
+                      to: Optional[str] = None, source: str = "auto"):
+    """The detection log as a file. Reads the ClickHouse history when it is on,
+    else the 24-hour stores (X-Shield-Export-Source says which); source=recent
+    forces the 24-hour stores (the portal's fallback when ClickHouse is down). The file is
+    built first in a spooled temporary file (memory capped, then disk), so the
+    row count and truncation headers are exact and a store failure is a 503,
+    never a file cut off half way."""
+    _on()
+    tid = _tenant(request)
+    import tempfile
+    from core.agent_detection import export as agx
+    from core.agent_detection import history as dlog
+    if format == "pdf":
+        raise HTTPException(status_code=400, detail="format=pdf is not available yet; use csv or json")
+    if format not in _EXPORT_TYPES:
+        raise HTTPException(status_code=400, detail="format must be csv or json")
+    if band not in _LOG_BANDS:
+        raise HTTPException(status_code=400, detail=f"band must be one of {', '.join(_LOG_BANDS)}")
+    if kind not in _LOG_KINDS:
+        raise HTTPException(status_code=400, detail=f"kind must be one of {', '.join(_LOG_KINDS)}")
+    if source not in ("auto", "recent"):
+        raise HTTPException(status_code=400, detail="source must be auto or recent")
+    since, until = log_range(frm, to, dlog.days())
+    limit = max(1, min(int(limit), agx.MAX_ROWS))
+    if not agx.LIMITER.allow(tid):
+        raise HTTPException(status_code=429, detail="At most 6 exports a minute; try again shortly",
+                            headers={"Retry-After": "60"})
+    declared_only = band == "declared"
+    bands = _LOG_BANDS[band]
+    if source == "auto" and dlog.enabled():
+        source = "clickhouse"
+        rows = agx.from_log(tid, since=since, until=until, bands=bands, declared_only=declared_only,
+                            kind=kind, limit=limit + 1)
+    else:
+        source = "recent"
+        rows = agx.from_recent(tid, _store(), since=max(since, time.time() - 86_400), until=until, bands=bands,
+                               declared_only=declared_only, kind=kind, limit=limit + 1)
+    from storage.clickhouse_sink import TelemetryStoreUnavailable
+    buf = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+    text = io.TextIOWrapper(buf, encoding="utf-8", newline="")
+    try:
+        n, truncated = agx.write(format, rows, text, limit)
+        text.flush()
+    except (TelemetryStoreUnavailable, RuntimeError):
+        text.close()
+        raise HTTPException(status_code=503, detail=LOG_UNAVAILABLE) from None
+    except BaseException:
+        text.close()
+        raise
+    text.detach()
+    buf.seek(0)
+    _audit(request, tid, "agd_export", format=format, since=round(since), until=round(until), band=band,
+           kind=kind, rows=n, truncated=truncated, source=source)
+
+    def chunks():
+        try:
+            while True:
+                b = buf.read(64 * 1024)
+                if not b:
+                    break
+                yield b
+        finally:
+            buf.close()
+    headers = {"Content-Disposition": f'attachment; filename="{_export_name(tid, since, until, format if format == "csv" else "jsonl")}"',
+               "X-Shield-Export-Source": source, "X-Shield-Export-Rows": str(n),
+               "Cache-Control": "no-store",
+               "Access-Control-Expose-Headers": "X-Shield-Export-Source, X-Shield-Export-Rows, X-Shield-Export-Truncated, Content-Disposition"}
+    if truncated:
+        headers["X-Shield-Export-Truncated"] = "1"
+    from fastapi.responses import StreamingResponse
+    return StreamingResponse(chunks(), media_type=_EXPORT_TYPES[format], headers=headers)
 
 
 @router.get("/v1/agent-detection/clients")

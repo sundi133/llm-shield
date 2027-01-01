@@ -114,6 +114,9 @@ def add(sess: dict, e: dict) -> dict:
     sess["first"] = ts if not sess["first"] else min(sess["first"], ts)
     sess["last"] = max(sess["last"], ts)
     _add_unique(sess["nets"], req.get("net_hash"))
+    sk = e.get("site_key")
+    if isinstance(sk, str) and sk and not sess.get("site_key"):     # for exports (agd-attribution-export 3.3)
+        sess["site_key"] = sk[:64]
     sig = req.get("sig") or {}
     if sig.get("agent"):
         _add_unique(sess.setdefault("sig_agents", []), str(sig["agent"])[:200], 3)

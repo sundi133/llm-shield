@@ -115,7 +115,8 @@ def session_row(tenant: str, sess: dict, *, site_key: str = "", band_before: Opt
     d = v.get("declared") or {}
     ua, ch_ua, ch_pf, ch_mo = _first_client(sess)
     traps = sess.get("traps") or {}
-    return {"tenant_id": tenant, "kind": "tag_session", "id": sess.get("shs") or "", "site_key": site_key or "",
+    return {"tenant_id": tenant, "kind": "tag_session", "id": sess.get("shs") or "",
+            "site_key": site_key or sess.get("site_key") or "",
             "first_seen": sess.get("first") or 0, "last_seen": sess.get("last") or 0,
             "band": v.get("band") or "", "band_before": band_before or "",
             "score": float(v.get("score") or 0.0), "reasons": [str(r)[:300] for r in v.get("reasons") or []][:20],
@@ -191,15 +192,17 @@ def _select_sql(bands: tuple, kind: str) -> str:
     sql = f"SELECT * FROM ({inner})"
     if bands:
         sql += " WHERE band IN (" + ", ".join(f"{{b{i}:String}}" for i in range(len(bands))) + ")"
-    return sql + " ORDER BY last_seen_ms DESC, id LIMIT {lim:UInt32}"
+    return sql + " ORDER BY last_seen_ms DESC, id LIMIT {lim:UInt32} OFFSET {off:UInt32}"
 
 
 def read(tenant: str, *, since: float, until: float, bands: tuple = (), kind: str = "all",
-         limit: int = 500) -> list[dict]:
+         limit: int = 500, offset: int = 0) -> list[dict]:
     """Current state of each detection updated in [since, until], newest first.
+    Pages are stable for a fixed `until` (rows inserted later fall outside it).
     Raises clickhouse_sink.TelemetryStoreUnavailable when ClickHouse cannot answer."""
     from storage import clickhouse_sink
-    params: dict = {"since": int(since * 1000), "until": int(until * 1000), "lim": int(limit)}
+    params: dict = {"since": int(since * 1000), "until": int(until * 1000), "lim": int(limit),
+                    "off": max(0, int(offset))}
     if kind != "all":
         params["kind"] = kind
     for i, b in enumerate(bands):

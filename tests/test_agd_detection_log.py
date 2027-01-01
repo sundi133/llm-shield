@@ -188,7 +188,7 @@ def test_read_binds_the_tenant_and_decodes(monkeypatch):
     monkeypatch.setattr(clickhouse_sink, "query", fake_query)
     got = dlog.read(T, since=100.0, until=200.0, bands=("clear_agent", "grey"), kind="tag_session", limit=10)
     assert seen["tenant"] == T and "{tenant_id:String}" in seen["sql"] and "LIMIT 1 BY kind, id" in seen["sql"]
-    assert seen["params"] == {"since": 100000, "until": 200000, "lim": 10, "kind": "tag_session",
+    assert seen["params"] == {"since": 100000, "until": 200000, "lim": 10, "off": 0, "kind": "tag_session",
                               "b0": "clear_agent", "b1": "grey"}
     assert got[0]["last_seen"] == 5.0 and got[0]["score"] == 0.91 and got[0]["requests"] == 4
     assert got[0]["findings"] == [] and "last_seen_ms" not in got[0]

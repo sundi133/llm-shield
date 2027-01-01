@@ -23645,7 +23645,8 @@ let AGENT_DETECTION_UI = null;
 function loadAgentDetection() {
   if (!AGENT_DETECTION_UI) {
     AGENT_DETECTION_UI = window.AgentDetectionUI.mount({ root: document.getElementById('agent-detection-root'),
-      api: apiCall, apiBase: BASE_URL || location.origin, toast: showToast });
+      api: apiCall, apiBase: BASE_URL || location.origin, toast: showToast,
+      download: (path) => fetch(`${BASE_URL}${path}`, { headers: { 'X-API-Key': API_KEY } }) });
   }
   AGENT_DETECTION_UI.load();
 }

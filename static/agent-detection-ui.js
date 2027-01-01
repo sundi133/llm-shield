@@ -138,8 +138,10 @@
   function mount(opts) {
     const root = opts.root, api = opts.api, apiBase = opts.apiBase || '';
     const toast = opts.toast || ((m) => alert(m));
+    // Raw authenticated GET (a Response), for file downloads; api() parses JSON.
+    const download = opts.download || null;
     const st = { section: 'tag', band: 'flagged', detView: 'visitors', detail: null, clVerdict: 'flagged', clQ: '', clOffset: 0,
-                 detSeq: 0, clSeq: 0, range: '24h', logRows: [] };
+                 detSeq: 0, clSeq: 0, range: '24h', logRows: [], exFormat: 'csv', exRange: '7d' };
 
     root.innerHTML = `
       <div class="card" style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;" data-ad="stats">Loading...</div>
@@ -335,7 +337,9 @@
             </select>
             ${rangeSelect()}
             <span style="font-size:12px;color:var(--text-muted);">${rows.length} shown, last 24 h</span>
+            ${exportButton()}
           </div>
+          ${exportPanel()}
           ${note ? `<div style="font-size:12px;color:var(--warning, #b45309);margin-bottom:0.5rem;">${esc(note)}</div>` : ''}
           <div style="font-size:12px;color:var(--text-muted);margin-bottom:0.5rem;">Each visit is scored from what the
             browser did on your pages. <b>Strong</b>: enough on its own to need review. <b>Supporting</b>: counts only
@@ -355,6 +359,70 @@
         </div>
         <div class="card" data-ad="session" style="display:none;"></div>`;
     }
+    // ── Export (agd-attribution-export task 3): CSV or JSON Lines, every evidence field ──
+    const EX_RANGES = { '24h': ['Last 24 hours', 1], '7d': ['Last 7 days', 7], '30d': ['Last 30 days', 30],
+                        '90d': ['Last 90 days', 90], custom: ['Custom dates', 0] };
+    function exportButton() {
+      return download ? '<button class="small" data-ad-act="ex-toggle" style="margin-left:auto;">Export</button>' : '';
+    }
+    function exportPanel() {
+      if (!download) return '';
+      const opt = (o, v) => Object.keys(o).map(k => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(o[k][0] || o[k])}</option>`).join('');
+      return `<div data-ad="ex-panel" style="display:none;border:1px solid var(--border);border-radius:6px;padding:0.6rem;margin-bottom:0.6rem;font-size:13px;">
+          <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+            <label>Format <select data-ad="ex-format">${opt({ csv: ['CSV (spreadsheet)'], json: ['JSON Lines'] }, st.exFormat)}</select></label>
+            <label>Range <select data-ad="ex-range">${opt(EX_RANGES, st.exRange)}</select></label>
+            <span data-ad="ex-dates" style="display:${st.exRange === 'custom' ? 'inline-flex' : 'none'};gap:0.3rem;align-items:center;">
+              <input type="date" data-ad="ex-from" aria-label="From"> to <input type="date" data-ad="ex-to" aria-label="To"></span>
+            <button class="small primary" data-ad-act="ex-go">Download</button>
+          </div>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:0.4rem;">Uses the verdict filter above. Every row carries
+            timestamps, the session or client id, user agent, TLS fingerprints, salted network hashes, pages, reasons, score
+            and the tool with its confidence and evidence. No IP addresses are kept, so none are exported. Up to 50,000 rows.</div>
+          <div data-ad="ex-msg" style="font-size:12px;margin-top:0.4rem;"></div>
+        </div>`;
+    }
+    function exportRange() {
+      const now = Math.floor(Date.now() / 1000);
+      if (st.exRange !== 'custom') return { from: now - EX_RANGES[st.exRange][1] * 86400, to: now };
+      const f = ($('ex-from') || {}).value, t = ($('ex-to') || {}).value;
+      if (!f || !t) return null;
+      return { from: Math.floor(Date.parse(f + 'T00:00:00Z') / 1000), to: Math.floor(Date.parse(t + 'T23:59:59Z') / 1000) };
+    }
+    async function runExport(rangeOverride) {
+      const msg = $('ex-msg');
+      const say = (html, warn) => { if (msg) msg.innerHTML = `<span style="color:${warn ? 'var(--warning, #b45309)' : 'var(--text-muted)'};">${html}</span>`; };
+      const r = rangeOverride || exportRange();
+      if (!r) return say('Pick both dates.', true);
+      if (r.to < r.from) return say('The start date must be before the end date.', true);
+      say('Preparing the file...');
+      const q = `format=${encodeURIComponent(st.exFormat)}&band=${encodeURIComponent(st.band)}&from=${r.from}&to=${r.to}${r.recent ? '&source=recent' : ''}`;
+      let res;
+      try {
+        res = await download(`/v1/agent-detection/export?${q}`);
+      } catch (e) { return say(esc(e.message || 'Download failed'), true); }
+      if (!res.ok) {
+        let d = '';
+        try { d = (await res.json()).detail || ''; } catch (e) { /* not JSON */ }
+        if (res.status === 503 && !rangeOverride) {
+          return say(`${esc(d || 'Detection history is unavailable.')} <button class="small" data-ad-act="ex-24h">Export last 24 hours</button>`, true);
+        }
+        return say(esc(d || `HTTP ${res.status}`), true);
+      }
+      const name = ((res.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1]
+        || `agent-detections.${st.exFormat === 'csv' ? 'csv' : 'jsonl'}`;
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a');
+      a.href = url; a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const rows = res.headers.get('X-Shield-Export-Rows') || '0';
+      const notes = [];
+      if (res.headers.get('X-Shield-Export-Source') === 'recent' && (r.to - r.from) > 86400 + 60) {
+        notes.push('History is off: the file covers the last 24 hours only.');
+      }
+      if (res.headers.get('X-Shield-Export-Truncated') === '1') notes.push('Stopped at 50,000 rows: narrow the range for the rest.');
+      say(`Downloaded ${esc(rows)} rows.${notes.length ? ' ' + esc(notes.join(' ')) : ''}`, notes.length > 0);
+    }
     function bandSelect() {
       return `<select data-ad="band">
         ${['flagged', 'clear_agent', 'grey', 'declared', 'all'].map(b => `<option value="${b}" ${b === st.band ? 'selected' : ''}>${
@@ -372,7 +440,9 @@
           <div style="display:flex;gap:0.5rem;align-items:center;margin-bottom:0.5rem;">
             ${bandSelect()}${rangeSelect()}
             <span style="font-size:12px;color:var(--text-muted);">${esc(rows.length)} shown${rows.length >= 500 ? ' (the newest 500; export for the rest)' : ''}</span>
+            ${exportButton()}
           </div>
+          ${exportPanel()}
           <div style="font-size:12px;color:var(--text-muted);margin-bottom:0.5rem;">From the detection history: the latest state of
             each tag visit and raw client that was flagged or changed verdict in this range. Click a row for the evidence kept.</div>
           ${rows.length ? `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
@@ -1108,6 +1178,11 @@
     root.addEventListener('change', async e => {
       if (e.target.matches('[data-ad="band"]')) { st.band = e.target.value; loadDetections(); }
       if (e.target.matches('[data-ad="range"]')) { st.range = e.target.value; loadDetections(); }
+      if (e.target.matches('[data-ad="ex-format"]')) st.exFormat = e.target.value;
+      if (e.target.matches('[data-ad="ex-range"]')) {
+        st.exRange = e.target.value;
+        const d = $('ex-dates'); if (d) d.style.display = st.exRange === 'custom' ? 'inline-flex' : 'none';
+      }
       if (e.target.matches('[data-ad="cl-verdict"]')) { st.clVerdict = e.target.value; loadClients(); }
       if (e.target.matches('[data-ad="cl-q"]')) { st.clQ = e.target.value; loadClients(); }
       if (e.target.matches('[data-ad-act-change="placement"]')) {
@@ -1154,6 +1229,9 @@
         if (act === 'det-refresh') await refreshDetections(el);
         if (act === 'open-session') await openSession(el.dataset.shs);
         if (act === 'open-log') openLog(el.dataset.i);
+        if (act === 'ex-toggle') { const p = $('ex-panel'); if (p) p.style.display = p.style.display === 'none' ? '' : 'none'; }
+        if (act === 'ex-go') await runExport();
+        if (act === 'ex-24h') { const now = Math.floor(Date.now() / 1000); await runExport({ from: now - 86400, to: now, recent: true }); }
         if (act === 'open-client') await openClient(el.dataset.cid);
         if (act === 'cl-more') { st.clOffset = st.clNext || 0; await loadClients(true); }
         if (act === 'save-mode') await saveMode();

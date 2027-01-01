@@ -222,7 +222,10 @@ How this maps to the customer's list:
 - **Auth**: same as the other portal reads, a portal session or a tenant key (`_tenant`).
   It is not behind the write gate. A malicious caller can export only its own tenant:
   the tenant comes from the credential, never from a parameter.
-- **CSV and JSON responses** are streamed, with
+- **CSV and JSON responses** are written first to a spooled temporary file (8 MB in
+  memory, then disk) and then streamed, so the headers below are exact and a store
+  failure part way is a 503, never a short file. `source=recent` forces the 24-hour
+  stores (the portal's fallback when ClickHouse is down). Responses carry
   `Content-Disposition: attachment; filename="agent-detections-<tenant>-<from>-<to>.<ext>"`.
   Headers report what was read:
   - `X-Shield-Export-Source: clickhouse|recent`, where `recent` means the 24-hour store,
@@ -239,7 +242,8 @@ How this maps to the customer's list:
 - **Status codes**:
   - `400` for a bad parameter, `from > to`, or a range over 90 days;
   - `404` when `SHIELD_AGENT_DETECTION=off`;
-  - `429` beyond 6 exports per minute per tenant;
+  - `429` beyond 6 exports per minute per tenant, counted per admin process (with
+    N workers a tenant can reach 6 x N; the spooled file bounds each one);
   - `503` when the chosen store cannot answer. The existing `AgdRoute` answers 503 when
     agd-redis is down; a ClickHouse failure gets
     `{"detail": "Detection history is unavailable; try again or export the last 24 hours"}`.
@@ -278,7 +282,7 @@ How this maps to the customer's list:
   from a UA. A UA that sets the name directly is `low` confidence and shown as "says it
   is X".
 - **Size**: the 50,000-row cap and the rate limit bound memory and ClickHouse load, and
-  rows are streamed, never held in full.
+  rows go to a spooled temporary file, never held in memory in full.
 
 ## 6. Packaging & deploy
 
