@@ -370,7 +370,7 @@
       const opt = (o, v) => Object.keys(o).map(k => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(o[k][0] || o[k])}</option>`).join('');
       return `<div data-ad="ex-panel" style="display:none;border:1px solid var(--border);border-radius:6px;padding:0.6rem;margin-bottom:0.6rem;font-size:13px;">
           <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
-            <label>Format <select data-ad="ex-format">${opt({ csv: ['CSV (spreadsheet)'], json: ['JSON Lines'] }, st.exFormat)}</select></label>
+            <label>Format <select data-ad="ex-format">${opt({ csv: ['CSV (spreadsheet)'], json: ['JSON Lines'], pdf: ['PDF report'] }, st.exFormat)}</select></label>
             <label>Range <select data-ad="ex-range">${opt(EX_RANGES, st.exRange)}</select></label>
             <span data-ad="ex-dates" style="display:${st.exRange === 'custom' ? 'inline-flex' : 'none'};gap:0.3rem;align-items:center;">
               <input type="date" data-ad="ex-from" aria-label="From"> to <input type="date" data-ad="ex-to" aria-label="To"></span>
@@ -378,7 +378,8 @@
           </div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:0.4rem;">Uses the verdict filter above. Every row carries
             timestamps, the session or client id, user agent, TLS fingerprints, salted network hashes, pages, reasons, score
-            and the tool with its confidence and evidence. No IP addresses are kept, so none are exported. Up to 50,000 rows.</div>
+            and the tool with its confidence and evidence. No IP addresses are kept, so none are exported. Up to 50,000 rows.
+            The PDF report summarises the range and details the 50 most serious detections.</div>
           <div data-ad="ex-msg" style="font-size:12px;margin-top:0.4rem;"></div>
         </div>`;
     }
@@ -396,12 +397,18 @@
       if (!r) return say('Pick both dates.', true);
       if (r.to < r.from) return say('The start date must be before the end date.', true);
       say('Preparing the file...');
+      // The report opens in a new tab, where the browser's Save as PDF makes the file.
+      // The tab is opened now, inside the click, so pop-up blockers allow it.
+      const tab = st.exFormat === 'pdf' ? window.open('', '_blank') : null;
+      if (tab) { try { tab.opener = null; tab.document.title = 'Preparing the report...'; } catch (e) { /* cross-origin */ } }
+      const shut = () => { if (tab) try { tab.close(); } catch (e) { /* already closed */ } };
       const q = `format=${encodeURIComponent(st.exFormat)}&band=${encodeURIComponent(st.band)}&from=${r.from}&to=${r.to}${r.recent ? '&source=recent' : ''}`;
       let res;
       try {
         res = await download(`/v1/agent-detection/export?${q}`);
-      } catch (e) { return say(esc(e.message || 'Download failed'), true); }
+      } catch (e) { shut(); return say(esc(e.message || 'Download failed'), true); }
       if (!res.ok) {
+        shut();
         let d = '';
         try { d = (await res.json()).detail || ''; } catch (e) { /* not JSON */ }
         if (res.status === 503 && !rangeOverride) {
@@ -411,11 +418,21 @@
       }
       const name = ((res.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1]
         || `agent-detections.${st.exFormat === 'csv' ? 'csv' : 'jsonl'}`;
+      const rows = res.headers.get('X-Shield-Export-Rows') || '0';
+      if (st.exFormat === 'pdf') {
+        const url = URL.createObjectURL(new Blob([await res.text()], { type: 'text/html' }));
+        if (tab) tab.location.href = url;
+        else { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); }
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        const extra = res.headers.get('X-Shield-Export-Source') === 'recent' && (r.to - r.from) > 86400 + 60
+          ? ' History is off: it covers the last 24 hours only.' : '';
+        return say(`${tab ? 'The report opened in a new tab' : 'The report was downloaded'} (${esc(rows)} detections). `
+          + `Use Print, then Save as PDF.${esc(extra)}`, !!extra);
+      }
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement('a');
       a.href = url; a.download = name; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      const rows = res.headers.get('X-Shield-Export-Rows') || '0';
       const notes = [];
       if (res.headers.get('X-Shield-Export-Source') === 'recent' && (r.to - r.from) > 86400 + 60) {
         notes.push('History is off: the file covers the last 24 hours only.');

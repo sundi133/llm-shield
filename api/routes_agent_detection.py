@@ -14,7 +14,7 @@ Portal reads (R7, spec section 9):
   GET    /v1/agent-detection/detections?band=     flagged sessions with reasons (clear_agent, grey, all,
                                                    declared: sessions naming an agent, any band)
   GET    /v1/agent-detection/sessions/{shs}       one session's summary and verdict
-  GET    /v1/agent-detection/export?format=csv|json&from=&to=&band=&kind=&limit=   detection log
+  GET    /v1/agent-detection/export?format=csv|json|pdf&from=&to=&band=&kind=&limit=   detection log
                                                    download (agd-attribution-export 3.3 and 4), 6 a minute
   GET    /v1/agent-detection/history?from=&to=&band=&kind=&limit=   detections past 24 h from
                                                    ClickHouse (agd-attribution-export 3.2); enabled false when off
@@ -579,6 +579,30 @@ def _export_name(tid: str, since: float, until: float, ext: str) -> str:
     return f"agent-detections-{safe}-{day(since)}-{day(until)}.{ext}"
 
 
+def _export_report(request: Request, tid: str, rows, *, since: float, until: float, band: str, kind: str,
+                   limit: int, source: str) -> Response:
+    """format=pdf (spec D1 A): a print-ready HTML report. The portal opens it
+    and the browser's Save as PDF makes the file. Served as an attachment with
+    a no-script CSP, so it never renders as a page on the admin origin."""
+    from core.agent_detection import report
+    from storage.clickhouse_sink import TelemetryStoreUnavailable
+    try:
+        page, n, truncated = report.build(rows, tenant=tid, since=since, until=until, source=source, limit=limit)
+    except (TelemetryStoreUnavailable, RuntimeError):
+        raise HTTPException(status_code=503, detail=LOG_UNAVAILABLE) from None
+    _audit(request, tid, "agd_export", format="pdf", since=round(since), until=round(until), band=band,
+           kind=kind, rows=n, truncated=truncated, source=source)
+    headers = {"Content-Disposition": f'attachment; filename="{_export_name(tid, since, until, "html")}"',
+               "Content-Security-Policy": report.CSP, "X-Content-Type-Options": "nosniff",
+               "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
+               "X-Shield-Export-Source": source, "X-Shield-Export-Rows": str(n),
+               "X-Shield-Export-Note": "Print-ready HTML: open it and use the browser's Save as PDF",
+               "Access-Control-Expose-Headers": "X-Shield-Export-Source, X-Shield-Export-Rows, X-Shield-Export-Truncated, Content-Disposition"}
+    if truncated:
+        headers["X-Shield-Export-Truncated"] = "1"
+    return Response(page, media_type="text/html; charset=utf-8", headers=headers)
+
+
 @router.get("/v1/agent-detection/export")
 def export_detections(request: Request, format: str = "csv", band: str = "flagged", kind: str = "all",
                       limit: int = 50_000, frm: Optional[str] = Query(None, alias="from"),
@@ -594,10 +618,8 @@ def export_detections(request: Request, format: str = "csv", band: str = "flagge
     import tempfile
     from core.agent_detection import export as agx
     from core.agent_detection import history as dlog
-    if format == "pdf":
-        raise HTTPException(status_code=400, detail="format=pdf is not available yet; use csv or json")
-    if format not in _EXPORT_TYPES:
-        raise HTTPException(status_code=400, detail="format must be csv or json")
+    if format not in _EXPORT_TYPES and format != "pdf":
+        raise HTTPException(status_code=400, detail="format must be csv, json or pdf")
     if band not in _LOG_BANDS:
         raise HTTPException(status_code=400, detail=f"band must be one of {', '.join(_LOG_BANDS)}")
     if kind not in _LOG_KINDS:
@@ -620,6 +642,9 @@ def export_detections(request: Request, format: str = "csv", band: str = "flagge
         rows = agx.from_recent(tid, _store(), since=max(since, time.time() - 86_400), until=until, bands=bands,
                                declared_only=declared_only, kind=kind, limit=limit + 1)
     from storage.clickhouse_sink import TelemetryStoreUnavailable
+    if format == "pdf":
+        return _export_report(request, tid, rows, since=since, until=until, band=band, kind=kind, limit=limit,
+                              source=source)
     buf = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
     text = io.TextIOWrapper(buf, encoding="utf-8", newline="")
     try:

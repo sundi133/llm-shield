@@ -195,7 +195,7 @@ def test_declared_band_reads_only_declared_agents(client, monkeypatch):
 
 # ── refusals, limits, audit ─────────────────────────────────────────────
 
-@pytest.mark.parametrize("qs", ["format=xml", "format=pdf", "band=nope", "kind=x", "source=elsewhere",
+@pytest.mark.parametrize("qs", ["format=xml", "band=nope", "kind=x", "source=elsewhere",
                                 "from=200&to=100", "from=0&to=99999999", "from=last-week"])
 def test_bad_parameters_are_400(client, qs):
     assert client.get(f"/v1/agent-detection/export?{qs}").status_code == 400
