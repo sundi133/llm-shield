@@ -1,0 +1,12 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shield-guardrail
+spec:
+  template:
+    spec:
+      serviceAccountName: shield-gemini
+      containers:
+        - name: shield
+          env:
+            - { name: LLM_BACKEND_TYPE, value: vertex_ai }

@@ -1,0 +1,9 @@
+# The internal load balancer sends traffic straight to the pods (NEG), and
+# takes its health check and timeout from the BackendConfig in ingress.yaml.
+apiVersion: v1
+kind: Service
+metadata:
+  name: any        # applied to shield-guardrail and shield-admin (kustomization.yaml)
+  annotations:
+    cloud.google.com/neg: '{"ingress": true}'
+    cloud.google.com/backend-config: '{"default": "shield"}'

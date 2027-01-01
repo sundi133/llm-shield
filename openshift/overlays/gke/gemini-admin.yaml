@@ -1,0 +1,16 @@
+# The portal's own helpers (discovery, policy drafting) use the same model.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shield-admin
+spec:
+  template:
+    spec:
+      serviceAccountName: shield-gemini
+      containers:
+        - name: shield-admin
+          env:
+            - { name: LLM_BACKEND_TYPE, value: vertex_ai }
+          envFrom:
+            - secretRef: { name: shield-admin-secrets }
+            - configMapRef: { name: shield-model-endpoint }

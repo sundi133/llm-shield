@@ -29,6 +29,7 @@ Other layouts:
 | `overlays/split` | **Default.** Model on its own GPU pod; scale the guardrail pod on CPU. |
 | `overlays/combined` | One GPU pod runs both the model and the guardrail API (smallest footprint). |
 | `overlays/external` | No GPU here: the model is served elsewhere (OpenShift AI, another cluster). |
+| `overlays/gke` | Google Kubernetes Engine, not OpenShift, with Google Gemini as the model. Uses `kubectl`; follow `docs/data-plane-gemini.md`. |
 
 Optional add-ons (uncomment in your overlay's `kustomization.yaml`):
 
