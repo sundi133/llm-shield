@@ -134,6 +134,11 @@
     }).join('');
   }
   function short(shs) { return `<span class="badge badge-id">${esc(String(shs || '').slice(0, 10))}</span>`; }
+  // A linked session as a link: opens that session (under its row when it is listed).
+  function sessionLink(shs) {
+    return `<button type="button" class="small" data-ad-act="open-session" data-shs="${esc(shs)}"
+      title="Open this session" style="padding:0 0.35rem;">${short(shs)}</button>`;
+  }
 
   function mount(opts) {
     const root = opts.root, api = opts.api, apiBase = opts.apiBase || '';
@@ -157,6 +162,55 @@
       </div>
       <div data-ad="body"></div>`;
     const $ = sel => root.querySelector(`[data-ad="${sel}"]`);
+    // Row details open in a row right under the one clicked, not at the foot
+    // of the page. The detail boxes ([data-ad=session], [data-ad=client]) keep
+    // their names, so everything that looks them up still finds them.
+    const DETAIL_BOXES = '[data-ad="session"],[data-ad="client"]';
+    function unmarkRows(scope) {
+      scope.querySelectorAll('tr[data-ad-open]').forEach(r => { r.removeAttribute('data-ad-open'); r.style.background = ''; });
+    }
+    function parkDetails(scope, dest) {      // before a table is redrawn or a row closed: keep the boxes alive
+      scope.querySelectorAll('tr[data-ad-detail]').forEach(tr => {
+        const wrap = dest || tr.closest('.gov-table-wrap') || tr.closest('table');
+        tr.querySelectorAll(DETAIL_BOXES).forEach(b => { b.style.display = 'none'; b.dataset.id = ''; (wrap || tr).after(b); });
+        tr.remove();
+      });
+      unmarkRows(scope);
+    }
+    function placeDetail(box, el) {
+      if (!box) return;
+      const prev = box.closest('tr[data-ad-detail]');
+      if (el && el.tagName === 'TR' && el.parentNode) {
+        let tr = el.nextElementSibling;
+        if (!tr || !tr.hasAttribute('data-ad-detail')) {
+          tr = document.createElement('tr');
+          tr.setAttribute('data-ad-detail', '');
+          const td = document.createElement('td');
+          td.colSpan = el.children.length;
+          td.style.padding = '0 0 0.75rem';
+          tr.appendChild(td);
+          el.after(tr);
+        }
+        tr.firstElementChild.appendChild(box);
+        unmarkRows(el.parentNode);
+        el.setAttribute('data-ad-open', '');
+        el.style.background = 'var(--bg-neutral, rgba(127,127,127,0.08))';
+      } else if (el) {                       // a button inside another detail: open just below that detail
+        const card = el.closest('.card');
+        if (card && card !== box && !card.contains(box)) card.after(box);
+      }
+      if (prev && !prev.contains(box)) {       // it moved to another row: close the old one
+        const wrap = prev.closest('.gov-table-wrap') || prev;
+        prev.querySelectorAll(DETAIL_BOXES).forEach(b => { b.style.display = 'none'; b.dataset.id = ''; wrap.after(b); });
+        const opened = prev.previousElementSibling;
+        if (opened) { opened.removeAttribute('data-ad-open'); opened.style.background = ''; }
+        prev.remove();
+      }
+    }
+    function rowFor(act, attr, id) {
+      if (!id) return null;
+      return [...root.querySelectorAll(`tr[data-ad-act="${act}"]`)].find(r => r.getAttribute(attr) === String(id)) || null;
+    }
     const body = () => $('body');
 
     // The AGD store is down (docs/specs/agd-separate-redis.md 4.3): say so in
@@ -292,7 +346,7 @@
       try {
         await Promise.all([loadDetections(true), loadStats()]);
         if (st.section !== 'detections' || st.detView !== view) return;      // moved on meanwhile
-        open.forEach(el => { const now = $(el.dataset.ad); if (now && now !== el) now.replaceWith(el); });
+        open.forEach(el => { const now = $(el.dataset.ad); if (now && now !== el) now.replaceWith(el); else if (!now) body().appendChild(el); });
         await Promise.all(open.map(el => (el.dataset.ad === 'client' ? openClient : openSession)(el.dataset.id, true)));
       } finally {
         btn.disabled = false;
@@ -477,10 +531,11 @@
         </div>
         <div class="card" data-ad="session" style="display:none;"></div>`;
     }
-    function openLog(i) {
+    function openLog(i, el) {
       const r = st.logRows[Number(i)];
       if (!r) return;
       const box = $('session');
+      placeDetail(box, el || rowFor('open-log', 'data-i', i));
       box.dataset.id = '';
       box.style.display = '';
       const row = (k, v) => `<div style="font-size:13px;margin-top:0.4rem;"><b>${esc(k)}</b> ${v}</div>`;
@@ -502,10 +557,12 @@
         <div style="font-size:12px;color:var(--text-muted);margin-top:0.5rem;">Kept in the detection history; the live session may have expired after 24 hours.</div>`;
       box.scrollIntoView({ block: 'nearest' });
     }
-    async function openSession(shs, stay) {
+    async function openSession(shs, stay, el) {
       const s = await call(`/v1/agent-detection/sessions/${encodeURIComponent(shs)}`);
       const it = s.interaction || {};
       const box = $('session');
+      if (!box) return;
+      placeDetail(box, el && el.tagName === 'TR' ? el : (rowFor('open-session', 'data-shs', shs) || el));
       box.dataset.id = shs;
       box.style.display = '';
       box.innerHTML = `<div style="font-weight:600;">${verdict(s.band, s.score, s.display)}${declaredChip(s.declared)} · ${esc(s.browser || 'Unknown browser')}
@@ -525,9 +582,9 @@
           (${esc(it.centre_clicks || 0)} on the exact centre, ${esc(it.clicks_without_move || 0)} with no mouse movement first)</div>
         <div style="font-size:13px;margin-top:0.5rem;"><b>Hidden traps</b> shown: ${esc(((s.traps || {}).shown || []).map(trapName).join(', ') || 'none')};
           set off: ${esc(((s.traps || {}).hits || []).map(h => trapName(h.trap) + (h.code_match ? ' with the code shown to this visit' : h.code_from ? ' with a code shown to another visit' : '')).join(', ') || 'none')}
-          ${(s.links || []).length ? `; linked to ${s.links.map(short).join(' ')}` : ''}
+          ${(s.links || []).length ? `; linked to ${s.links.map(sessionLink).join(' ')}` : ''}
           ${(s.traps || {}).placement === 'assistive' ? '; the instruction was read out to screen readers on this visit' : ''}</div>
-        ${(s.linked_by || []).length ? `<div style="font-size:13px;margin-top:0.5rem;"><b>Its codes were used by</b> ${s.linked_by.map(short).join(' ')}
+        ${(s.linked_by || []).length ? `<div style="font-size:13px;margin-top:0.5rem;"><b>Its codes were used by</b> ${s.linked_by.map(sessionLink).join(' ')}
           <span style="color:var(--text-muted);">(one program runs them all)</span></div>` : ''}
         <div style="font-size:13px;margin-top:0.5rem;"><b>Decoy hits for this visitor</b>${(s.decoys || []).length
           ? `<ul style="margin:0.25rem 0 0 1.1rem;padding:0;">${s.decoys.map(h => `<li>${h.ts ? esc(when(h.ts)) + ' · ' : ''}${esc(decoyName(h.decoy))}
@@ -598,9 +655,11 @@
         <div class="card" data-ad="client" style="display:none;"></div>
         <div class="card" data-ad="session" style="display:none;"></div>`;
     }
-    async function openClient(cid, stay) {
+    async function openClient(cid, stay, el) {
       const c = await call(`/v1/agent-detection/clients/${encodeURIComponent(cid)}`);
       const box = $('client');
+      if (!box) return;
+      placeDetail(box, el || rowFor('open-client', 'data-cid', cid));
       box.dataset.id = cid;
       box.style.display = '';
       const row = (k, v) => `<div style="font-size:13px;margin-top:0.4rem;"><b>${esc(k)}</b> ${v}</div>`;
@@ -1020,6 +1079,7 @@
         : '';
       const box = root.querySelector('[data-ad="dh-table"]');
       if (!box) return;
+      parkDetails(box, box);                 // the boxes go after the table, which is redrawn below
       if (!rows.length) { box.innerHTML = '<div style="font-size:13px;color:var(--text-muted);">No decoy hits yet.</div>'; return; }
       if (!shown.length) { box.innerHTML = '<div style="font-size:13px;color:var(--text-muted);">No hits match.</div>'; return; }
       box.innerHTML = `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
@@ -1244,12 +1304,17 @@
           loadTag();
         }
         if (act === 'det-refresh') await refreshDetections(el);
-        if (act === 'open-session') await openSession(el.dataset.shs);
-        if (act === 'open-log') openLog(el.dataset.i);
+        const rowEl = el.tagName === 'TR' ? el : null;
+        if (rowEl && rowEl.hasAttribute('data-ad-open') && /^open-(session|log|client)$/.test(act)) {
+          parkDetails(rowEl.parentNode);       // clicked the open row again: close its details
+          return;
+        }
+        if (act === 'open-session') await openSession(el.dataset.shs, false, el);
+        if (act === 'open-log') openLog(el.dataset.i, rowEl);
         if (act === 'ex-toggle') { const p = $('ex-panel'); if (p) p.style.display = p.style.display === 'none' ? '' : 'none'; }
         if (act === 'ex-go') await runExport();
         if (act === 'ex-24h') { const now = Math.floor(Date.now() / 1000); await runExport({ from: now - 86400, to: now, recent: true }); }
-        if (act === 'open-client') await openClient(el.dataset.cid);
+        if (act === 'open-client') await openClient(el.dataset.cid, false, el);
         if (act === 'cl-more') { st.clOffset = st.clNext || 0; await loadClients(true); }
         if (act === 'save-mode') await saveMode();
         if (act === 'revoke') {

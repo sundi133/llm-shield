@@ -616,3 +616,87 @@ def test_refresh_keeps_the_filters_and_the_open_visitor(page):
     _settle(own)
     assert own.evaluate("() => window.CALLS.filter(p => p.includes('/clients?')).length") == before + 1
     own.close()
+
+
+def test_a_rows_details_open_right_under_it(page):
+    """Details open in a row under the one clicked (not at the foot of the
+    page); the same row again closes them; another row moves them; a refresh
+    keeps them under their row; the decoy-hits filter never loses them."""
+    own = page.context.browser.new_page()
+    own.set_content("<!doctype html><div id=root></div>")
+    own.add_script_tag(content=(REPO / "static" / "agent-detection-ui.js").read_text())
+    own.evaluate("""() => {
+        const hit = i => ({ shs: String(i).repeat(24), last: 100 + i, band: 'grey', score: 0.5, pages: ['/p' + i], findings: [],
+                            decoy_total: 1, decoys: [{ decoy: 'D2', path: '/.env' + i, ts: 100 + i, ua: 'curl/8' }] });
+        window.AgentDetectionUI.mount({ root: document.getElementById('root'), toast: () => {}, api: async p => {
+            if (p.includes('/stats')) return { days: [{ beacons: 1 }] };
+            if (p.includes('/detections?')) return { scanned: 3, detections: [1, 2, 3].map(hit) };
+            if (p.includes('/sessions/')) return { shs: p.split('/').pop(), band: 'grey', score: 0.5, beacons: 7 };
+            if (p.includes('/clients?')) return { clients: [], next: null };
+            return {}; } });
+    }""")
+    own.click("[data-ad-sec=detections]")
+    _settle(own)
+    under = """n => { const r = document.querySelector(`tr[data-ad-act=open-session][data-shs="${String(n).repeat(24)}"]`);
+                     const d = r && r.nextElementSibling;
+                     return !!(d && d.hasAttribute('data-ad-detail') && d.querySelector('[data-ad=session]')); }"""
+    own.click(f"tr[data-ad-act=open-session][data-shs='{'2' * 24}']")
+    _settle(own)
+    assert own.evaluate(under, 2) and own.locator("tr[data-ad-detail]").count() == 1
+    assert own.get_attribute(f"tr[data-shs='{'2' * 24}']", "data-ad-open") == ""
+    own.click(f"tr[data-ad-act=open-session][data-shs='{'3' * 24}']")        # another row: the details move
+    _settle(own)
+    assert own.evaluate(under, 3) and not own.evaluate(under, 2) and own.locator("tr[data-ad-detail]").count() == 1
+    own.click("[data-ad-act=det-refresh]")                                  # a refresh keeps them under their row
+    _settle(own)
+    assert own.evaluate(under, 3) and own.locator("tr[data-ad-detail]").count() == 1
+    own.click(f"tr[data-ad-act=open-session][data-shs='{'3' * 24}']")        # the same row again: closed
+    _settle(own)
+    assert own.locator("tr[data-ad-detail]").count() == 0 and own.locator("[data-ad=session]").count() == 1
+    assert own.locator("tr[data-ad-open]").count() == 0
+
+    own.click("[data-ad-act=det-view][data-view=hits]")
+    _settle(own)
+    own.click("[data-ad=dh-table] tr[data-ad-act=open-session] >> nth=0")
+    _settle(own)
+    assert own.locator("[data-ad=dh-table] tr[data-ad-detail] [data-ad=session]").count() == 1
+    own.fill("[data-ad=dh-q]", ".env2")                                     # redrawing the table keeps the box
+    _settle(own)
+    assert own.locator("[data-ad=session]").count() == 1 and own.locator("tr[data-ad-detail]").count() == 0
+    own.click("[data-ad=dh-table] tr[data-ad-act=open-session] >> nth=0")
+    _settle(own)
+    assert own.locator("[data-ad=dh-table] tr[data-ad-detail] [data-ad=session]").count() == 1
+    own.close()
+
+
+def test_a_linked_session_opens_with_one_click(page):
+    """'linked to' and 'Its codes were used by' are links: a listed session
+    opens under its own row, an unlisted one replaces the open details."""
+    own = page.context.browser.new_page()
+    own.set_content("<!doctype html><div id=root></div>")
+    own.add_script_tag(content=(REPO / "static" / "agent-detection-ui.js").read_text())
+    own.evaluate("""() => {
+        window.OPENED = [];
+        const S = i => String(i).repeat(24);
+        const hit = i => ({ shs: S(i), last: 100 + i, band: 'grey', score: 0.5, pages: ['/p' + i], findings: [] });
+        window.AgentDetectionUI.mount({ root: document.getElementById('root'), toast: () => {}, api: async p => {
+            if (p.includes('/stats')) return { days: [{ beacons: 1 }] };
+            if (p.includes('/detections?')) return { scanned: 2, detections: [1, 2].map(hit) };
+            if (p.includes('/sessions/')) { const id = p.split('/').pop(); window.OPENED.push(id);
+                return { shs: id, band: 'grey', score: 0.5, links: [S(2)], linked_by: [S(9)], traps: { shown: [], hits: [] } }; }
+            return {}; } });
+    }""")
+    own.click("[data-ad-sec=detections]")
+    _settle(own)
+    own.click(f"tr[data-ad-act=open-session][data-shs='{'1' * 24}']")
+    _settle(own)
+    own.click(f"[data-ad=session] button[data-shs='{'2' * 24}']")            # listed: opens under row 2
+    _settle(own)
+    assert own.evaluate("() => window.OPENED.at(-1)") == "2" * 24
+    assert own.evaluate(f"""() => document.querySelector("tr[data-shs='{'2' * 24}']").nextElementSibling
+                              .querySelector('[data-ad=session]') !== null""")
+    own.click(f"[data-ad=session] button[data-shs='{'9' * 24}']")            # not listed: same panel
+    _settle(own)
+    assert own.evaluate("() => window.OPENED.at(-1)") == "9" * 24
+    assert own.locator("[data-ad=session]").count() == 1 and own.locator("tr[data-ad-detail]").count() == 1
+    own.close()
