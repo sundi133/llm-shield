@@ -185,6 +185,8 @@ kept address and removes every address indicator.
 
 ### Pull the feed
 
+Step-by-step commands, a tested poller and a safe test: [Blocking setup for engineers](/agent-detection-blocking-setup/).
+
 Create a **feed token** under **Enforcement**. It is shown once. A feed token
 can read the feed and nothing else; it is not an API key.
 
