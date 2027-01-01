@@ -31,9 +31,12 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import logging
 import os
 import pathlib
 from typing import Optional
+
+log = logging.getLogger("shield.agent_detection.scoring")
 
 PACK_PATH = pathlib.Path(__file__).with_name("pack.json")
 # SHIELD_AGENT_DETECTION_PACK=legacy: score with the pack before the real-agent
@@ -111,6 +114,9 @@ def add(sess: dict, e: dict) -> dict:
     sess["first"] = ts if not sess["first"] else min(sess["first"], ts)
     sess["last"] = max(sess["last"], ts)
     _add_unique(sess["nets"], req.get("net_hash"))
+    sk = e.get("site_key")
+    if isinstance(sk, str) and sk and not sess.get("site_key"):     # for exports (agd-attribution-export 3.3)
+        sess["site_key"] = sk[:64]
     sig = req.get("sig") or {}
     if sig.get("agent"):
         _add_unique(sess.setdefault("sig_agents", []), str(sig["agent"])[:200], 3)
@@ -489,6 +495,15 @@ def score(sess: dict) -> dict:
     d = declared(sess)
     if d:
         out["declared"] = d
+    from core.agent_detection import attribution
+    if attribution.enabled():
+        try:                             # a label only: never changes score or band
+            a = attribution.for_session(sess, d)
+        except Exception as exc:         # noqa: BLE001 - attribution never stops scoring
+            log.warning("attribution failed: %s", type(exc).__name__)
+            a = None
+        if a:
+            out["attribution"] = a
     return out
 
 

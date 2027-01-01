@@ -1,7 +1,8 @@
 # The worker: python -m core.agent_detection.worker (admin image). Reads the
 # beacon streams, scores sessions. Internal only: no Service, no Route. Needs
 # only REDIS_URL (and SHIELD_AGD_REDIS_URL when agent detection has its own Redis;
-# the optional shield-clickhouse keys when summaries go to ClickHouse).
+# the optional shield-clickhouse keys when summaries or detection history go
+# to ClickHouse).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -26,6 +27,11 @@ spec:
             # optional: request summaries to ClickHouse (docs/agent-detection-deploy.md)
             - name: SHIELD_AGD_SUMMARIES_STORE
               valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_AGD_SUMMARIES_STORE, optional: true } }
+            # optional: detection history in ClickHouse (docs/agent-detection-deploy.md)
+            - name: SHIELD_AGD_HISTORY
+              valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_AGD_HISTORY, optional: true } }
+            - name: SHIELD_AGD_HISTORY_DAYS
+              valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_AGD_HISTORY_DAYS, optional: true } }
             - name: SHIELD_CLICKHOUSE_URL
               valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_CLICKHOUSE_URL, optional: true } }
             - name: SHIELD_CLICKHOUSE_USER

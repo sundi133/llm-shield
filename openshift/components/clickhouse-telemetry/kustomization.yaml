@@ -70,6 +70,12 @@ patches:
                     valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_CLICKHOUSE_USER } }
                   - name: SHIELD_CLICKHOUSE_PASSWORD
                     valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_CLICKHOUSE_PASSWORD } }
+                  # optional: agent detection history (docs/agent-detection-deploy.md); the
+                  # agd-worker reads the same keys
+                  - name: SHIELD_AGD_HISTORY
+                    valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_AGD_HISTORY, optional: true } }
+                  - name: SHIELD_AGD_HISTORY_DAYS
+                    valueFrom: { secretKeyRef: { name: shield-clickhouse, key: SHIELD_AGD_HISTORY_DAYS, optional: true } }
                 volumeMounts:
                   - { name: telemetry-spool, mountPath: /var/lib/shield/spool }
             volumes:

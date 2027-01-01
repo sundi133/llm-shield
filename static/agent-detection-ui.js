@@ -68,6 +68,30 @@
     const why = Object.prototype.hasOwnProperty.call(SIG_REASON, dc.reason) ? `: ${SIG_REASON[dc.reason]}` : '';
     return ` <span class="badge badge-basic" title="${esc(DECLARED_HELP)}">Declared agent: ${esc(dc.name)} (unverified${esc(why)})</span>`;
   }
+  // Tool attribution (docs/specs/agd-attribution-export.md 3.1): a label only, never part of the verdict.
+  const ATTR_LEVEL = { verified: ['badge badge-basic', 'Verified'], high: ['badge badge-danger', 'High confidence'],
+                       medium: ['badge badge-warn', 'Medium confidence'], low: ['badge badge-basic', 'Low confidence'] };
+  const ATTR_HELP = 'Which tool sent this traffic, from the evidence Shield saw. Verified: a checked signature. ' +
+    'High: two kinds of evidence agree. Medium: one hard-to-fake kind (TLS fingerprint or automation traces). ' +
+    'Low: the user agent alone, which anyone can set. It never changes the verdict.';
+  const ATTR_CATEGORY = { ai_agent: 'AI agent', automation_framework: 'Automation framework', http_library: 'HTTP library or script',
+                          scanner: 'Scanner', unknown: 'Unknown' };
+  const ATTR_KIND = { signature: 'Signature', ja4: 'TLS fingerprint', automation: 'Automation trace', ua: 'User agent' };
+  function toolChip(a) {
+    if (!a || !a.name) return '<span style="color:var(--text-muted);">Not identified</span>';
+    const lv = Object.prototype.hasOwnProperty.call(ATTR_LEVEL, a.confidence) ? ATTR_LEVEL[a.confidence] : ATTR_LEVEL.low;
+    return `${esc(a.display || a.name)}<br><span class="${lv[0]}" title="${esc(ATTR_HELP)}">${esc(lv[1])}</span>` +
+      ((a.conflicts || []).length ? ' <span class="badge badge-warn" title="' + esc(a.conflicts.join('; ')) + '">Conflict</span>' : '');
+  }
+  function toolDetail(a) {
+    if (!a || !a.name) return 'Not identified';
+    const lv = Object.prototype.hasOwnProperty.call(ATTR_LEVEL, a.confidence) ? ATTR_LEVEL[a.confidence] : ATTR_LEVEL.low;
+    const cat = Object.prototype.hasOwnProperty.call(ATTR_CATEGORY, a.category) ? ATTR_CATEGORY[a.category] : a.category;
+    return `${esc(a.display || a.name)} · ${esc(cat)} · <span class="${lv[0]}" title="${esc(ATTR_HELP)}">${esc(lv[1])}</span>
+      <ul style="margin:0.25rem 0 0 1.1rem;padding:0;">${(a.evidence || []).map(e => `<li>${esc(Object.prototype.hasOwnProperty.call(ATTR_KIND, e.kind) ? ATTR_KIND[e.kind] : e.kind)}:
+        <code>${esc(e.value)}</code>${e.supports && e.supports !== a.name ? ' (points to ' + esc(e.supports) + ')' : ''}</li>`).join('')}
+        ${(a.conflicts || []).map(c => `<li style="color:var(--warning, #b45309);">Conflict: ${esc(c)}</li>`).join('')}</ul>`;
+  }
   const GPU_CLASS = { gpu: 'real graphics card', software: 'software graphics, common in cloud browsers',
                       vm: 'virtual machine graphics', unavailable: 'graphics blocked or off', none: 'no graphics reported' };
   const TRAPS = { T1: 'hidden instruction', T2: 'hidden link', T4: 'hidden form field' };
@@ -114,8 +138,10 @@
   function mount(opts) {
     const root = opts.root, api = opts.api, apiBase = opts.apiBase || '';
     const toast = opts.toast || ((m) => alert(m));
+    // Raw authenticated GET (a Response), for file downloads; api() parses JSON.
+    const download = opts.download || null;
     const st = { section: 'tag', band: 'flagged', detView: 'visitors', detail: null, clVerdict: 'flagged', clQ: '', clOffset: 0,
-                 detSeq: 0, clSeq: 0 };
+                 detSeq: 0, clSeq: 0, range: '24h', logRows: [], exFormat: 'csv', exRange: '7d' };
 
     root.innerHTML = `
       <div class="card" style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;" data-ad="stats">Loading...</div>
@@ -273,11 +299,30 @@
         icon.style.animation = '';
       }
     }
+    // Past 24 hours the list reads the detection log in ClickHouse (agd-attribution-export 3.2).
+    const RANGES = { '24h': ['Last 24 hours', 1], '7d': ['Last 7 days', 7], '30d': ['Last 30 days', 30], '90d': ['Last 90 days', 90] };
+    function rangeSelect() {
+      return `<select data-ad="range" aria-label="Time range">${Object.keys(RANGES).map(k =>
+        `<option value="${k}" ${k === st.range ? 'selected' : ''}>${esc(RANGES[k][0])}</option>`).join('')}</select>`;
+    }
     async function loadDetections(quiet) {
       if (st.detView === 'hits') return loadDecoyHits(quiet);
       if (st.detView === 'clients') return loadClients();
       const seq = ++st.detSeq;                       // only the latest load draws
       if (!quiet) body().innerHTML = 'Loading...';
+      let note = '';
+      if (st.range !== '24h' && Object.prototype.hasOwnProperty.call(RANGES, st.range)) {
+        const from = Math.floor(Date.now() / 1000) - RANGES[st.range][1] * 86400;
+        let h = null;
+        try {
+          h = await call(`/v1/agent-detection/history?band=${encodeURIComponent(st.band)}&from=${from}&limit=500`);
+        } catch (e) {
+          note = 'Detection history is unavailable right now, so this shows the last 24 hours.';
+        }
+        if (seq !== st.detSeq) return;
+        if (h && h.enabled) return drawLog(h.detections || []);
+        if (h && !h.enabled) note = 'History is off: this shows the last 24 hours. Your administrator can keep detections for up to 90 days (detection history in ClickHouse).';
+      }
       const d = await call(`/v1/agent-detection/detections?band=${encodeURIComponent(st.band)}&limit=200`);
       if (seq !== st.detSeq) return;
       const rows = d.detections || [];
@@ -290,24 +335,172 @@
                 { flagged: 'Likely AI agents and needs review', clear_agent: 'Likely AI agents', grey: 'Needs review',
                   declared: 'Declared AI agents', all: 'All sessions' }[b]}</option>`).join('')}
             </select>
+            ${rangeSelect()}
             <span style="font-size:12px;color:var(--text-muted);">${rows.length} shown, last 24 h</span>
+            ${exportButton()}
           </div>
+          ${exportPanel()}
+          ${note ? `<div style="font-size:12px;color:var(--warning, #b45309);margin-bottom:0.5rem;">${esc(note)}</div>` : ''}
           <div style="font-size:12px;color:var(--text-muted);margin-bottom:0.5rem;">Each visit is scored from what the
             browser did on your pages. <b>Strong</b>: enough on its own to need review. <b>Supporting</b>: counts only
             together with other evidence. Click a row for the details. ${esc(BAND_HELP)}</div>
           ${rows.length ? `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
-            <th>Last seen</th><th>Visit</th><th>Verdict</th><th>Why</th><th>Suggested action</th><th>Fleet</th></tr></thead><tbody>
+            <th>Last seen</th><th>Visit</th><th>Verdict</th><th>Tool</th><th>Why</th><th>Suggested action</th><th>Fleet</th></tr></thead><tbody>
             ${rows.map(r => `<tr data-ad-act="open-session" data-shs="${esc(r.shs)}" style="cursor:pointer;">
               <td>${esc(when(r.last))}</td>
               <td style="font-size:12px;">${esc((r.pages || []).join(', ') || '(no page)')}<br>
                 <span style="color:var(--text-muted);">${esc(r.browser || 'Unknown browser')}</span></td>
               <td style="white-space:nowrap;">${verdict(r.band, r.score, r.display)}${declaredChip(r.declared)}</td>
+              <td style="font-size:12px;">${toolChip(r.attribution)}</td>
               <td style="font-size:12px;">${findings(r.findings) || '<span style="color:var(--text-muted);">Nothing unusual</span>'}</td>
               <td style="font-size:12px;">${action(r.band, r.display)}</td>
               <td>${r.fleet_id ? short(r.fleet_id) : ''}</td></tr>`).join('')}
             </tbody></table></div>` : '<div style="font-size:13px;color:var(--text-muted);">Nothing flagged in the last 24 hours.</div>'}
         </div>
         <div class="card" data-ad="session" style="display:none;"></div>`;
+    }
+    // ── Export (agd-attribution-export task 3): CSV or JSON Lines, every evidence field ──
+    const EX_RANGES = { '24h': ['Last 24 hours', 1], '7d': ['Last 7 days', 7], '30d': ['Last 30 days', 30],
+                        '90d': ['Last 90 days', 90], custom: ['Custom dates', 0] };
+    function exportButton() {
+      return download ? '<button class="small" data-ad-act="ex-toggle" style="margin-left:auto;">Export</button>' : '';
+    }
+    function exportPanel() {
+      if (!download) return '';
+      const opt = (o, v) => Object.keys(o).map(k => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(o[k][0] || o[k])}</option>`).join('');
+      return `<div data-ad="ex-panel" style="display:none;border:1px solid var(--border);border-radius:6px;padding:0.6rem;margin-bottom:0.6rem;font-size:13px;">
+          <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+            <label>Format <select data-ad="ex-format">${opt({ csv: ['CSV (spreadsheet)'], json: ['JSON Lines'], pdf: ['PDF report'] }, st.exFormat)}</select></label>
+            <label>Range <select data-ad="ex-range">${opt(EX_RANGES, st.exRange)}</select></label>
+            <span data-ad="ex-dates" style="display:${st.exRange === 'custom' ? 'inline-flex' : 'none'};gap:0.3rem;align-items:center;">
+              <input type="date" data-ad="ex-from" aria-label="From"> to <input type="date" data-ad="ex-to" aria-label="To"></span>
+            <button class="small primary" data-ad-act="ex-go">Download</button>
+          </div>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:0.4rem;">Uses the verdict filter above. Every row carries
+            timestamps, the session or client id, user agent, TLS fingerprints, salted network hashes, pages, reasons, score
+            and the tool with its confidence and evidence. No IP addresses are kept, so none are exported. Up to 50,000 rows.
+            The PDF report summarises the range and details the 50 most serious detections.</div>
+          <div data-ad="ex-msg" style="font-size:12px;margin-top:0.4rem;"></div>
+        </div>`;
+    }
+    function exportRange() {
+      const now = Math.floor(Date.now() / 1000);
+      if (st.exRange !== 'custom') return { from: now - EX_RANGES[st.exRange][1] * 86400, to: now };
+      const f = ($('ex-from') || {}).value, t = ($('ex-to') || {}).value;
+      if (!f || !t) return null;
+      return { from: Math.floor(Date.parse(f + 'T00:00:00Z') / 1000), to: Math.floor(Date.parse(t + 'T23:59:59Z') / 1000) };
+    }
+    async function runExport(rangeOverride) {
+      const msg = $('ex-msg');
+      const say = (html, warn) => { if (msg) msg.innerHTML = `<span style="color:${warn ? 'var(--warning, #b45309)' : 'var(--text-muted)'};">${html}</span>`; };
+      const r = rangeOverride || exportRange();
+      if (!r) return say('Pick both dates.', true);
+      if (r.to < r.from) return say('The start date must be before the end date.', true);
+      say('Preparing the file...');
+      // The report opens in a new tab, where the browser's Save as PDF makes the file.
+      // The tab is opened now, inside the click, so pop-up blockers allow it.
+      const tab = st.exFormat === 'pdf' ? window.open('', '_blank') : null;
+      if (tab) { try { tab.opener = null; tab.document.title = 'Preparing the report...'; } catch (e) { /* cross-origin */ } }
+      const shut = () => { if (tab) try { tab.close(); } catch (e) { /* already closed */ } };
+      const q = `format=${encodeURIComponent(st.exFormat)}&band=${encodeURIComponent(st.band)}&from=${r.from}&to=${r.to}${r.recent ? '&source=recent' : ''}`;
+      let res;
+      try {
+        res = await download(`/v1/agent-detection/export?${q}`);
+      } catch (e) { shut(); return say(esc(e.message || 'Download failed'), true); }
+      if (!res.ok) {
+        shut();
+        let d = '';
+        try { d = (await res.json()).detail || ''; } catch (e) { /* not JSON */ }
+        if (res.status === 503 && !rangeOverride) {
+          return say(`${esc(d || 'Detection history is unavailable.')} <button class="small" data-ad-act="ex-24h">Export last 24 hours</button>`, true);
+        }
+        return say(esc(d || `HTTP ${res.status}`), true);
+      }
+      const name = ((res.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1]
+        || `agent-detections.${st.exFormat === 'csv' ? 'csv' : 'jsonl'}`;
+      const rows = res.headers.get('X-Shield-Export-Rows') || '0';
+      if (st.exFormat === 'pdf') {
+        const url = URL.createObjectURL(new Blob([await res.text()], { type: 'text/html' }));
+        if (tab) tab.location.href = url;
+        else { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); }
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        const extra = res.headers.get('X-Shield-Export-Source') === 'recent' && (r.to - r.from) > 86400 + 60
+          ? ' History is off: it covers the last 24 hours only.' : '';
+        return say(`${tab ? 'The report opened in a new tab' : 'The report was downloaded'} (${esc(rows)} detections). `
+          + `Use Print, then Save as PDF.${esc(extra)}`, !!extra);
+      }
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a');
+      a.href = url; a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const notes = [];
+      if (res.headers.get('X-Shield-Export-Source') === 'recent' && (r.to - r.from) > 86400 + 60) {
+        notes.push('History is off: the file covers the last 24 hours only.');
+      }
+      if (res.headers.get('X-Shield-Export-Truncated') === '1') notes.push('Stopped at 50,000 rows: narrow the range for the rest.');
+      say(`Downloaded ${esc(rows)} rows.${notes.length ? ' ' + esc(notes.join(' ')) : ''}`, notes.length > 0);
+    }
+    function bandSelect() {
+      return `<select data-ad="band">
+        ${['flagged', 'clear_agent', 'grey', 'declared', 'all'].map(b => `<option value="${b}" ${b === st.band ? 'selected' : ''}>${
+          { flagged: 'Likely AI agents and needs review', clear_agent: 'Likely AI agents', grey: 'Needs review',
+            declared: 'Declared AI agents', all: 'All sessions' }[b]}</option>`).join('')}
+      </select>`;
+    }
+    function logVerdict(r) { return r.kind === 'raw_client' ? clBand(r.band) : verdict(r.band, r.score, null); }
+    function logWhy(r) { return r.kind === 'raw_client' ? clSignals(r.signals) : findings(r.findings); }
+    function drawLog(rows) {
+      st.logRows = rows;
+      body().innerHTML = `
+        <div class="card">
+          ${detViews()}
+          <div style="display:flex;gap:0.5rem;align-items:center;margin-bottom:0.5rem;">
+            ${bandSelect()}${rangeSelect()}
+            <span style="font-size:12px;color:var(--text-muted);">${esc(rows.length)} shown${rows.length >= 500 ? ' (the newest 500; export for the rest)' : ''}</span>
+            ${exportButton()}
+          </div>
+          ${exportPanel()}
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:0.5rem;">From the detection history: the latest state of
+            each tag visit and raw client that was flagged or changed verdict in this range. Click a row for the evidence kept.</div>
+          ${rows.length ? `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
+            <th>Last seen</th><th>Visit or client</th><th>Verdict</th><th>Tool</th><th>Why</th><th>Fleet</th></tr></thead><tbody>
+            ${rows.map((r, i) => `<tr data-ad-act="open-log" data-i="${i}" style="cursor:pointer;">
+              <td>${esc(when(r.last))}</td>
+              <td style="font-size:12px;">${r.kind === 'raw_client'
+                ? `${esc(clientOf(r.ua) || 'No user agent')}<br><span style="color:var(--text-muted);">Raw client · ${esc((r.pages || []).slice(0, 3).join(', '))}</span>`
+                : `${esc((r.pages || []).join(', ') || '(no page)')}<br><span style="color:var(--text-muted);">${esc(r.browser || 'Unknown browser')}</span>`}</td>
+              <td style="white-space:nowrap;">${logVerdict(r)}${declaredChip(r.declared)}</td>
+              <td style="font-size:12px;">${toolChip(r.attribution)}</td>
+              <td style="font-size:12px;">${logWhy(r) || '<span style="color:var(--text-muted);">Nothing unusual</span>'}</td>
+              <td>${r.fleet_id ? short(r.fleet_id) : ''}</td></tr>`).join('')}
+            </tbody></table></div>` : '<div style="font-size:13px;color:var(--text-muted);">Nothing flagged in this range.</div>'}
+        </div>
+        <div class="card" data-ad="session" style="display:none;"></div>`;
+    }
+    function openLog(i) {
+      const r = st.logRows[Number(i)];
+      if (!r) return;
+      const box = $('session');
+      box.dataset.id = '';
+      box.style.display = '';
+      const row = (k, v) => `<div style="font-size:13px;margin-top:0.4rem;"><b>${esc(k)}</b> ${v}</div>`;
+      const none = '<span style="color:var(--text-muted);">none</span>';
+      const client = r.kind === 'raw_client';
+      box.innerHTML = `<div style="font-weight:600;">${logVerdict(r)}${declaredChip(r.declared)}
+          · ${esc(client ? (clientOf(r.ua) || 'No user agent') : (r.browser || 'Unknown browser'))}
+          <span style="font-weight:400;font-size:12px;color:var(--text-muted);">${esc(client ? 'raw client' : 'session')} ${short(r.id)}</span></div>
+        <div style="font-size:12px;color:var(--text-muted);margin:0.25rem 0 0.5rem;">${esc(when(r.first))} to ${esc(when(r.last))}
+          · ${esc(r.requests)} ${client ? 'requests' : 'reports'}${r.band_before ? ' · was ' + esc(r.band_before) : ''} · detector pack ${esc(r.pack || '')}</div>
+        ${row('Why', logWhy(r) || (r.reasons || []).map(x => esc(x)).join('<br>') || 'Nothing unusual')}
+        ${row('Tool', toolDetail(r.attribution))}
+        ${row('User agent', r.ua ? `<code>${esc(r.ua)}</code>` : none)}
+        ${row('TLS fingerprint', (r.ja4s || []).length ? r.ja4s.map(j => `<code>${esc(j)}</code>`).join(' ') : none)}
+        ${row('Networks (salted hashes)', (r.networks || []).length ? r.networks.map(n => `<code>${esc(String(n).slice(0, 12))}</code>`).join(' ') : none)}
+        ${row(client ? 'Most requested' : 'Pages', esc((r.pages || []).join(', ')) || none)}
+        ${row('Decoy and trap hits', `${esc(r.decoy_total)} decoy, ${esc(r.trap_hits)} trap`)}
+        ${row('Linked', (r.links || []).length ? r.links.map(short).join(' ') : none)}
+        <div style="font-size:12px;color:var(--text-muted);margin-top:0.5rem;">Kept in the detection history; the live session may have expired after 24 hours.</div>`;
+      box.scrollIntoView({ block: 'nearest' });
     }
     async function openSession(shs, stay) {
       const s = await call(`/v1/agent-detection/sessions/${encodeURIComponent(shs)}`);
@@ -321,6 +514,7 @@
           · ${esc(s.beacons)} reports · ${esc(s.clients)} browser(s) · ${esc(s.networks)} network(s) · detector pack ${esc(s.pack)}</div>
         <div style="font-size:13px;"><b>Why</b>${findings(s.findings) || ' Nothing unusual'}</div>
         <div style="font-size:13px;margin-top:0.5rem;"><b>Suggested action</b> ${action(s.band, s.display)}</div>
+        <div style="font-size:13px;margin-top:0.5rem;"><b>Tool</b> ${toolDetail(s.attribution)}</div>
         <details style="font-size:12px;margin-top:0.5rem;"><summary>Technical detail</summary>
           ${(s.reasons || []).map(x => esc(x)).join('<br>') || 'none'}</details>
         <div style="font-size:13px;margin-top:0.5rem;"><b>Pages</b> ${esc((s.pages || []).join(' → '))}</div>
@@ -386,13 +580,14 @@
             <span style="font-size:12px;color:var(--text-muted);">${esc(rows.length)} shown, last 24 h</span>
           </div>
           ${rows.length ? `<div class="gov-table-wrap"><table class="gov-table"><thead><tr>
-            <th>Last seen</th><th>Client</th><th>Requests</th><th>Verdict</th><th>Why</th><th>Suggested action</th></tr></thead><tbody>
+            <th>Last seen</th><th>Client</th><th>Requests</th><th>Verdict</th><th>Tool</th><th>Why</th><th>Suggested action</th></tr></thead><tbody>
             ${rows.map(r => `<tr data-ad-act="open-client" data-cid="${esc(r.id)}" style="cursor:pointer;">
               <td>${esc(when(r.last))}</td>
               <td style="font-size:12px;" title="${esc(r.ua)}">${esc(clientOf(r.ua) || 'No user agent')}<br>
                 <span style="color:var(--text-muted);">${esc(Object.keys(r.top || {}).slice(0, 3).join(', '))}</span></td>
               <td>${esc(r.requests)}</td>
               <td style="white-space:nowrap;">${clBand(r.band)}</td>
+              <td style="font-size:12px;">${toolChip(r.attribution)}</td>
               <td style="font-size:12px;">${clSignals(r.signals) || '<span style="color:var(--text-muted);">Nothing unusual</span>'}</td>
               <td style="font-size:12px;">${esc(own(CL_ACTION, r.band) ? CL_ACTION[r.band] : '')}</td></tr>`).join('')}
             </tbody></table></div>
@@ -414,7 +609,9 @@
         <div style="font-size:12px;color:var(--text-muted);margin:0.25rem 0 0.5rem;">${esc(when(c.first))} to ${esc(when(c.last))}
           · ${esc(c.requests)} requests · detector pack ${esc(c.pack)}${c.measured ? '' : ' (first-guess thresholds: Needs review at most)'}</div>
         ${row('Why', (c.reasons || []).map(x => esc(x)).join('<br>') || 'Nothing unusual')}
+        ${row('Tool', toolDetail(c.attribution))}
         ${row('User agent', `<code>${esc(c.ua || 'none')}</code>`)}
+        ${row('TLS fingerprint', (c.ja4s || []).length ? c.ja4s.map(j => `<code>${esc(j)}</code>`).join(' ') : '<span style="color:var(--text-muted);">not sent by your edge</span>')}
         ${row('Routes', esc(pairs(c.routes) || 'none') + ' · status ' + esc(pairs(c.status) || 'none'))}
         ${row('Most requested', esc(pairs(c.top) || 'none'))}
         ${row('What it tried', `${esc(c.templates)} different routes, up to ${esc(c.most_ids)} IDs on one route,
@@ -997,6 +1194,12 @@
     root.addEventListener('input', e => { if (e.target.matches('[data-ad^="dh-"]')) renderDecoyHits(); });
     root.addEventListener('change', async e => {
       if (e.target.matches('[data-ad="band"]')) { st.band = e.target.value; loadDetections(); }
+      if (e.target.matches('[data-ad="range"]')) { st.range = e.target.value; loadDetections(); }
+      if (e.target.matches('[data-ad="ex-format"]')) st.exFormat = e.target.value;
+      if (e.target.matches('[data-ad="ex-range"]')) {
+        st.exRange = e.target.value;
+        const d = $('ex-dates'); if (d) d.style.display = st.exRange === 'custom' ? 'inline-flex' : 'none';
+      }
       if (e.target.matches('[data-ad="cl-verdict"]')) { st.clVerdict = e.target.value; loadClients(); }
       if (e.target.matches('[data-ad="cl-q"]')) { st.clQ = e.target.value; loadClients(); }
       if (e.target.matches('[data-ad-act-change="placement"]')) {
@@ -1042,6 +1245,10 @@
         }
         if (act === 'det-refresh') await refreshDetections(el);
         if (act === 'open-session') await openSession(el.dataset.shs);
+        if (act === 'open-log') openLog(el.dataset.i);
+        if (act === 'ex-toggle') { const p = $('ex-panel'); if (p) p.style.display = p.style.display === 'none' ? '' : 'none'; }
+        if (act === 'ex-go') await runExport();
+        if (act === 'ex-24h') { const now = Math.floor(Date.now() / 1000); await runExport({ from: now - 86400, to: now, recent: true }); }
         if (act === 'open-client') await openClient(el.dataset.cid);
         if (act === 'cl-more') { st.clOffset = st.clNext || 0; await loadClients(true); }
         if (act === 'save-mode') await saveMode();

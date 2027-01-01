@@ -14,6 +14,10 @@ Portal reads (R7, spec section 9):
   GET    /v1/agent-detection/detections?band=     flagged sessions with reasons (clear_agent, grey, all,
                                                    declared: sessions naming an agent, any band)
   GET    /v1/agent-detection/sessions/{shs}       one session's summary and verdict
+  GET    /v1/agent-detection/export?format=csv|json|pdf&from=&to=&band=&kind=&limit=   detection log
+                                                   download (agd-attribution-export 3.3 and 4), 6 a minute
+  GET    /v1/agent-detection/history?from=&to=&band=&kind=&limit=   detections past 24 h from
+                                                   ClickHouse (agd-attribution-export 3.2); enabled false when off
   GET    /v1/agent-detection/fleets               fleets seen in the last 24 h
   GET    /v1/agent-detection/stats?days=          daily counters
   GET    /v1/agent-detection/tag                  install snippets per site key, and whether beacons arrive
@@ -55,12 +59,13 @@ from __future__ import annotations
 from typing import Any, Optional
 
 import hashlib
+import io
 import json
 import os
 import re
 import time
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
@@ -417,7 +422,15 @@ def _summary(s: dict) -> dict:
             "decoys": (s.get("decoys") or [])[:20], "pseudo": bool(s.get("pseudo")),
             "decoy_total": s.get("decoy_total", len(s.get("decoys") or [])),
             "findings": scoring.findings_of(v), "browser": scoring.browser_label(s),
-            "declared": v.get("declared"), "display": scoring.display_label(s, v)}
+            "declared": v.get("declared"), "display": scoring.display_label(s, v),
+            **_attribution_of(v)}
+
+
+def _attribution_of(v: dict) -> dict:
+    """Tool attribution (agd-attribution-export 3.1); None for verdicts stored
+    before it existed. Left out when SHIELD_AGD_ATTRIBUTION=off."""
+    from core.agent_detection import attribution
+    return {"attribution": v.get("attribution")} if attribution.enabled() else {}
 
 
 @router.get("/v1/agent-detection/detections")
@@ -457,6 +470,214 @@ def get_session(shs: str, request: Request):
         raise HTTPException(status_code=404, detail="no such session")
     from core.agent_detection import scoring
     return {**_summary(s), "interaction": scoring.interaction(s), "automation": s.get("automation", {})}
+
+
+# ── detection log (agd-attribution-export spec 3.2 and 4) ───────────────
+
+_LOG_BANDS = {"flagged": ("clear_agent", "grey", "needs_review", "proof"), "clear_agent": ("clear_agent",),
+              "grey": ("grey",), "needs_review": ("needs_review",), "proof": ("proof",),
+              "declared": (), "all": ()}
+_LOG_KINDS = ("all", "tag_session", "raw_client")
+LOG_UNAVAILABLE = "Detection history is unavailable; try again or export the last 24 hours"
+
+
+def _when(v: Optional[str], default: float) -> float:
+    """ISO 8601 or epoch seconds; 400 on anything else."""
+    if v is None or str(v).strip() == "":
+        return default
+    v = str(v).strip()
+    try:
+        return float(v)
+    except ValueError:
+        pass
+    from datetime import datetime, timezone
+    try:
+        d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="from and to must be ISO 8601 or epoch seconds") from None
+    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def log_range(frm: Optional[str], to: Optional[str], max_days: int, now: Optional[float] = None) -> tuple[float, float]:
+    now = time.time() if now is None else now
+    until = _when(to, now)
+    since = _when(frm, until - 86_400)
+    if since > until:
+        raise HTTPException(status_code=400, detail="from must be before to")
+    if until - since > max_days * 86_400 + 1:
+        raise HTTPException(status_code=400, detail=f"the range can be at most {max_days} days")
+    return since, until
+
+
+def _log_view(r: dict) -> dict:
+    """One detection-log row in the shape the portal list reads (like _summary)."""
+    from core.agent_detection import attribution
+    ev = r.get("attr_evidence") or {}
+    attr = None
+    if r.get("attr_name"):
+        attr = {"name": r["attr_name"], "category": r.get("attr_category") or "unknown",
+                "confidence": r.get("attr_confidence") or "low", "evidence": ev.get("evidence") or [],
+                "conflicts": ev.get("conflicts") or []}
+        attr["display"] = attribution.display_for(attr)
+    client = r.get("kind") == "raw_client"
+    findings = r.get("findings")
+    out = {"kind": r.get("kind"), "id": r.get("id"), "shs": None if client else r.get("id"),
+           "site_key": r.get("site_key") or "", "first": r.get("first_seen"), "last": r.get("last_seen"),
+           "updated": r.get("updated"), "band": r.get("band"), "band_before": r.get("band_before") or None,
+           "score": None if client else r.get("score"), "reasons": r.get("reasons") or [],
+           "findings": [] if client else (findings if isinstance(findings, list) else []),
+           "signals": (findings or {}).get("signals") if client and isinstance(findings, dict) else None,
+           "declared": ({"name": r["declared_name"], "by": r.get("declared_by") or None,
+                         "verified": bool(r.get("declared_verified"))} if r.get("declared_name") else None),
+           "ua": r.get("ua") or "", "browser": r.get("browser") or "", "ja4s": r.get("ja4s") or [],
+           "networks": r.get("net_hashes") or [], "device": r.get("device_hash") or None,
+           "renderer_class": r.get("renderer_class") or None, "pages": r.get("paths") or [],
+           "requests": r.get("requests") or 0, "decoy_total": r.get("decoy_hits") or 0,
+           "trap_hits": r.get("trap_hits") or 0, "links": r.get("links") or [],
+           "fleet_id": r.get("fleet_id") or None, "pack": r.get("pack") or None}
+    if attribution.enabled():
+        out["attribution"] = attr
+    return out
+
+
+@router.get("/v1/agent-detection/history")
+def list_detection_log(request: Request, band: str = "flagged", kind: str = "all", limit: int = 500,
+                       frm: Optional[str] = Query(None, alias="from"), to: Optional[str] = None):
+    """Detections from the ClickHouse log: the newest state of each one updated
+    in the range, newest first. History off: enabled false and no rows (the
+    portal then lists the 24-hour store). ClickHouse down: 503, never a silent
+    fallback to 24 hours."""
+    _on()
+    tid = _tenant(request)
+    from core.agent_detection import history as dlog
+    if band not in _LOG_BANDS:
+        raise HTTPException(status_code=400, detail=f"band must be one of {', '.join(_LOG_BANDS)}")
+    if kind not in _LOG_KINDS:
+        raise HTTPException(status_code=400, detail=f"kind must be one of {', '.join(_LOG_KINDS)}")
+    since, until = log_range(frm, to, dlog.days())
+    limit = max(1, min(int(limit), 500))
+    if not dlog.enabled():
+        return {"enabled": False, "detections": [], "from": since, "to": until, "days": dlog.days()}
+    from storage.clickhouse_sink import TelemetryStoreUnavailable
+    try:
+        rows = dlog.read(tid, since=since, until=until, bands=_LOG_BANDS[band], kind=kind,
+                         limit=limit if band != "declared" else 5000)
+    except (TelemetryStoreUnavailable, RuntimeError):
+        raise HTTPException(status_code=503, detail=LOG_UNAVAILABLE) from None
+    if band == "declared":
+        rows = [r for r in rows if r.get("declared_name")][:limit]
+    return {"enabled": True, "detections": [_log_view(r) for r in rows], "from": since, "to": until,
+            "days": dlog.days()}
+
+
+_EXPORT_TYPES = {"csv": "text/csv; charset=utf-8", "json": "application/x-ndjson; charset=utf-8"}
+
+
+def _export_name(tid: str, since: float, until: float, ext: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", tid)[:64] or "tenant"
+    day = lambda t: time.strftime("%Y%m%d", time.gmtime(t))      # noqa: E731
+    return f"agent-detections-{safe}-{day(since)}-{day(until)}.{ext}"
+
+
+def _export_report(request: Request, tid: str, rows, *, since: float, until: float, band: str, kind: str,
+                   limit: int, source: str) -> Response:
+    """format=pdf (spec D1 A): a print-ready HTML report. The portal opens it
+    and the browser's Save as PDF makes the file. Served as an attachment with
+    a no-script CSP, so it never renders as a page on the admin origin."""
+    from core.agent_detection import report
+    from storage.clickhouse_sink import TelemetryStoreUnavailable
+    try:
+        page, n, truncated = report.build(rows, tenant=tid, since=since, until=until, source=source, limit=limit)
+    except (TelemetryStoreUnavailable, RuntimeError):
+        raise HTTPException(status_code=503, detail=LOG_UNAVAILABLE) from None
+    _audit(request, tid, "agd_export", format="pdf", since=round(since), until=round(until), band=band,
+           kind=kind, rows=n, truncated=truncated, source=source)
+    headers = {"Content-Disposition": f'attachment; filename="{_export_name(tid, since, until, "html")}"',
+               "Content-Security-Policy": report.CSP, "X-Content-Type-Options": "nosniff",
+               "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
+               "X-Shield-Export-Source": source, "X-Shield-Export-Rows": str(n),
+               "X-Shield-Export-Note": "Print-ready HTML: open it and use the browser's Save as PDF",
+               "Access-Control-Expose-Headers": "X-Shield-Export-Source, X-Shield-Export-Rows, X-Shield-Export-Truncated, Content-Disposition"}
+    if truncated:
+        headers["X-Shield-Export-Truncated"] = "1"
+    return Response(page, media_type="text/html; charset=utf-8", headers=headers)
+
+
+@router.get("/v1/agent-detection/export")
+def export_detections(request: Request, format: str = "csv", band: str = "flagged", kind: str = "all",
+                      limit: int = 50_000, frm: Optional[str] = Query(None, alias="from"),
+                      to: Optional[str] = None, source: str = "auto"):
+    """The detection log as a file. Reads the ClickHouse history when it is on,
+    else the 24-hour stores (X-Shield-Export-Source says which); source=recent
+    forces the 24-hour stores (the portal's fallback when ClickHouse is down). The file is
+    built first in a spooled temporary file (memory capped, then disk), so the
+    row count and truncation headers are exact and a store failure is a 503,
+    never a file cut off half way."""
+    _on()
+    tid = _tenant(request)
+    import tempfile
+    from core.agent_detection import export as agx
+    from core.agent_detection import history as dlog
+    if format not in _EXPORT_TYPES and format != "pdf":
+        raise HTTPException(status_code=400, detail="format must be csv, json or pdf")
+    if band not in _LOG_BANDS:
+        raise HTTPException(status_code=400, detail=f"band must be one of {', '.join(_LOG_BANDS)}")
+    if kind not in _LOG_KINDS:
+        raise HTTPException(status_code=400, detail=f"kind must be one of {', '.join(_LOG_KINDS)}")
+    if source not in ("auto", "recent"):
+        raise HTTPException(status_code=400, detail="source must be auto or recent")
+    since, until = log_range(frm, to, dlog.days())
+    limit = max(1, min(int(limit), agx.MAX_ROWS))
+    if not agx.LIMITER.allow(tid):
+        raise HTTPException(status_code=429, detail="At most 6 exports a minute; try again shortly",
+                            headers={"Retry-After": "60"})
+    declared_only = band == "declared"
+    bands = _LOG_BANDS[band]
+    if source == "auto" and dlog.enabled():
+        source = "clickhouse"
+        rows = agx.from_log(tid, since=since, until=until, bands=bands, declared_only=declared_only,
+                            kind=kind, limit=limit + 1)
+    else:
+        source = "recent"
+        rows = agx.from_recent(tid, _store(), since=max(since, time.time() - 86_400), until=until, bands=bands,
+                               declared_only=declared_only, kind=kind, limit=limit + 1)
+    from storage.clickhouse_sink import TelemetryStoreUnavailable
+    if format == "pdf":
+        return _export_report(request, tid, rows, since=since, until=until, band=band, kind=kind, limit=limit,
+                              source=source)
+    buf = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+    text = io.TextIOWrapper(buf, encoding="utf-8", newline="")
+    try:
+        n, truncated = agx.write(format, rows, text, limit)
+        text.flush()
+    except (TelemetryStoreUnavailable, RuntimeError):
+        text.close()
+        raise HTTPException(status_code=503, detail=LOG_UNAVAILABLE) from None
+    except BaseException:
+        text.close()
+        raise
+    text.detach()
+    buf.seek(0)
+    _audit(request, tid, "agd_export", format=format, since=round(since), until=round(until), band=band,
+           kind=kind, rows=n, truncated=truncated, source=source)
+
+    def chunks():
+        try:
+            while True:
+                b = buf.read(64 * 1024)
+                if not b:
+                    break
+                yield b
+        finally:
+            buf.close()
+    headers = {"Content-Disposition": f'attachment; filename="{_export_name(tid, since, until, format if format == "csv" else "jsonl")}"',
+               "X-Shield-Export-Source": source, "X-Shield-Export-Rows": str(n),
+               "Cache-Control": "no-store",
+               "Access-Control-Expose-Headers": "X-Shield-Export-Source, X-Shield-Export-Rows, X-Shield-Export-Truncated, Content-Disposition"}
+    if truncated:
+        headers["X-Shield-Export-Truncated"] = "1"
+    from fastapi.responses import StreamingResponse
+    return StreamingResponse(chunks(), media_type=_EXPORT_TYPES[format], headers=headers)
 
 
 @router.get("/v1/agent-detection/clients")

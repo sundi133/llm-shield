@@ -17,6 +17,9 @@
 -- agd_requests (agent detection request summaries) keeps 24 hours. If you raise
 -- SHIELD_AGD_SUMMARY_RETAIN_S past that, also run
 -- ALTER TABLE shield.agd_requests MODIFY TTL toDateTime(inserted) + INTERVAL <n> SECOND.
+-- agd_detections (agent detection history) keeps SHIELD_AGD_HISTORY_DAYS, 90 by
+-- default. To change it on an existing table, run
+-- ALTER TABLE shield.agd_detections MODIFY TTL toDateTime(inserted) + INTERVAL <n> DAY.
 
 CREATE DATABASE IF NOT EXISTS shield;
 
@@ -270,3 +273,48 @@ PARTITION BY toDate(inserted)
 ORDER BY (tenant_id, toStartOfFiveMinutes(inserted), cid, shs, ts)
 TTL toDateTime(inserted) + INTERVAL 86400 SECOND
 SETTINGS ttl_only_drop_parts = 1, non_replicated_deduplication_window = 1000;
+
+CREATE TABLE IF NOT EXISTS shield.agd_detections
+(
+    event_id           UUID,
+    tenant_id          LowCardinality(String),
+    inserted           DateTime64(3, 'UTC') DEFAULT now64(3),
+    kind               LowCardinality(String),
+    id                 String,
+    site_key           LowCardinality(String),
+    first_seen         DateTime64(3, 'UTC'),
+    last_seen          DateTime64(3, 'UTC'),
+    band               LowCardinality(String),
+    band_before        LowCardinality(String),
+    score              Float32,
+    reasons            Array(String),
+    findings           String,
+    declared_name      String,
+    declared_by        LowCardinality(String),
+    declared_verified  UInt8,
+    attr_name          String,
+    attr_category      LowCardinality(String),
+    attr_confidence    LowCardinality(String),
+    attr_evidence      String,
+    ua                 String,
+    ch_ua              String,
+    ch_pf              LowCardinality(String),
+    ch_mo              LowCardinality(String),
+    browser            String,
+    ja4s               Array(String),
+    net_hashes         Array(String),
+    device_hash        String,
+    renderer_class     LowCardinality(String),
+    paths              Array(String),
+    requests           UInt32,
+    decoy_hits         UInt16,
+    trap_hits          UInt16,
+    links              Array(String),
+    fleet_id           String,
+    pack               LowCardinality(String)
+)
+ENGINE = MergeTree
+PARTITION BY toYYYYMM(inserted)
+ORDER BY (tenant_id, toDate(inserted), kind, id, inserted)
+TTL toDateTime(inserted) + INTERVAL 90 DAY
+SETTINGS non_replicated_deduplication_window = 1000;

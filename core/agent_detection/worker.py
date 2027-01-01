@@ -47,6 +47,7 @@ from typing import Iterable, Optional
 
 from core import agent_detection as _agd
 from core.agent_detection import fleets as fleets_mod
+from core.agent_detection import history as dlog
 from core.agent_detection import indicators as ind
 from core.agent_detection import notify
 from core.agent_detection import scoring, sitekeys, stream
@@ -501,7 +502,7 @@ def owner_links(shs: str, entries: list[dict]) -> list[tuple[str, str]]:
 
 
 def _apply_owner_links(store, tenant: str, by_shs: dict, sessions: dict, changed: dict,
-                       befores: dict, newly: dict) -> None:
+                       befores: dict, newly: dict, marks: Optional[dict] = None) -> None:
     """Give the session a code was issued to the same verdict as the one that
     used it. The owner is read from the store (it may be in an older batch);
     a missing or expired owner is skipped."""
@@ -515,6 +516,8 @@ def _apply_owner_links(store, tenant: str, by_shs: dict, sessions: dict, changed
         if not sess:
             continue
         befores.setdefault(o, (sess.get("verdict") or {}).get("band"))
+        if marks is not None:            # detection log: what the owner looked like before
+            marks.setdefault(o, dlog.session_mark(sess))
         if not scoring.add_link(sess, user, kind):
             continue                     # already linked: its stored verdict already counts it
         had = (sess.get("verdict") or {}).get("band") if o in changed else befores[o]
@@ -528,12 +531,37 @@ def _apply_owner_links(store, tenant: str, by_shs: dict, sessions: dict, changed
                 newly[band] += 1
 
 
+def log_sessions(store, tenant: str, changed: dict, marks: dict, befores: dict, by_shs: dict) -> int:
+    """Append a detection-log row (history spec 3.2) for each session this batch
+    changed in a way worth keeping. Never raises: the beacon cycle carries on."""
+    try:
+        due = [shs for shs, sess in changed.items() if dlog.should_write(marks.get(shs, dlog.session_mark(None)),
+                                                                          dlog.session_mark(sess))]
+        if not due:
+            return 0
+        try:
+            fleet_of = {m: f["id"] for f in store.list_fleets(tenant) for m in f.get("members", [])}
+        except Exception:               # noqa: BLE001 - a row without its fleet is still worth writing
+            fleet_of = {}
+        n = 0
+        for shs in due:
+            site_key = next((e.get("site_key") for e in by_shs.get(shs, ()) if e.get("site_key")), "")
+            row = dlog.session_row(tenant, changed[shs], site_key=str(site_key or "")[:64],
+                                   band_before=befores.get(shs), fleet_id=fleet_of.get(shs, ""))
+            n += 1 if dlog.write(row) else 0
+        return n
+    except Exception as exc:            # noqa: BLE001
+        log.warning("detection log failed for %s: %s", tenant, type(exc).__name__)
+        return 0
+
+
 def process_tenant(store, tenant: str, now: Optional[float] = None, owner: str = "") -> dict:
     """One cycle for one tenant. Returns counters (for logs and tests)."""
     now = time.time() if now is None else now
     owner = owner or f"{socket.gethostname()}:{os.getpid()}"
     done = {"entries": 0, "sessions": 0, "clear_agent": 0, "grey": 0, "skipped": 0, "fleets": None,
-            "notified": 0}
+            "notified": 0, "logged": 0}
+    log_on = dlog.enabled()
     if not store.lock(tenant, owner):
         done["skipped"] = 1
         return done
@@ -553,8 +581,11 @@ def process_tenant(store, tenant: str, now: Optional[float] = None, owner: str =
             changed: dict[str, dict] = {}
             newly = {"clear_agent": 0, "grey": 0}       # sessions that entered a band this batch
             befores: dict[str, Optional[str]] = {}
+            marks: Optional[dict] = {} if log_on else None     # detection log: state before this batch
             quiet: dict[str, tuple[float, float]] = {}     # shs -> (last before the batch, first new)
             for shs, entries in by_shs.items():
+                if marks is not None:
+                    marks[shs] = dlog.session_mark(sessions.get(shs))
                 sess = sessions.get(shs) or scoring.new_session(shs)
                 stamps = [float((e.get("req") or {}).get("ts") or 0) for e in entries]
                 quiet[shs] = (float(sess.get("last") or 0), min((t for t in stamps if t), default=0.0))
@@ -567,9 +598,11 @@ def process_tenant(store, tenant: str, now: Optional[float] = None, owner: str =
                 band = sess["verdict"]["band"]
                 if band != before and band in newly:
                     newly[band] += 1
-            _apply_owner_links(store, tenant, by_shs, sessions, changed, befores, newly)
+            _apply_owner_links(store, tenant, by_shs, sessions, changed, befores, newly, marks)
             stats = {"beacons": len(batch), "sessions_scored": len(changed), **newly}
             store.put_sessions(tenant, changed, now, stats)
+            if marks is not None:
+                done["logged"] += log_sessions(store, tenant, changed, marks, befores, by_shs)
             publish_sessions(tenant, changed, sigs, now)
             if nst:
                 for shs, sess in changed.items():

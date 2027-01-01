@@ -57,6 +57,10 @@ only. None of it touches the guard path (`/guardrails/*`, `cap/mint`,
 | `SHIELD_AGD_SUMMARY_RETAIN_S` | collector, worker | no | How long request summaries are kept, in seconds (default 86400, allowed 300 to 604800) |
 | `SHIELD_AGD_SUMMARY_READ_LAG_S` | worker | no | The worker reads summaries inserted at least this long ago (default 10, allowed 0 to 300) |
 | `SHIELD_AGD_SUMMARY_READ_MAX` | worker | no | Summaries read per tenant per cycle; the rest waits for the next cycle (default 50000, allowed 100 to 500000) |
+| `SHIELD_AGD_HISTORY` | worker, admin | no | `clickhouse` keeps detections for 90 days in the `agd_detections` table, so the portal and exports reach past 24 hours (needs the `SHIELD_CLICKHOUSE_*` variables on both). Default off. See [Detection history in ClickHouse](#detection-history-in-clickhouse) |
+| `SHIELD_AGD_HISTORY_DAYS` | worker, admin | no | How many days detection history keeps, and the longest range the portal and exports accept (default 90, allowed 1 to 3650). The table's own TTL is set when it is created; see [Keep it longer](#keep-it-longer-or-shorter) |
+| `SHIELD_AGD_ATTRIBUTION` | worker, admin | no | `off` stops naming the tool behind each detection (the Tool column and the `attribution` key). Default on. It never changes a verdict |
+| `SHIELD_AGD_ATTRIBUTION_CATALOG` | worker, admin | no | Path to your own tool catalog (same shape as `core/agent_detection/attribution.json`). Missing or invalid: one error in the log and the built-in catalog is used |
 
 The collector refuses to start without the salt and the trap secret, so a
 missing secret shows up at deploy time, not as silent data loss. Keep both
@@ -383,6 +387,110 @@ each on disk. Measure your own with
 
 The worker runs one indexed query per active tenant per cycle. Tenants with no
 new summaries cost no query.
+
+## Detection history in ClickHouse
+
+Without it, the portal and exports cover the last 24 hours, because sessions
+and raw clients expire from Redis after a day. With ClickHouse configured, the
+worker also keeps each detection in the `agd_detections` table for 90 days, so
+customers can look back and export a month of evidence for an investigation.
+
+It is optional, and off by default. Nothing else in agent detection needs it.
+Design: `docs/specs/agd-attribution-export.md`.
+
+### What is kept
+
+One row when a tag visit or raw client:
+
+- changes verdict;
+- is flagged and gains new evidence (a tool identified, a decoy hit, a link to
+  another visit); or
+- first names a declared AI agent.
+
+A visitor that stays **Likely human** writes nothing, so the table grows with
+detections, not with traffic. Each row has the evidence the exports carry:
+times, the visit or client id, user agent and client hints, TLS fingerprints,
+salted network hashes, device hash, pages, reasons, score, and the tool with
+its confidence and evidence. **No IP address**: agent detection never stores
+one.
+
+The worker queues rows and never waits on ClickHouse. When ClickHouse is down,
+rows wait in the spool directory and are sent when it is back; scoring and
+enforcement carry on either way.
+
+### Turn it on
+
+1. Apply the current `deploy/clickhouse/schema.sql`. It adds `agd_detections`;
+   every statement is `IF NOT EXISTS`, so running it again is safe. Shield does
+   not create tables itself: rows written before the table exists wait in the
+   spool and are sent once it does.
+2. Set these on both `agd-worker` (writes) and the admin service (reads):
+
+   | Variable | Value |
+   |---|---|
+   | `SHIELD_CLICKHOUSE_URL`, `SHIELD_CLICKHOUSE_USER`, `SHIELD_CLICKHOUSE_PASSWORD` | the same as the admin service already has |
+   | `SHIELD_AGD_HISTORY` | `clickhouse` |
+
+3. Redeploy both.
+
+On **Railway**, set the worker's variables as references to the admin
+service's values (for example `${{llm-shield.SHIELD_CLICKHOUSE_URL}}`), then
+redeploy both, because Railway applies variable changes only on the next
+deploy.
+
+On **OpenShift**, the worker and the admin service (with the
+`clickhouse-telemetry` component) already read these keys from the
+`shield-clickhouse` secret, all optional. Add the switch and restart them:
+
+```bash
+oc patch secret shield-clickhouse --type merge -p '{"stringData":{"SHIELD_AGD_HISTORY":"clickhouse"}}'
+```
+
+```bash
+oc rollout restart deployment/shield-agd-worker deployment/shield-admin
+```
+
+Without ClickHouse on-prem, leave it off: customers still get attribution and
+24-hour exports.
+
+### Check it
+
+New rows appear within a cycle of a detection:
+
+```sql
+SELECT kind, band, count(), max(inserted) FROM shield.agd_detections WHERE tenant_id = '<tenant>' GROUP BY kind, band
+```
+
+In the portal, **Detections** with **Last 7 days** lists from the history. If
+it says "History is off", the admin service does not have the variables. If
+`SHIELD_AGD_HISTORY=clickhouse` is set without the ClickHouse variables, the
+service logs one error and history stays off.
+
+### Keep it longer or shorter
+
+`SHIELD_AGD_HISTORY_DAYS` sets the longest range the portal and exports accept.
+The table's TTL is written into `schema.sql` when it is generated (90 days by
+default). To change it on an existing table, set the variable on both services
+and run once:
+
+```sql
+ALTER TABLE shield.agd_detections MODIFY TTL toDateTime(inserted) + INTERVAL <days> DAY
+```
+
+### Turn it off
+
+Unset `SHIELD_AGD_HISTORY` on both services and redeploy. The portal goes back
+to 24 hours. Rows already in ClickHouse expire by themselves.
+
+### Exports
+
+`GET /v1/agent-detection/export?format=csv|json|pdf` reads the history when it
+is on, and the 24-hour stores when it is off; the `X-Shield-Export-Source`
+header says which (`clickhouse` or `recent`). When ClickHouse is down, it
+answers 503 rather than a file that quietly covers only a day; `source=recent`
+asks for the last 24 hours instead. Each export is audited as `agd_export`
+(filters and row count, never rows), is capped at 50,000 rows, and a tenant
+gets 6 a minute per admin worker.
 
 ## Rehearse it locally
 
