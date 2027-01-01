@@ -10,7 +10,8 @@ description: For the person who gets the alert. What each result and finding mea
 For the person who gets the alert. You do not need to have set anything up.
 
 Open **Agents & Tools > AI Agent Detection**, then **Detections**. It shows the
-last 24 hours.
+last 24 hours; pick **Last 7 days**, **30 days** or **90 days** to look further
+back when your administrator has turned on detection history.
 
 | List | Use it to |
 |---|---|
@@ -47,6 +48,51 @@ groups:
 
 The portal gives the exact reason for each visit. This page does not list how
 each check works, because attackers read documentation too.
+
+## Which tool it was
+
+The **Tool** column names the software behind a visit or raw client when Shield
+can tell, such as a browser automation framework, an HTTP library, a scanner or
+an AI agent, with how sure it is:
+
+| Confidence | Means |
+|---|---|
+| **Verified** | The agent signed its requests and the signature checked out |
+| **High** | Two different kinds of evidence agree, for example the browser name and automation traces |
+| **Medium** | One kind that is hard to fake: a TLS fingerprint Shield knows, automation traces, or a signature that was not verified |
+| **Low** | Only the browser name, which anyone can set. Shown as "Says it is ..." |
+
+Open the visit to see each piece of evidence. **Conflict** means two pieces of
+evidence disagree, for example the browser name says Chrome but the connection
+looks like a Python script; that mismatch is itself worth a look.
+
+The tool is a label only. It never changes the result, the score or what your
+edge does. **Not identified** is normal for most visits.
+
+## Export for an investigation
+
+On **Detections**, click **Export**:
+
+| Format | Use it for |
+|---|---|
+| **CSV** | A spreadsheet, or your ticketing system |
+| **JSON Lines** | A SIEM or a script: one detection per line, lists kept as lists |
+| **PDF report** | Sharing: a summary, the tools seen, and the 50 most serious detections with their evidence. It opens in a new tab; use **Print**, then **Save as PDF** |
+
+Pick the range (up to 90 days with detection history on, or your own dates) and the result filter. Every
+row carries the times, the visit or client id, the browser name and hints, TLS
+fingerprints, a salted network hash, the pages requested, the reasons, the
+score, and the tool with its confidence and evidence. Up to 50,000 rows per
+file.
+
+- **No IP addresses** are kept, so none are exported. The network hash stays the
+  same for one network within your account, so you can still group visits by it.
+- **"History is off"** means the file covers only the last 24 hours. Ask your
+  administrator to turn on detection history.
+- **"Detection history is unavailable"** means Shield could not read it just
+  now. Try again, or use **Export last 24 hours**.
+
+Every export is recorded in your audit log.
 
 ## Linked visits
 
